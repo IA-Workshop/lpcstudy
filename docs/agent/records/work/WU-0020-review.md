@@ -389,3 +389,162 @@ These need owner review before sealed use:
 - the REF and NEW binding rule (N3).
 
 Reviewer scripts are in the session scratchpad: `variants4.py`, `freeslot.py` and the earlier `perturb*.py`.
+
+## Verification of WU-0020.2b (2026-10-19)
+
+- **Reviewer:** `reviewer`, claude-opus-5-5, in a fresh context. I read develop at d621586, the merge of `wu/prelim-polish` at 4d9275c, read-only.
+- **Scope:** the four notes N1 to N4 as the unit Log of WU-0020.2b describes them.
+- **Verdict:** **fix needed.**
+  - N1 and N3 are done and hold under attack.
+  - N2 has a real bypass: a rename out of `lpcstudy/`, `tools/` or `seeds/` is accepted (V1).
+  - N4 is bypassed by plain ASCII Markdown such as `_PROMOTED_`, by headings inside quotes or list items, and by invisible or look-alike characters (V2 to V5).
+  - The fixes are small.
+- **Owner checkpoint:** unchanged from the round-2 list. The cross-check commit rule (N2) is on that list and is the item V1 affects.
+
+### Evidence
+
+All runs used scratch copies in the session scratchpad, with `nice -n 19`, `LPC_THREADS=1`, `OMP_NUM_THREADS=1` and `JAX_PLATFORMS=cpu`. There was no `python -m lpcstudy`, no GPU, and nothing read under `runs/confirmatory/` or `lpcstudy-wt/run/`.
+
+- **Test file, run once:** `50 passed in 7.75s`. This matches the developer's 50.
+- **Scope of the change.**
+  - `git diff 3db1c31..HEAD --stat` touches `tools/findings_build.py`, `tools/findings/design_constants.json`, the test file, the DEV-2 dry-run outputs and the unit file. There is nothing under `lpcstudy/` or `seeds/` and nothing in the verdict path.
+  - The new code holds no arithmetic on any leaf. It adds a git call, path checks and regular expressions, so no number is recomputed.
+  - In the dry-run document, only the cross-check commit sentence changed.
+  - In the trace, apart from shifted ids and lines, the only change is one new row, `meta:cross_commit_check`.
+- **Commit trailers:** 4d9275c names the unit and carries `Agent: claude-sonnet-5-5`.
+
+### N1: done
+
+The module docstring names the case of an empty or deleted leaf list and the rerun-and-diff step of WU-0020.8.
+
+### N2: ledger-only commit check (`git_changed_paths`, `check_later_commit`)
+
+The tests ran against a throwaway git repository, git 2.56.0.
+
+**Refused, as intended:**
+- a modified `lpcstudy/core.py`;
+- `docs/agent/governance/ledger.jsonl.bak`;
+- a root `.gitattributes`;
+- `docs/agent/records` replaced by a symbolic link;
+- a path `lpcstudy/x\ndocs/agent/records/y`, since `-z` keeps it whole;
+- the commit strings `--output=/tmp/x`, 12-hex abbreviated, 40-hex uppercase, `HEAD`, `None`, and 39-hex plus a newline;
+- an unknown 40-hex commit, as "git cannot list";
+- a directory that is not a repository;
+- `PATH` without git, as "cannot run git".
+
+**How the helper is built:**
+- The argument vector is fixed: `git -C <root> diff --name-only -z <a>..<b>`, with no shell.
+- The commits are validated before the call, so no other subcommand or option can be injected.
+- Two-dot `git diff` between two commits compares trees and writes nothing.
+
+**Findings:**
+
+- **V1 (must fix): a rename out of `lpcstudy/`, `tools/` or `seeds/` into records is accepted.**
+  - Example: a cross-check commit that runs `git mv lpcstudy/core.py docs/agent/records/core.py` passes, with or without a content edit. The tool prints "git diff --name-only lists 1 path(s), all under docs/agent/records/ or the ledger". The same holds for `seeds/dev.txt` and `tools/t.py`.
+  - Cause: `diff.renames` is on by default, and `--name-only` then lists only the destination of a rename. `--name-status --no-renames` shows `D lpcstudy/core.py`.
+  - Why it matters: the cross-check could run different code while the document states that the check passed. That makes the sentence "a later commit is allowed only if …" untrue.
+  - Fix:
+    - Pass `--no-renames` (I checked that it lists both paths). Also pass `--no-ext-diff` and `--no-textconv` as hardening.
+    - Add a real-git test that renames a file out of `lpcstudy/`.
+- **V6 (minor): an undecoded path name escapes the refusal path.**
+  - A path name under records that is not valid UTF-8 (byte `0xff`) raises an uncaught `UnicodeDecodeError` from `text=True`. The run then ends with a traceback, not a "refused" message. It fails closed, but it is not reported.
+  - Fix: decode with `errors="surrogateescape"` or read bytes, or catch the error and raise `ToolError`.
+- **V7 (minor, defensive):**
+  - `FULL_COMMIT` uses `$`, which accepts a trailing newline. Git then refuses the string, so the result is safe, but `fullmatch` states the rule.
+  - The path filter accepts `docs/agent/records/../../lpcstudy/x.py` when the helper is stubbed. Real git never prints `..` components, so this is not reachable. A `PurePosixPath` check that refuses `..` costs one line.
+- **Not a gap:**
+  - A symbolic link committed under records that points to `lpcstudy/` is accepted. It changes no code.
+  - A records path that holds a newline is accepted. It is under records.
+
+### N3: done
+
+- **Development mode.** Scratch copies of the committed DEV-2 document (byte-identical; SHA-256 prefix `40fa36f7…` for both) were checked with no overrides.
+  - From `/`: `check passed: 984 traced values, 0 problems`, exit 0.
+  - From the scratchpad: the same result.
+  - With one table value perturbed (`0.870` to `9.870`): exit 1, with two problems.
+  - With `cwd` deleted from `sources.json`: exit 2, "sources.json has no cwd: rebuild the document".
+- **Confirmatory mode.** These cases used synthetic fixtures built with the test file's helpers, with `git_freeze_commit` stubbed.
+  - The control renders.
+  - Relative `--official`, `--crosscheck` and `--td` are each refused, with the argument named.
+  - A relative REF line is refused.
+  - A REF under another prefix with the same last two components is refused. There is no trailing-component binding.
+  - A REF printed as a symbolic link to the official directory binds by realpath. `check` from `/` passes.
+  - After the link is retargeted to another run, `check` refuses.
+  - A link that points to another run at render time is refused.
+  - `--official` given as a symbolic link is recorded by its realpath.
+  - Relative `--td` and `--official` overrides to `check` are refused.
+- **Residual (note, not a condition):** the binding follows a printed link to its target at check time. A text made while the link pointed elsewhere cannot be told apart. This is within the stated text residual.
+  - Optional fix: in confirmatory mode, require each printed REF and NEW path to equal its own realpath.
+
+### N4: free-slot stems, setext headings, brackets and dates
+
+I called `check_free_slots` on typed inputs, with today fixed at 2026-10-19.
+
+**Refused:**
+- "Promotion", "un-promoted", "proved", "VERIFY";
+- setext headings at 0 to 3 spaces;
+- `[X]`;
+- a date after today;
+- fullwidth and Arabic-Indic digits in a date.
+
+**Accepted.** None of these inputs holds a digit.
+
+- **V2 (should fix): Markdown emphasis with underscores hides a status word.**
+  - `_PROMOTED_`, `__CONFIRMATORY__ All three are supported.`, `_PROVISIONAL_ is lifted and H2b is supported`, `un_promoted` and `pre_registered` all pass.
+  - Cause: `_` is a word character, so `\b` fails on both sides. The first three render as italic or bold status words. This is the round-2 F8 attack, written with `__` in place of `**`.
+- **V3 (should fix): a word split by Markdown or HTML.**
+  - Each of these renders as "PROMOTED": `PRO*MOTED*`, `PRO**MOTED**`, `PRO<!-- -->MOTED`, `PRO<b></b>MOTED`, `PRO&shy;MOTED`, `PRO&ZeroWidthSpace;MOTED`.
+  - The same split works with "pro-moted".
+- **V4 (should fix): invisible and look-alike characters.**
+  - Format characters that render as "PROMOTED": `PRO​MOTED` (zero-width space), `PRO­MOTED` (soft hyphen), `PRO⁠MOTED` (word joiner).
+  - Look-alike letters: `PRОMOTED` (Cyrillic O), fullwidth `ＰＲＯＭＯＴＥＤ`, and mathematical bold `𝐏𝐑𝐎𝐌𝐎𝐓𝐄𝐃`.
+- **V5 (should fix): headings and tags outside the patterns.**
+  - These pass:
+    - `> ## Verdicts: all supported` (a heading inside a quote);
+    - `- ## Verdicts: all supported` (a heading inside a list item);
+    - `> Verdicts: all supported` over `> ========`;
+    - `- Verdicts: all supported` over `    ---` (a setext heading inside a list item).
+  - Bracketed capitals that pass:
+    - `［SEALED］` (fullwidth brackets);
+    - ``[`SEALED`]``;
+    - `[*S*EALED]`;
+    - `[​SEALED]`;
+    - `&lbrack;SEALED&rbrack;`;
+    - `[ＳEALED]`.
+  - `&half;` renders as ½, a numeric character the numeral rule says it refuses.
+- **Combined fix for V2 to V5**, applied to a normalized copy of each free line before the word, stem, bracket and heading rules:
+  - refuse any character of category Cf;
+  - refuse any `&name;` entity and any `<` tag or comment;
+  - apply NFKC;
+  - refuse letters outside Latin, which still allows "Rössler";
+  - delete `*`, `_` and the backtick before matching stems and words;
+  - strip leading `>`, list markers and spaces before the heading and setext tests;
+  - refuse any line that is only `=` or `-` after that stripping.
+  - Add each input above to `ATTACKS`.
+- **Not gaps, by design or already stated:** mid-word forms ("unconfirmed", "insignificant", "disproved"), "PRE REGISTERED" with a space, Roman numerals in letters ("XLII"), and a 4-space underline under a plain paragraph (not a heading in CommonMark). A bare CR is safe: `read_text` turns it into a new line, so a hidden heading changes the section list or meets the setext rule.
+
+**False positives a student will hit.** Each is refused with a message naming the stem:
+- "provenance", "proverb", "proven";
+- "province";
+- "gateway", "gated";
+- "development", but not "developer" or "developed";
+- "verify", "verification";
+- "confirm";
+- "demonstrates";
+- "preliminary";
+- "promote";
+- "significant";
+- a Markdown link with a capitalized label, `[Lorenz attractor](…)`;
+- a checked task box `[X]`;
+- a line followed by a single `-`.
+
+"provide", "improved", "approved", "Rössler" and "developer" pass. Rewording around these is easy, and the docstring warns about "provenance". The link refusal is the one a student will find surprising, so the docstring should name it.
+
+### Hand-back
+
+- **Must fix:** V1. It is a one-flag fix plus one test.
+- **Should fix before sealed use:** V2 to V5, as one normalization step plus tests.
+- **Minor:** V6 and V7.
+- After the fix, a re-review covers V1 to V5 only.
+
+Scratch scripts are in the session scratchpad: `n2/probe.py`, `n2/nonutf.py`, `n3b/probe.py` and `n4/probe.py`.
