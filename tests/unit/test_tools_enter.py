@@ -71,6 +71,7 @@ def enter(root: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [str(root / "tools/enter.sh"), *args, *extra],
         cwd=root.parent, capture_output=True, text=True, check=False,
+        stdin=subprocess.DEVNULL,
     )
 
 
