@@ -29,8 +29,64 @@
 
 ## Review
 
-- **Reviewer:** pending
+- **Reviewer:** `reviewer`, claude-opus-5-5, fresh context, round 1, on commit 3754df5 (diff cfe9608..3754df5).
+- **Tests.** Blast radius from `tools/test_impact.py --base cfe9608 --explain`: `tests/unit/test_tools_enter.py` only. Run once with `tools/run_tests.sh unit tests/unit/test_tools_enter.py`: `10 passed in 1.22s`. I ran the README examples with `--dry-run` only, on a throwaway copy of the repository in the scratchpad, from cwd `/`. All four exited 0, and the copy kept a clean status and one commit. The real ledger was not touched.
+- **Checked and found sound:**
+  - `tools/ledger.py` is unchanged.
+  - No `shell=True`. Every argument goes to `subprocess.run` as a list.
+  - The wrapper `exec python3 -I "$(dirname "$(readlink -f ...)")/enter.py" "$@"` quotes every argument, resolves symlinks and works from any cwd. A probe text holding `$(touch ...)`, backticks and `;` ran nothing.
+  - The branch must be `develop`: `main`, a work-unit branch and a detached HEAD are all refused.
+  - A dirty ledger file is refused.
+  - The order is verify, append, verify.
+  - `git commit -- <ledger>` commits only the ledger and leaves other staged files staged.
+  - The date check is strict. Future dates, impossible dates and non-ASCII digits are refused.
+  - `--retroactive` requires `--date`, and it writes `entered_after_run: true`, the seq 15 marker. `act_date` and `entered_on` replace seq 15's `run_started`, as the plan states.
+  - The tool commits as the owner with no agent trailer, which matches the eight earlier `Ledger:` commits. The WU commit carries `Agent: claude-sonnet-5-5`.
+- **Owner checkpoint:** this is governance tooling: it writes ledger entries under the owner's name. It needs owner review before freeze. The R2 fix needs an owner edit of `.claude/settings.json`.
 - **Findings and resolution:**
+  - **R1 (major). `--data` keys are silently overwritten.**
+    - **Where:** `tools/enter.py:124-144`.
+    - **What:** `data.update(extra)` runs first. Then `quote`, `source`, `entered_after_run`, `act_date`, `entered_on` and `ruled_on` are set unconditionally, which overwrites any value of the same key from `--data`. I reproduced this: `--data '{"quote":"from data","ruled_on":"2020-01-01"}' --quote 'x'` writes quote `x` and `ruled_on` = today.
+    - **Why it matters:** this is a silent replacement (PRIME.4). In an append-only record it is permanent: an owner who puts the act date in `--data` instead of `--date` gets today's date recorded.
+    - **Fix:** exit 1, naming the key, when `--data` holds a key the tool sets itself. Add a test that asserts the refusal message and that nothing is written.
+  - **R2 (major). The tool gives an agent a way round the ask gate on `ledger.py append`.**
+    - **Where:** `.claude/settings.json:54-55` together with `tools/enter.py:180,184-188,196`.
+    - **What:**
+      - The settings put `python3 tools/ledger.py append *` on the `ask` list. `tools/enter.sh` and `tools/enter.py` are on no list, and `enter.py` calls `ledger.py append` through a subprocess, so the ask rule never matches.
+      - The actor defaults to `git user.name`. In this repository that is the owner's name for agent commits too (3754df5 is authored by Brian J. McDermott). The role defaults to "human owner".
+      - When stdin is not a TTY, an agent's case, a `ruling` with no `--quote` goes ahead with only a stderr note (verified).
+      - So an agent invocation would record an owner act under the owner's name, against PRIME.1 ("An agent MAY draft and propose these acts and NEVER performs them") and the tool's own GOV.38 claim.
+    - **Fix:**
+      - (a) Owner: add `Bash(tools/enter.sh *)`, `Bash(bash tools/enter.sh *)`, `Bash(python3 tools/enter.py *)` and `Bash(python tools/enter.py *)` to `ask`. Absolute-path forms need covering too, or a hook.
+      - (b) Code: when stdin is not a TTY and this is not a dry run, do not default `--actor` or `--role`. Require both explicitly, so that nothing is attributed to the owner by default. The tests pass them.
+  - **R3 (minor). The dry run is not a faithful preview.**
+    - **Where:** `tools/enter.py:190-195`.
+    - **What:**
+      - The dry run exits 0 for input the real run refuses. An unknown type (`bogus`) and a missing `--files NOPE.md` both passed in my probe.
+      - The printed command is quoted with `json.dumps` (`:193`), which is not shell quoting. `$(...)`, backticks and `$HOME` stay live inside the double quotes if the owner copies the line.
+    - **Why it matters:** the plan's definition of done says "a dry run prints the exact command".
+    - **Fix:**
+      - Check the type against the ledger's type list and that each `--files` path is a file before the dry-run return. Keep `ledger.py` unchanged; reading its `TYPES` is enough.
+      - Print the command with `shlex.join`.
+  - **R4 (minor). The refusal tests do not pin the cause.**
+    - **Where:** `tests/unit/test_tools_enter.py:150-157` (dates), `:204-211` (bad `--data`, multi-line text) and `:195-201` (dirty ledger).
+    - **What:**
+      - These tests assert only the exit code. Every refusal exits 1, so a test still passes if the tool refuses for an unrelated reason, such as a verify failure or the dirty-file check.
+      - The dirty-ledger test does not assert that HEAD and the ledger are unchanged.
+    - **Fix:**
+      - Assert a message fragment for each case, for example "in the future", "not a real date", "must look like", "--data", "one non-empty line" and "uncommitted".
+      - Assert HEAD is unchanged in the dirty-ledger test.
+  - **R5 (minor). The message after a failed commit misleads.**
+    - **Where:** `tools/enter.py:202-205`.
+    - **What:** if `git commit` fails after a good append and verify (a merge in progress, or a hook), the tool prints only git's error. The entry stays appended but uncommitted, and the next run refuses it as "uncommitted changes".
+    - **Why it matters:** the owner is not told the entry exists, and that invites a duplicate entry later. This is the M2 failure mode the tool exists to remove.
+    - **Fix:** on commit failure, say "entry N appended and verified, NOT committed; commit `<ledger>` and do not re-run".
+  - **R6 (minor). The sync hint always copies ROADMAP.md to main.**
+    - **Where:** `tools/enter.py:42-46`, printed after every entry, and the README rule.
+    - **What:** for an entry that does not hash ROADMAP.md, the hint carries develop's ROADMAP.md edits, not yet amended in the ledger, onto `main`.
+    - **Why it matters:** `main` is reserved for owner-authorized, fully green content.
+    - **Fix:** name ROADMAP.md, and each other `--files` path, in the hint only when the entry hashes it. Otherwise copy the ledger file alone.
+- **Verdict:** `changes required` (6 findings: 2 major, 4 minor). R1 and R2 must be fixed before merge. The R2(a) settings edit is the owner's.
 
 ## Audit
 
