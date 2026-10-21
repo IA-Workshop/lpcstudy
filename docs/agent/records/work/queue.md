@@ -182,6 +182,7 @@ Exploratory development work: DEV seeds only, labeled, never beside the sealed r
 | WU-0024 | Descriptive comparison with the Dysts forecasting benchmark (no ranking) | WU-0026.2 for values | none | planned; target 2026-10-24 |
 | WU-0025 | Extension and ensemble in the 10/28 materials: `findings_build.py` appendix A, research statement, poster outline | WU-0026.2, WU-0021.9, WU-0023.5, WU-0024.3 (each if ready by 10-26 18:00) | O5, O7; poster wording | planned |
 | WU-0026 | Development ensemble records (full, GPU, DEV-1, DEV-3, DEV-4 at develop 3dec086) | runs end | none | in progress (runs launched 05:31) |
+| WU-0030 | One-command ledger entry tool `tools/enter.sh` and README recipe (pre-promotion audit M2) | — | review of the tool and README recipe | in review (branch `wu/ledger-tool`, not merged) |
 
 Sub-task dependency index:
 
