@@ -1,0 +1,3 @@
+lorenz63 Hill alpha A4 [1.12, 0.6, 0.44] A5 [1.01, 0.78, 0.51] influence [1.29, 0.7, 0.47]
+rossler Hill alpha A4 [1.99, 1.96, 1.27] A5 [1.88, 1.86, 1.51] influence [2.32, 1.67, 1.38]
+chua Hill alpha A4 [0.92, 0.78, 0.65] A5 [0.97, 0.95, 0.65] influence [1.18, 0.81, 0.71]

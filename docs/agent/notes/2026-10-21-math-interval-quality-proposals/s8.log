@@ -1,0 +1,27 @@
+(1) sealed CONF-1 intervals, arithmetic only
+  lorenz63  H2b/noise/ci               [+0.1952, +0.2888] SE 0.0195 bound-to-edge +0.1952 (+9.99 SE)
+  lorenz63  H2b/library_change/ci      [+0.0460, +0.0952] SE 0.0103 bound-to-edge +0.0460 (+4.49 SE)
+  lorenz63  H3c/ci                     [+0.4910, +1.1295] SE 0.1334 bound-to-edge -0.0795 (-0.60 SE)
+  lorenz63  H2a/part_ii/zero/ci        [-0.0472, +0.1015] SE 0.0310 bound-to-edge -0.0015 (-0.05 SE) width/band 0.74
+  lorenz63  H2a/part_ii/interior/ci    [+0.1360, +0.3253] SE 0.0395 bound-to-edge -0.2253 (-5.70 SE) width/band 0.95
+  rossler   H2b/noise/ci               [+0.1363, +0.2238] SE 0.0183 bound-to-edge +0.1363 (+7.46 SE)
+  rossler   H2b/library_change/ci      [+0.0281, +0.0758] SE 0.0100 bound-to-edge +0.0281 (+2.82 SE)
+  rossler   H3c/ci                     [+0.9012, +1.0120] SE 0.0231 bound-to-edge +0.0380 (+1.64 SE)
+  rossler   H2a/part_ii/zero/ci        [-0.1072, +0.0689] SE 0.0368 bound-to-edge -0.0072 (-0.20 SE) width/band 0.88
+  rossler   H2a/part_ii/interior/ci    [-0.0483, +0.1662] SE 0.0448 bound-to-edge -0.0662 (-1.48 SE) width/band 1.07
+  chua      H2b/noise/ci               [+0.2074, +0.3064] SE 0.0207 bound-to-edge +0.2074 (+10.03 SE)
+  chua      H2b/library_change/ci      [+0.0272, +0.0735] SE 0.0097 bound-to-edge +0.0272 (+2.82 SE)
+  chua      H3c/ci                     [+0.9752, +1.0622] SE 0.0182 bound-to-edge -0.0122 (-0.67 SE)
+  chua      H2a/part_ii/zero/ci        [-0.1428, +0.0076] SE 0.0314 bound-to-edge -0.0428 (-1.36 SE) width/band 0.75
+  chua      H2a/part_ii/interior/ci    [+0.1375, +0.3266] SE 0.0395 bound-to-edge -0.2266 (-5.74 SE) width/band 0.95
+
+(2) DEVELOPMENT planning: single-seed pass probability vs n (tau kept; normal approximation)
+  H2b(i) noise     lorenz63  m 0.2429 tau 0.0000 SE@1000 0.0200 | P(pass) n=1000 1.00 2000 1.00 4000 1.00 16000 1.00 inf 1.00
+  H2b(i) noise     rossler   m 0.1896 tau 0.0475 SE@1000 0.0212 | P(pass) n=1000 1.00 2000 1.00 4000 1.00 16000 1.00 inf 1.00
+  H2b(i) noise     chua      m 0.2421 tau 0.0000 SE@1000 0.0217 | P(pass) n=1000 1.00 2000 1.00 4000 1.00 16000 1.00 inf 1.00
+  H2b(ii) library  lorenz63  m 0.0682 tau 0.0000 SE@1000 0.0097 | P(pass) n=1000 1.00 2000 1.00 4000 1.00 16000 1.00 inf 1.00
+  H2b(ii) library  rossler   m 0.0573 tau 0.0000 SE@1000 0.0096 | P(pass) n=1000 1.00 2000 1.00 4000 1.00 16000 1.00 inf 1.00
+  H2b(ii) library  chua      m 0.0389 tau 0.0116 SE@1000 0.0103 | P(pass) n=1000 0.82 2000 0.94 4000 0.98 16000 1.00 inf 1.00
+  H3c ratio        lorenz63  m 0.8013 tau 0.1069 SE@1000 0.0919 | P(pass) n=1000 0.58 2000 0.77 4000 0.88 16000 0.96 inf 0.99
+  H3c ratio        rossler   m 0.9644 tau 0.0000 SE@1000 0.0185 | P(pass) n=1000 0.99 2000 1.00 4000 1.00 16000 1.00 inf 1.00
+  H3c ratio        chua      m 0.9949 tau 0.0368 SE@1000 0.0297 | P(pass) n=1000 0.37 2000 0.55 4000 0.69 16000 0.84 inf 0.93

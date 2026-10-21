@@ -1,0 +1,69 @@
+DEV-2 full|lorenz63|zero n 1000 r -0.0077 (ref -0.0077) fastchk 1.8e-16 prodW 0.1545 W*sqrt(N) 4.887
+   sd by block: {1: 0.0311, 2: 0.0313, 5: 0.0333, 10: 0.0328, 20: 0.0345, 40: 0.0317} fisher 0.0317 ifiid 0.0310 hac5 0.0320 hac10 0.0332
+   width two-sided b5 0.1561 tost b5 0.1413; BC ci [-0.0802, 0.084] z0 0.099
+   acf IF [0.006, 0.004, 0.03, 0.012, 0.043] kappa 1.049 sigma1 1.053
+   oracle {'r_half_A': 0.0012, 'r_half_B': -0.0349, 'target_agreement_AB': 0.895, 'reliability_half_M100': 0.7552, 'reliability_M200_spearman_brown': 0.8605, 'reliability_M50_spearman_brown': 0.6066, 'attenuation_sqrt_rel_M200': 0.9276}
+   scaling {250: {'mean_width': 0.3042701828568842, 'k': 4, 'width_x_sqrt_m': 4.810934009518363}, 500: {'mean_width': 0.21027346001506958, 'k': 2, 'width_x_sqrt_m': 4.701857504577796}, 1000: {'mean_width': 0.15478356823513734, 'k': 1, 'width_x_sqrt_m': 4.894686199911228}}
+   corr(zero, interior) over resamples -0.197
+DEV-2 full|lorenz63|interior n 687 r 0.2195 (ref 0.2195) fastchk 2.8e-16 prodW 0.1809 W*sqrt(N) 5.721
+   sd by block: {1: 0.038, 2: 0.0388, 5: 0.0372, 10: 0.0373, 20: 0.0369, 40: 0.0343} fisher 0.0365 ifiid 0.0387 hac5 0.0373 hac10 0.0372
+   width two-sided b5 0.1765 tost b5 0.1574; BC ci [0.1276, 0.3008] z0 -0.035
+   acf IF [-0.031, -0.025, 0.018, -0.009, 0.002] kappa 1.017 sigma1 0.974
+   oracle {'r_half_A': 0.2094, 'r_half_B': 0.2013, 'target_agreement_AB': 0.88, 'reliability_half_M100': 0.9193, 'reliability_M200_spearman_brown': 0.9579, 'reliability_M50_spearman_brown': 0.8506, 'attenuation_sqrt_rel_M200': 0.9787}
+   scaling {250: {'mean_width': 0.3725496339757079, 'k': 4, 'width_x_sqrt_m': 5.890526924126439}, 500: {'mean_width': 0.25828481993744346, 'k': 2, 'width_x_sqrt_m': 5.775424149364166}, 1000: {'mean_width': 0.17018183336098713, 'k': 1, 'width_x_sqrt_m': 5.3816220980394744}}
+DEV-2 full|rossler|zero n 1000 r -0.0637 (ref -0.0637) fastchk 5.0e-16 prodW 0.1649 W*sqrt(N) 5.215
+   sd by block: {1: 0.0335, 2: 0.0333, 5: 0.0344, 10: 0.0354, 20: 0.0384, 40: 0.0394} fisher 0.0316 ifiid 0.0332 hac5 0.0340 hac10 0.0351
+   width two-sided b5 0.1669 tost b5 0.1500; BC ci [-0.1501, 0.0177] z0 -0.019
+   acf IF [-0.015, 0.03, 0.013, 0.028, 0.017] kappa 1.088 sigma1 1.088
+   oracle {'r_half_A': -0.0319, 'r_half_B': -0.0902, 'target_agreement_AB': 0.91, 'reliability_half_M100': 0.7834, 'reliability_M200_spearman_brown': 0.8785, 'reliability_M50_spearman_brown': 0.6439, 'attenuation_sqrt_rel_M200': 0.9373}
+   scaling {250: {'mean_width': 0.3160236094425937, 'k': 4, 'width_x_sqrt_m': 4.996772001130455}, 500: {'mean_width': 0.22632600152330695, 'k': 2, 'width_x_sqrt_m': 5.060803244818353}, 1000: {'mean_width': 0.16349676313527234, 'k': 1, 'width_x_sqrt_m': 5.1702216157251275}}
+   corr(zero, interior) over resamples 0.009
+DEV-2 full|rossler|interior n 704 r 0.0211 (ref 0.0211) fastchk 5.3e-16 prodW 0.2234 W*sqrt(N) 7.066
+   sd by block: {1: 0.0471, 2: 0.0452, 5: 0.0459, 10: 0.0455, 20: 0.0451, 40: 0.0494} fisher 0.0379 ifiid 0.0465 hac5 0.0459 hac10 0.0460
+   width two-sided b5 0.2133 tost b5 0.1920; BC ci [-0.0772, 0.1353] z0 0.045
+   acf IF [0.003, -0.008, 0.007, -0.036, 0.007] kappa 1.210 sigma1 1.217
+   oracle {'r_half_A': 0.0091, 'r_half_B': 0.0005, 'target_agreement_AB': 0.91, 'reliability_half_M100': 0.8681, 'reliability_M200_spearman_brown': 0.9294, 'reliability_M50_spearman_brown': 0.767, 'attenuation_sqrt_rel_M200': 0.9641}
+   scaling {250: {'mean_width': 0.41492806979773944, 'k': 4, 'width_x_sqrt_m': 6.5605888284908875}, 500: {'mean_width': 0.307487425660001, 'k': 2, 'width_x_sqrt_m': 6.875627860021754}, 1000: {'mean_width': 0.2205911621758087, 'k': 1, 'width_x_sqrt_m': 6.975705041791398}}
+DEV-2 full|chua|zero n 1000 r -0.0491 (ref -0.0491) fastchk 4.5e-16 prodW 0.1631 W*sqrt(N) 5.158
+   sd by block: {1: 0.0323, 2: 0.0323, 5: 0.033, 10: 0.0354, 20: 0.0348, 40: 0.0328} fisher 0.0317 ifiid 0.0324 hac5 0.0335 hac10 0.0341
+   width two-sided b5 0.1562 tost b5 0.1407; BC ci [-0.1284, 0.0314] z0 0.015
+   acf IF [-0.006, 0.056, -0.028, 0.05, -0.004] kappa 1.042 sigma1 1.044
+   oracle {'r_half_A': -0.0387, 'r_half_B': -0.0675, 'target_agreement_AB': 0.897, 'reliability_half_M100': 0.7573, 'reliability_M200_spearman_brown': 0.8619, 'reliability_M50_spearman_brown': 0.6094, 'attenuation_sqrt_rel_M200': 0.9284}
+   scaling {250: {'mean_width': 0.3198599649284578, 'k': 4, 'width_x_sqrt_m': 5.057430107377517}, 500: {'mean_width': 0.22445130950791414, 'k': 2, 'width_x_sqrt_m': 5.0188838569854095}, 1000: {'mean_width': 0.15275950677571015, 'k': 1, 'width_x_sqrt_m': 4.8306797565516835}}
+   corr(zero, interior) over resamples -0.171
+DEV-2 full|chua|interior n 694 r 0.2513 (ref 0.2513) fastchk 3.3e-16 prodW 0.1892 W*sqrt(N) 5.984
+   sd by block: {1: 0.0385, 2: 0.0401, 5: 0.0386, 10: 0.0395, 20: 0.04, 40: 0.0398} fisher 0.0358 ifiid 0.0394 hac5 0.0393 hac10 0.0392
+   width two-sided b5 0.1914 tost b5 0.1679; BC ci [0.1518, 0.3431] z0 -0.056
+   acf IF [-0.007, 0.002, 0.007, -0.003, -0.003] kappa 1.080 sigma1 1.017
+   oracle {'r_half_A': 0.2378, 'r_half_B': 0.2436, 'target_agreement_AB': 0.888, 'reliability_half_M100': 0.8807, 'reliability_M200_spearman_brown': 0.9366, 'reliability_M50_spearman_brown': 0.7868, 'attenuation_sqrt_rel_M200': 0.9678}
+   scaling {250: {'mean_width': 0.37940842345053927, 'k': 4, 'width_x_sqrt_m': 5.998973907786724}, 500: {'mean_width': 0.27372844783808725, 'k': 2, 'width_x_sqrt_m': 6.120754167414685}, 1000: {'mean_width': 0.19095363184446298, 'k': 1, 'width_x_sqrt_m': 6.038484041097625}}
+DEV-1 pilot|lorenz63|zero n 500 r 0.0617 (ref 0.0617) fastchk 6.0e-16 prodW 0.1878 W*sqrt(N) 4.200
+   sd by block: {1: 0.0439, 2: 0.0437, 5: 0.0417, 10: 0.0379, 20: 0.0379, 40: 0.0365} fisher 0.0449 ifiid 0.0445 hac5 0.0405 hac10 0.0375
+   width two-sided b5 0.2031 tost b5 0.1786; BC ci [-0.0347, 0.162] z0 -0.031
+   acf IF [-0.025, -0.075, 0.011, -0.026, -0.065] kappa 0.929 sigma1 0.933
+   oracle {'r_half_A': 0.0323, 'r_half_B': 0.0463, 'target_agreement_AB': 0.888, 'reliability_half_M100': 0.7393, 'reliability_M200_spearman_brown': 0.8501, 'reliability_M50_spearman_brown': 0.5864, 'attenuation_sqrt_rel_M200': 0.922}
+DEV-1 pilot|lorenz63|interior n 337 r 0.1840 (ref 0.1840) fastchk 1.9e-16 prodW 0.2309 W*sqrt(N) 5.163
+   sd by block: {1: 0.0526, 2: 0.0527, 5: 0.0517, 10: 0.0519, 20: 0.0528, 40: 0.0528} fisher 0.0533 ifiid 0.0522 hac5 0.0505 hac10 0.0521
+   width two-sided b5 0.2510 tost b5 0.2210; BC ci [0.0522, 0.3054] z0 -0.033
+   acf IF [-0.01, -0.039, -0.005, 0.025, -0.011] kappa 0.971 sigma1 0.949
+   oracle {'r_half_A': 0.1778, 'r_half_B': 0.0926, 'target_agreement_AB': 0.884, 'reliability_half_M100': 0.9014, 'reliability_M200_spearman_brown': 0.9482, 'reliability_M50_spearman_brown': 0.8205, 'attenuation_sqrt_rel_M200': 0.9737}
+DEV-1 pilot|rossler|zero n 500 r -0.0435 (ref -0.0435) fastchk 3.1e-16 prodW 0.1888 W*sqrt(N) 4.221
+   sd by block: {1: 0.0467, 2: 0.0463, 5: 0.0427, 10: 0.0419, 20: 0.0441, 40: 0.0453} fisher 0.0450 ifiid 0.0464 hac5 0.0425 hac10 0.0424
+   width two-sided b5 0.1990 tost b5 0.1813; BC ci [-0.139, 0.0646] z0 0.143
+   acf IF [-0.053, -0.06, 0.019, 0.017, -0.058] kappa 0.950 sigma1 0.956
+   oracle {'r_half_A': -0.0167, 'r_half_B': -0.0752, 'target_agreement_AB': 0.914, 'reliability_half_M100': 0.7862, 'reliability_M200_spearman_brown': 0.8803, 'reliability_M50_spearman_brown': 0.6477, 'attenuation_sqrt_rel_M200': 0.9382}
+DEV-1 pilot|rossler|interior n 365 r 0.1116 (ref 0.1116) fastchk 2.2e-15 prodW 0.2877 W*sqrt(N) 6.433
+   sd by block: {1: 0.0672, 2: 0.0669, 5: 0.0706, 10: 0.0714, 20: 0.0734, 40: 0.0671} fisher 0.0523 ifiid 0.0656 hac5 0.0680 hac10 0.0699
+   width two-sided b5 0.3347 tost b5 0.2987; BC ci [-0.0503, 0.2775] z0 0.085
+   acf IF [0.007, 0.057, -0.036, 0.028, 0.023] kappa 1.350 sigma1 1.348
+   oracle {'r_half_A': 0.1134, 'r_half_B': 0.0629, 'target_agreement_AB': 0.914, 'reliability_half_M100': 0.8776, 'reliability_M200_spearman_brown': 0.9348, 'reliability_M50_spearman_brown': 0.7819, 'attenuation_sqrt_rel_M200': 0.9669}
+DEV-1 pilot|chua|zero n 500 r -0.0912 (ref -0.0912) fastchk 4.4e-16 prodW 0.2082 W*sqrt(N) 4.655
+   sd by block: {1: 0.0423, 2: 0.0437, 5: 0.0459, 10: 0.0486, 20: 0.0504, 40: 0.053} fisher 0.0447 ifiid 0.0433 hac5 0.0462 hac10 0.0486
+   width two-sided b5 0.2242 tost b5 0.1942; BC ci [-0.197, 0.0262] z0 0.064
+   acf IF [0.037, -0.009, 0.04, 0.065, 0.016] kappa 1.027 sigma1 1.027
+   oracle {'r_half_A': -0.0994, 'r_half_B': -0.0774, 'target_agreement_AB': 0.92, 'reliability_half_M100': 0.8246, 'reliability_M200_spearman_brown': 0.9039, 'reliability_M50_spearman_brown': 0.7015, 'attenuation_sqrt_rel_M200': 0.9507}
+DEV-1 pilot|chua|interior n 319 r 0.1488 (ref 0.1488) fastchk 1.6e-16 prodW 0.2894 W*sqrt(N) 6.472
+   sd by block: {1: 0.0537, 2: 0.0546, 5: 0.0548, 10: 0.0554, 20: 0.0535, 40: 0.0473} fisher 0.0554 ifiid 0.0527 hac5 0.0547 hac10 0.0540
+   width two-sided b5 0.2560 tost b5 0.2303; BC ci [0.0177, 0.2732] z0 0.021
+   acf IF [0.02, 0.019, 0.009, 0.03, -0.022] kappa 0.987 sigma1 0.978
+   oracle {'r_half_A': 0.1577, 'r_half_B': 0.1703, 'target_agreement_AB': 0.908, 'reliability_half_M100': 0.8925, 'reliability_M200_spearman_brown': 0.9432, 'reliability_M50_spearman_brown': 0.8059, 'attenuation_sqrt_rel_M200': 0.9712}

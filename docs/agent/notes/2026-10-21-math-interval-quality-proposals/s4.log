@@ -1,0 +1,54 @@
+P(pass) per part at total n = 1000 / 4000; n_total for P >= 0.8 (inf: unreachable)
+lorenz63  zero     rho 0          (sigma1 1.053, frac 1.000) | R0 current: 0.46/1.00 n 1,499 | R1 TOST: 0.62/1.00 n 1,290 | R2 m0.15: 0.97/1.00 n 666 | R3 m0.15 TOST: 0.98/1.00 n 573 | R4 m0.20: 1.00/1.00 n 375
+lorenz63  zero     rho 0.02       (sigma1 1.053, frac 1.000) | R0 current: 0.39/0.99 n 1,841 | R1 TOST: 0.54/1.00 n 1,562 | R2 m0.15: 0.93/1.00 n 728 | R3 m0.15 TOST: 0.96/1.00 n 622 | R4 m0.20: 1.00/1.00 n 393
+lorenz63  zero     rho 0.05       (sigma1 1.053, frac 1.000) | R0 current: 0.17/0.73 n 4,647 | R1 TOST: 0.26/0.81 n 3,914 | R2 m0.15: 0.73/1.00 n 1,162 | R3 m0.15 TOST: 0.81/1.00 n 979 | R4 m0.20: 0.98/1.00 n 518
+lorenz63  zero     rho dev-pooled (sigma1 1.053, frac 1.000) | R0 current: 0.46/1.00 n 1,503 | R1 TOST: 0.62/1.00 n 1,293 | R2 m0.15: 0.96/1.00 n 667 | R3 m0.15 TOST: 0.98/1.00 n 574 | R4 m0.20: 1.00/1.00 n 375
+lorenz63  interior rho 0          (sigma1 0.974, frac 0.687) | R0 current: 0.23/1.00 n 1,866 | R1 TOST: 0.43/1.00 n 1,605 | R2 m0.15: 0.90/1.00 n 829 | R3 m0.15 TOST: 0.94/1.00 n 714 | R4 m0.20: 1.00/1.00 n 466
+lorenz63  interior rho 0.02       (sigma1 0.974, frac 0.687) | R0 current: 0.20/0.97 n 2,291 | R1 TOST: 0.37/0.99 n 1,944 | R2 m0.15: 0.85/1.00 n 905 | R3 m0.15 TOST: 0.91/1.00 n 774 | R4 m0.20: 0.99/1.00 n 490
+lorenz63  interior rho 0.05       (sigma1 0.974, frac 0.687) | R0 current: 0.10/0.62 n 5,783 | R1 TOST: 0.19/0.71 n 4,872 | R2 m0.15: 0.62/1.00 n 1,446 | R3 m0.15 TOST: 0.71/1.00 n 1,218 | R4 m0.20: 0.95/1.00 n 644
+lorenz63  interior rho dev-pooled (sigma1 0.974, frac 0.687) | R0 current: 0.00/0.00 n inf | R1 TOST: 0.00/0.00 n inf | R2 m0.15: 0.00/0.00 n inf | R3 m0.15 TOST: 0.00/0.00 n inf | R4 m0.20: 0.05/0.17 n 20,744
+rossler   zero     rho 0          (sigma1 1.088, frac 1.000) | R0 current: 0.39/1.00 n 1,599 | R1 TOST: 0.56/1.00 n 1,376 | R2 m0.15: 0.95/1.00 n 711 | R3 m0.15 TOST: 0.97/1.00 n 612 | R4 m0.20: 1.00/1.00 n 400
+rossler   zero     rho 0.02       (sigma1 1.088, frac 1.000) | R0 current: 0.34/0.99 n 1,964 | R1 TOST: 0.49/0.99 n 1,666 | R2 m0.15: 0.91/1.00 n 776 | R3 m0.15 TOST: 0.95/1.00 n 664 | R4 m0.20: 1.00/1.00 n 420
+rossler   zero     rho 0.05       (sigma1 1.088, frac 1.000) | R0 current: 0.15/0.70 n 4,957 | R1 TOST: 0.24/0.78 n 4,176 | R2 m0.15: 0.70/1.00 n 1,239 | R3 m0.15 TOST: 0.78/1.00 n 1,044 | R4 m0.20: 0.98/1.00 n 552
+rossler   zero     rho dev-pooled (sigma1 1.088, frac 1.000) | R0 current: 0.18/0.80 n 4,009 | R1 TOST: 0.29/0.87 n 3,377 | R2 m0.15: 0.75/1.00 n 1,112 | R3 m0.15 TOST: 0.83/1.00 n 937 | R4 m0.20: 0.98/1.00 n 516
+rossler   interior rho 0          (sigma1 1.217, frac 0.704) | R0 current: 0.00/0.95 n 2,840 | R1 TOST: 0.04/0.97 n 2,444 | R2 m0.15: 0.62/1.00 n 1,262 | R3 m0.15 TOST: 0.75/1.00 n 1,086 | R4 m0.20: 0.95/1.00 n 710
+rossler   interior rho 0.02       (sigma1 1.217, frac 0.704) | R0 current: 0.00/0.86 n 3,488 | R1 TOST: 0.04/0.91 n 2,960 | R2 m0.15: 0.58/1.00 n 1,378 | R3 m0.15 TOST: 0.70/1.00 n 1,179 | R4 m0.20: 0.93/1.00 n 745
+rossler   interior rho 0.05       (sigma1 1.217, frac 0.704) | R0 current: 0.00/0.42 n 8,804 | R1 TOST: 0.02/0.52 n 7,416 | R2 m0.15: 0.39/0.98 n 2,201 | R3 m0.15 TOST: 0.51/0.99 n 1,854 | R4 m0.20: 0.81/1.00 n 981
+rossler   interior rho dev-pooled (sigma1 1.217, frac 0.704) | R0 current: 0.00/0.94 n 2,941 | R1 TOST: 0.04/0.96 n 2,524 | R2 m0.15: 0.61/1.00 n 1,282 | R3 m0.15 TOST: 0.74/1.00 n 1,102 | R4 m0.20: 0.95/1.00 n 716
+chua      zero     rho 0          (sigma1 1.044, frac 1.000) | R0 current: 0.47/1.00 n 1,472 | R1 TOST: 0.63/1.00 n 1,267 | R2 m0.15: 0.97/1.00 n 654 | R3 m0.15 TOST: 0.98/1.00 n 563 | R4 m0.20: 1.00/1.00 n 368
+chua      zero     rho 0.02       (sigma1 1.044, frac 1.000) | R0 current: 0.40/0.99 n 1,808 | R1 TOST: 0.55/1.00 n 1,534 | R2 m0.15: 0.94/1.00 n 715 | R3 m0.15 TOST: 0.96/1.00 n 611 | R4 m0.20: 1.00/1.00 n 386
+chua      zero     rho 0.05       (sigma1 1.044, frac 1.000) | R0 current: 0.17/0.74 n 4,564 | R1 TOST: 0.26/0.82 n 3,845 | R2 m0.15: 0.74/1.00 n 1,141 | R3 m0.15 TOST: 0.82/1.00 n 961 | R4 m0.20: 0.98/1.00 n 509
+chua      zero     rho dev-pooled (sigma1 1.044, frac 1.000) | R0 current: 0.22/0.85 n 3,574 | R1 TOST: 0.33/0.90 n 3,011 | R2 m0.15: 0.80/1.00 n 1,007 | R3 m0.15 TOST: 0.86/1.00 n 849 | R4 m0.20: 0.99/1.00 n 470
+chua      interior rho 0          (sigma1 1.017, frac 0.694) | R0 current: 0.16/0.99 n 2,014 | R1 TOST: 0.36/1.00 n 1,733 | R2 m0.15: 0.86/1.00 n 895 | R3 m0.15 TOST: 0.92/1.00 n 770 | R4 m0.20: 0.99/1.00 n 504
+chua      interior rho 0.02       (sigma1 1.017, frac 0.694) | R0 current: 0.14/0.96 n 2,474 | R1 TOST: 0.31/0.98 n 2,099 | R2 m0.15: 0.81/1.00 n 978 | R3 m0.15 TOST: 0.88/1.00 n 836 | R4 m0.20: 0.99/1.00 n 529
+chua      interior rho 0.05       (sigma1 1.017, frac 0.694) | R0 current: 0.07/0.58 n 6,244 | R1 TOST: 0.16/0.68 n 5,260 | R2 m0.15: 0.57/1.00 n 1,561 | R3 m0.15 TOST: 0.68/1.00 n 1,315 | R4 m0.20: 0.93/1.00 n 696
+chua      interior rho dev-pooled (sigma1 1.017, frac 0.694) | R0 current: 0.00/0.00 n inf | R1 TOST: 0.00/0.00 n inf | R2 m0.15: 0.00/0.00 n inf | R3 m0.15 TOST: 0.00/0.00 n inf | R4 m0.20: 0.01/0.00 n inf
+
+Joint P(pass both parts) at total n, rho = dev-pooled (zero) and 0 / dev-pooled (interior)
+lorenz63  n  1000 | R0 current: 0.00 | R1 TOST: 0.00 | R2 m0.15: 0.00 | R3 m0.15 TOST: 0.00 | R4 m0.20: 0.05
+lorenz63  n  2000 | R0 current: 0.00 | R1 TOST: 0.00 | R2 m0.15: 0.00 | R3 m0.15 TOST: 0.00 | R4 m0.20: 0.08
+lorenz63  n  4000 | R0 current: 0.00 | R1 TOST: 0.00 | R2 m0.15: 0.00 | R3 m0.15 TOST: 0.00 | R4 m0.20: 0.17
+lorenz63  n  8000 | R0 current: 0.00 | R1 TOST: 0.00 | R2 m0.15: 0.00 | R3 m0.15 TOST: 0.00 | R4 m0.20: 0.35
+rossler   n  1000 | R0 current: 0.00 | R1 TOST: 0.01 | R2 m0.15: 0.46 | R3 m0.15 TOST: 0.61 | R4 m0.20: 0.93
+rossler   n  2000 | R0 current: 0.23 | R1 TOST: 0.36 | R2 m0.15: 0.94 | R3 m0.15 TOST: 0.97 | R4 m0.20: 1.00
+rossler   n  4000 | R0 current: 0.75 | R1 TOST: 0.83 | R2 m0.15: 1.00 | R3 m0.15 TOST: 1.00 | R4 m0.20: 1.00
+rossler   n  8000 | R0 current: 0.98 | R1 TOST: 0.99 | R2 m0.15: 1.00 | R3 m0.15 TOST: 1.00 | R4 m0.20: 1.00
+chua      n  1000 | R0 current: 0.00 | R1 TOST: 0.00 | R2 m0.15: 0.00 | R3 m0.15 TOST: 0.00 | R4 m0.20: 0.01
+chua      n  2000 | R0 current: 0.00 | R1 TOST: 0.00 | R2 m0.15: 0.00 | R3 m0.15 TOST: 0.00 | R4 m0.20: 0.00
+chua      n  4000 | R0 current: 0.00 | R1 TOST: 0.00 | R2 m0.15: 0.00 | R3 m0.15 TOST: 0.00 | R4 m0.20: 0.00
+chua      n  8000 | R0 current: 0.00 | R1 TOST: 0.00 | R2 m0.15: 0.00 | R3 m0.15 TOST: 0.00 | R4 m0.20: 0.00
+
+OBF boundaries (one-sided alpha 0.01667): [4.2806 3.0268 2.1403]; fixed-n z 2.1280; size 0.01667 (MC se 0.00009)
+Group-sequential (looks 1000/2000/4000 total states), margin 0.1, rho = dev-pooled and 0
+lorenz63  zero     rho 0          pass 1.000 fail 0.000 E[n] 2447 (fixed n=4000 TOST pass 1.000)
+lorenz63  zero     rho dev-pooled pass 1.000 fail 0.000 E[n] 2453 (fixed n=4000 TOST pass 1.000)
+lorenz63  interior rho 0          pass 0.999 fail 0.000 E[n] 2873 (fixed n=4000 TOST pass 0.999)
+lorenz63  interior rho dev-pooled pass 0.000 fail 0.966 E[n] 3162 (fixed n=4000 TOST pass 0.000)
+rossler   zero     rho 0          pass 1.000 fail 0.000 E[n] 2559 (fixed n=4000 TOST pass 1.000)
+rossler   zero     rho dev-pooled pass 0.863 fail 0.000 E[n] 3544 (fixed n=4000 TOST pass 0.865)
+rossler   interior rho 0          pass 0.973 fail 0.000 E[n] 3909 (fixed n=4000 TOST pass 0.975)
+rossler   interior rho dev-pooled pass 0.963 fail 0.000 E[n] 3911 (fixed n=4000 TOST pass 0.964)
+chua      zero     rho 0          pass 1.000 fail 0.000 E[n] 2417 (fixed n=4000 TOST pass 1.000)
+chua      zero     rho dev-pooled pass 0.900 fail 0.000 E[n] 3459 (fixed n=4000 TOST pass 0.902)
+chua      interior rho 0          pass 0.997 fail 0.000 E[n] 3049 (fixed n=4000 TOST pass 0.998)
+chua      interior rho dev-pooled pass 0.000 fail 1.000 E[n] 2313 (fixed n=4000 TOST pass 0.000)

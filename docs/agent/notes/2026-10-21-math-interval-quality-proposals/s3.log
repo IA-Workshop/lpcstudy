@@ -1,0 +1,35 @@
+H2a(ii) zero|lorenz63        est [ 0.0244 -0.0077 -0.0501  0.0433] se [0.0312 0.0323 0.0308 0.0311] sd_b 0.0409 rms_se 0.0313 ratio 1.30 Q 5.23 (p 0.16) tau 0.0270
+                             pooled fixed [ 0.0023 -0.0352  0.0398] random [ 0.0024 -0.0471  0.0519]
+H2a(ii) zero|rossler         est [-0.0412 -0.0637 -0.0233 -0.0461] se [0.0351 0.0344 0.0372 0.0318] sd_b 0.0166 rms_se 0.0347 ratio 0.48 Q 0.65 (p 0.89) tau 0.0000
+                             pooled fixed [-0.0444 -0.0857 -0.0032] random [-0.0444 -0.0857 -0.0032]
+H2a(ii) zero|chua            est [-0.0155 -0.0491 -0.0633 -0.0458] se [0.0333 0.0341 0.0331 0.0314] sd_b 0.0201 rms_se 0.0330 ratio 0.61 Q 1.09 (p 0.78) tau 0.0000
+                             pooled fixed [-0.0435 -0.0829 -0.0041] random [-0.0435 -0.0829 -0.0041]
+H2a(ii) interior|lorenz63    est [0.1372 0.2195 0.173  0.156 ] se [0.0393 0.0378 0.0401 0.0465] sd_b 0.0352 rms_se 0.0411 ratio 0.86 Q 2.47 (p 0.48) tau 0.0000
+                             pooled fixed [0.1736 0.1251 0.2222] random [0.1736 0.1251 0.2222]
+H2a(ii) interior|rossler     est [-0.0202  0.0211 -0.0558  0.0659] se [0.0398 0.0467 0.0437 0.0353] sd_b 0.0525 rms_se 0.0416 ratio 1.26 Q 5.41 (p 0.14) tau 0.0367
+                             pooled fixed [ 0.0085 -0.0401  0.0572] random [ 0.0056 -0.0604  0.0716]
+H2a(ii) interior|chua        est [0.1926 0.2513 0.144  0.2235] se [0.0434 0.0395 0.044  0.0384] sd_b 0.0460 rms_se 0.0414 ratio 1.11 Q 3.60 (p 0.31) tau 0.0184
+                             pooled fixed [0.2068 0.1576 0.256 ] random [0.2061 0.1522 0.2601]
+H2b(i) noise|lorenz63        est [0.2352 0.2306 0.2471 0.2587] se [0.0187 0.021  0.02   0.0201] sd_b 0.0126 rms_se 0.0200 ratio 0.63 Q 1.18 (p 0.76) tau 0.0000
+                             pooled fixed [0.2429 0.2191 0.2667] random [0.2429 0.2191 0.2667]
+H2b(i) noise|rossler         est [0.1141 0.2115 0.1987 0.2331] se [0.0215 0.0211 0.0217 0.0205] sd_b 0.0521 rms_se 0.0212 ratio 2.46 Q 18.08 (p 0.00) tau 0.0475
+                             pooled fixed [0.1906 0.1653 0.2159] random [0.1896 0.1273 0.2518]
+H2b(i) noise|chua            est [0.2298 0.2322 0.2459 0.259 ] se [0.0219 0.022  0.0216 0.0211] sd_b 0.0136 rms_se 0.0217 ratio 0.63 Q 1.20 (p 0.75) tau 0.0000
+                             pooled fixed [0.2421 0.2162 0.268 ] random [0.2421 0.2162 0.268 ]
+H2b(ii) library|lorenz63     est [0.0704 0.0762 0.0591 0.0676] se [0.0087 0.0107 0.0101 0.0091] sd_b 0.0071 rms_se 0.0097 ratio 0.73 Q 1.44 (p 0.70) tau 0.0000
+                             pooled fixed [0.0682 0.0568 0.0796] random [0.0682 0.0568 0.0796]
+H2b(ii) library|rossler      est [0.0649 0.0567 0.0535 0.0544] se [0.0098 0.0088 0.0097 0.01  ] sd_b 0.0052 rms_se 0.0096 ratio 0.54 Q 0.84 (p 0.84) tau 0.0000
+                             pooled fixed [0.0573 0.0459 0.0688] random [0.0573 0.0459 0.0688]
+H2b(ii) library|chua         est [0.0576 0.0317 0.0415 0.0224] se [0.0093 0.0102 0.0107 0.0109] sd_b 0.0150 rms_se 0.0103 ratio 1.46 Q 6.84 (p 0.08) tau 0.0116
+                             pooled fixed [0.0397 0.0275 0.052 ] random [0.0389 0.0203 0.0574]
+H3c ratio|lorenz63           est [0.7105 0.7143 0.7939 0.9983] se [0.077  0.0857 0.1119 0.0892] sd_b 0.1349 rms_se 0.0919 ratio 1.47 Q 7.28 (p 0.06) tau 0.1069
+                             pooled fixed [0.7955 0.6895 0.9014] random [0.8013 0.6337 0.9688]
+H3c ratio|rossler            est [0.9685 0.9515 0.9897 0.9507] se [0.0191 0.0188 0.0187 0.0172] sd_b 0.0183 rms_se 0.0185 ratio 0.99 Q 2.98 (p 0.40) tau 0.0000
+                             pooled fixed [0.9644 0.9424 0.9865] random [0.9644 0.9424 0.9865]
+H3c ratio|chua               est [0.9533 0.9675 1.0544 1.0249] se [0.0206 0.0299 0.0371 0.0287] sd_b 0.0477 rms_se 0.0297 ratio 1.61 Q 8.13 (p 0.04) tau 0.0368
+                             pooled fixed [0.9859 0.9533 1.0184] random [0.9949 0.939  1.0508]
+H2a(ii) zero         SD(between seeds)/SE(bootstrap) pooled over systems: 0.85 95% [0.58, 1.55] (9 df)
+H2a(ii) interior     SD(between seeds)/SE(bootstrap) pooled over systems: 1.09 95% [0.75, 1.99] (9 df)
+H2b(i) noise         SD(between seeds)/SE(bootstrap) pooled over systems: 1.52 95% [1.05, 2.78] (9 df)
+H2b(ii) library      SD(between seeds)/SE(bootstrap) pooled over systems: 1.02 95% [0.70, 1.86] (9 df)
+H3c ratio            SD(between seeds)/SE(bootstrap) pooled over systems: 1.47 95% [1.01, 2.68] (9 df)

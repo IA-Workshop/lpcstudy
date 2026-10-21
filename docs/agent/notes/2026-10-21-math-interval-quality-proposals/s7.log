@@ -1,0 +1,3 @@
+lorenz63  ratio 0.7143 (stored 0.7143) top1% share A4 0.55 top5% 0.95 top1% share of var 0.79 | realized CI [0.532, 0.929] W 0.397 | RB ratio 0.8018 CI [0.630, 0.971] W 0.341 | mean V(w)/realized (A4) 0.934 | median log ratio +0.2302
+rossler   ratio 0.9515 (stored 0.9515) top1% share A4 0.17 top5% 0.44 top1% share of var 0.59 | realized CI [0.909, 0.992] W 0.083 | RB ratio 0.9747 CI [0.939, 1.010] W 0.071 | mean V(w)/realized (A4) 0.945 | median log ratio -0.0208
+chua      ratio 0.9675 (stored 0.9675) top1% share A4 0.66 top5% 0.89 top1% share of var 0.86 | realized CI [0.902, 1.041] W 0.138 | RB ratio 0.9961 CI [0.942, 1.070] W 0.129 | mean V(w)/realized (A4) 0.812 | median log ratio -0.0108

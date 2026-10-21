@@ -1,0 +1,9 @@
+lorenz63 half_n_draws [100, 100]
+  zero     r200 -0.0077 rA +0.0012 rB -0.0349 q 2.182 95% [-6.278, 6.416] kappa -88.3 attenuation at M=200 nan
+  interior r200 +0.2195 rA +0.2094 rB +0.2013 q 0.936 95% [0.760, 1.162] kappa 33.1 attenuation at M=200 0.926
+rossler half_n_draws [100, 100]
+  zero     r200 -0.0637 rA -0.0319 rB -0.0902 q 0.959 95% [0.057, 2.195] kappa 19.0 attenuation at M=200 0.956
+  interior r200 +0.0211 rA +0.0091 rB +0.0005 q 0.228 95% [-4.355, 6.494] kappa -211.5 attenuation at M=200 nan
+chua half_n_draws [100, 100]
+  zero     r200 -0.0491 rA -0.0387 rB -0.0675 q 1.082 95% [-0.389, 3.046] kappa -25.5 attenuation at M=200 nan
+  interior r200 +0.2513 rA +0.2378 rB +0.2436 q 0.958 95% [0.835, 1.100] kappa 19.8 attenuation at M=200 0.954
