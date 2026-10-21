@@ -62,8 +62,14 @@ def make_repo(tmp_path: Path, branch: str = "develop") -> Path:
 
 def enter(root: Path, *args: str) -> subprocess.CompletedProcess:
     """Run the shell wrapper from an unrelated cwd (tests promise (a))."""
+    # Not a terminal: the tool demands an explicit actor and role (R2b).
+    extra = []
+    if "--actor" not in args:
+        extra += ["--actor", "Test Owner"]
+    if "--role" not in args:
+        extra += ["--role", "human owner"]
     return subprocess.run(
-        [str(root / "tools/enter.sh"), *args],
+        [str(root / "tools/enter.sh"), *args, *extra],
         cwd=root.parent, capture_output=True, text=True, check=False,
     )
 
@@ -118,7 +124,7 @@ def test_ruling_appends_commits_ledger_only_and_keeps_chain(tmp_path: Path) -> N
     assert git(root, "log", "-1", "--format=%s") == "Ledger: ruling S6 in scope"
     assert git(root, "show", "--name-only", "--format=", "HEAD") == LEDGER_REL
     assert "other.txt" in git(root, "diff", "--cached", "--name-only")
-    assert "git checkout develop -- docs/agent/governance/ledger.jsonl ROADMAP.md" in done.stdout
+    assert f"git checkout develop -- {LEDGER_REL}\n" in done.stdout  # R6: ledger alone
 
 
 @pytest.mark.parametrize("branch", ["main", "wu/some-unit"])
@@ -128,7 +134,7 @@ def test_refuses_outside_develop(tmp_path: Path, branch: str) -> None:
     before = (root / LEDGER_REL).read_bytes()
     done = enter(root, "note", "x")
     assert done.returncode == 1
-    assert "develop" in done.stderr
+    assert "only in the develop worktree" in done.stderr
     assert (root / LEDGER_REL).read_bytes() == before
 
 
@@ -154,6 +160,10 @@ def test_future_and_malformed_dates_refused(tmp_path: Path) -> None:
     for bad in (future, "2026-13-40", "21/10/2026"):
         done = enter(root, "note", "x", "--date", bad)
         assert done.returncode == 1, bad
+        fragment = {future: "in the future", "2026-13-40": "not a real date"}.get(
+            bad, "must look like"
+        )
+        assert fragment in done.stderr, bad
     assert len(entries(root)) == 1
 
 
@@ -180,8 +190,10 @@ def test_verify_runs_before_and_after(tmp_path: Path) -> None:
     shutil.move(real, root / "tools/ledger_real.py")
     real.write_text(
         "import subprocess, sys\n"
-        f"open({str(log)!r}, 'a').write(sys.argv[1] + '\\n')\n"
-        "sys.exit(subprocess.run([sys.executable, "
+        "TYPES = ('note', 'ruling', 'amendment')\n"
+        "if __name__ == '__main__':\n"
+        f"    open({str(log)!r}, 'a').write(sys.argv[1] + '\\n')\n"
+        "    sys.exit(subprocess.run([sys.executable, "
         f"{str(root / 'tools/ledger_real.py')!r}, *sys.argv[1:]]).returncode)\n",
         encoding="utf-8",
     )
@@ -197,15 +209,90 @@ def test_dirty_ledger_refused(tmp_path: Path) -> None:
     root = make_repo(tmp_path)
     with (root / LEDGER_REL).open("a", encoding="utf-8") as handle:
         handle.write("\n")
+    head = git(root, "rev-parse", "HEAD")
     done = enter(root, "note", "x")
     assert done.returncode == 1 and "uncommitted" in done.stderr
+    assert git(root, "rev-parse", "HEAD") == head
+    assert len(entries(root)) == 1
 
 
 def test_bad_input_raises(tmp_path: Path) -> None:
-    """Unknown type, bad --data and a multi-line text all exit non-zero, writing nothing."""
+    """Unknown type, bad --data and a multi-line text exit 1 with the cause, writing nothing."""
     root = make_repo(tmp_path)
-    assert enter(root, "bogus", "x").returncode != 0
-    assert enter(root, "note", "x", "--data", "[1]").returncode == 1
-    assert enter(root, "note", "x", "--data", "{bad").returncode == 1
-    assert enter(root, "note", "a\nb").returncode == 1
+    cases = [
+        (("bogus", "x"), "unknown type"),
+        (("note", "x", "--data", "[1]"), "must be a JSON object"),
+        (("note", "x", "--data", "{bad"), "not valid JSON"),
+        (("note", "a\nb"), "one non-empty line"),
+    ]
+    for args, fragment in cases:
+        done = enter(root, *args)
+        assert done.returncode == 1, args
+        assert fragment in done.stderr, args
     assert len(entries(root)) == 1
+
+
+def test_data_keys_never_overwritten(tmp_path: Path) -> None:
+    """R1: --data holding a key the tool sets itself is refused, naming the key."""
+    root = make_repo(tmp_path)
+    for key in ("quote", "source", "ruled_on", "act_date", "entered_on", "entered_after_run"):
+        done = enter(root, "note", "x", "--data", json.dumps({key: "v"}))
+        assert done.returncode == 1, key
+        assert key in done.stderr and "sets itself" in done.stderr, key
+    assert len(entries(root)) == 1
+
+
+def test_non_terminal_needs_actor_role_and_quote(tmp_path: Path) -> None:
+    """R2b: without a terminal, no default actor/role and no quote-less ruling."""
+    root = make_repo(tmp_path)
+
+    def bare(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [str(root / "tools/enter.sh"), *args],
+            cwd=root.parent, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        )
+
+    no_actor = bare("note", "x", "--role", "agent")
+    assert no_actor.returncode == 1 and "--actor and --role" in no_actor.stderr
+    no_role = bare("note", "x", "--actor", "a")
+    assert no_role.returncode == 1 and "--actor and --role" in no_role.stderr
+    no_quote = enter(root, "ruling", "x")
+    assert no_quote.returncode == 1 and "needs --quote" in no_quote.stderr
+    assert len(entries(root)) == 1
+
+
+def test_dry_run_refuses_what_real_run_refuses(tmp_path: Path) -> None:
+    """R3: dry run rejects an unknown type and a missing --files path; command is shlex-quoted."""
+    root = make_repo(tmp_path)
+    assert "unknown type" in enter(root, "bogus", "x", "--dry-run").stderr
+    missing = enter(root, "amendment", "x", "--files", "NOPE.md", "--dry-run")
+    assert missing.returncode == 1 and "not found: NOPE.md" in missing.stderr
+    shown = enter(root, "note", "a $(touch pwn) b", "--dry-run")
+    assert shown.returncode == 0
+    assert "'a $(touch pwn) b'" in shown.stdout  # single quotes: inert if pasted
+
+
+def test_commit_failure_says_appended_not_committed(tmp_path: Path) -> None:
+    """R5: a failing pre-commit hook after a good append gives the explicit message."""
+    root = make_repo(tmp_path)
+    hook = root / ".git/hooks/pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    done = enter(root, "note", "x")
+    assert done.returncode == 1
+    assert "appended and verified, but NOT committed" in done.stderr
+    assert "do NOT re-run" in done.stderr
+    assert len(entries(root)) == 2 and chain_intact(root)
+
+
+def test_sync_hint_names_only_hashed_files(tmp_path: Path) -> None:
+    """R6: the hint copies the ledger alone, plus ROADMAP.md only if the entry hashes it."""
+    root = make_repo(tmp_path)
+    plain = enter(root, "note", "x")
+    assert f"git checkout develop -- {LEDGER_REL}\n" in plain.stdout
+    assert "ROADMAP.md" not in plain.stdout
+    (root / "ROADMAP.md").write_text("r", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "roadmap")
+    amended = enter(root, "amendment", "y", "--files", "ROADMAP.md")
+    assert f"git checkout develop -- {LEDGER_REL} ROADMAP.md\n" in amended.stdout

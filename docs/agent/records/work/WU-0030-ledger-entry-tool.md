@@ -88,6 +88,17 @@
     - **Fix:** name ROADMAP.md, and each other `--files` path, in the hint only when the entry hashes it. Otherwise copy the ledger file alone.
 - **Verdict:** `changes required` (6 findings: 2 major, 4 minor). R1 and R2 must be fixed before merge. The R2(a) settings edit is the owner's.
 
+### Fix round 1 (answers to R1-R6)
+
+- **R1** fixed in the fix-round commit: `--data` holding quote, source, ruled_on, act_date, entered_on or entered_after_run exits 1 naming the key; test `test_data_keys_never_overwritten`.
+- **R2** (b) fixed: without a terminal `--actor` and `--role` are required (no defaults) and a quote-requiring type without `--quote` is an error; test `test_non_terminal_needs_actor_role_and_quote`. (a) is the owner's file and was not edited. **Owner action:** add to the `ask` list of `.claude/settings.json`: `"Bash(tools/enter.sh *)"`, `"Bash(bash tools/enter.sh *)"`, `"Bash(python3 tools/enter.py *)"`, `"Bash(python tools/enter.py *)"` (and absolute-path forms). Also in the README.
+- **R3** fixed: unknown type (read from `ledger.py` `TYPES`) and missing `--files` path refused before the dry-run return; command printed with `shlex.join`; test `test_dry_run_refuses_what_real_run_refuses`.
+- **R4** fixed: each refusal test asserts a message fragment; the dirty-ledger test asserts HEAD and entry count unchanged.
+- **R5** fixed: a failed `git add` or `git commit` after a good append prints "entry appended and verified, but NOT committed ... do NOT re-run"; test with a failing pre-commit hook.
+- **R6** fixed: the sync hint copies the ledger plus only the `--files` the entry hashes; README updated; test `test_sync_hint_names_only_hashed_files`.
+- Test change that is a spec change, not a loosened tolerance: the main-sync expectation in `test_ruling_appends...` now says the ledger alone (R6). Test helper passes `--actor`/`--role` (R2b).
+- Blast radius unchanged (`tests/unit/test_tools_enter.py`); one `--lf` rerun of 2 helper-test failures after fixing the test stand-in, then the file once: see summary below.
+
 ## Audit
 
 - Notes for successors: if the sealed-seed or ledger rules change who may append which type, the tool needs no change (it holds no authority); update the README recipe only.

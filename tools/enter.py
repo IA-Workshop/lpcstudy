@@ -28,7 +28,9 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import importlib.util
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -39,11 +41,26 @@ LEDGER_PY = ROOT / "tools" / "ledger.py"
 # Types whose entries record the owner's own words (PRIME.1, GOV.50).
 QUOTED_TYPES = ("authorization", "waiver", "ruling", "promotion", "commitment")
 DEFAULT_AUTHORITY = "PRIME.1"
-SYNC_HINT = (
-    "To bring this entry to main (run in the main worktree, when needed):\n"
-    "  git checkout develop -- docs/agent/governance/ledger.jsonl ROADMAP.md\n"
-    "  git commit -m 'Sync ledger and ROADMAP.md from develop'"
-)
+SELF_KEYS = ("quote", "source", "ruled_on", "act_date", "entered_on", "entered_after_run")
+
+
+def sync_hint(files: list[str] | None = None) -> str:
+    """Return the command that copies this entry to main: the ledger, plus the
+    governed files the entry hashes (and nothing else)."""
+    names = " ".join([LEDGER_REL, *(files or [])])
+    return (
+        "To bring this entry to main (run in the main worktree, when needed):\n"
+        f"  git checkout develop -- {names}\n"
+        "  git commit -m 'Sync ledger from develop'"
+    )
+
+
+def ledger_types() -> tuple[str, ...]:
+    """Read the type list from ledger.py without running it."""
+    spec = importlib.util.spec_from_file_location("ledger_types", LEDGER_PY)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return tuple(module.TYPES)
 
 
 def fail(message: str) -> None:
@@ -96,7 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Return the command-line parser."""
     parser = argparse.ArgumentParser(
         description="Make one ledger entry (develop worktree only).",
-        epilog=SYNC_HINT,
+        epilog=sync_hint(),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("type", help="ledger type, e.g. ruling, authorization, waiver")
@@ -112,8 +129,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--authority", help=f"default {DEFAULT_AUTHORITY}[; decision]")
     parser.add_argument("--files", nargs="*", help="governed files to hash (amendment)")
     parser.add_argument("--data", help="extra JSON object merged into the data field")
-    parser.add_argument("--actor", help="default: git user.name")
-    parser.add_argument("--role", default="human owner")
+    parser.add_argument("--actor", help="default (terminal only): git user.name")
+    parser.add_argument("--role", help="default (terminal only): human owner")
     parser.add_argument("--no-commit", action="store_true", help="append, do not commit")
     parser.add_argument("--dry-run", action="store_true", help="show, write nothing")
     return parser
@@ -129,6 +146,12 @@ def build_command(args: argparse.Namespace, actor: str) -> list[str]:
             fail(f"--data is not valid JSON: {exc}")
         if not isinstance(extra, dict):
             fail("--data must be a JSON object")
+        clash = [key for key in SELF_KEYS if key in extra]
+        if clash:
+            fail(
+                f"--data holds key(s) the tool sets itself: {', '.join(clash)}; "
+                "use --quote, --decision, --date or --retroactive instead"
+            )
         data.update(extra)
     if args.quote:
         data["quote"] = args.quote
@@ -164,6 +187,17 @@ def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     if args.retroactive and not args.date:
         fail("--retroactive needs --date YYYY-MM-DD, the date of the act")
+    interactive = sys.stdin.isatty()
+    if not interactive and not (args.actor and args.role):
+        fail(
+            "stdin is not a terminal: pass --actor and --role explicitly "
+            "(nothing is attributed to the owner by default)"
+        )
+    if args.type not in ledger_types():
+        fail(f"unknown type {args.type!r}; one of: {', '.join(ledger_types())}")
+    for name in args.files or []:
+        if not (ROOT / name).is_file():
+            fail(f"governed file not found: {name}")
     if args.date:
         parse_date(args.date, "--date")
     if not args.text.strip() or "\n" in args.text:
@@ -178,19 +212,22 @@ def main(argv: list[str] | None = None) -> None:
     if run(["git", "status", "--porcelain", "--", LEDGER_REL]).stdout.strip():
         fail(f"{LEDGER_REL} has uncommitted changes; commit or ask the agent first")
     actor = args.actor or git_value("config", "user.name")
+    args.role = args.role or "human owner"
     if not actor:
         fail("no actor: set git user.name or pass --actor")
     if args.type in QUOTED_TYPES and not args.quote:
-        if sys.stdin.isatty() and not args.dry_run:
+        if interactive and not args.dry_run:
             args.quote = input("Owner's exact words (empty to skip): ").strip() or None
         if not args.quote:
-            print(f"enter: note: no --quote for a {args.type}; the ledger will not hold "
-                  "the owner's words", file=sys.stderr)
+            if not interactive:
+                fail(f"a {args.type} needs --quote (the owner's exact words)")
+            print(f"enter: note: no --quote for a {args.type}; the ledger will not "
+                  "hold the owner's words", file=sys.stderr)
     verify_ledger("before")
     command = build_command(args, actor)
     if args.dry_run:
         print("DRY RUN: nothing written. Would run:")
-        print("  " + " ".join(json.dumps(c) if " " in c or c == "" else c for c in command))
+        print("  " + shlex.join(command))
         print(f"Commit message: Ledger: {args.type} {args.text}")
         return
     done = run(command)
@@ -199,14 +236,24 @@ def main(argv: list[str] | None = None) -> None:
     if args.no_commit:
         print(f"Not committed (--no-commit). Commit {LEDGER_REL} yourself.")
     else:
-        run(["git", "add", "--", LEDGER_REL])
         message = f"Ledger: {args.type} {args.text}"
-        run(["git", "commit", "-m", message, "--", LEDGER_REL])
+        added = run(["git", "add", "--", LEDGER_REL], check=False)
+        made = (
+            added
+            if added.returncode
+            else run(["git", "commit", "-m", message, "--", LEDGER_REL], check=False)
+        )
+        if made.returncode:
+            sys.exit(
+                f"enter: entry appended and verified, but NOT committed. Commit "
+                f"{LEDGER_REL} yourself (message: {message!r}) and do NOT re-run.\n  "
+                + (made.stdout + made.stderr).strip().replace("\n", "\n  ")
+            )
         print(f"committed: {message}")
     print(f"Reminder: ask the agent to record the matching line in decisions.md"
           f"{' (' + args.decision + ')' if args.decision else ''}; records are "
           "written by the agent from your words.")
-    print(SYNC_HINT)
+    print(sync_hint(args.files))
 
 
 if __name__ == "__main__":

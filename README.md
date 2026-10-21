@@ -97,7 +97,10 @@ tools/enter.sh amendment "ROADMAP.md amended: phase H" --decision DEC-0037 --fil
 
 Rules:
 
-- Append only in the develop worktree, never in `main` and never on a work-unit branch (the tool refuses). `main` gets the ledger only by copying it when needed, in the main worktree: `git checkout develop -- docs/agent/governance/ledger.jsonl ROADMAP.md`, then commit. The tool prints this command at the end and never touches `main`.
+- Append only in the develop worktree, never in `main` and never on a work-unit branch (the tool refuses). `main` gets the ledger only by copying it when needed, in the main worktree: `git checkout develop -- docs/agent/governance/ledger.jsonl` (add each governed file the entry hashed, for example `ROADMAP.md` after an amendment, and nothing else), then commit. The tool prints the exact command at the end and never touches `main`.
 - Entries are never edited or removed. A mistake is corrected by a later entry.
 - If `verify` fails (before or after), the tool stops and says so. Do not edit the ledger or retry. Run `python3 tools/ledger.py verify` for the message, and give it to the agent.
 - Records (`docs/agent/records/decisions.md`) are written by the agent from your words; the tool only reminds you.
+- Run it in a terminal. Without a terminal (a script or an agent) the tool demands `--actor` and `--role` explicitly, and a ruling, authorization, waiver, promotion or commitment demands `--quote`; nothing is attributed to you by default. `--data` may not set `quote`, `source`, `ruled_on`, `act_date`, `entered_on` or `entered_after_run` (use the options).
+- If the commit fails after the entry was appended, the tool says so; commit the ledger file yourself and do not run it again.
+- Owner action (settings): add the tool to the `ask` list of `.claude/settings.json`, so an agent cannot run it without your approval, as for `ledger.py append`. Lines to add: `"Bash(tools/enter.sh *)"`, `"Bash(bash tools/enter.sh *)"`, `"Bash(python3 tools/enter.py *)"`, `"Bash(python tools/enter.py *)"` (and the absolute-path forms you use).
