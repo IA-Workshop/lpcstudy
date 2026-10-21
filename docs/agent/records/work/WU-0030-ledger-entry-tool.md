@@ -99,6 +99,30 @@
 - Test change that is a spec change, not a loosened tolerance: the main-sync expectation in `test_ruling_appends...` now says the ledger alone (R6). Test helper passes `--actor`/`--role` (R2b).
 - Blast radius unchanged (`tests/unit/test_tools_enter.py`); one `--lf` rerun of 2 helper-test failures after fixing the test stand-in, then the file once: see summary below.
 
+### Re-review round 1 (reviewer, claude-opus-5-5, diff 9707db1..af49384)
+
+- **Tests.** Same blast radius. Run once with `tools/run_tests.sh unit tests/unit/test_tools_enter.py`: `15 passed in 2.06s`. I also probed with `--dry-run` only, on a throwaway copy of the repository, with stdin not a terminal. The copy's ledger was unchanged and it had no new commit.
+- **R1: resolved.** `SELF_KEYS` clashes exit 1 and name the key (`enter.py:149-154`). In the probe, `--data '{"ruled_on":"2020-01-01"}'` was refused. Unrelated keys such as `run` are still merged.
+- **R2(b): resolved.** Without a terminal, the tool refuses unless `--actor` and `--role` are both given (`enter.py:190-195`), and a quote-requiring type without `--quote` is an error. The probe confirmed that nothing is attributed to the owner by default.
+- **R2(a): open, owner action.** The `.claude/settings.json` `ask` entries are not yet added. The developer could not make this edit and correctly did not. The lines are listed in the README and in the fix-round notes. This must be done before merge.
+- **R3: resolved.**
+  - The type is checked against `ledger.py` `TYPES`, and each `--files` path is checked, before the dry-run return.
+  - The command is printed with `shlex.join`. In the probe, the JSON and the multi-word arguments came out single-quoted, so they are inert if pasted.
+  - Loading `ledger.py` through `importlib` runs only its definitions. `main()` sits behind `if __name__ == "__main__"`, and the module name is `ledger_types`. The only side effect is `tools/__pycache__/ledger.*.pyc`, which `.gitignore:3` ignores.
+- **R4: resolved.** Each refusal test now asserts its own message fragment. The dirty-ledger test asserts HEAD and the entry count are unchanged.
+- **R5: resolved.** A failure of `git add` or `git commit` after the append now gives the "appended and verified, but NOT committed ... do NOT re-run" message, exit 1. The test uses a real failing pre-commit hook and checks that the chain is intact with 2 entries.
+- **R6: resolved.** `sync_hint(args.files)` names the ledger plus only the hashed files. The README rule matches.
+- **The two test edits do not loosen anything:**
+  - The sync-hint expectation is now the ledger alone, anchored with `\n`. That is stricter and follows the R6 specification.
+  - The stand-in `ledger.py` defines `TYPES` and logs only under `__main__`. Without that, the `ledger_types()` import would log a spurious call. The exact-order assertion `["verify", "append", "verify"]` is unchanged.
+  - The develop-branch refusal test now asserts a more specific message.
+  - The helper's default `--actor`/`--role` is required by R2(b). The bare-invocation test checks the refusal itself.
+- **R7 (minor, non-blocking, new). The `enter()` helper does not pin stdin.**
+  - **Where:** `tests/unit/test_tools_enter.py:63-74`.
+  - **What:** the helper does not pass `stdin=subprocess.DEVNULL`. Under `pytest -s` from a terminal, `no_quote = enter(root, "ruling", "x")` would take the interactive path and block on `input()`. The test is correct today only because pytest's default fd capture redirects stdin. `run_tests.sh` refuses `-s`, but `python -m pytest *` is on the allow list.
+  - **Fix:** pass `stdin=subprocess.DEVNULL` in `enter()`.
+- **Verdict:** `approve`. R1, R2(b) and R3-R6 are resolved, and no defect was introduced. R7 is optional. Merge waits on the owner action R2(a), the settings `ask` entries. The owner checkpoint still applies: governance tooling needs owner review before freeze.
+
 ## Audit
 
 - Notes for successors: if the sealed-seed or ledger rules change who may append which type, the tool needs no change (it holds no authority); update the README recipe only.
