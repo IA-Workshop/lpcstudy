@@ -883,7 +883,10 @@ def run(
                     "clip_base": base_ora["oracle_clip_entries"],
                     "clip_mod": mod_ora["oracle_clip_entries"],
                 }
-                factory = lambda: make_rng(seed, system, "bootstrap", "rq5-t5c")
+
+                def factory() -> np.random.Generator:
+                    return make_rng(seed, system, "bootstrap", "rq5-t5c")
+
                 per_horizon[str(int(horizon))] = analyze_shift(
                     data, learner, factory, resamples=resamples, counters=counters
                 )

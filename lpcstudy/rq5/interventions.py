@@ -12,6 +12,7 @@ reconstruction-responsive, C is both and D is neither. Histories come from
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 import jax.numpy as jnp
 import numpy as np
@@ -21,13 +22,16 @@ from lpcstudy.estimation import LMDiagnostics, StateEstimator
 from lpcstudy.joint_decisions import realized_policy_horizon
 from lpcstudy.systems import F2_STARTS
 
+if TYPE_CHECKING:
+    from lpcstudy.data import SystemContext
+    from lpcstudy.ensemble import ForecastSetup
+
 WINDOW = 30
 STABILITY_WINDOWS = (24, 36)
 GAIN_THRESHOLD = 0.05
 MARGIN_BAND = 0.01
 CATEGORIES = ("A", "B", "C", "D")
 PLP_CANDIDATES = (("F2-30", F2_STARTS, 30), ("F2-60", F2_STARTS, 60))
-BIG_LIBRARY = 100_000
 STATUSES = ("stable", "borderline", "unstable")
 BAND_DIGITS = 12
 """Gain differences are rounded here before the band test, so that 0.06 - 0.05
@@ -155,7 +159,7 @@ def cp_forecast(
 
 
 def plp_forecast(
-    setup,  # noqa: ANN001
+    setup: ForecastSetup,
     estimator: StateEstimator,
     noisy: np.ndarray,
     horizons: np.ndarray,
@@ -217,7 +221,7 @@ def condition_errors(
 
 
 def analog_seed_sq(
-    ctx, lib_idx: np.ndarray, times: np.ndarray, n_draws: int  # noqa: ANN001
+    ctx: SystemContext, lib_idx: np.ndarray, times: np.ndarray, n_draws: int
 ) -> np.ndarray:
     """Return the squared whitened error of the mean analog state, oracle only.
 
@@ -244,7 +248,7 @@ def analog_seed_sq(
 
 
 def estimate_seed_sq(
-    ctx, est_phys: np.ndarray, times: np.ndarray, n_draws: int  # noqa: ANN001
+    ctx: SystemContext, est_phys: np.ndarray, times: np.ndarray, n_draws: int
 ) -> np.ndarray:
     """Return the squared whitened error of the state estimate, oracle only.
 

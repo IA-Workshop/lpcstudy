@@ -13,6 +13,7 @@ import json
 
 import pytest
 
+from lpcstudy.rq5 import guard
 from lpcstudy.rq5.guard import RQ5Refusal, resolve_seed
 from lpcstudy.seeds import REGISTRY_PATH, SeedRefusal
 
@@ -25,10 +26,32 @@ def registry_values() -> dict[str, int]:
     return {e["id"]: e["value"] for e in entries}
 
 
-@pytest.mark.parametrize("seed_id", ["DEV-1", "DEV-2", "DEV-10", "DEV-14"])
+@pytest.mark.parametrize("seed_id", ["DEV-1", "DEV-2"])
 def test_eligible_ids_resolve_to_registry_value(seed_id: str) -> None:
     """An eligible id returns the registered master seed, exactly."""
     assert resolve_seed(seed_id) == registry_values()[seed_id]
+
+
+@pytest.mark.parametrize("n", [10, 11, 12, 13, 14])
+def test_held_out_ids_need_the_freeze_marker(n: int) -> None:
+    """DEV-10 to DEV-14 are refused before the freeze and resolve after it (AM-2 P1)."""
+    seed_id = f"DEV-{n}"
+    with pytest.raises(RQ5Refusal):
+        resolve_seed(seed_id, frozen=False)
+    assert resolve_seed(seed_id, frozen=True) == registry_values()[seed_id]
+
+
+def test_freeze_marker_needs_file_and_tag(tmp_path, monkeypatch) -> None:
+    """The marker holds only if the spec file exists and the tag resolves."""
+    monkeypatch.setattr(guard, "FROZEN_FILE", tmp_path / "missing.json")
+    assert not guard.freeze_exists()
+    present = tmp_path / "rq5-frozen.json"
+    present.write_text("{}")
+    monkeypatch.setattr(guard, "FROZEN_FILE", present)
+    monkeypatch.setattr(guard, "FREEZE_TAG", "rq5-no-such-tag-for-test")
+    assert not guard.freeze_exists()
+    with pytest.raises(RQ5Refusal):
+        resolve_seed("DEV-10")
 
 
 @pytest.mark.parametrize("seed_id", ["CONF-1", "CONF-2", "CONF-17"])

@@ -345,7 +345,9 @@ def check_system(
 def main(argv: list[str] | None = None) -> int:
     """Run the reproduction; return the exit code."""
     args = list(sys.argv[1:] if argv is None else argv)
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n")[0], allow_abbrev=False
+    )
     parser.add_argument("--seed-id", required=True)
     parser.add_argument("--preset", default="phasej", choices=sorted(PRESETS))
     parser.add_argument("--reference-phasej", type=Path, required=True)

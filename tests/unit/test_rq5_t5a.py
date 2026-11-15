@@ -170,7 +170,7 @@ def test_cost_harness_counts_and_medians() -> None:
     assert calls == {"train": 3, "predict": 3}
     assert len(out["train_timings"]["a"]) == 3
     median = float(np.median(out["predict_timings"]["a"]))
-    assert out["predict_seconds_per_origin"]["a"] == median / 200
+    assert out["seconds_per_origin"]["a"] == median / 200
     assert out["data_needs"] == {"a": {"noisy": 5}}
 
 
@@ -202,3 +202,122 @@ def test_run_refuses_consumed_seed_and_unknown_stage(tmp_path) -> None:
         t5a.SPEC.check("DEV-5", "analyze")
     with pytest.raises(ValueError):
         t5a.run(t5a.SPEC, "DEV-1", "heldout", tmp_path)
+
+
+def _stub_sums(values: np.ndarray):
+    """Return a ``stratified_sums`` stub whose ratios are exactly ``values``."""
+
+    def stub(pairs, n_resamples, block, rng):
+        out = np.ones((n_resamples, 1, 2))
+        out[:, 0, 0] = values(block) if callable(values) else values
+        return out
+
+    return stub
+
+
+_FIVE_SEEDS = ([np.ones(10)] * 5, [np.ones(10)] * 5)
+
+
+def test_not_replicated_fires_when_seed_bound_exceeds_margin() -> None:
+    """Pooled U95 below 1.20 but the 4-df t bound on log Q_s at or above it (AM-9).
+
+    Reference: seeds with constant losses give Q* = pooled Q = 1.1 exactly, and
+    the seed bound is computed by hand from the t quantile 2.131846786.
+    Tolerance: none on the flag; 1e-8 relative on the bound.
+    """
+    ratios = np.array([1.0, 1.0, 1.0, 1.0, 1.5])
+    loss_a = [np.full(40, r) for r in ratios]
+    loss_b = [np.ones(40)] * 5
+    record, _ = t5a.q_bootstrap(loss_a, loss_b, 7, "lorenz63", "DEV-1", 100)
+    logs = np.log(ratios)
+    by_hand = np.exp(logs.mean() + 2.131846786 * logs.std(ddof=1) / np.sqrt(5))
+    assert record.upper_bound == pytest.approx(1.1)
+    assert by_hand >= 1.20
+    assert record.seed_bound == pytest.approx(by_hand, rel=1e-8)
+    assert record.not_replicated
+    assert "not replicated across seeds" in record.reading
+    even, _ = t5a.q_bootstrap(
+        [np.full(40, 1.1)] * 5, loss_b, 7, "lorenz63", "DEV-1", 100
+    )
+    assert not even.not_replicated
+
+
+def test_at_margin_fires_within_two_mc_errors(monkeypatch) -> None:
+    """The flag is set when |U - 1.20| < 2 * endpoint MC error (AM-11).
+
+    Reference: a stub Q* of 1.19 with a stubbed MC error of 0.05 (distance
+    0.01 < 0.10) against 1.5 (distance 0.30 >= 0.10). Tolerance: none.
+    """
+    monkeypatch.setattr(t5a, "endpoint_mc_error", lambda *a, **k: (0.0, 0.05))
+    loss_a, loss_b = _FIVE_SEEDS
+    for value, expected in ((1.19, True), (1.5, False)):
+        monkeypatch.setattr(t5a, "stratified_sums", _stub_sums(np.full(100, value)))
+        record, _ = t5a.q_bootstrap(loss_a, loss_b, 1, "chua", "DEV-1", 100)
+        assert record.at_margin is expected
+        assert ("at the margin" in record.reading) is expected
+
+
+def test_bound_p_disagree_uses_the_level(monkeypatch) -> None:
+    """The U/p disagreement flag compares U_level with p < 1 - level (AM-8).
+
+    Reference: Q* is 1.0 in 95 resamples and 1.3 in 5, so p = 6/101 = 0.0594.
+    At level 0.95 the bound (1.015) is below 1.20 while p >= 0.05: disagree.
+    At level 0.90 both say "below": agree. A hard-coded 0.95 would flag both.
+    """
+    values = np.r_[np.ones(95), np.full(5, 1.3)]
+    monkeypatch.setattr(t5a, "stratified_sums", _stub_sums(values))
+    loss_a, loss_b = _FIVE_SEEDS
+    flags = {}
+    for level in (0.95, 0.90):
+        record, _ = t5a.q_bootstrap(
+            loss_a, loss_b, 1, "chua", "DEV-1", 100, level=level
+        )
+        flags[level] = record.bound_p_disagree
+    assert record.p_value == pytest.approx(6.0 / 101.0)
+    assert flags == {0.95: True, 0.90: False}
+
+
+def test_block_sensitivity_flags_a_disagreeing_block(monkeypatch) -> None:
+    """Blocks 20 and 40 are reported and flagged when they differ (AM-11).
+
+    Reference: a stub whose Q* is 1.1 at block 5 and 1.3 otherwise, so the
+    primary is below 1.20 and the other blocks are not. Tolerance: none.
+    """
+    monkeypatch.setattr(
+        t5a, "stratified_sums", _stub_sums(lambda b: np.full(50, 1.1 if b == 5 else 1.3))
+    )
+    loss_a, loss_b = _FIVE_SEEDS
+    primary, _ = t5a.q_bootstrap(loss_a, loss_b, 1, "chua", "DEV-1", 50, block=5)
+    out = t5a.block_sensitivity(
+        loss_a, loss_b, 1, "chua", "DEV-1", primary, n_resamples=50
+    )
+    assert set(out["blocks"]) == {"20", "40"}
+    assert all(row["disagrees"] for row in out["blocks"].values())
+    assert out["blocks"]["20"]["upper_bound"] == pytest.approx(1.3)
+    monkeypatch.setattr(t5a, "stratified_sums", _stub_sums(np.full(50, 1.1)))
+    same = t5a.block_sensitivity(
+        loss_a, loss_b, 1, "chua", "DEV-1", primary, n_resamples=50
+    )
+    assert not any(row["disagrees"] for row in same["blocks"].values())
+
+
+def test_stratified_sd_matches_delta_method() -> None:
+    """SD of Q* equals the delta-method value for seeds of very different totals.
+
+    Reference: with block 1 (iid within a seed), Var(Q*) is approximately
+    sum_s n_s var(a - Q b) / (sum B)^2. Tolerance 20 %: the bootstrap SD has
+    relative Monte Carlo error 1 / sqrt(2 * 2000) = 1.6 % and the
+    delta-method remainder is O(1/n).
+    """
+    rng = np.random.default_rng(11)
+    scales = (1.0, 10.0, 100.0)
+    loss_b = [s * rng.lognormal(0.0, 0.5, 200) for s in scales]
+    loss_a = [b * rng.lognormal(0.1, 0.4, 200) for b in loss_b]
+    _, q_star = t5a.q_bootstrap(
+        loss_a, loss_b, 2, "lorenz63", "DEV-1", 2000, block=1
+    )
+    q_hat = sum(a.sum() for a in loss_a) / sum(b.sum() for b in loss_b)
+    total = sum(b.sum() for b in loss_b)
+    variance = sum(200 * np.var(a - q_hat * b) for a, b in zip(loss_a, loss_b))
+    expected = np.sqrt(variance) / total
+    assert q_star.std(ddof=1) == pytest.approx(expected, rel=0.2)

@@ -312,7 +312,7 @@ def q_bootstrap(
         upper_bound=upper,
         mc_error=mc_error,
         at_margin=bool(at_margin),
-        bound_p_disagree=bool((u95 < margin) != (p_value < 1.0 - 0.95)),
+        bound_p_disagree=bool(below != (p_value < 1.0 - level)),
         seed_bound=seed_bound,
         not_replicated=not_replicated,
         reading=reading,
@@ -645,7 +645,7 @@ def cost_harness(
     return {
         "train_seconds": {k: v[0] for k, v in train.items()},
         "train_timings": {k: list(v[1]) for k, v in train.items()},
-        "predict_seconds_per_origin": {k: v[0] / n_origins for k, v in predict.items()},
+        "seconds_per_origin": {k: v[0] / n_origins for k, v in predict.items()},
         "predict_timings": {k: list(v[1]) for k, v in predict.items()},
         "n_origins": n_origins,
         "data_needs": {k: dict(v) for k, v in data_needs.items()},

@@ -31,7 +31,7 @@ EXPECTED_VALUES = {
     "library": {1000, 3162, 31623, 100000},
     "horizon": {2.0, 4.0},
     "labeled": {0.3, 0.1},
-    "changed": {200, 0},
+    "changed": {200},
     "cross_system": {"loso", "to_hyper"},
     "higher_dim": {"rossler_hyper"},
 }
@@ -142,3 +142,11 @@ def test_adapter(tmp_path: Path) -> None:
     other = RQ5Spec("t5b", ("x",), ())
     with pytest.raises(ValueError, match="does not apply"):
         sweep.adapt_run(fake_run)(other, wrong, "DEV-3", "x", tmp_path)
+
+
+def test_adapter_refuses_when_no_system_applies(tmp_path: Path) -> None:
+    """A variation whose systems the spec excludes raises; nothing is substituted."""
+    spec = RQ5Spec("t5a", ("t5a",), ("lorenz63",))
+    variation = Variation("higher_dim", "rossler_hyper", "none", ("t5a", "t5c"))
+    with pytest.raises(ValueError, match="no system"):
+        sweep.adapt_run(lambda *a: {})(spec, variation, "DEV-3", "t5a", tmp_path)

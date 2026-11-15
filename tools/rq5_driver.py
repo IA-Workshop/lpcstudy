@@ -38,7 +38,7 @@ def main(argv: list[str]) -> int:
     except RQ5Refusal as err:
         print(f"refused: {err}", file=sys.stderr)
         return EXIT_REFUSED
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--seed-id", required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--preset", default="phasej")

@@ -96,7 +96,7 @@ VARIATIONS: tuple[Variation, ...] = (
     *_rows("library", BASE_SIZE, (1_000, 3_162, 31_623, 100_000), TESTS),
     *_rows("horizon", 1.0, (2.0, 4.0), ("t5a", "t5c")),
     *_rows("labeled", 1.0, (0.3, 0.1), ("t5b", "t5c", "t5e")),
-    *_rows("changed", 0, (RECALIBRATION_BUDGET, 0), ("t5b", "t5c", "t5e")),
+    *_rows("changed", 0, (RECALIBRATION_BUDGET,), ("t5b", "t5c", "t5e")),
     *_rows("cross_system", "none", ("loso", "to_hyper"), ("t5b", "t5c")),
     *_rows("higher_dim", "none", (HYPER_SYSTEM,), ("t5a", "t5c")),
 )
@@ -308,7 +308,9 @@ def adapt_run(
         overrides = {OVERRIDE_KEYS[variation.axis]: variation.value}
         (cell_dir / "overrides.json").write_text(json.dumps(overrides))
         wanted = _systems(variation)
-        kept = tuple(s for s in wanted if s in spec.systems) or wanted
+        kept = tuple(s for s in wanted if s in spec.systems)
+        if not kept:
+            raise ValueError(f"{variation.name}: no system of {spec.name} applies")
         return primary_from_summary(
             run(replace(spec, systems=kept), seed_id, stage, cell_dir)
         )

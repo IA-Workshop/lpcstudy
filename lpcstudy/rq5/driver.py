@@ -67,6 +67,12 @@ variants, steps 1 to 36:
 * ``profile_oracle`` ``(R, E, 4)``: the oracle profile, repeated over the
   ``E`` draws so that it has the shape of the other input sets.
 
+Labels and predictions of T5b (``t5b_label``, ``t5b_pred_lpc``, ``t5b_pred_emp``)
+are not driver outputs. The T5b analysis stage computes the labels from
+``cp_err``, ``plp_err``, ``errors_a5`` and the condition arrays, and the
+predictions from ``profile_test``, ``lm_residual0`` and ``history``. It writes
+them to ``t5b_predictions.npz`` (``store.write_predictions``).
+
 ``meta.json``: ``commit``, ``device``, ``timings`` (seconds per step),
 ``digests`` (``main_digest`` and the estimator ``weights_digest`` entries),
 ``counters`` (draw counters, clip entries, condition checks) and ``label``.
@@ -110,7 +116,7 @@ from lpcstudy.rq5.interventions import (
     plp_forecast,
 )
 from lpcstudy.rq5.moments import GroupMoments, grouped_moments
-from lpcstudy.rq5.origins import build_origins, training_series
+from lpcstudy.rq5.origins import EvalOrigins, build_origins, training_series
 from lpcstudy.rq5.spec import CellSpec, Manifest
 from lpcstudy.rq5.sweep import CHANGED_PAIRS, ENHANCED_SIZE
 from lpcstudy.seeds import with_seed
@@ -209,8 +215,8 @@ def _arm_errors(
 
 
 def _conditions(
-    study: Study, spec: CellSpec, result: HybridResult, origins
-) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], dict[str, object]]:  # noqa: ANN001
+    study: Study, spec: CellSpec, result: HybridResult, origins: EvalOrigins
+) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], dict[str, object]]:
     """Run the T5b conditions 0 (checked), 1 and 2 on the test split."""
     cell, cfg = result.cell, study.config
     ctx, setup = cell.ctx, cell.setup

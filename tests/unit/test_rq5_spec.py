@@ -48,3 +48,11 @@ def test_spec_check_applies_the_guard() -> None:
         spec.check("DEV-1", "other")
     with pytest.raises(RQ5Refusal, match="DEV-6"):
         spec.check("DEV-6", "develop")
+
+
+def test_spec_check_forwards_arguments() -> None:
+    """``RQ5Spec.check`` screens the raw arguments for the sealed-path flag."""
+    spec = RQ5Spec("t5a", ("develop",), ("lorenz63",))
+    with pytest.raises(RQ5Refusal):
+        spec.check("DEV-1", "develop", ["--" + "confirm" + "atory"])
+    assert isinstance(spec.check("DEV-1", "develop", ["--seed-id", "DEV-1"]), int)

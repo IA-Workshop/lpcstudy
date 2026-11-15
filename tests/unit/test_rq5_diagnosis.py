@@ -16,7 +16,7 @@ from sklearn.metrics import f1_score
 
 from lpcstudy.contribution import Learner, Setting
 from lpcstudy.data import make_rng
-from lpcstudy.rq5 import diagnosis, store
+from lpcstudy.rq5 import diagnosis, guard, store
 from lpcstudy.rq5.guard import RQ5Refusal
 from lpcstudy.statistics import block_resample_indices
 
@@ -205,20 +205,18 @@ def _write_seed(root, seed_id, system, codes, rng) -> None:
         diagnosis.PRED_LPC_KEY: np.where(rng.random(codes.shape) < 0.9, codes, 0).clip(0),
         diagnosis.PRED_EMP_KEY: np.where(rng.random(codes.shape) < 0.5, codes, 1).clip(0),
     }
-    store.write_cell(
-        store.cell_directory(root, seed_id, system, "rho0.01_n10000"),
-        deployable,
-        {},
-        {"commit": "x", "device": "cpu", "timings": {}, "digests": {}},
+    store.write_predictions(
+        store.cell_directory(root, seed_id, system, "rho0.01_n10000"), deployable
     )
 
 
-def test_run_reads_store_and_refuses(tmp_path) -> None:
+def test_run_reads_store_and_refuses(tmp_path, monkeypatch) -> None:
     """``run`` reports an estimable and a non-estimable system and refuses DEV-5.
 
     Reference: the construction. Lorenz and Chua hold 100 states per class per
     seed (estimable); Rossler holds 3 primary origins (not estimable).
     """
+    monkeypatch.setattr(guard, "freeze_exists", lambda: True)
     rng = make_rng(4, "test", "run")
     for seed_id in diagnosis.HELD_OUT_SEEDS:
         for system in diagnosis.SPEC.systems:

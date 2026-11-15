@@ -7,7 +7,7 @@ size, or an unsupported schema string raises.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -129,8 +129,12 @@ class RQ5Spec:
     stages: tuple[str, ...]
     systems: tuple[str, ...]
 
-    def check(self, seed_id: str, stage: str) -> int:
+    def check(
+        self, seed_id: str, stage: str, arguments: Iterable[str] = ()
+    ) -> int:
         """Return the master seed after the guard and a stage check.
+
+        ``arguments`` are the raw command-line arguments screened by the guard.
 
         Raises
         ------
@@ -139,7 +143,7 @@ class RQ5Spec:
         """
         if stage not in self.stages:
             raise ValueError(f"unknown stage {stage!r} for {self.name}")
-        return resolve_seed(seed_id)
+        return resolve_seed(seed_id, arguments)
 
 
 class RQ5Run(Protocol):

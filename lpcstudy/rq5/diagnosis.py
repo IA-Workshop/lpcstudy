@@ -582,7 +582,7 @@ def run(
     ``seed_id`` keys the bootstrap stream. Each held-out seed goes through
     ``guard.resolve_seed``. A system is estimable if every category has at
     least ``MIN_STATES`` distinct states in the pooled held-out origins
-    (AM-27). Reads each cell's ``deployable.npz`` only. The summary is written
+    (AM-27). Reads each cell's ``t5b_predictions.npz`` only, which the T5b fit stage writes (AM-32). The summary is written
     to ``out_dir/t5b_analysis.json``.
 
     Raises
@@ -605,7 +605,7 @@ def run(
         }
         n_states = 0
         for position, held_out in enumerate(HELD_OUT_SEEDS):
-            data = store.read_deployable(
+            data = store.read_predictions(
                 store.cell_directory(root, held_out, system, cell.label)
             )
             code = data[LABEL_KEY]

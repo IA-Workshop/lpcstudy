@@ -5,7 +5,9 @@ A cell lives under ``<root>/<DEV-n>/<system>/<cell>/`` in three files.
 ``oracle.npz`` holds clean-truth quantities and is read only through
 ``read_oracle``, so analysis code touches it only when it names it. ``meta.json``
 holds the commit, device, timings, digests and the count of non-finite values
-of each array. A cell is written once: a second write raises.
+of each array. A cell is written once: a second write raises. The T5b analysis
+stage writes its labels and predictions beside them in ``t5b_predictions.npz``
+(``write_predictions``, once), because the driver does not compute them (AM-32).
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import numpy as np
 DEPLOYABLE_FILE = "deployable.npz"
 ORACLE_FILE = "oracle.npz"
 META_FILE = "meta.json"
+PREDICTIONS_FILE = "t5b_predictions.npz"
 REQUIRED_META = ("commit", "device", "timings", "digests")
 ORACLE_PREFIXES = ("oracle", "w_star", "a_star", "a4o", "profile_oracle")
 
@@ -147,3 +150,26 @@ def read_oracle(directory: Path) -> dict[str, np.ndarray]:
 def read_meta(directory: Path) -> dict[str, object]:
     """Read ``meta.json`` of a cell."""
     return json.loads((directory / META_FILE).read_text())
+
+
+def write_predictions(directory: Path, arrays: Mapping[str, np.ndarray]) -> None:
+    """Write the T5b labels and predictions of one cell, once.
+
+    Raises
+    ------
+    FileExistsError
+        If the cell already has a predictions file.
+    ValueError
+        For an object-typed array.
+    """
+    target = directory / PREDICTIONS_FILE
+    if target.exists():
+        raise FileExistsError(f"predictions already written: {directory}")
+    safe = _arrays(arrays, "predictions")
+    directory.mkdir(parents=True, exist_ok=True)
+    np.savez(target, **safe)
+
+
+def read_predictions(directory: Path) -> dict[str, np.ndarray]:
+    """Read the T5b labels and predictions of one cell."""
+    return _load(directory / PREDICTIONS_FILE)

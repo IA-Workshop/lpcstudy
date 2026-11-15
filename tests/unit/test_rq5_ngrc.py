@@ -272,21 +272,10 @@ def test_o3_prediction_ignores_futures_and_noise() -> None:
     assert np.array_equal(first, second, equal_nan=True)
 
 
-def test_b4_reference_mode_lorenz() -> None:
-    """B4 in [G] mode (AM-16): 28 features and a 2 LT forecast within 0.2 sigma_x.
-
-    Reference: a ``solve_ivp`` (DOP853, rtol 1e-12) Lorenz-63 trajectory at
-    dt 0.025, 400 training points, k 2, s 1, degree 2 with a constant, alpha
-    2.5e-6 on the summed loss, increment target without dt, and a fixed
-    divisor of 20 (AM-16 read literally, no divisor, diverges after 16 steps
-    because alpha 2.5e-6 is negligible against raw features of order 1e3; the
-    divisor is a deviation recorded in the unit report).
-    One Lyapunov time is 1.1 time units ([G]) = 44 steps, so 2 LT = 88 steps.
-    The bound is qualitative: [G] Fig. 2 shows about 5 LT (no published
-    error value, ngrc-spec addendum Q1).
-    """
+def _b4_error(unit_scale: float, transient: float) -> np.ndarray:
+    """Return the 88-step error of the [G] mode fit, in units of sigma_x."""
     config = NgrcConfig(
-        k=2, s=1, degree=2, alpha=2.5e-6, mode="reference", unit_scale=20.0
+        k=2, s=1, degree=2, alpha=2.5e-6, mode="reference", unit_scale=unit_scale
     )
     assert feature_count(config, 3) == 28
 
@@ -298,16 +287,50 @@ def test_b4_reference_mode_lorenz() -> None:
         ]
 
     step = 0.025
-    transient, train, horizon = 40.0, 400, 88
+    train, horizon = 400, 88
     times = transient + step * np.arange(train + 1 + horizon + 400)
     path = solve_ivp(
         lorenz, (0.0, times[-1]), [1.0, 1.0, 1.0], t_eval=times, method="DOP853",
         rtol=1e-12, atol=1e-12,
     ).y.T
     model = fit_ridge(config, path[:train])[0]
-    sigma_x = path[:, 0].std()
-    start = train
-    forecast = rollout(model, path[start - 2 : start], horizon)
-    truth = path[start : start + horizon]
-    error = np.linalg.norm(forecast - truth, axis=1) / sigma_x
-    assert np.all(error < 0.2)
+    forecast = rollout(model, path[train - 2 : train], horizon)
+    truth = path[train : train + horizon]
+    return np.linalg.norm(forecast - truth, axis=1) / path[:, 0].std()
+
+
+@pytest.mark.parametrize(
+    ("unit_scale", "transient"),
+    [
+        (10.0, 0.0),
+        pytest.param(
+            10.0, 40.0, marks=pytest.mark.xfail(
+                strict=True, reason="B4 diverges at divisor 10 from a 40 time unit start"
+            ),
+        ),
+        (20.0, 0.0),
+        (20.0, 40.0),
+        (40.0, 0.0),
+        (40.0, 40.0),
+    ],
+)
+def test_b4_reference_mode_lorenz(unit_scale: float, transient: float) -> None:
+    """B4 in [G] mode (AM-16): 28 features and a 2 LT forecast within 0.2 sigma_x.
+
+    Reference: a ``solve_ivp`` (DOP853, rtol 1e-12) Lorenz-63 trajectory at
+    dt 0.025, 400 training points, k 2, s 1, degree 2 with a constant, alpha
+    2.5e-6 on the summed loss, increment target without dt, and a fixed
+    divisor ``unit_scale`` (AM-16 read literally diverges after 16 steps
+    because alpha 2.5e-6 is negligible against raw features of order 1e3; the
+    divisor is a deviation from AM-16 that the owner must be told of).
+    Three divisors and two starts show that the pass is not a tuned point.
+    One Lyapunov time is 1.1 time units ([G]) = 44 steps, so 2 LT = 88 steps.
+    The bound is qualitative: [G] Fig. 2 shows about 5 LT (no published
+    error value, ngrc-spec addendum Q1).
+    """
+    assert np.all(_b4_error(unit_scale, transient) < 0.2)
+
+
+def test_b4_literal_reading_leaves_the_band() -> None:
+    """With no divisor (AM-16 literal) the forecast leaves 0.2 sigma_x before step 88."""
+    assert np.any(_b4_error(1.0, 40.0) >= 0.2)
