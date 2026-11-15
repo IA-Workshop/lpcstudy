@@ -31,6 +31,13 @@ states). Horizon columns run over steps 1 to ``H`` unless stated.
   LM cost.
 * ``history`` ``(n, E, W)``: matched noisy windows from ``rq5.origins``.
 * ``training_series`` ``(L,)``: the noisy library series CP sees.
+* ``a5_feature``, ``a5_threshold``, ``a5_left``, ``a5_right`` ``(T,)``: the
+  arrays of the fitted A5 regime tree (sklearn ``tree_``: a node goes left if
+  ``float32(x[feature]) <= threshold``; a leaf has ``a5_left == -1``).
+  ``a5_leaf_ids`` ``(K,)`` are the leaf nodes, ``a5_weights`` ``(K, nH)`` the
+  regime weights over steps 1 to ``nH``, and ``a5_background`` ``(B, 4)`` is
+  ``A5_BACKGROUND`` construction-split profiles drawn with
+  ``make_rng(seed, system, "rq5-t5d-background")`` (T5d).
 * ``errors_ngrc`` ``(n, E, H)``: only when the driver is given an NGRC hook
   (``t5a.ERRORS_B_KEY``); it is absent otherwise and the T5a analysis then
   fails with a ``KeyError``.
@@ -74,6 +81,10 @@ predictions from ``profile_test``, ``lm_residual0`` and ``history``. It writes
 them to ``t5b_predictions.npz`` (``store.write_predictions``).
 
 ``meta.json``: ``commit``, ``device``, ``timings`` (seconds per step),
+``costs`` (seconds per origin of each action on the driver's device, from the
+``conditions`` timings: ``cp`` for condition 1 where it ran, ``plp_<variant>``
+for each condition 2, and ``origins``; T5e reads them unless it is given frozen
+constants),
 ``digests`` (``main_digest`` and the estimator ``weights_digest`` entries),
 ``counters`` (draw counters, clip entries, condition checks) and ``label``.
 """
@@ -128,6 +139,7 @@ MOMENT_GROUPS = 8
 MOMENT_LABEL = "rq5-t5c-oracle"
 MOMENT_LYAPUNOV_TIMES = (1, 2, 4)
 MOMENT_TEST_STATES = 1000
+A5_BACKGROUND = 200
 NgrcHook = Callable[[Study, CellSpec, HybridResult], np.ndarray]
 
 
@@ -341,6 +353,46 @@ def _moment_rows(
     return deployable, oracle
 
 
+def _a5_arrays(
+    study: Study, spec: CellSpec, result: HybridResult
+) -> dict[str, np.ndarray]:
+    """Return the A5 tree arrays and the construction background profiles."""
+    cell, cfg = result.cell, study.config
+    regime_map = result.rules.regimes[result.rules.chosen_regimes]
+    tree = regime_map.tree.tree_
+    profile = deployable_profile(
+        cell.splits["construction"].evals,
+        result.rules.proxies,
+        spec.noise,
+        cfg.steps_per_lyapunov,
+    ).reshape(-1, 4)
+    pick = make_rng(cfg.seed, spec.system, "rq5-t5d-background").choice(
+        len(profile), size=min(A5_BACKGROUND, len(profile)), replace=False
+    )
+    return {
+        "a5_feature": tree.feature.astype(np.int64),
+        "a5_threshold": tree.threshold.astype(np.float64),
+        "a5_left": tree.children_left.astype(np.int64),
+        "a5_right": tree.children_right.astype(np.int64),
+        "a5_leaf_ids": regime_map.leaf_ids.astype(np.int64),
+        "a5_weights": regime_map.weights,
+        "a5_background": profile[np.sort(pick)],
+    }
+
+
+def _costs(record: dict[str, object], origins: int) -> dict[str, float]:
+    """Return seconds per origin of each timed action."""
+    seconds: dict[str, float] = record["seconds"]  # type: ignore[assignment]
+    names = {"cond1": "cp"}
+    return {
+        **{
+            names.get(key, "plp_" + key.removeprefix("cond2_")): value / origins
+            for key, value in seconds.items()
+        },
+        "origins": float(origins),
+    }
+
+
 def run_cell_record(
     study: Study,
     spec: CellSpec,
@@ -432,6 +484,7 @@ def run_cell_record(
     extra_dep, extra_ora, record = _conditions(study, spec, result, origins)
     timings["conditions"] = time.time() - start
     deployable |= extra_dep
+    deployable |= _a5_arrays(study, spec, result)
     oracle |= extra_ora
     counters["conditions"] = record
     if (spec.noise, spec.size) in moment_pairs():
@@ -451,6 +504,7 @@ def run_cell_record(
         "taps": [int(ctx.embed_dim), int(ctx.delay)],
         "counters": counters,
         "label": LABEL.format(seed_id=cfg.seed_id),
+        "costs": _costs(record, origins.times.size * evals.inputs.shape[1]),
         "peak_rss_mb": memory,
     }
     directory = store.cell_directory(root, cfg.seed_id, spec.system, spec.label)

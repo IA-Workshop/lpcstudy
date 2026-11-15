@@ -10,16 +10,38 @@ multiple-choice knapsack, solved by the convex-hull greedy.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import joblib
 import numpy as np
 
-from lpcstudy.contribution import GRID, LABEL, make_estimator
+from lpcstudy.contribution import GRID, LABEL, Learner, Setting, make_estimator
+from lpcstudy.rq5 import store
+from lpcstudy.rq5.diagnosis import HELD_OUT_SEEDS, label_text
+from lpcstudy.rq5.explain import interval_summary, state_resamples
+from lpcstudy.rq5.guard import resolve_seed
+from lpcstudy.rq5.interventions import WINDOW, window_loss
+from lpcstudy.rq5.spec import CellSpec, RQ5Spec
+from lpcstudy.rq5.t5b_train import (
+    LENGTHS,
+    NOISE,
+    SIZE,
+    STEPS,
+    TRAIN_SEEDS,
+    VARIANT,
+    history_features,
+)
 
 NONE, CP, PLP = 0, 1, 2
 """Action codes."""
+
+SPEC = RQ5Spec("t5e", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
+PRIMARY = 0.25
+FRACTIONS = (0.10, 0.25, 0.50)
+MODELS_FILE = "t5e_models.joblib"
+POLICIES = ("lpc", "emp", "oracle")
 
 
 def budget_count(count: int, fraction: float) -> int:
@@ -309,6 +331,7 @@ def fit_reduction_models(
     fraction: float,
     seed: int,
     rows_per_state: int = 4,
+    grid: Sequence[Setting] = GRID,
 ) -> dict:
     """Fit the CP and PLP reduction regressors, tuned by leave-one-seed-out.
 
@@ -330,6 +353,8 @@ def fit_reduction_models(
         Master seed for the learner.
     rows_per_state : int
         Draws per test state, for the leaf size.
+    grid : sequence of Setting
+        Settings tried.
 
     Returns
     -------
@@ -345,7 +370,7 @@ def fit_reduction_models(
     if len(folds) < 2:
         raise ValueError("need at least two seeds")
     scores: dict[str, float] = {}
-    for setting in GRID:
+    for setting in grid:
         total = []
         for held in folds:
             test = ids == held
@@ -363,9 +388,460 @@ def fit_reduction_models(
             )
             total.append(float(realized.mean()))
         scores[setting.name] = float(np.mean(total))
-    best = max(GRID, key=lambda s: scores[s.name])
+    best = max(grid, key=lambda s: scores[s.name])
     models = tuple(
         make_estimator("regression", best, seed, rows_per_state).fit(x, g)
         for g in gains
     )
     return {"models": models, "setting": best.name, "scores": scores}
+
+
+@dataclass
+class SeedOrigins:
+    """The T5e origins of one seed and system, flattened over (state, draw).
+
+    Attributes
+    ----------
+    features : dict[str, np.ndarray]
+        Candidate name to ``(N, p)``: ``lpc`` is the deployable profile and
+        ``history_<length>`` the raw history. Neither holds the residual
+        block, the conditions or any outcome.
+    base, loss_cp, loss_plp : np.ndarray
+        Window-30 loss without enhancement and after each, ``(N,)``, under the
+        original A5 weight.
+    draws : int
+        Draws per test state ``E`` (origin ``i`` is state ``i // E``).
+    costs : tuple[float, float]
+        Seconds per origin of the CP and PLP action, from the cell's meta.
+    """
+
+    features: dict[str, np.ndarray]
+    base: np.ndarray
+    loss_cp: np.ndarray
+    loss_plp: np.ndarray
+    draws: int
+    costs: tuple[float, float]
+
+
+def load_origins(directory: Path, variant: str = VARIANT) -> SeedOrigins:
+    """Read one cell of the store into per-origin features and losses.
+
+    Raises
+    ------
+    KeyError
+        If the cell lacks a driver array, or the ``costs`` meta entry.
+    """
+    data = store.read_deployable(directory)
+    meta = store.read_meta(directory)
+    costs = meta["costs"]  # type: ignore[index]
+    weight = data["weight_a5"][..., :STEPS]
+    cp0, plp0 = data["cp_err"][..., :STEPS], data["plp_err"][..., :STEPS]
+    n_states, draws = weight.shape[:2]
+    taps = tuple(int(v) for v in meta["taps"])  # type: ignore[attr-defined]
+
+    def flat(array: np.ndarray) -> np.ndarray:
+        return array.reshape(n_states * draws, -1)
+
+    features = {"lpc": flat(data["profile_test"])}
+    for name in LENGTHS:
+        features[f"history_{name}"] = flat(
+            history_features(data["history"], name, (taps[0], taps[1]))
+        )
+    return SeedOrigins(
+        features=features,
+        base=window_loss(weight, cp0, plp0, WINDOW).reshape(-1),
+        loss_cp=window_loss(weight, data["cp_err1"], plp0, WINDOW).reshape(-1),
+        loss_plp=window_loss(
+            weight, cp0, data[f"plp_err2_{VARIANT}"], WINDOW
+        ).reshape(-1),
+        draws=draws,
+        costs=(float(costs["cp"]), float(costs[f"plp_{variant}"])),
+    )
+
+
+def realized_gain(
+    actions: np.ndarray, dl_cp: np.ndarray, dl_plp: np.ndarray
+) -> np.ndarray:
+    """Return each origin's gain under its action."""
+    return np.where(actions == CP, dl_cp, np.where(actions == PLP, dl_plp, 0.0))
+
+
+def seed_actions(
+    pred_lpc: np.ndarray,
+    pred_emp: np.ndarray,
+    dl_cp: np.ndarray,
+    dl_plp: np.ndarray,
+    fraction: float,
+) -> dict[str, np.ndarray]:
+    """Return the actions of each policy, budget applied per seed.
+
+    All arrays have a leading seed axis: predictions ``(S, N, 2)`` (CP and
+    PLP reduction), gains ``(S, N)``. The decisions of ``lpc`` and ``emp`` use
+    the predictions only (AM-31).
+    """
+    return {
+        "lpc": np.stack([budget_policy(p[:, 0], p[:, 1], fraction) for p in pred_lpc]),
+        "emp": np.stack([budget_policy(p[:, 0], p[:, 1], fraction) for p in pred_emp]),
+        "oracle": np.stack(
+            [oracle_policy(a, b, fraction) for a, b in zip(dl_cp, dl_plp)]
+        ),
+    }
+
+
+def _resample_statistics(
+    rows: np.ndarray,
+    arrays: dict[str, np.ndarray],
+    fraction: float,
+    seeds: int,
+    size: int,
+) -> dict[str, float]:
+    """Pooled outcomes of one resample; oracle and random are recomputed."""
+    base = arrays["base"][rows].mean()
+    owner = rows // size
+    oracle_gain = random_gain = 0.0
+    for seed in range(seeds):
+        local = rows[owner == seed] - seed * size
+        cp, plp = arrays["dl_cp"][seed][local], arrays["dl_plp"][seed][local]
+        oracle_gain += realized_gain(oracle_policy(cp, plp, fraction), cp, plp).sum()
+        random_gain += random_expectation(cp, plp, fraction) * len(local)
+    count = len(rows)
+    out = {
+        "lpc": arrays["gain_lpc"][rows].mean(),
+        "emp": arrays["gain_emp"][rows].mean(),
+        "random": random_gain / count,
+        "oracle": oracle_gain / count,
+    }
+    reduction = {k: v / base for k, v in out.items()}
+    reduction["regret_lpc"] = (out["oracle"] - out["lpc"]) / out["oracle"]
+    reduction["regret_emp"] = (out["oracle"] - out["emp"]) / out["oracle"]
+    return reduction
+
+
+def evaluate_system(
+    base: np.ndarray,
+    loss_cp: np.ndarray,
+    loss_plp: np.ndarray,
+    pred_lpc: np.ndarray,
+    pred_emp: np.ndarray,
+    costs: tuple[float, float],
+    draws: int,
+    seeds: Sequence[str],
+    system: str,
+    rng_seed: int,
+    n_resamples: int,
+    fractions: Sequence[float] = FRACTIONS,
+) -> dict:
+    """Outcomes of the LPC, empirical, random and oracle policies of a system.
+
+    The first four arguments after ``base`` have a leading seed axis: losses
+    ``(S, N)`` and predictions ``(S, N, 2)``. The budget holds per seed.
+    Primary budget ``PRIMARY``: point outcomes and, from a stratified
+    moving-block bootstrap of test states with the selection fixed, the
+    unadjusted intervals of the reduction differences and regrets; random and
+    oracle are recomputed inside every resample (AM-31). Other budgets and the
+    cost-weighted budget ``B = beta N c_PLP`` (greedy against the LP bound of
+    the multiple-choice knapsack) are point values.
+
+    Returns
+    -------
+    dict
+        ``budgets`` (per fraction), ``cost_weighted`` (per fraction), and
+        ``bootstrap`` (arrays under the key ``"samples"``, removed from the
+        JSON form by the stage) plus ``readings``.
+    """
+    dl_cp, dl_plp = base - loss_cp, base - loss_plp
+    seed_count, size = base.shape
+    out: dict = {"budgets": {}, "cost_weighted": {}}
+    for fraction in fractions:
+        acts = seed_actions(pred_lpc, pred_emp, dl_cp, dl_plp, fraction)
+        oracle_gain = float(realized_gain(acts["oracle"], dl_cp, dl_plp).mean())
+        row = {
+            name: policy_outcomes(
+                acts[name].ravel(), base.ravel(), loss_cp.ravel(),
+                loss_plp.ravel(), costs, oracle_gain,
+            )
+            for name in POLICIES
+        }
+        row["random_reduction"] = float(
+            np.mean([random_expectation(a, b, fraction) for a, b in zip(dl_cp, dl_plp)])
+            / base.mean()
+        )
+        out["budgets"][str(fraction)] = row
+        budget = fraction * size * costs[1]
+        bound = float(np.mean(
+            [mckp_bound(a, b, costs, budget) for a, b in zip(dl_cp, dl_plp)]
+        ))
+        cost_row: dict = {"budget": budget, "bound_gain": bound}
+        for name, pred in (("lpc", pred_lpc), ("emp", pred_emp)):
+            chosen = np.stack([
+                cost_budget_policy(p[:, 0], p[:, 1], costs, budget) for p in pred
+            ])
+            gain = float(realized_gain(chosen, dl_cp, dl_plp).mean())
+            cost_row[name] = {
+                "gain": gain,
+                "cost": float(
+                    costs[0] * (chosen == CP).sum() / seed_count
+                    + costs[1] * (chosen == PLP).sum() / seed_count
+                ),
+                "gap_to_bound": (bound - gain) / bound if bound > 0 else float("nan"),
+            }
+        out["cost_weighted"][str(fraction)] = cost_row
+    acts = seed_actions(pred_lpc, pred_emp, dl_cp, dl_plp, PRIMARY)
+    arrays = {
+        "base": base.ravel(),
+        "dl_cp": dl_cp,
+        "dl_plp": dl_plp,
+        "gain_lpc": realized_gain(acts["lpc"], dl_cp, dl_plp).ravel(),
+        "gain_emp": realized_gain(acts["emp"], dl_cp, dl_plp).ravel(),
+    }
+    state = np.tile(np.arange(size) // draws, seed_count)
+    owner = np.repeat(np.arange(seed_count), size)
+    samples = [
+        _resample_statistics(rows, arrays, PRIMARY, seed_count, size)
+        for rows in state_resamples(
+            state, owner, size // draws, n_resamples, rng_seed, system, seeds
+        )
+    ]
+    column = {k: np.array([s[k] for s in samples]) for k in samples[0]}
+    out["samples"] = column
+    out["actions"] = acts
+    return out
+
+
+def summarize(samples: dict[str, np.ndarray], point: dict) -> dict:
+    """Intervals and readings from resampled reductions.
+
+    ``point`` is the primary budget's point row. Readings: "LPC policy
+    better" if the one-sided 95 % lower bound of ``reduction_lpc -
+    reduction_emp`` is positive, "empirical better" if its upper bound is
+    negative, else "not resolved"; a policy is "useful" if the lower bound of
+    its reduction minus the random expectation is positive.
+    """
+    diff = samples["lpc"] - samples["emp"]
+    pairs = {
+        "lpc_minus_emp": diff,
+        "lpc_minus_random": samples["lpc"] - samples["random"],
+        "emp_minus_random": samples["emp"] - samples["random"],
+        "regret_lpc": samples["regret_lpc"],
+        "regret_emp": samples["regret_emp"],
+    }
+    out = {name: interval_summary(values) for name, values in pairs.items()}
+    gap = out["lpc_minus_emp"]
+    out["reading"] = (
+        "LPC policy better" if gap["lower_95"] > 0.0
+        else "empirical better" if gap["upper_95"] < 0.0
+        else "not resolved"
+    )
+    for name in ("lpc", "emp"):
+        out[f"{name}_useful"] = bool(out[f"{name}_minus_random"]["lower_95"] > 0.0)
+    out["point_reduction_lpc"] = point["lpc"]["reduction"]
+    out["point_reduction_emp"] = point["emp"]["reduction"]
+    return out
+
+
+def _stack(origins: Sequence[SeedOrigins], name: str) -> np.ndarray:
+    return np.stack([o.features[name] for o in origins])
+
+
+def _gains(origins: Sequence[SeedOrigins]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    base = np.stack([o.base for o in origins])
+    return (
+        base,
+        np.stack([o.loss_cp for o in origins]),
+        np.stack([o.loss_plp for o in origins]),
+    )
+
+
+def _flat_fit(
+    origins: Sequence[SeedOrigins], name: str, setting: Setting, held: int | None,
+    seed: int,
+) -> tuple:
+    keep = [i for i in range(len(origins)) if i != held]
+    x = np.concatenate([origins[i].features[name] for i in keep])
+    gains = [
+        np.concatenate([getattr(origins[i], f"loss_{a}") for i in keep])
+        for a in ("cp", "plp")
+    ]
+    base = np.concatenate([origins[i].base for i in keep])
+    return tuple(
+        make_estimator("regression", setting, seed, origins[0].draws).fit(x, base - g)
+        for g in gains
+    )
+
+
+def _predict(models: tuple, x: np.ndarray) -> np.ndarray:
+    return np.stack([m.predict(x) for m in models], axis=1)
+
+
+def train_system(
+    origins: Sequence[SeedOrigins],
+    seeds: Sequence[str],
+    seed: int,
+    grid: Sequence[Setting] = GRID,
+) -> dict:
+    """Tune and refit the LPC and empirical reduction models of one system.
+
+    The empirical family also chooses its history length, the more favorable
+    choice to it, by the same CV metric. Returns ``selection`` (names and CV
+    scores), ``models`` (refit on all seeds) and ``oof`` (leave-one-seed-out
+    predictions per seed, both families, ``(S, N, 2)``).
+    """
+    base, loss_cp, loss_plp = _gains(origins)
+    ids = np.repeat(np.asarray(seeds), base.shape[1])
+    dl_cp, dl_plp = base.ravel() - loss_cp.ravel(), base.ravel() - loss_plp.ravel()
+    fits = {}
+    for name in ("lpc", *(f"history_{k}" for k in LENGTHS)):
+        fits[name] = fit_reduction_models(
+            np.concatenate([o.features[name] for o in origins]),
+            dl_cp, dl_plp, ids, PRIMARY, seed, origins[0].draws, grid,
+        )
+    emp = max(
+        (n for n in fits if n != "lpc"),
+        key=lambda n: max(fits[n]["scores"].values()),
+    )
+    by_name = {s.name: s for s in grid}
+    chosen = {"lpc": "lpc", "emp": emp}
+    oof = {
+        family: np.stack([
+            _predict(
+                _flat_fit(origins, name, by_name[fits[name]["setting"]], held, seed),
+                origins[held].features[name],
+            )
+            for held in range(len(origins))
+        ])
+        for family, name in chosen.items()
+    }
+    return {
+        "selection": {
+            "lpc": fits["lpc"]["setting"],
+            "emp": emp,
+            "emp_setting": fits[emp]["setting"],
+            "scores": {n: f["scores"] for n, f in fits.items()},
+        },
+        "models": {
+            "lpc": fits["lpc"]["models"],
+            "emp": fits[emp]["models"],
+            "emp_name": emp,
+        },
+        "oof": oof,
+    }
+
+
+def _system_costs(
+    root: Path, system: str, override: tuple[float, float] | None
+) -> tuple[float, float]:
+    if override is not None:
+        return override
+    cell = CellSpec(system, NOISE, SIZE).label
+    return load_origins(store.cell_directory(root, TRAIN_SEEDS[0], system, cell)).costs
+
+
+def _record(
+    out_dir: Path, system: str, seeds: Sequence[str], result: dict
+) -> None:
+    for position, seed in enumerate(seeds):
+        ActionRecord(
+            system, seed, np.arange(result["actions"]["lpc"].shape[1]),
+            PRIMARY, {k: v[position] for k, v in result["actions"].items()},
+        ).save(out_dir)
+
+
+def run(
+    spec: RQ5Spec,
+    seed_id: str,
+    stage: str,
+    out_dir: Path,
+    n_resamples: int = 2000,
+    learner: Learner | None = None,
+    costs: tuple[float, float] | None = None,
+) -> Mapping[str, object]:
+    """Run a T5e stage (the ``RQ5Run`` protocol).
+
+    Stage ``train`` fits both policies' reduction models per system on
+    ``TRAIN_SEEDS`` (leave-one-seed-out tuning of the realized gain at the
+    primary budget) and evaluates their out-of-fold decisions there. Stage
+    ``heldout`` applies the saved models to ``HELD_OUT_SEEDS``. A decision
+    uses a seed's deployable features only; losses enter the evaluation, the
+    references and the training targets. Both policies get the same actions,
+    the same budget ``beta N`` per seed and the same rows. The per-origin
+    actions of the LPC, empirical and oracle policies go to
+    ``actions_<system>_<seed>.npz`` (AM-32); the random policy is analytic.
+    Costs default to the seconds per origin in DEV-1's cell metadata
+    (``costs`` overrides, for the frozen constants). Writes ``t5e_train.json``
+    or ``t5e_analysis.json``; a second call raises ``FileExistsError``.
+
+    Raises
+    ------
+    ValueError
+        For an unknown stage.
+    lpcstudy.rq5.guard.RQ5Refusal
+        For a refused seed id.
+    """
+    rng_seed = spec.check(seed_id, stage)
+    root = out_dir.parent if out_dir.name == "t5e" else out_dir
+    learner = learner or Learner(seed=rng_seed)
+    seeds = TRAIN_SEEDS if stage == "train" else HELD_OUT_SEEDS
+    for seed in seeds:
+        resolve_seed(seed)
+    target = out_dir / ("t5e_train.json" if stage == "train" else "t5e_analysis.json")
+    if target.exists():
+        raise FileExistsError(f"{target} already written")
+    saved = {} if stage == "train" else joblib.load(out_dir / MODELS_FILE)
+    models: dict[str, object] = {}
+    systems: dict[str, object] = {}
+    deltas: dict[str, dict[str, np.ndarray]] = {}
+    for system in spec.systems:
+        cell = CellSpec(system, NOISE, SIZE).label
+        origins = [
+            load_origins(store.cell_directory(root, seed, system, cell))
+            for seed in seeds
+        ]
+        if stage == "train":
+            fit = train_system(origins, seeds, rng_seed, learner.grid)
+            models[system] = fit["models"]
+            preds = (fit["oof"]["lpc"], fit["oof"]["emp"])
+            extra = {"selection": fit["selection"]}
+        elif system in saved:
+            pair = saved[system]
+            preds = tuple(
+                np.stack([
+                    _predict(pair[family], o.features[
+                        "lpc" if family == "lpc" else pair["emp_name"]
+                    ])
+                    for o in origins
+                ])
+                for family in ("lpc", "emp")
+            )
+            extra = {}
+        else:
+            systems[system] = {"estimable": False, "reason": "no trained model"}
+            continue
+        base, loss_cp, loss_plp = _gains(origins)
+        result = evaluate_system(
+            base, loss_cp, loss_plp, preds[0], preds[1],
+            _system_costs(root, system, costs), origins[0].draws, seeds, system,
+            rng_seed, n_resamples,
+        )
+        samples = result.pop("samples")
+        deltas[system] = samples
+        _record(out_dir, system, seeds, result)
+        result.pop("actions")
+        result["summary"] = summarize(samples, result["budgets"][str(PRIMARY)])
+        systems[system] = {**result, **extra}
+    average = None
+    if deltas:
+        mean = {
+            k: np.mean([d[k] for d in deltas.values()], axis=0)
+            for k in next(iter(deltas.values()))
+        }
+        average = summarize(mean, {
+            "lpc": {"reduction": float(np.mean([systems[s]["summary"]["point_reduction_lpc"] for s in deltas]))},
+            "emp": {"reduction": float(np.mean([systems[s]["summary"]["point_reduction_emp"] for s in deltas]))},
+        })
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if stage == "train":
+        joblib.dump(models, out_dir / MODELS_FILE)
+    summary = {"stage": stage, "seeds": list(seeds), "systems": systems,
+               "average": average, "label": label_text(seed_id)}
+    target.write_text(json.dumps(summary, indent=2, sort_keys=True, default=float))
+    return summary

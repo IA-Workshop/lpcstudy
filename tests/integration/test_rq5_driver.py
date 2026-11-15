@@ -63,3 +63,27 @@ def test_second_run_skips_and_refusal(stored) -> None:  # noqa: ANN001
     assert driver.run_manifest(study, Manifest("DEV-1", (SPEC,)), root) == []
     with pytest.raises(RQ5Refusal):
         refuse_arguments(["--confirmatory"])
+
+
+def test_stored_a5_tree_reproduces_weights_and_costs(stored) -> None:  # noqa: ANN001
+    """The stored tree arrays give the run's A5 weights; costs and background are stored.
+
+    Reference: ``weight_a5`` of the same cell, computed by ``rule_weights`` from
+    the sklearn tree. The walk must pick the same leaf for every (state, draw),
+    so the horizon-mean weights agree to round-off of a mean of at most 30
+    values (rtol 1e-12).
+    """
+    from lpcstudy.rq5 import explain
+
+    study, directory, _ = stored
+    dep = store.read_deployable(directory)
+    horizon = min(30, dep["weight_a5"].shape[-1])
+    allocator = explain.stored_allocator(dep, horizon)
+    n, draws = dep["weight_a5"].shape[:2]
+    rebuilt = allocator(dep["profile_test"].reshape(-1, 4)).reshape(n, draws)
+    np.testing.assert_allclose(
+        rebuilt, dep["weight_a5"][..., :horizon].mean(axis=-1), rtol=1e-12, atol=0
+    )
+    assert dep["a5_background"].shape[1] == 4
+    costs = store.read_meta(directory)["costs"]
+    assert costs["cp"] > 0 and costs["plp_f2_30"] > 0 and costs["origins"] == n * draws

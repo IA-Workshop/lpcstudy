@@ -11,15 +11,48 @@ they are excluded and counted (AM-30).
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Sequence
+import json
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
 
+import joblib
 import numpy as np
 from scipy.spatial import cKDTree
 from scipy.stats import rankdata
 
 from lpcstudy.ablation import SUBSETS, shapley_weight
 from lpcstudy.allocation import RegimeMap
+from lpcstudy.contribution import GRID, Learner, make_estimator
+from lpcstudy.data import make_rng
 from lpcstudy.mechanisms import spearman, terciles
+from lpcstudy.rq5 import store
+from lpcstudy.rq5.diagnosis import HELD_OUT_SEEDS, distinct_states, label_text
+from lpcstudy.rq5.guard import resolve_seed
+from lpcstudy.rq5.interventions import (
+    CATEGORIES,
+    WINDOW,
+    relative_gain,
+    window_loss,
+)
+from lpcstudy.rq5.spec import CellSpec, RQ5Spec
+from lpcstudy.rq5.t5b_train import NOISE, SIZE, TRAIN_SEEDS, VARIANT, build_table
+from lpcstudy.statistics import (
+    MIN_STATES,
+    block_resample_indices,
+    percentile_interval,
+)
+
+SPEC = RQ5Spec("t5d", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
+SAMPLE = 2000
+"""Origins per system whose explanations are computed (PDF 7A)."""
+DRAWS = 20
+NEIGHBORS = 20
+BLOCK = 5
+MODELS_FILE = "t5d_models.joblib"
+FAITHFUL_SPEARMAN = 0.5
+FAITHFUL_DELETION = 0.5
+STABLE_SPEARMAN = 0.8
+MEANINGFUL = 0.1
 
 HORIZON_REFERENCE = 30
 """Horizon in steps at which the allocator weight is also read."""
@@ -193,13 +226,32 @@ def rank_agreement(phi: np.ndarray, response: np.ndarray) -> dict:
     }
 
 
+def deletion_scores(phi: np.ndarray, response: np.ndarray) -> np.ndarray:
+    """Return each origin's deletion score: 1, 0.5 (tie) or 0 (AM-30).
+
+    The score is 1 if the response of the top-``|phi|`` feature exceeds that
+    of the bottom one (first argmax and argmin). NaN where ``|phi|`` is
+    constant, so no top or bottom feature exists.
+    """
+    magnitude = np.abs(np.asarray(phi, dtype=np.float64))
+    change = np.asarray(response, dtype=np.float64)
+    if magnitude.shape != change.shape or magnitude.ndim != 2:
+        raise ValueError("phi and response must share a 2-D shape")
+    ok = np.ptp(magnitude, axis=1) > 0
+    rows = np.arange(len(magnitude))
+    top = change[rows, magnitude.argmax(axis=1)]
+    bottom = change[rows, magnitude.argmin(axis=1)]
+    score = np.where(top > bottom, 1.0, np.where(top == bottom, 0.5, 0.0))
+    return np.where(ok, score, np.nan)
+
+
 def deletion_agreement(phi: np.ndarray, response: np.ndarray) -> dict:
     """Share of origins where the top-``|phi|`` feature moves ``f`` more than
     the bottom one.
 
     The comparison is strict and a tie scores 0.5 (AM-30). An origin whose
     ``|phi|`` is constant has no top or bottom feature, so it is excluded and
-    counted. The top and bottom features are the first argmax and argmin.
+    counted.
 
     Parameters
     ----------
@@ -211,20 +263,13 @@ def deletion_agreement(phi: np.ndarray, response: np.ndarray) -> dict:
     dict
         ``rate``, ``n_used``, ``n_excluded``, ``n_ties``.
     """
-    magnitude = np.abs(np.asarray(phi, dtype=np.float64))
-    change = np.asarray(response, dtype=np.float64)
-    if magnitude.shape != change.shape or magnitude.ndim != 2:
-        raise ValueError("phi and response must share a 2-D shape")
-    ok = np.ptp(magnitude, axis=1) > 0
-    rows = np.arange(len(magnitude))[ok]
-    top = change[rows, magnitude[ok].argmax(axis=1)]
-    bottom = change[rows, magnitude[ok].argmin(axis=1)]
-    score = np.where(top > bottom, 1.0, np.where(top == bottom, 0.5, 0.0))
+    score = deletion_scores(phi, response)
+    ok = ~np.isnan(score)
     return {
-        "rate": float(score.mean()) if len(score) else float("nan"),
+        "rate": float(score[ok].mean()) if ok.any() else float("nan"),
         "n_used": int(ok.sum()),
         "n_excluded": int((~ok).sum()),
-        "n_ties": int((top == bottom).sum()),
+        "n_ties": int((score[ok] == 0.5).sum()),
     }
 
 
@@ -336,3 +381,476 @@ def failure_links(
         "n": count,
     }
     return out
+
+
+def stored_allocator(
+    data: Mapping[str, np.ndarray], horizon: int = HORIZON_REFERENCE
+) -> Allocator:
+    """Return the A5 allocator rebuilt from the driver's tree arrays.
+
+    The tree is walked in float64 over float32-cast profiles, as sklearn does,
+    so every profile reaches the leaf it reached in the run.
+
+    Parameters
+    ----------
+    data : mapping
+        A cell's ``deployable.npz`` arrays (``a5_*`` keys).
+    horizon : int
+        Last step of the averaging window.
+
+    Returns
+    -------
+    Callable
+        ``f(x)`` for ``x`` of shape ``(m, p)``, returning ``(m,)`` weights.
+    """
+    feature, threshold = data["a5_feature"], data["a5_threshold"]
+    left, right = data["a5_left"], data["a5_right"]
+    leaf_ids, weights = data["a5_leaf_ids"], data["a5_weights"]
+    if horizon < 1 or horizon > weights.shape[1]:
+        raise ValueError("horizon outside the weight grid")
+    value = weights[:, :horizon].mean(axis=1)
+
+    def weight(profile: np.ndarray) -> np.ndarray:
+        x = np.asarray(profile, dtype=np.float64)
+        x = x.astype(np.float32).astype(np.float64)
+        rows = np.arange(len(x))
+        node = np.zeros(len(x), dtype=np.int64)
+        for _ in range(len(feature)):
+            inner = left[node] != -1
+            if not inner.any():
+                break
+            goes_left = x[rows, feature[node]] <= threshold[node]
+            node = np.where(
+                inner, np.where(goes_left, left[node], right[node]), node
+            )
+        return value[np.searchsorted(leaf_ids, node)]
+
+    return weight
+
+
+def attribution(
+    f: Allocator,
+    background: np.ndarray,
+    profile: np.ndarray,
+    rng: np.random.Generator,
+    draws: int = DRAWS,
+    neighbors: int = NEIGHBORS,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return Shapley values and conditional responses of each profile.
+
+    The response of feature ``j`` is the mean over ``draws`` conditional
+    resamples of ``|f(moved) - f(x)|``, the resample drawn among the
+    ``neighbors`` nearest profiles in the other features.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        ``phi`` and ``response``, both ``(n, 4)``.
+    """
+    x = np.asarray(profile, dtype=np.float64)
+    base = f(x)
+    phi = np.stack([exact_shapley(f, row, background) for row in x])
+    response = np.zeros_like(x)
+    for j in range(x.shape[1]):
+        for _ in range(draws):
+            moved, _ = conditional_resample(x, j, rng, neighbors)
+            response[:, j] += np.abs(f(moved) - base)
+    return phi, response / draws
+
+
+def state_resamples(
+    state: np.ndarray,
+    seed_index: np.ndarray,
+    n_states: int,
+    n_resamples: int,
+    rng_seed: int,
+    system: str,
+    labels: Sequence[str],
+) -> Iterator[np.ndarray]:
+    """Yield row indices of moving-block resamples of test states.
+
+    Blocks of ``BLOCK`` consecutive states are drawn per seed (the strata) in
+    time order over all ``n_states``, and every origin keeps the multiplicity
+    of its state (AM-28).
+    """
+    state = np.asarray(state)
+    seed_index = np.asarray(seed_index)
+    own = [np.flatnonzero(seed_index == k) for k in range(len(labels))]
+    streams = [
+        block_resample_indices(
+            n_states, n_resamples, BLOCK,
+            make_rng(rng_seed, "rq5", "t5d", "boot", system, label),
+        )
+        for label in labels
+    ]
+    for draws in zip(*streams):
+        parts = [
+            np.repeat(rows, np.bincount(draw, minlength=n_states)[state[rows]])
+            for draw, rows in zip(draws, own)
+        ]
+        yield np.concatenate(parts)
+
+
+def interval_summary(values: np.ndarray) -> dict:
+    """One-sided 95 % bounds and the two-sided 95 % interval, unadjusted."""
+    lower, upper, failed = percentile_interval(values, 0.90)
+    low, high, _ = percentile_interval(values, 0.95)
+    return {
+        "lower_95": lower,
+        "upper_95": upper,
+        "ci_95": [low, high],
+        "n_failed": failed,
+    }
+
+
+def direction_reading(point: float, interval: Mapping[str, object]) -> str:
+    """Read a link predicted positive (PDF 7B, plan 4.5).
+
+    "consistent" if the one-sided 95 % lower bound exceeds 0 and the point
+    value is at least ``MEANINGFUL``; "contradicted" if the upper bound is
+    below 0; otherwise "inconclusive".
+    """
+    if interval["lower_95"] > 0.0 and point >= MEANINGFUL:  # type: ignore[operator]
+        return "consistent"
+    if interval["upper_95"] < 0.0:  # type: ignore[operator]
+        return "contradicted"
+    return "inconclusive"
+
+
+def explain_allocation(
+    root: Path,
+    seeds: Sequence[str],
+    system: str,
+    rng_seed: int,
+    n_resamples: int,
+    sample: int = SAMPLE,
+) -> dict:
+    """T5d part A of one system: fidelity, deletion, stability, correlation.
+
+    ``sample // len(seeds)`` origins are drawn per seed with
+    ``make_rng(rng_seed, system, seed, "t5d-sample")``. Each seed's own
+    allocator and background explain its own origins. Stability compares the
+    allocators of all seeds on the first seed's sample.
+
+    Returns
+    -------
+    dict
+        ``fidelity``, ``deletion`` (point, counts, unadjusted intervals),
+        ``stability``, ``correlation`` (profile Spearman matrix), readings.
+    """
+    cell = CellSpec(system, NOISE, SIZE).label
+    each = sample // len(seeds)
+    columns: dict[str, list[np.ndarray]] = {k: [] for k in ("phi", "res", "state")}
+    seed_col, datas, n_states = [], [], set()
+    for position, seed in enumerate(seeds):
+        data = store.read_deployable(store.cell_directory(root, seed, system, cell))
+        datas.append(data)
+        flat = data["profile_test"].reshape(-1, 4)
+        draws = data["profile_test"].shape[1]
+        n_states.add(data["profile_test"].shape[0])
+        pick = np.sort(
+            make_rng(rng_seed, system, seed, "t5d-sample").choice(
+                len(flat), size=min(each, len(flat)), replace=False
+            )
+        )
+        phi, response = attribution(
+            stored_allocator(data), data["a5_background"], flat[pick],
+            make_rng(rng_seed, system, seed, "t5d-resample"),
+        )
+        columns["phi"].append(phi)
+        columns["res"].append(response)
+        columns["state"].append(pick // draws)
+        seed_col.append(np.full(len(pick), position))
+        if position == 0:
+            first = flat[pick]
+    if len(n_states) != 1:
+        raise ValueError("seeds differ in the number of test states")
+    phi, response = np.concatenate(columns["phi"]), np.concatenate(columns["res"])
+    state, seed_index = np.concatenate(columns["state"]), np.concatenate(seed_col)
+    agree = rank_agreement(phi, response)
+    scores = deletion_scores(phi, response)
+    deletion = deletion_agreement(phi, response)
+    boots = np.array([
+        [np.nanmean(agree["values"][rows]), np.nanmean(scores[rows])]
+        for rows in state_resamples(
+            state, seed_index, n_states.pop(), n_resamples, rng_seed,
+            system, seeds,
+        )
+    ])
+    fidelity = {k: agree[k] for k in ("mean", "n_used", "n_excluded")}
+    fidelity.update(interval_summary(boots[:, 0]))
+    deletion.update(interval_summary(boots[:, 1]))
+    out = {
+        "fidelity": fidelity,
+        "deletion": deletion,
+        "correlation": np.corrcoef(
+            np.apply_along_axis(rankdata, 0, first).T
+        ).tolist(),
+        "n_origins": len(state),
+        "faithful": bool(
+            fidelity["mean"] >= FAITHFUL_SPEARMAN
+            and fidelity["lower_95"] > 0.0
+            and deletion["lower_95"] > FAITHFUL_DELETION
+        ),
+    }
+    if len(seeds) >= 2:
+        phis = [phi[seed_index == 0]] + [
+            np.stack([
+                exact_shapley(stored_allocator(d), row, d["a5_background"])
+                for row in first
+            ])
+            for d in datas[1:]
+        ]
+        stability = seed_stability(phis)
+        out["stability"] = {
+            "min_pairwise": stability["min_pairwise"],
+            "mean_pairwise": stability["mean_pairwise"],
+            "kendall_w_mean": float(np.nanmean(stability["kendall_w"])),
+            "stable": bool(stability["min_pairwise"] >= STABLE_SPEARMAN),
+        }
+    return out
+
+
+def failure_data(root: Path, seeds: Sequence[str], system: str) -> dict:
+    """Stable failed origins pooled over seeds, with their responses.
+
+    Returns
+    -------
+    dict
+        ``profile`` ``(m, 4)``, ``gain_cp``, ``gain_plp``, ``category``,
+        ``state`` and ``seed_index`` ``(m,)``, and ``n_states``.
+    """
+    cell = CellSpec(system, NOISE, SIZE).label
+    parts: dict[str, list[np.ndarray]] = {
+        k: [] for k in ("profile", "gain_cp", "gain_plp", "category", "state", "seed_index")
+    }
+    sizes = set()
+    for position, seed in enumerate(seeds):
+        directory = store.cell_directory(root, seed, system, cell)
+        table, data = build_table(directory), store.read_deployable(directory)
+        rows = table.primary
+        weight = data["weight_a5"][..., :36]
+        cp0, plp0 = data["cp_err"][..., :36], data["plp_err"][..., :36]
+        base = window_loss(weight, cp0, plp0, WINDOW)
+        gain_cp = relative_gain(base, window_loss(weight, data["cp_err1"], plp0, WINDOW))
+        gain_plp = relative_gain(
+            base, window_loss(weight, cp0, data[f"plp_err2_{VARIANT}"], WINDOW)
+        )
+        state, _ = np.nonzero(rows)
+        sizes.add(rows.shape[0])
+        parts["profile"].append(table.profile[rows])
+        parts["gain_cp"].append(gain_cp[rows])
+        parts["gain_plp"].append(gain_plp[rows])
+        parts["category"].append(np.asarray(CATEGORIES)[table.codes[rows]])
+        parts["state"].append(state)
+        parts["seed_index"].append(np.full(len(state), position))
+    if len(sizes) != 1:
+        raise ValueError("seeds differ in the number of test states")
+    out = {k: np.concatenate(v) for k, v in parts.items()}
+    out["n_states"] = sizes.pop()
+    return out
+
+
+def fit_effect_models(
+    profile: np.ndarray,
+    gain_cp: np.ndarray,
+    gain_plp: np.ndarray,
+    seeds: np.ndarray,
+    learner: Learner,
+) -> dict:
+    """Fit LPC-only regressors of the two gains, tuned leave-one-seed-out.
+
+    The score of a setting is the sum over the two gains of the held-out MSE
+    divided by the variance of that gain, averaged over the folds.
+
+    Returns
+    -------
+    dict
+        ``models`` ``(cp, plp)`` refit on all rows, ``setting`` (name),
+        ``scores`` and ``oof`` ``(m, 2)`` out-of-fold predictions at the
+        selected setting.
+    """
+    x = np.asarray(profile, dtype=np.float64)
+    targets = (np.asarray(gain_cp, dtype=np.float64), np.asarray(gain_plp, dtype=np.float64))
+    ids = np.asarray(seeds)
+    folds = np.unique(ids)
+    if len(folds) < 2:
+        raise ValueError("need at least two seeds")
+
+    def fit(setting, mask):  # noqa: ANN001, ANN202
+        return tuple(
+            make_estimator("regression", setting, learner.seed, 1).fit(x[mask], g[mask])
+            for g in targets
+        )
+
+    scales = [float(np.var(g)) or 1.0 for g in targets]
+    scores = {}
+    for setting in learner.grid:
+        total = []
+        for held in folds:
+            test = ids == held
+            models = fit(setting, ~test)
+            total.append(sum(
+                np.mean((m.predict(x[test]) - g[test]) ** 2) / v
+                for m, g, v in zip(models, targets, scales)
+            ))
+        scores[setting.name] = float(np.mean(total))
+    best = min(learner.grid, key=lambda s: scores[s.name])
+    oof = np.zeros((len(x), 2))
+    for held in folds:
+        test = ids == held
+        oof[test] = np.stack(
+            [m.predict(x[test]) for m in fit(best, ~test)], axis=1
+        )
+    return {
+        "models": fit(best, np.ones(len(x), dtype=bool)),
+        "setting": best.name,
+        "scores": scores,
+        "oof": oof,
+    }
+
+
+def _link_values(rows: np.ndarray, data: Mapping[str, np.ndarray], pred: np.ndarray) -> dict:
+    links = failure_links(
+        data["profile"][rows], data["gain_cp"][rows], data["gain_plp"][rows],
+        data["category"][rows],
+    )
+    return {
+        "b1": links["b1"],
+        "b2": links["b2"],
+        "b3": links["b3"],
+        "b4": links["b4"],
+        "b5_cp": spearman(data["gain_cp"][rows], pred[rows, 0]),
+        "b5_plp": spearman(data["gain_plp"][rows], pred[rows, 1]),
+    }
+
+
+def explain_failures(
+    data: Mapping[str, np.ndarray],
+    pred: np.ndarray,
+    seeds: Sequence[str],
+    system: str,
+    rng_seed: int,
+    n_resamples: int,
+) -> dict:
+    """T5d part B of one system: B1 to B5 with unadjusted bootstrap intervals.
+
+    Parameters
+    ----------
+    data : mapping
+        From :func:`failure_data`.
+    pred : np.ndarray
+        Predicted ``(g_CP, g_PLP)`` of each origin, ``(m, 2)``, from models
+        that did not see the origin's seed's outcomes (B5).
+    """
+    counts = distinct_states(
+        data["category"], data["state"], data["seed_index"]
+    )
+    if not all(c >= MIN_STATES for c in counts.values()):
+        return {"estimable": False, "reason": "class count", "distinct_states": counts}
+    everything = np.arange(len(data["state"]))
+    point = _link_values(everything, data, pred)
+    boots = [
+        _link_values(rows, data, pred)
+        for rows in state_resamples(
+            data["state"], data["seed_index"], data["n_states"],
+            n_resamples, rng_seed, system, seeds,
+        )
+    ]
+    out: dict = {"estimable": True, "distinct_states": counts, "b4": point["b4"]}
+    for name in ("b1", "b2", "b5_cp", "b5_plp"):
+        interval = interval_summary(np.array([b[name] for b in boots]))
+        out[name] = {
+            "point": point[name],
+            **interval,
+            "reading": direction_reading(point[name], interval),
+        }
+    out["b3"] = {}
+    for key, value in point["b3"].items():
+        interval = interval_summary(np.array([b["b3"][key] for b in boots]))
+        out["b3"][key] = {
+            "point": value,
+            **interval,
+            "modification": (
+                "present"
+                if interval["ci_95"][0] > 0.0 or interval["ci_95"][1] < 0.0
+                else "absent"
+            ),
+        }
+    return out
+
+
+def run(
+    spec: RQ5Spec,
+    seed_id: str,
+    stage: str,
+    out_dir: Path,
+    n_resamples: int = 2000,
+    learner: Learner | None = None,
+    sample: int = SAMPLE,
+) -> Mapping[str, object]:
+    """Run a T5d stage (the ``RQ5Run`` protocol).
+
+    Stage ``train`` explains the allocators of ``TRAIN_SEEDS`` (part A) and the
+    stable failed origins there (part B), fits the LPC-only effect regressors
+    of B5 per estimable system (leave-one-seed-out tuning; B5 on the training
+    seeds uses their out-of-fold predictions) and writes ``t5d_models.joblib``
+    and ``t5d_train.json``. A second call raises ``FileExistsError``.
+    Stage ``heldout`` repeats both parts on ``HELD_OUT_SEEDS`` with the saved
+    models and writes ``t5d_analysis.json``. A system without a model has part
+    B "not estimable". Every interval is unadjusted and every reading is a
+    development reading; ``seed_id`` keys the streams.
+
+    Raises
+    ------
+    ValueError
+        For an unknown stage.
+    lpcstudy.rq5.guard.RQ5Refusal
+        For a refused seed id.
+    """
+    rng_seed = spec.check(seed_id, stage)
+    root = out_dir.parent if out_dir.name == "t5d" else out_dir
+    learner = learner or Learner(seed=rng_seed)
+    seeds = TRAIN_SEEDS if stage == "train" else HELD_OUT_SEEDS
+    for seed in seeds:
+        resolve_seed(seed)
+    target = out_dir / ("t5d_train.json" if stage == "train" else "t5d_analysis.json")
+    if target.exists():
+        raise FileExistsError(f"{target} already written")
+    models = {} if stage == "train" else (
+        joblib.load(out_dir / MODELS_FILE)
+        if (out_dir / MODELS_FILE).exists() else {}
+    )
+    fitted: dict[str, tuple] = {}
+    systems: dict[str, object] = {}
+    for system in spec.systems:
+        allocation = explain_allocation(
+            root, seeds, system, rng_seed, n_resamples, sample
+        )
+        data = failure_data(root, seeds, system)
+        pred = None
+        if stage == "train":
+            counts = distinct_states(
+                data["category"], data["state"], data["seed_index"]
+            )
+            if all(c >= MIN_STATES for c in counts.values()):
+                fit = fit_effect_models(
+                    data["profile"], data["gain_cp"], data["gain_plp"],
+                    np.asarray(seeds)[data["seed_index"]], learner,
+                )
+                fitted[system], pred = fit["models"], fit["oof"]
+        elif system in models:
+            pred = np.stack([m.predict(data["profile"]) for m in models[system]], axis=1)
+        failures = (
+            explain_failures(data, pred, seeds, system, rng_seed, n_resamples)
+            if pred is not None
+            else {"estimable": False, "reason": "no trained model or class count"}
+        )
+        systems[system] = {"allocation": allocation, "failures": failures}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if stage == "train":
+        joblib.dump(fitted, out_dir / MODELS_FILE)
+    summary = {"stage": stage, "seeds": list(seeds), "systems": systems,
+               "label": label_text(seed_id)}
+    target.write_text(json.dumps(summary, indent=2, sort_keys=True, default=float))
+    return summary
