@@ -525,6 +525,16 @@ def _map_file(
         return "test helper: tests naming it", _helper_paths(
             path, tier, root, warnings
         )
+    if (
+        len(parts) == 3
+        and parts[:2] == (PACKAGE, "rq5")
+        and path.endswith(".py")
+    ):
+        stem = Path(path).stem
+        test = f"tests/unit/test_rq5_{stem}.py"
+        if not (root / test).is_file():
+            warnings.append(f"{path} has no test ({test})")
+        return "rq5 module: its test file", _exists(root, test)
     if len(parts) == 2 and parts[0] == PACKAGE and path.endswith(".py"):
         return _module_paths(
             Path(path).stem, graph, reverse, root, core, warnings

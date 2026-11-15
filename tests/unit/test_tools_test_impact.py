@@ -1188,3 +1188,16 @@ def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:
     assert sel.tiers["integration"] == [] or all(
         pattern.search((ROOT / p).read_text()) for p in sel.tiers["integration"]
     )
+
+
+def test_rq5_module_selects_only_its_own_test(repo: Path) -> None:
+    """A change to ``lpcstudy/rq5/<m>.py`` selects ``tests/unit/test_rq5_<m>.py``.
+
+    Reference: the mapping stated in the RQ5-01 row of the master plan, applied
+    by hand to a synthetic file pair. A module without a test file selects
+    nothing and warns. Exact equality.
+    """
+    write(repo, "tests/unit/test_rq5_store.py", "def test_a():\n    pass\n")
+    sel = pick(repo, ["lpcstudy/rq5/store.py", "lpcstudy/rq5/nothing.py"])
+    assert sel.tiers["unit"] == [UNIT + "test_rq5_store.py"]
+    assert any("rq5/nothing.py has no test" in w for w in sel.warnings)
