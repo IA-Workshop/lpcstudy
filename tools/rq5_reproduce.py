@@ -11,8 +11,13 @@ two stored references (``states/<system>.npz`` and ``results.json``):
 * ``full``: the DEV-1 full-preset run (the first 1000 test states).
 
 Tiers.
-CP side, bitwise and mandatory: ``context.main_digest``, ``cp_err_full``,
-``E_C`` (and ``E_P``, ``C``), ``eps_s``, ``oracle_state``.
+CP side, bitwise and mandatory: ``cp_err_full``, ``eps_s``, ``oracle_state``
+and, when the reference has the same number of test states, the
+``context.main_digest`` (a digest of a trajectory whose length depends on
+``n_test`` cannot match a reference with another ``n_test``; the prefix
+leaves then carry the check). The regrouped moments ``E_C``, ``E_P``, ``C`` are
+held to the summation-error bound of AM-6b (``sum_bound``), not to bitwise
+equality, because regrouping changes the order of the reduction.
 PLP side, bitwise if the estimator ``weights_digest`` equals the reference's;
 a difference with equal digests is classed DEF-0033 and listed. Otherwise
 tier T3: report the maximum difference and every differing leaf, and require
@@ -25,6 +30,11 @@ Usage (GPU, under the lock, in the background)::
         XLA_PYTHON_CLIENT_PREALLOCATE=false \\
         python tools/rq5_reproduce.py --seed-id DEV-1 --preset phasej \\
         --reference-phasej DIR --reference-full DIR --out runs/dev/rq5/reproduce
+
+Offline re-evaluation of a stored ``reproduction.json`` (no GPU)::
+
+    python tools/rq5_reproduce.py --reevaluate reproduction.json \\
+        --reference-phasej DIR --reference-full DIR --out DIR
 
 Exit codes: 0 all required checks pass; 1 a CP leaf differs or T3 fails;
 64 a refused seed or argument.
@@ -62,6 +72,7 @@ MOMENT_STATES = 1000
 MOMENT_GROUPS = 8
 BOOTSTRAP_DRAWS = 2000
 LEVEL = 0.95
+UNIT_ROUNDOFF = 2.0**-53
 LOG = logging.getLogger("rq5_reproduce")
 
 
@@ -111,6 +122,44 @@ def compare(new: np.ndarray, ref: np.ndarray) -> dict[str, object]:
         "differing": int(diff.sum()),
         "total": int(diff.size),
         "max_abs": float(delta[diff].max()) if diff.any() else 0.0,
+    }
+
+
+def sum_bound(terms: int) -> float:
+    """Return the relative bound on two float64 means of ``terms`` terms.
+
+    A recursive sum of ``n`` terms has error at most
+    ``gamma_{n-1} * sum|x_i|`` with ``gamma_k = k u / (1 - k u)`` and
+    ``u = 2**-53``; the division by ``n`` adds one rounding. Two different
+    orders of the same terms therefore differ by at most ``2 gamma_n`` times
+    ``mean|x_i|``, an upper bound for any reduction order or blocking.
+
+    Parameters
+    ----------
+    terms : int
+        Number of terms in the reduction (the oracle draws).
+
+    Returns
+    -------
+    float
+        ``2 gamma_n``.
+    """
+    k = terms * UNIT_ROUNDOFF
+    return 2.0 * k / (1.0 - k)
+
+
+def bounded(
+    new: np.ndarray, ref: np.ndarray, scale: np.ndarray, terms: int
+) -> dict[str, object]:
+    """Check ``|new - ref| <= sum_bound(terms) * scale`` state by state."""
+    bound = sum_bound(terms)
+    ratio = np.abs(new - ref) / np.maximum(scale, 1e-300) / bound
+    return {
+        "terms": terms,
+        "bound_rel": bound,
+        "max_ratio_to_bound": float(ratio.max()),
+        "violations": int((ratio > 1.0).sum()),
+        "pass": bool((ratio <= 1.0).all()),
     }
 
 
@@ -201,8 +250,8 @@ def moment_cells(
 ) -> dict[str, object]:
     """Run the A4 moment cells (groups 1 and 8) and compare them.
 
-    Groups of 1 must equal the reference moments at H_ref bitwise; the
-    8-group combination is reported against the 1-group moments.
+    The moments are compared with the reference and between groupings under
+    ``sum_bound`` (AM-6b); ``eps_s`` stays bitwise.
     """
     cfg = study.config
     cell = result.cell
@@ -229,23 +278,44 @@ def moment_cells(
     one = combine_groups(runs[1])
     eight = combine_groups(runs[MOMENT_GROUPS])
     col = cfg.reference_horizon - 1
+    terms = cfg.n_oracle_draws
     names = {"sq_cp": "E_C", "sq_plp": "E_P", "cross": "C"}
-    out: dict[str, object] = {"states": MOMENT_STATES}
+    ref_c = states["split/test/E_C"][:, col]
+    ref_p = states["split/test/E_P"][:, col]
+    scales = {
+        "sq_cp": ref_c,
+        "sq_plp": ref_p,
+        "cross": np.sqrt(ref_c * ref_p),
+    }
+    out: dict[str, object] = {"states": MOMENT_STATES, "terms": terms}
     for key, leaf in names.items():
-        out[f"groups1_vs_reference_{leaf}"] = compare(
-            one[key][:, 0], states[f"split/test/{leaf}"][:, col]
-        )
-        scale = np.maximum(np.abs(one[key][:, 0]), 1e-300)
-        out[f"groups{MOMENT_GROUPS}_vs_groups1_{leaf}_max_rel"] = float(
-            np.max(np.abs(eight[key][:, 0] - one[key][:, 0]) / scale)
+        ref = states[f"split/test/{leaf}"][:, col]
+        out[f"groups1_vs_reference_{leaf}"] = compare(one[key][:, 0], ref) | {
+            "bounded": bounded(one[key][:, 0], ref, scales[key], terms)
+        }
+        out[f"groups{MOMENT_GROUPS}_vs_groups1_{leaf}"] = bounded(
+            eight[key][:, 0], one[key][:, 0], scales[key], terms
         )
     out["groups1_vs_reference_eps_s"] = compare(
         one["analog_seed"], states["split/test/eps_s"]
     )
+    out["pass"] = moment_pass(out)
     out["clip_entries"] = {
         str(g): run.clip_entries for g, run in runs.items()
     }
     return out
+
+
+def moment_pass(cells: dict[str, object]) -> bool:
+    """Return whether every moment comparison of ``cells`` meets its bound."""
+    flags = []
+    for key, value in cells.items():
+        if isinstance(value, dict):
+            entry = value.get("bounded", value)
+            if "pass" in entry:
+                flags.append(bool(entry["pass"]))
+    flags.append(cells["groups1_vs_reference_eps_s"].get("differing", 1) == 0)
+    return all(flags)
 
 
 def check_system(
@@ -282,6 +352,9 @@ def check_system(
         table = {
             leaf: compare(leaves[leaf], ref_leaves[leaf]) for leaf in leaves
         }
+        main_comparable = len(ref_leaves["cp_err_full"]) == len(
+            leaves["cp_err_full"]
+        )
         main_equal = ctx.meta["main_digest"] == ref_digests["main_digest"]
         digest_equal = bool(new_digests) and all(
             value in ref_digests["weights"].values()
@@ -289,7 +362,7 @@ def check_system(
         )
         cp_leaves = ("cp_err_full", "eps_s", "oracle_state")
         moment_leaves = ("E_C", "E_P", "C")
-        cp_pass &= main_equal and all(
+        cp_pass &= (main_equal or not main_comparable) and all(
             table[leaf].get("differing", 1) == 0 for leaf in cp_leaves
         )
         plp_leaves = [
@@ -299,6 +372,7 @@ def check_system(
         ]
         block = {
             "main_digest_equal": main_equal,
+            "main_digest_comparable": main_comparable,
             "weights_digest_equal": digest_equal,
             "leaves": table,
             "plp_side_differing_leaves": plp_leaves,
@@ -334,6 +408,7 @@ def check_system(
     report["moment_cells"] = moment_cells(
         study, result, reference_arrays(first, system)
     )
+    cp_pass &= bool(report["moment_cells"]["pass"])
     report["cp_pass"] = bool(cp_pass)
     report["t3_pass"] = bool(t3_pass)
     LOG.info(
@@ -342,19 +417,118 @@ def check_system(
     return report
 
 
+def aggregate_leaf(
+    stored: dict[str, object], scale: np.ndarray, terms: int, relative: bool
+) -> dict[str, object]:
+    """Bound a stored max difference by the largest per-state scale.
+
+    The offline form of ``bounded``: only the maximum difference was stored,
+    so it is compared with ``sum_bound(terms) * max(scale)``. It is necessary
+    but weaker than the per-state check of a live run.
+    """
+    bound = sum_bound(terms)
+    top = float(scale.max())
+    worst = float(stored["value"]) * (top if relative else 1.0)
+    ratio = worst / (bound * top)
+    return {
+        "terms": terms,
+        "bound_rel": bound,
+        "max_ratio_to_bound": ratio,
+        "pass": bool(ratio <= 1.0),
+        "form": "aggregate",
+        "status": "within" if ratio <= 1.0 else "inconclusive",
+    }
+
+
+def reevaluate(
+    record: dict[str, object],
+    references: dict[str, Path],
+    terms: int,
+    n_test: int,
+) -> dict[str, object]:
+    """Recompute ``cp_pass`` of a stored reproduction under AM-6b, offline."""
+    for system, report in record["systems"].items():
+        cells = report["moment_cells"]
+        states = reference_arrays(next(iter(references.values())), system)
+        col = PRESETS[record["preset"]].reference_horizon - 1
+        ref_c = states["split/test/E_C"][:MOMENT_STATES, col]
+        ref_p = states["split/test/E_P"][:MOMENT_STATES, col]
+        scales = {
+            "E_C": ref_c,
+            "E_P": ref_p,
+            "C": np.sqrt(ref_c * ref_p),
+        }
+        checks = {}
+        for leaf, scale in scales.items():
+            checks[f"groups1_vs_reference_{leaf}"] = aggregate_leaf(
+                {"value": cells[f"groups1_vs_reference_{leaf}"]["max_abs"]},
+                scale,
+                terms,
+                False,
+            )
+            key = f"groups{MOMENT_GROUPS}_vs_groups1_{leaf}_max_rel"
+            top = float(
+                np.abs(states[f"split/test/{leaf}"][:MOMENT_STATES, col]).max()
+            )
+            checks[f"groups{MOMENT_GROUPS}_vs_groups1_{leaf}"] = (
+                aggregate_leaf(
+                    {"value": cells[key] * top}, scale, terms, False
+                )
+            )
+        eps_ok = cells["groups1_vs_reference_eps_s"]["differing"] == 0
+        moment_ok = eps_ok and all(c["pass"] for c in checks.values())
+        report["moment_cells_am6b"] = checks | {"eps_s_bitwise": eps_ok}
+        cp_ok = moment_ok
+        for name, directory in references.items():
+            block = report["references"][name]
+            ref_rows = len(
+                reference_arrays(directory, system)["split/test/cp_err_full"]
+            )
+            comparable = ref_rows == n_test
+            block["main_digest_comparable"] = comparable
+            cp_leaves = ("cp_err_full", "eps_s", "oracle_state")
+            cp_ok &= (block["main_digest_equal"] or not comparable) and all(
+                block["leaves"][leaf]["differing"] == 0 for leaf in cp_leaves
+            )
+        report["cp_pass_original"] = report["cp_pass"]
+        report["cp_pass"] = bool(cp_ok)
+    record["passed_original"] = record["passed"]
+    record["passed"] = all(
+        r["cp_pass"] and r["t3_pass"] for r in record["systems"].values()
+    )
+    record["amendment"] = "AM-6b offline re-evaluation"
+    return record
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the reproduction; return the exit code."""
     args = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n")[0], allow_abbrev=False
     )
-    parser.add_argument("--seed-id", required=True)
+    parser.add_argument("--seed-id")
+    parser.add_argument("--reevaluate", type=Path)
     parser.add_argument("--preset", default="phasej", choices=sorted(PRESETS))
     parser.add_argument("--reference-phasej", type=Path, required=True)
     parser.add_argument("--reference-full", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--systems", nargs="*")
     options = parser.parse_args(args)
+    if options.reevaluate is not None:
+        record = json.loads(options.reevaluate.read_text())
+        refs = {"phasej": options.reference_phasej}
+        if options.reference_full is not None:
+            refs["full"] = options.reference_full
+        preset = PRESETS[record["preset"]]
+        done = reevaluate(record, refs, preset.n_oracle_draws, preset.n_test)
+        options.out.mkdir(parents=True, exist_ok=True)
+        (options.out / "reproduction_am6b.json").write_text(
+            json.dumps(done, indent=1, default=str)
+        )
+        print(json.dumps({"passed": done["passed"], "label": LABEL}))
+        return 0 if done["passed"] else 1
+    if options.seed_id is None:
+        parser.error("--seed-id is required unless --reevaluate is given")
     try:
         seed = resolve_seed(options.seed_id, args)
     except (RQ5Refusal, SeedRefusal) as err:
