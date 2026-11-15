@@ -307,9 +307,22 @@ calibration states, and the first 1000 test states (the test sweep), sit at the
 same time indices as in ``full``.
 """
 
+RQ5HD = replace(
+    FULL,
+    name="rq5hd",
+    embedding_dim=10,
+    core_systems=("rossler_hyper",),
+    robustness_systems=(),
+)
+"""``full`` on rossler_hyper alone at D = 10 (RQ5-09, T5cf section 5.1).
+
+The D = 7 gate is ``full`` with ``--systems rossler_hyper``.
+"""
+
 PRESETS: dict[str, StudyConfig] = {
     "full": FULL,
     "phasej": PHASEJ,
     "pilot": PILOT,
+    "rq5hd": RQ5HD,
     "smoke": SMOKE,
 }

@@ -1570,3 +1570,19 @@ def test_check_tree_unchanged_function_level() -> None:
         with pytest.raises(SeedRefusal) as caught:
             check_tree_unchanged(CLEAN_COMMIT, commit, dirty)
         assert PREFIX + caught.value.reason == CHANGED_LINE
+
+
+def test_rq5hd_preset_is_selectable_and_sets_the_gate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``--preset rq5hd`` runs rossler_hyper alone at D = 10 (RQ5-09).
+
+    Reference: the plan row RQ5-09, written out here: embedding_dim 10, core
+    systems ``["rossler_hyper"]``, name ``rq5hd``. Exact equality of the
+    ``config`` record of the run.
+    """
+    config = _fake_config(["--preset", "rq5hd"], tmp_path, monkeypatch)
+    assert config["name"] == "rq5hd"
+    assert config["embedding_dim"] == 10
+    assert list(config["core_systems"]) == ["rossler_hyper"]
