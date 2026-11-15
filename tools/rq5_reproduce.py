@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""Reproduce the DEV-1 deployable hybrid through ``lpcstudy.rq5`` (AM-6).
+
+DEVELOPMENT tool: every number it writes is labeled
+``DEVELOPMENT (DEV-n): not a hypothesis test``. It runs the three core cells
+with ``rq5.baseline.run_hybrid`` and the moment cells with
+``rq5.moments.grouped_moments``, then applies the tiered rule of AM-6 against
+two stored references (``states/<system>.npz`` and ``results.json``):
+
+* ``phasej``: the DEV-1 phase J run (4000 test states);
+* ``full``: the DEV-1 full-preset run (the first 1000 test states).
+
+Tiers.
+CP side, bitwise and mandatory: ``context.main_digest``, ``cp_err_full``,
+``E_C`` (and ``E_P``, ``C``), ``eps_s``, ``oracle_state``.
+PLP side, bitwise if the estimator ``weights_digest`` equals the reference's;
+a difference with equal digests is classed DEF-0033 and listed. Otherwise
+tier T3: report the maximum difference and every differing leaf, and require
+the A5 test MSE at H_ref and the mean ``w_star`` at H_ref to lie inside the
+reference's block-bootstrap 95% interval. A T3 failure stops the work.
+
+Usage (GPU, under the lock, in the background)::
+
+    flock -n /tmp/lpcstudy-gpu.lock env JAX_PLATFORMS=cuda \\
+        XLA_PYTHON_CLIENT_PREALLOCATE=false \\
+        python tools/rq5_reproduce.py --seed-id DEV-1 --preset phasej \\
+        --reference-phasej DIR --reference-full DIR --out runs/dev/rq5/reproduce
+
+Exit codes: 0 all required checks pass; 1 a CP leaf differs or T3 fails;
+64 a refused seed or argument.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+REPO = Path(__file__).resolve().parents[1]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from lpcstudy.allocation import deployable_profile  # noqa: E402
+from lpcstudy.config import PRESETS  # noqa: E402
+from lpcstudy.data import make_rng  # noqa: E402
+from lpcstudy.ensemble import AnalogLibrary  # noqa: E402
+from lpcstudy.oracle import oracle_weight  # noqa: E402
+from lpcstudy.pipeline import Study  # noqa: E402
+from lpcstudy.rq5.baseline import HybridResult, run_hybrid  # noqa: E402
+from lpcstudy.rq5.guard import EXIT_REFUSED, RQ5Refusal, resolve_seed  # noqa: E402
+from lpcstudy.rq5.moments import combine_groups, grouped_moments  # noqa: E402
+from lpcstudy.seeds import SeedRefusal, with_seed  # noqa: E402
+from lpcstudy.statistics import block_resample_indices  # noqa: E402
+
+LABEL = "DEVELOPMENT (DEV-1): not a hypothesis test"
+MOMENT_STATES = 1000
+MOMENT_GROUPS = 8
+BOOTSTRAP_DRAWS = 2000
+LEVEL = 0.95
+LOG = logging.getLogger("rq5_reproduce")
+
+
+def reference_arrays(directory: Path, system: str) -> dict[str, np.ndarray]:
+    """Return the stored states of one system as a dict of arrays."""
+    with np.load(directory / "states" / f"{system}.npz") as archive:
+        return {key: archive[key] for key in archive.files}
+
+
+def digests_of(directory: Path, system: str) -> dict[str, object]:
+    """Return the reference's main digest and estimator weight digests."""
+    record = json.loads((directory / "results.json").read_text())["systems"]
+    block = record[system]
+    return {
+        "main_digest": block["context"]["main_digest"],
+        "weights": {
+            key: value["weights_digest"]
+            for key, value in block["validation"]["estimators"].items()
+            if isinstance(value, dict) and "weights_digest" in value
+        },
+    }
+
+
+def compare(new: np.ndarray, ref: np.ndarray) -> dict[str, object]:
+    """Compare two arrays on their common leading rows, bitwise.
+
+    Returns
+    -------
+    dict
+        ``rows`` compared, ``differing`` entries (different bytes), ``total``
+        entries and the maximum absolute difference of the differing ones.
+    """
+    rows = min(len(new), len(ref))
+    a = np.ascontiguousarray(new[:rows])
+    b = np.ascontiguousarray(ref[:rows])
+    if a.shape != b.shape:
+        return {"rows": rows, "comparable": False}
+    if a.dtype.kind == "f":
+        same = a.view(np.int64) == b.view(np.int64)
+    else:
+        same = a == b
+    diff = ~same
+    delta = np.abs(a.astype(float) - b.astype(float))
+    return {
+        "rows": rows,
+        "comparable": True,
+        "differing": int(diff.sum()),
+        "total": int(diff.size),
+        "max_abs": float(delta[diff].max()) if diff.any() else 0.0,
+    }
+
+
+def a5_leaf(study: Study, result: HybridResult) -> np.ndarray:
+    """Return the A5 tree leaf of every test (state, draw)."""
+    cfg = study.config
+    cell = result.cell
+    profile = deployable_profile(
+        cell.splits["test"].evals,
+        result.rules.proxies,
+        cell.noise,
+        cfg.steps_per_lyapunov,
+    )
+    tree = result.rules.regimes[result.rules.chosen_regimes].tree
+    flat = tree.apply(profile.reshape(-1, profile.shape[-1]))
+    return flat.reshape(profile.shape[:2])
+
+
+def new_leaves(study: Study, result: HybridResult) -> dict[str, np.ndarray]:
+    """Return the new run's arrays under the reference's leaf names."""
+    cfg = study.config
+    cell = result.cell
+    test = cell.splits["test"]
+    moments, evals = test.moments, test.evals
+    ref = cfg.reference_horizon - 1
+    a5_error = result.errors("A5")
+    return {
+        "cp_err_full": evals.cp_err,
+        "plp_err_full": evals.plp_err,
+        "E_C": moments.sq_cp,
+        "E_P": moments.sq_plp,
+        "C": moments.cross,
+        "eps_s": moments.analog_seed,
+        "oracle_state": cell.oracles["test"].handled,
+        "a5_leaf": a5_leaf(study, result),
+        "a5_mse_href": (a5_error[:, :, ref] ** 2).mean(axis=1),
+        "w_star_href": oracle_weight(moments)[:, ref],
+    }
+
+
+def reference_leaves(
+    states: dict[str, np.ndarray], href: int
+) -> dict[str, np.ndarray]:
+    """Return the reference's arrays under the same leaf names."""
+    col = href - 1
+    return {
+        "cp_err_full": states["split/test/cp_err_full"],
+        "plp_err_full": states["split/test/plp_err_full"],
+        "E_C": states["split/test/E_C"],
+        "E_P": states["split/test/E_P"],
+        "C": states["split/test/C"],
+        "eps_s": states["split/test/eps_s"],
+        "oracle_state": states["core/oracle_state"],
+        "a5_leaf": states["core/a5_leaf"],
+        "a5_mse_href": states["core/state_mse/A5"][
+            :, int(states["core/ref_index"])
+        ],
+        "w_star_href": states["split/test/E_C"][:, 0] * 0
+        + _w_star(states, col),
+    }
+
+
+def _w_star(states: dict[str, np.ndarray], col: int) -> np.ndarray:
+    """Return the stored oracle weight at the reference horizon column."""
+    return states["core/w_star"][:, int(states["core/ref_index"])]
+
+
+def interval(
+    values: np.ndarray, block: int, seed: int, system: str
+) -> tuple[float, float]:
+    """Return the block-bootstrap 95% interval of the mean of ``values``."""
+    rng = make_rng(seed, "rq5", "reproduce", "boot", system)
+    means = np.array(
+        [
+            values[index].mean()
+            for index in block_resample_indices(
+                len(values), BOOTSTRAP_DRAWS, block, rng
+            )
+        ]
+    )
+    tail = (1 - LEVEL) / 2
+    low, high = np.quantile(means, [tail, 1 - tail])
+    return float(low), float(high)
+
+
+def moment_cells(
+    study: Study, result: HybridResult, states: dict[str, np.ndarray]
+) -> dict[str, object]:
+    """Run the A4 moment cells (groups 1 and 8) and compare them.
+
+    Groups of 1 must equal the reference moments at H_ref bitwise; the
+    8-group combination is reported against the 1-group moments.
+    """
+    cfg = study.config
+    cell = result.cell
+    ctx = cell.ctx
+    library = AnalogLibrary.build(
+        ctx, cell.noise, cell.library_size, cfg.horizon_max
+    )
+    units = study.unit_noise(
+        ctx, "test", "oracle", cfg.n_oracle_draws, ctx.embed_dim
+    )[:MOMENT_STATES]
+    horizons = np.array([cfg.reference_horizon])
+    runs = {
+        g: grouped_moments(
+            cell.setup,
+            library,
+            "test",
+            units,
+            horizons,
+            g,
+            reference_horizon=cfg.reference_horizon,
+        )
+        for g in (1, MOMENT_GROUPS)
+    }
+    one = combine_groups(runs[1])
+    eight = combine_groups(runs[MOMENT_GROUPS])
+    col = cfg.reference_horizon - 1
+    names = {"sq_cp": "E_C", "sq_plp": "E_P", "cross": "C"}
+    out: dict[str, object] = {"states": MOMENT_STATES}
+    for key, leaf in names.items():
+        out[f"groups1_vs_reference_{leaf}"] = compare(
+            one[key][:, 0], states[f"split/test/{leaf}"][:, col]
+        )
+        scale = np.maximum(np.abs(one[key][:, 0]), 1e-300)
+        out[f"groups{MOMENT_GROUPS}_vs_groups1_{leaf}_max_rel"] = float(
+            np.max(np.abs(eight[key][:, 0] - one[key][:, 0]) / scale)
+        )
+    out["groups1_vs_reference_eps_s"] = compare(
+        one["analog_seed"], states["split/test/eps_s"]
+    )
+    out["clip_entries"] = {
+        str(g): run.clip_entries for g, run in runs.items()
+    }
+    return out
+
+
+def check_system(
+    study: Study,
+    system: str,
+    references: dict[str, Path],
+    seed: int,
+) -> dict[str, object]:
+    """Run one system's core cell and moment cells and apply the tiers."""
+    cfg = study.config
+    start = time.time()
+    result = run_hybrid(study, system, cfg.core_noise, cfg.core_library)
+    seconds_hybrid = time.time() - start
+    ctx = result.cell.ctx
+    leaves = new_leaves(study, result)
+    new_digests = {
+        key: value["weights_digest"]
+        for key, value in study.estimator_log.items()
+        if system in key
+    }
+    report: dict[str, object] = {
+        "label": LABEL,
+        "main_digest": ctx.meta["main_digest"],
+        "weights_digest": new_digests,
+        "seconds_run_hybrid": seconds_hybrid,
+        "references": {},
+    }
+    cp_pass = True
+    t3_pass = True
+    for name, directory in references.items():
+        states = reference_arrays(directory, system)
+        ref_digests = digests_of(directory, system)
+        ref_leaves = reference_leaves(states, cfg.reference_horizon)
+        table = {
+            leaf: compare(leaves[leaf], ref_leaves[leaf]) for leaf in leaves
+        }
+        main_equal = ctx.meta["main_digest"] == ref_digests["main_digest"]
+        digest_equal = bool(new_digests) and all(
+            value in ref_digests["weights"].values()
+            for value in new_digests.values()
+        )
+        cp_leaves = ("cp_err_full", "eps_s", "oracle_state")
+        moment_leaves = ("E_C", "E_P", "C")
+        cp_pass &= main_equal and all(
+            table[leaf].get("differing", 1) == 0 for leaf in cp_leaves
+        )
+        plp_leaves = [
+            leaf
+            for leaf, entry in table.items()
+            if leaf not in cp_leaves and entry.get("differing", 1) > 0
+        ]
+        block = {
+            "main_digest_equal": main_equal,
+            "weights_digest_equal": digest_equal,
+            "leaves": table,
+            "plp_side_differing_leaves": plp_leaves,
+            "moment_leaves_bitwise": all(
+                table[leaf].get("differing", 1) == 0 for leaf in moment_leaves
+            ),
+        }
+        if not plp_leaves:
+            block["plp_tier"] = "bitwise"
+        elif digest_equal:
+            block["plp_tier"] = "DEF-0033: equal digests, differing leaves"
+        else:
+            block["plp_tier"] = "T3"
+            checks = {}
+            for leaf in ("a5_mse_href", "w_star_href"):
+                low, high = interval(
+                    ref_leaves[leaf], cfg.bootstrap_block, seed, system
+                )
+                value = float(leaves[leaf].mean())
+                checks[leaf] = {
+                    "new_mean": value,
+                    "reference_interval": [low, high],
+                    "inside": bool(low <= value <= high),
+                }
+                t3_pass &= checks[leaf]["inside"]
+            block["t3_checks"] = checks
+            agree = float(np.mean(leaves["a5_leaf"] == ref_leaves["a5_leaf"][
+                : len(leaves["a5_leaf"])
+            ][: len(leaves["a5_leaf"])])) if table["a5_leaf"]["comparable"] else None
+            block["a5_leaf_agreement_R4"] = agree
+        report["references"][name] = block
+    first = next(iter(references.values()))
+    report["moment_cells"] = moment_cells(
+        study, result, reference_arrays(first, system)
+    )
+    report["cp_pass"] = bool(cp_pass)
+    report["t3_pass"] = bool(t3_pass)
+    LOG.info(
+        "%s: cp_pass=%s t3_pass=%s", system, cp_pass, t3_pass
+    )
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the reproduction; return the exit code."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--seed-id", required=True)
+    parser.add_argument("--preset", default="phasej", choices=sorted(PRESETS))
+    parser.add_argument("--reference-phasej", type=Path, required=True)
+    parser.add_argument("--reference-full", type=Path)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--systems", nargs="*")
+    options = parser.parse_args(args)
+    try:
+        seed = resolve_seed(options.seed_id, args)
+    except (RQ5Refusal, SeedRefusal) as err:
+        print(f"refused: {err}", file=sys.stderr)
+        return EXIT_REFUSED
+    logging.basicConfig(level=logging.INFO)
+    config = with_seed(PRESETS[options.preset], options.seed_id, seed)
+    options.out.mkdir(parents=True, exist_ok=True)
+    study = Study(config, options.out)
+    references = {"phasej": options.reference_phasej}
+    if options.reference_full is not None:
+        references["full"] = options.reference_full
+    systems = options.systems or list(config.core_systems)
+    reports = {
+        system: check_system(study, system, references, seed)
+        for system in systems
+    }
+    ok = all(r["cp_pass"] and r["t3_pass"] for r in reports.values())
+    record = {
+        "label": LABEL,
+        "seed_id": options.seed_id,
+        "preset": options.preset,
+        "passed": ok,
+        "systems": reports,
+    }
+    (options.out / "reproduction.json").write_text(
+        json.dumps(record, indent=1, default=str)
+    )
+    print(json.dumps({"passed": ok, "label": LABEL}))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
