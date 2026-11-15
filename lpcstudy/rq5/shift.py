@@ -560,8 +560,9 @@ def handling_record(
     Parameters
     ----------
     counters : mapping
-        ``handled_base`` and ``handled_mod`` per group ``(n, G, len(DRAW_COUNTERS))``
-        and ``clip_base`` and ``clip_mod`` per group ``(G, len(ENTRY_COUNTERS))``.
+        ``handled_base`` and ``handled_mod`` ``(n, len(DRAW_COUNTERS))``
+        and ``clip_base`` and ``clip_mod`` ``(len(ENTRY_COUNTERS),)``, each
+        summed over the groups.
     targets : ShiftTargets
         The labels.
     delta : float
@@ -814,8 +815,9 @@ def run(
     ``profile_deployable`` ``(n, E, 4)`` and ``delay_eval`` ``(n, E, p)`` in the
     baseline cell; ``oracle.npz`` holds ``oracle_sq_cp``, ``oracle_sq_plp`` and
     ``oracle_cross`` ``(n, G, nH)``, ``oracle_horizons``, ``oracle_handled``
-    ``(n, G, K)``, ``oracle_clip_entries`` ``(G, 3)`` and, in the baseline
-    cell, ``profile_oracle`` ``(n, r, 4)``.
+    ``(n, K)`` (summed over the groups), ``oracle_clip_entries`` ``(3,)`` and
+    ``profile_oracle`` ``(n, r, 4)`` (repeated over the draws). The key table
+    is in the docstring of ``lpcstudy.rq5.driver``.
 
     Parameters
     ----------

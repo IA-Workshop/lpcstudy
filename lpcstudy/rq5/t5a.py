@@ -52,6 +52,7 @@ BLOCK_SENSITIVITY: tuple[int, ...] = (20, 40)
 THETA_SENSITIVITY: tuple[float, ...] = (0.1, 0.3, 0.5)
 ERRORS_A_KEY = "errors_a5"
 ERRORS_B_KEY = "errors_ngrc"
+"""Store keys of the two methods; see the key table of ``rq5.driver``."""
 SEED_LABELS = ("rq5", "t5a")
 
 
