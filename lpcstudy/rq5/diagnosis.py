@@ -33,7 +33,7 @@ from lpcstudy.statistics import (
     percentile_interval,
 )
 
-SPEC = RQ5Spec("t5b", ("heldout",), ("lorenz63", "rossler", "chua"))
+SPEC = RQ5Spec("t5b", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
 HELD_OUT_SEEDS: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(10, 15))
 PRACTICAL_MARGIN = 0.05
 """Smallest macro-F1 difference read as meaningful (AM-12)."""
@@ -576,8 +576,16 @@ def run(
     stage: str,
     out_dir: Path,
     n_resamples: int = 10_000,
+    learner: Learner | None = None,
 ) -> Mapping[str, object]:
-    """Analyze the held-out predictions of T5b (the ``RQ5Run`` protocol).
+    """Run a T5b stage (the ``RQ5Run`` protocol).
+
+    Stage ``train`` builds the tables of DEV-1 to DEV-4 from the store, tunes
+    both models (``t5b_train.train_system``), writes the leave-one-seed-out
+    predictions of each training cell, the models and ``t5b_train.json``.
+    Stage ``heldout`` predicts each held-out cell with the trained models
+    (a system without a model is not estimable, counted), then analyzes the
+    predictions as below.
 
     ``seed_id`` keys the bootstrap stream. Each held-out seed goes through
     ``guard.resolve_seed``. A system is estimable if every category has at
@@ -592,10 +600,16 @@ def run(
     lpcstudy.rq5.guard.RQ5Refusal
         For a refused seed id.
     """
+    from lpcstudy.rq5 import t5b_train
+
     rng_seed = spec.check(seed_id, stage)
+    root = out_dir.parent if out_dir.name == "t5b" else out_dir
+    learner = learner or Learner(seed=rng_seed)
+    if stage == "train":
+        return t5b_train.run_train(spec, root, out_dir, learner, seed_id)
     for held_out in HELD_OUT_SEEDS:
         resolve_seed(held_out)
-    root = out_dir.parent if out_dir.name == "t5b" else out_dir
+    t5b_train.predict_heldout(spec, root, out_dir, HELD_OUT_SEEDS)
     results: dict[str, object] = {}
     deltas, hats, empties = {}, {}, {}
     for system in spec.systems:
@@ -604,6 +618,13 @@ def run(
             k: [] for k in ("y", "lpc", "emp", "state", "seed")
         }
         n_states = 0
+        if not all(
+            (store.cell_directory(root, h, system, cell.label)
+             / store.PREDICTIONS_FILE).exists()
+            for h in HELD_OUT_SEEDS
+        ):
+            results[system] = {"estimable": False, "reason": "no trained model"}
+            continue
         for position, held_out in enumerate(HELD_OUT_SEEDS):
             data = store.read_predictions(
                 store.cell_directory(root, held_out, system, cell.label)

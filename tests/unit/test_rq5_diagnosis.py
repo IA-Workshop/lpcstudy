@@ -236,4 +236,4 @@ def test_run_reads_store_and_refuses(tmp_path, monkeypatch) -> None:
     with pytest.raises(RQ5Refusal):
         diagnosis.run(diagnosis.SPEC, "DEV-5", "heldout", tmp_path)
     with pytest.raises(ValueError):
-        diagnosis.run(diagnosis.SPEC, "DEV-1", "train", tmp_path)
+        diagnosis.run(diagnosis.SPEC, "DEV-1", "predict", tmp_path)

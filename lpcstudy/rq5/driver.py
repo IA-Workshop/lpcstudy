@@ -448,6 +448,7 @@ def run_cell_record(
         "device": jax.default_backend(),
         "timings": timings,
         "digests": _digests(study, spec.system),
+        "taps": [int(ctx.embed_dim), int(ctx.delay)],
         "counters": counters,
         "label": LABEL.format(seed_id=cfg.seed_id),
         "peak_rss_mb": memory,
