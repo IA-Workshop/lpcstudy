@@ -1,6 +1,7 @@
 """T5e: corrective decision utility of the LPC and empirical policies.
 
-An action is 0 (none), 1 (enhance CP) or 2 (enhance PLP). Gains are
+An action is 0 (none), 1 (enhance CP) or 2 (enhance PLP, the G2 intervention,
+not validated; AM-42). Gains are
 ``dL_a = L0 - L_a`` in sigma_x^2 units at the 30-step window. The budget
 holds in expectation over a bootstrap, so every reference is recomputed on the
 rows it is given (AM-31). The cost-weighted oracle is the LP relaxation of the
@@ -24,6 +25,7 @@ from lpcstudy.rq5.explain import interval_summary, state_resamples
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.interventions import WINDOW, window_loss
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
+from lpcstudy.rq5.sweep import PLP_INTERVENTION
 from lpcstudy.rq5.t5b_train import (
     LENGTHS,
     NOISE,
@@ -313,6 +315,7 @@ class ActionRecord:
             json.dumps(
                 {
                     "label": LABEL,
+                    "plp_action": PLP_INTERVENTION,
                     "system": self.system,
                     "seed_id": self.seed_id,
                     "budget": self.budget,
@@ -842,6 +845,7 @@ def run(
     if stage == "train":
         joblib.dump(models, out_dir / MODELS_FILE)
     summary = {"stage": stage, "seeds": list(seeds), "systems": systems,
-               "average": average, "label": label_text(seed_id)}
+               "average": average, "plp_action": PLP_INTERVENTION,
+               "label": label_text(seed_id)}
     target.write_text(json.dumps(summary, indent=2, sort_keys=True, default=float))
     return summary

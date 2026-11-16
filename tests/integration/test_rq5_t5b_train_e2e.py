@@ -51,7 +51,7 @@ def write_seed(root, seed, system, n=N, gain_cp=None, rng_label="a"):
         "plp_err": one,
         "verify_noise": np.zeros((n, E, H)),
         "cp_err1": cp1,
-        "plp_err2_f2_30": plp2,
+        "plp_err2_g2": plp2,
         "profile_test": profile,
         "history": rng.standard_normal((n, E, WIDTH)),
     }

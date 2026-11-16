@@ -21,6 +21,10 @@ HYPER_SYSTEM = "rossler_hyper"
 BASE_NOISE = 0.01
 BASE_SIZE = 10_000
 RECALIBRATION_BUDGET = 200
+PLP_INTERVENTION = "G2, not validated"
+"""The PLP intervention every manifest cell stores for condition 2 (AM-42).
+
+The F2 candidates are not in the manifest: the driver runs G2 only."""
 TESTS: tuple[str, ...] = ("t5a", "t5b", "t5c", "t5e")
 ENHANCED_SIZE: dict[int, int | None] = {
     1_000: 10_000,
@@ -144,7 +148,8 @@ def build_manifest(seed_id: str) -> Manifest:
     """Return the manifest of every cell the sweep needs for one seed.
 
     The base cell, each applicable variation's cells, and the T5c condition
-    pairs are listed once per system, sorted by system, noise and size.
+    pairs are listed once per system, sorted by system, noise and size. Every
+    cell runs the PLP intervention ``PLP_INTERVENTION`` (AM-42).
 
     Raises
     ------

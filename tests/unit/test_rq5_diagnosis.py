@@ -199,11 +199,16 @@ def test_distinct_states_counts_pairs() -> None:
     assert out == {"A": 2, "B": 1, "C": 0, "D": 0}
 
 
-def _write_seed(root, seed_id, system, codes, rng) -> None:
+def _write_seed(root, seed_id, system, codes, rng, used=(0, 1, 2, 3)) -> None:
+    keep = np.isin(codes, used)
     deployable = {
         diagnosis.LABEL_KEY: codes,
-        diagnosis.PRED_LPC_KEY: np.where(rng.random(codes.shape) < 0.9, codes, 0).clip(0),
-        diagnosis.PRED_EMP_KEY: np.where(rng.random(codes.shape) < 0.5, codes, 1).clip(0),
+        diagnosis.PRED_LPC_KEY: np.where(
+            keep, np.where(rng.random(codes.shape) < 0.9, codes, used[0]), diagnosis.NOT_PRIMARY
+        ),
+        diagnosis.PRED_EMP_KEY: np.where(
+            keep, np.where(rng.random(codes.shape) < 0.5, codes, used[-1]), diagnosis.NOT_PRIMARY
+        ),
     }
     store.write_predictions(
         store.cell_directory(root, seed_id, system, "rho0.01_n10000"), deployable
@@ -213,8 +218,12 @@ def _write_seed(root, seed_id, system, codes, rng) -> None:
 def test_run_reads_store_and_refuses(tmp_path, monkeypatch) -> None:
     """``run`` reports an estimable and a non-estimable system and refuses DEV-5.
 
-    Reference: the construction. Lorenz and Chua hold 100 states per class per
-    seed (estimable); Rossler holds 3 primary origins (not estimable).
+    Reference: the construction. Lorenz holds 100 states per class per seed
+    and four trained categories; Chua holds the same labels but was trained on
+    A and D only (AM-42), so B and C are counted and its macro-F1 is the mean
+    of the A and D F1 values, computed here by explicit counting from the
+    stored predictions (1e-12: ratios of the same integer counts); Rossler
+    holds 3 primary origins (not estimable).
     """
     monkeypatch.setattr(guard, "freeze_exists", lambda: True)
     rng = make_rng(4, "test", "run")
@@ -225,13 +234,37 @@ def test_run_reads_store_and_refuses(tmp_path, monkeypatch) -> None:
                 codes[:3, 0] = 1
             else:
                 codes[:, 0] = np.arange(400) % 4
-            _write_seed(tmp_path, seed_id, system, codes, rng)
+            _write_seed(
+                tmp_path, seed_id, system, codes, rng,
+                (0, 3) if system == "chua" else (0, 1, 2, 3),
+            )
+    (tmp_path / "t5b_categories.json").write_text(
+        '{"lorenz63": ["A", "B", "C", "D"], "rossler": ["A", "B", "C", "D"], "chua": ["A", "D"]}'
+    )
     summary = diagnosis.run(
         diagnosis.SPEC, "DEV-1", "heldout", tmp_path, n_resamples=50
     )
     assert summary["systems"]["rossler"]["estimable"] is False
     assert summary["systems"]["lorenz63"]["estimable"] is True
     assert summary["h5b"]["systems"] == ("lorenz63", "chua")
+    chua = summary["systems"]["chua"]
+    assert chua["categories"] == ["A", "D"]
+    assert chua["distinct_states"] == {"A": 500, "B": 500, "C": 500, "D": 500}
+    assert chua["origins_dropped"] == {"B": 500, "C": 500}
+    scores = []
+    for klass in (0, 3):
+        tp = fp = fn = 0
+        for seed_id in diagnosis.HELD_OUT_SEEDS:
+            data = store.read_predictions(
+                store.cell_directory(tmp_path, seed_id, "chua", "rho0.01_n10000")
+            )
+            y, p = data[diagnosis.LABEL_KEY], data[diagnosis.PRED_LPC_KEY]
+            used = p != diagnosis.NOT_PRIMARY
+            tp += int(np.sum(used & (y == klass) & (p == klass)))
+            fp += int(np.sum(used & (y != klass) & (p == klass)))
+            fn += int(np.sum(used & (y == klass) & (p != klass)))
+        scores.append(2 * tp / (2 * tp + fp + fn))
+    assert chua["f1_lpc"] == pytest.approx(sum(scores) / 2, abs=1e-12)
     assert (tmp_path / "t5b_analysis.json").exists()
     with pytest.raises(RQ5Refusal):
         diagnosis.run(diagnosis.SPEC, "DEV-5", "heldout", tmp_path)

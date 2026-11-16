@@ -35,6 +35,7 @@ from lpcstudy.rq5.interventions import (
     window_loss,
 )
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
+from lpcstudy.rq5.sweep import PLP_INTERVENTION
 from lpcstudy.rq5.t5b_train import NOISE, SIZE, TRAIN_SEEDS, VARIANT, build_table
 from lpcstudy.statistics import (
     MIN_STATES,
@@ -851,6 +852,6 @@ def run(
     if stage == "train":
         joblib.dump(fitted, out_dir / MODELS_FILE)
     summary = {"stage": stage, "seeds": list(seeds), "systems": systems,
-               "label": label_text(seed_id)}
+               "plp_action": PLP_INTERVENTION, "label": label_text(seed_id)}
     target.write_text(json.dumps(summary, indent=2, sort_keys=True, default=float))
     return summary

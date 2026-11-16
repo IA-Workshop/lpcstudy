@@ -47,7 +47,7 @@ def write_seed(root, seed, system, n=N, gain_cp=None, rng_label="a"):
         "plp_err": one,
         "verify_noise": np.zeros((n, E, H)),
         "cp_err1": cp1,
-        "plp_err2_f2_30": plp2,
+        "plp_err2_g2": plp2,
         "profile_test": profile,
         "history": rng.standard_normal((n, E, WIDTH)),
     }
@@ -89,3 +89,103 @@ def test_table_labels_equal_bayes_labels_and_excludes_unstable(tmp_path) -> None
     assert np.all(table.codes[:8] == diagnosis.NOT_PRIMARY)
     assert table.status["borderline"] == 8 * E
     assert table.status["stable"] == (N - 8) * E
+
+
+SEEDS = ("DEV-1", "DEV-2", "DEV-3", "DEV-4")
+
+
+def _tables(per_class: dict[str, int]) -> dict[str, t5b_train.OriginTable]:
+    """Four seeds of one-draw tables; category ``c`` fills ``per_class[c]`` states per seed.
+
+    The LPC profile carries the category (one-hot plus N(0, 0.05)), the history is noise.
+    """
+    names = [c for c in t5b_train.CATEGORIES for _ in range(per_class[c])]
+    n = len(names)
+    tables = {}
+    for seed in SEEDS:
+        rng = make_rng(11, "am42-test", seed)
+        codes = np.searchsorted(np.asarray(t5b_train.CATEGORIES), names)[:, None]
+        profile = np.eye(4)[codes[:, 0]][:, None, :] + 0.05 * rng.standard_normal((n, 1, 4))
+        tables[seed] = t5b_train.OriginTable(
+            codes=codes, status={"total": n, "failed": n, "stable": n},
+            profile=profile, history=rng.standard_normal((n, 1, WIDTH)),
+            shared=rng.standard_normal((n, 1, 6)), taps=TAPS,
+        )
+    return tables
+
+
+def _hand_macro(y: np.ndarray, p: np.ndarray, categories) -> float:
+    """Mean over ``categories`` of 2 tp / (2 tp + fp + fn), by explicit counting."""
+    scores = []
+    for c in categories:
+        tp = sum(1 for a, b in zip(y, p) if a == c and b == c)
+        fp = sum(1 for a, b in zip(y, p) if a != c and b == c)
+        fn = sum(1 for a, b in zip(y, p) if a == c and b != c)
+        scores.append(2 * tp / (2 * tp + fp + fn) if tp + fp + fn else 0.0)
+    return sum(scores) / len(scores)
+
+
+def test_select_categories_boundary() -> None:
+    """The AM-27 rule keeps a class with exactly MIN_STATES = 50 states and drops 49, in order."""
+    counts = {"A": 60, "B": 49, "C": 10, "D": 50}
+    assert t5b_train.select_categories(counts) == ("A", "D")
+    assert t5b_train.select_categories({"A": 50, "B": 50, "C": 50, "D": 50}) == tuple("ABCD")
+
+
+@pytest.mark.parametrize(
+    ("per_class", "expected"),
+    [
+        ({"A": 40, "B": 10, "C": 10, "D": 40}, ("A", "D")),
+        ({"A": 30, "B": 30, "C": 30, "D": 30}, ("A", "B", "C", "D")),
+    ],
+)
+def test_train_system_macro_f1_over_categories_meeting_count(per_class, expected) -> None:
+    """Macro-F1 is taken over the categories meeting the count rule only, never merged.
+
+    Reference: F1 computed by explicit counting over ``expected`` from the stored
+    out-of-fold predictions; with B and C at 4 x 10 = 40 distinct states (below 50) the
+    categories are A and D and B and C are only counted. Equality to 1e-12 (both sides
+    are ratios of the same integer counts).
+    """
+    tables = _tables(per_class)
+    result = t5b_train.train_system(tables, t5b_train.Learner(seed=3, grid=t5b_train.GRID[:1]))
+    assert result["categories"] == list(expected)
+    assert result["estimable"]
+    for c in "BC":
+        assert result["origins"][c] == 4 * per_class[c]
+        assert result["distinct_states"][c] == 4 * per_class[c]
+    for seed, table in tables.items():
+        y = np.asarray(t5b_train.CATEGORIES)[table.codes[:, 0]]
+        y = y[np.isin(y, expected)]
+        for p in result["oof"][seed]:
+            assert set(p) <= set(expected)
+            assert len(p) == len(y)
+        hand = [_hand_macro(y, p, expected) for p in result["oof"][seed]]
+        assert result["oof_f1"][seed] == pytest.approx(hand, abs=1e-12)
+
+
+def test_predictions_drop_unused_categories_and_roundtrip(tmp_path) -> None:
+    """Prediction arrays hold only the used categories; labels keep B and C; categories reload."""
+    tables = _tables({"A": 40, "B": 10, "C": 10, "D": 40})
+    result = t5b_train.train_system(tables, t5b_train.Learner(seed=3, grid=t5b_train.GRID[:1]))
+    cats = tuple(result["categories"])
+    directory = tmp_path / "cell"
+    t5b_train.write_cell_predictions(directory, tables["DEV-1"], result["fits"], result["oof"]["DEV-1"], cats)
+    data = store.read_predictions(directory)
+    label = data[diagnosis.LABEL_KEY]
+    assert np.sum(label == 1) == 10 and np.sum(label == 2) == 10
+    for key in (diagnosis.PRED_LPC_KEY, diagnosis.PRED_EMP_KEY):
+        kept = data[key] != diagnosis.NOT_PRIMARY
+        assert kept.sum() == 80
+        assert set(np.unique(data[key][kept])) <= {0, 3}
+    t5b_train.save_models(tmp_path, {"lorenz63": result["fits"]}, {"lorenz63": cats})
+    assert t5b_train.load_categories(tmp_path) == {"lorenz63": ("A", "D")}
+
+
+def test_too_few_categories_is_not_estimable() -> None:
+    """One category meeting the count rule gives a not-estimable report with the counts."""
+    result = t5b_train.train_system(
+        _tables({"A": 40, "B": 5, "C": 5, "D": 10}), t5b_train.Learner(seed=3)
+    )
+    assert result["categories"] == ["A"] and not result["estimable"]
+    assert result["distinct_states"]["D"] == 40

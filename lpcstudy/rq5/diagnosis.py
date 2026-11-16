@@ -612,13 +612,15 @@ def run(
     t5b_train.predict_heldout(spec, root, out_dir, HELD_OUT_SEEDS)
     results: dict[str, object] = {}
     deltas, hats, empties = {}, {}, {}
+    categories_of = t5b_train.load_categories(out_dir)
     for system in spec.systems:
         cell = CellSpec(system, 0.01, 10_000)
         columns: dict[str, list[np.ndarray]] = {
             k: [] for k in ("y", "lpc", "emp", "state", "seed")
         }
         n_states = 0
-        if not all(
+        all_labels, all_state, all_seed = [], [], []
+        if system not in categories_of or not all(
             (store.cell_directory(root, h, system, cell.label)
              / store.PREDICTIONS_FILE).exists()
             for h in HELD_OUT_SEEDS
@@ -631,21 +633,37 @@ def run(
             )
             code = data[LABEL_KEY]
             n_states = code.shape[0]
-            rows, draws = np.nonzero(code != NOT_PRIMARY)
+            primary = np.nonzero(code != NOT_PRIMARY)
+            all_labels.append(np.asarray(CATEGORIES)[code[primary]])
+            all_state.append(primary[0])
+            all_seed.append(np.full(len(primary[0]), position))
+            rows, draws = np.nonzero(data[PRED_LPC_KEY] != NOT_PRIMARY)
             columns["y"].append(np.asarray(CATEGORIES)[code[rows, draws]])
             columns["lpc"].append(np.asarray(CATEGORIES)[data[PRED_LPC_KEY][rows, draws]])
             columns["emp"].append(np.asarray(CATEGORIES)[data[PRED_EMP_KEY][rows, draws]])
             columns["state"].append(rows)
             columns["seed"].append(np.full(len(rows), position))
         joined = {k: np.concatenate(v) for k, v in columns.items()}
-        counts = distinct_states(joined["y"], joined["state"], joined["seed"])
-        estimable = all(c >= MIN_STATES for c in counts.values())
-        row: dict[str, object] = {"distinct_states": counts, "estimable": estimable}
+        categories = categories_of[system]
+        counts = distinct_states(
+            np.concatenate(all_labels), np.concatenate(all_state),
+            np.concatenate(all_seed),
+        )
+        estimable = all(counts[c] >= MIN_STATES for c in categories)
+        row: dict[str, object] = {
+            "distinct_states": counts,
+            "categories": list(categories),
+            "origins_dropped": {
+                c: int(np.sum(np.concatenate(all_labels) == c))
+                for c in CATEGORIES if c not in categories
+            },
+            "estimable": estimable,
+        }
         if estimable:
             boot = paired_f1_bootstrap(
                 joined["y"], joined["lpc"], joined["emp"], joined["state"],
                 joined["seed"], n_states, rng_seed, system, HELD_OUT_SEEDS,
-                n_resamples=n_resamples,
+                n_resamples=n_resamples, labels=categories,
             )
             deltas[system], hats[system] = boot.delta, boot.delta_hat
             empties[system] = boot.empty_share

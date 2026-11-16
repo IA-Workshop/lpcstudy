@@ -42,13 +42,14 @@ states). Horizon columns run over steps 1 to ``H`` unless stated.
   (``t5a.ERRORS_B_KEY``); it is absent otherwise and the T5a analysis then
   fails with a ``KeyError``.
 
-``deployable.npz``, cells with a CP enhancement (``ENHANCED_SIZE``) or PLP
-variants, steps 1 to 36:
+``deployable.npz``, every cell (the CP enhancement, ``ENHANCED_SIZE``, only
+where one exists), steps 1 to 36:
 
 * ``cp_err1`` ``(n, E, 36)``, ``distance1`` ``(n, E)``: condition 1 (CP with
   the library of ``ENHANCED_SIZE``).
-* ``plp_err2_<variant>`` ``(n, E, 36)``, ``lm_residual2_<variant>`` ``(n, E)``:
-  condition 2 for each name of ``PLP_CANDIDATES``.
+* ``plp_err2_g2`` ``(n, E, 36)``, ``lm_residual2_g2`` ``(n, E)``: condition 2,
+  the PLP intervention G2 (AM-42), stored for every origin and labelled
+  ``PLP_INTERVENTION`` ("G2, not validated"). The F2 candidates are not run.
 
 ``deployable.npz``, T5c cells (the pairs of ``sweep.CHANGED_PAIRS``):
 
@@ -62,7 +63,7 @@ variants, steps 1 to 36:
 * ``oracle_errors_a4o``, ``oracle_errors_astar`` ``(n, E, nE)``: the rules
   that use oracle seeds or moments, at the evaluation horizons.
 * T5b cells: ``oracle_analog_seed_sq_0``, ``oracle_analog_seed_sq_1``,
-  ``oracle_est_seed_sq_0`` and ``oracle_est_seed_sq_<variant>`` ``(n, E)``.
+  ``oracle_est_seed_sq_0`` and ``oracle_est_seed_sq_g2`` ``(n, E)``.
 
 ``oracle.npz``, T5c cells:
 
@@ -82,9 +83,10 @@ them to ``t5b_predictions.npz`` (``store.write_predictions``).
 
 ``meta.json``: ``commit``, ``device``, ``timings`` (seconds per step),
 ``costs`` (seconds per origin of each action on the driver's device, from the
-``conditions`` timings: ``cp`` for condition 1 where it ran, ``plp_<variant>``
-for each condition 2, and ``origins``; T5e reads them unless it is given frozen
+``conditions`` timings: ``cp`` for condition 1 where it ran, ``plp_g2``
+for condition 2, and ``origins``; T5e reads them unless it is given frozen
 constants),
+``plp_intervention`` ("G2, not validated"),
 ``digests`` (``main_digest`` and the estimator ``weights_digest`` entries),
 ``counters`` (draw counters, clip entries, condition checks) and ``label``.
 """
@@ -118,21 +120,24 @@ from lpcstudy.rq5 import store
 from lpcstudy.rq5.baseline import HybridResult, run_hybrid
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.interventions import (
-    PLP_CANDIDATES,
+    MULTISTART,
     analog_seed_sq,
+    candidate_starts,
     condition_errors,
     cp_forecast,
-    enhanced_estimator,
     estimate_seed_sq,
+    multistart_forecast,
     plp_forecast,
 )
 from lpcstudy.rq5.moments import GroupMoments, grouped_moments
 from lpcstudy.rq5.origins import EvalOrigins, build_origins, training_series
 from lpcstudy.rq5.spec import CellSpec, Manifest
-from lpcstudy.rq5.sweep import CHANGED_PAIRS, ENHANCED_SIZE
+from lpcstudy.rq5.sweep import CHANGED_PAIRS, ENHANCED_SIZE, PLP_INTERVENTION
 from lpcstudy.seeds import with_seed
 
 LOG = logging.getLogger("rq5_driver")
+PLP_ACTION = "G2"
+"""The stored PLP condition-2 intervention (AM-42)."""
 INTERVENTION_STEPS = 36
 MOMENT_DRAWS = 800
 MOMENT_GROUPS = 8
@@ -272,25 +277,27 @@ def _conditions(
             ctx, lib_big, times, n_draws
         )
         record["seconds"]["cond1"] = time.time() - start
-    for name, starts, refine in PLP_CANDIDATES:
-        start = time.time()
-        estimator = enhanced_estimator(setup.estimator, starts, refine)
-        plp2, est2, lm2, replaced = plp_forecast(
-            setup, estimator, evals.inputs, steps
-        )
-        key = name.lower().replace("-", "_")
-        deployable[f"plp_err2_{key}"], clips = _arm_errors(
-            plp2, truth, "plp"
-        )
-        clips["replaced"] = replaced
-        record["clips"][f"cond2_{key}"] = clips
-        deployable[f"lm_residual2_{key}"] = lm2.residual.reshape(
-            len(times), n_draws
-        )
-        oracle[f"oracle_est_seed_sq_{key}"] = estimate_seed_sq(
-            ctx, est2, times, n_draws
-        )
-        record["seconds"][f"cond2_{key}"] = time.time() - start
+    start = time.time()
+    extra = candidate_starts(
+        PLP_ACTION, setup.estimator, library, evals.inputs.reshape(-1, ctx.embed_dim),
+        make_rng(cfg.seed, spec.system, "rq5-11b-starts"),
+    )
+    plp2, est2, lm2, counts = multistart_forecast(
+        setup, setup.estimator, evals.inputs, steps, extra,
+        MULTISTART[PLP_ACTION],
+    )
+    key = PLP_ACTION.lower()
+    deployable[f"plp_err2_{key}"], clips = _arm_errors(plp2, truth, "plp")
+    clips["replaced"] = counts["replaced"]
+    clips["nonfinite_cost"] = counts["nonfinite_cost"]
+    clips["nonfinite_jacobian"] = counts["nonfinite_jacobian"]
+    record["clips"][f"cond2_{key}"] = clips
+    record["extra_selected"] = counts["extra_selected"]
+    deployable[f"lm_residual2_{key}"] = lm2.reshape(len(times), n_draws)
+    oracle[f"oracle_est_seed_sq_{key}"] = estimate_seed_sq(
+        ctx, est2, times, n_draws
+    )
+    record["seconds"][f"cond2_{key}"] = time.time() - start
     return deployable, oracle, record
 
 
@@ -502,6 +509,7 @@ def run_cell_record(
         "timings": timings,
         "digests": _digests(study, spec.system),
         "taps": [int(ctx.embed_dim), int(ctx.delay)],
+        "plp_intervention": PLP_INTERVENTION,
         "counters": counters,
         "label": LABEL.format(seed_id=cfg.seed_id),
         "costs": _costs(record, origins.times.size * evals.inputs.shape[1]),

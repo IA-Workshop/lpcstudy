@@ -67,7 +67,7 @@ def write_seed(root, seed, system=SYSTEM, shift=0.0):
     deployable = {
         "weight_a5": 0.5 * one, "cp_err": one, "plp_err": one,
         "verify_noise": np.zeros((N, E, H)), "cp_err1": cp1,
-        "plp_err2_f2_30": plp2, "profile_test": profile,
+        "plp_err2_g2": plp2, "profile_test": profile,
         "history": rng.standard_normal((N, E, WIDTH)),
         "a5_feature": np.array([0, -2, -2]),
         "a5_threshold": np.array([0.5, -2.0, -2.0]),
@@ -77,7 +77,7 @@ def write_seed(root, seed, system=SYSTEM, shift=0.0):
         "a5_background": background,
     }
     meta = {"commit": "x", "device": "cpu", "timings": {}, "digests": {},
-            "taps": list(TAPS), "costs": {"cp": COSTS[0], "plp_f2_30": COSTS[1], "origins": N * E}}
+            "taps": list(TAPS), "costs": {"cp": COSTS[0], "plp_g2": COSTS[1], "origins": N * E}}
     store.write_cell(store.cell_directory(root, seed, system, CELL), deployable, {}, meta)
 
 

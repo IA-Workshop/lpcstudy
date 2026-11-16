@@ -85,5 +85,7 @@ def test_stored_a5_tree_reproduces_weights_and_costs(stored) -> None:  # noqa: A
         rebuilt, dep["weight_a5"][..., :horizon].mean(axis=-1), rtol=1e-12, atol=0
     )
     assert dep["a5_background"].shape[1] == 4
+    assert store.read_meta(directory)["plp_intervention"] == "G2, not validated"
+    assert "plp_err2_g2" in dep and not any("f2" in k for k in dep)
     costs = store.read_meta(directory)["costs"]
-    assert costs["cp"] > 0 and costs["plp_f2_30"] > 0 and costs["origins"] == n * draws
+    assert costs["cp"] > 0 and costs["plp_g2"] > 0 and costs["origins"] == n * draws

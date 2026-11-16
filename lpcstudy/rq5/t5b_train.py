@@ -51,10 +51,12 @@ from lpcstudy.statistics import MIN_STATES
 TRAIN_SEEDS: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(1, 5))
 STEPS = 36
 THETA = 0.2
-VARIANT = "f2_30"
+VARIANT = "g2"
+"""PLP condition-2 intervention read here: G2, not validated (AM-42)."""
 NOISE = 0.01
 SIZE = 10_000
 MODELS_FILE = "t5b_models.joblib"
+CATEGORIES_FILE = "t5b_categories.json"
 LENGTHS = ("taps", "base", "full")
 
 
@@ -262,43 +264,60 @@ def _stack(
     )
 
 
+def select_categories(counts: Mapping[str, int]) -> tuple[str, ...]:
+    """Return the categories with at least ``MIN_STATES`` distinct states.
+
+    The order is that of ``CATEGORIES``. Categories below the minimum are
+    dropped, never merged (AM-42).
+    """
+    return tuple(c for c in CATEGORIES if counts.get(c, 0) >= MIN_STATES)
+
+
 def train_system(
     tables: Mapping[str, OriginTable], learner: Learner
 ) -> dict[str, object]:
     """Tune and refit both families of one system on the training seeds.
 
     Both families get the same rows, folds (leave-one-seed-out), class
-    weights, grid and selection metric. A system with fewer than
-    ``MIN_STATES`` distinct states in a class is not fitted (AM-27) and its
-    counts are reported.
+    weights, grid and selection metric. The categories are those with at
+    least ``MIN_STATES`` distinct states in the training pool (AM-27, AM-42),
+    never merged; the rows of the others are not used, and their counts are
+    reported. A system with fewer than two categories is not fitted.
 
     Returns
     -------
     dict
-        ``counts`` (distinct states and origins per class), ``estimable``,
+        ``distinct_states`` and ``origins`` per class (all four, so the B and
+        C counts are reported), ``categories`` (those used), ``estimable``,
         and, if estimable, ``fits`` (the two ``MatchedFit``), ``oof`` (the
         leave-one-seed-out predictions of each seed's primary origins) and
         report entries.
     """
     lpc, emp, y, seeds, states, order = _stack(tables)
     counts = distinct_states(y, states, order)
+    categories = select_categories(counts)
     report: dict[str, object] = {
         "distinct_states": counts,
         "origins": {k: int(np.sum(y == k)) for k in CATEGORIES},
+        "categories": list(categories),
         "status": {name: t.status for name, t in tables.items()},
-        "estimable": all(c >= MIN_STATES for c in counts.values()),
+        "estimable": len(categories) >= 2,
     }
     if not report["estimable"]:
         return report
-    fit_lpc = fit_matched(lpc, y, seeds, learner)
-    fit_emp = fit_matched(emp, y, seeds, learner)
+    keep = np.isin(y, categories)
+    lpc = {k: v[keep] for k, v in lpc.items()}
+    emp = {k: v[keep] for k, v in emp.items()}
+    y, seeds = y[keep], seeds[keep]
+    fit_lpc = fit_matched(lpc, y, seeds, learner, categories)
+    fit_emp = fit_matched(emp, y, seeds, learner, categories)
     if not np.array_equal(fit_lpc.train_index, fit_emp.train_index):
         raise ValueError("the two families trained on different rows")
     oof = {}
     for name in tables:
         test = seeds == name
         oof[name] = tuple(
-            _refit(fit, matrices[fit.name], y, test, learner)
+            _refit(fit, matrices[fit.name], y, test, learner, categories)
             for fit, matrices in ((fit_lpc, lpc), (fit_emp, emp))
         )
     report.update(
@@ -307,7 +326,7 @@ def train_system(
         lpc_cv=_summary(fit_lpc),
         emp_cv=_summary(fit_emp),
         oof_f1={
-            name: [macro_f1(y[seeds == name], p) for p in pair]
+            name: [macro_f1(y[seeds == name], p, categories) for p in pair]
             for name, pair in oof.items()
         },
         unpredicted=fit_lpc.unpredicted + fit_emp.unpredicted,
@@ -331,9 +350,10 @@ def _refit(
     y: np.ndarray,
     test: np.ndarray,
     learner: Learner,
+    categories: Sequence[str] = CATEGORIES,
 ) -> np.ndarray:
     model = make_estimator("classifier", fit.setting, learner.seed, 1)
-    model.fit(matrix[~test], y[~test], sample_weight=_class_weights(y[~test], CATEGORIES))
+    model.fit(matrix[~test], y[~test], sample_weight=_class_weights(y[~test], categories))
     return model.predict(matrix[test])
 
 
@@ -342,14 +362,19 @@ def write_cell_predictions(
     table: OriginTable,
     fits: tuple[MatchedFit, MatchedFit],
     predictions: tuple[np.ndarray, np.ndarray] | None = None,
+    categories: Sequence[str] = CATEGORIES,
 ) -> None:
     """Write a cell's labels and both models' predictions, once (AM-32).
 
-    Arrays are ``(n, E)`` category codes, ``NOT_PRIMARY`` off the primary
-    population. With ``predictions`` (the primary rows in row-major order)
-    the models are not called.
+    Arrays are ``(n, E)`` category codes. The label array keeps every stable
+    failed origin, so the counts of the dropped categories stay readable;
+    the prediction arrays are ``NOT_PRIMARY`` off the origins whose category
+    is in ``categories`` (AM-42). With ``predictions`` (those rows in
+    row-major order) the models are not called.
     """
-    rows = table.primary
+    rows = table.primary & np.isin(
+        table.codes, np.searchsorted(np.asarray(CATEGORIES), list(categories))
+    )
     if predictions is None:
         lpc, emp = family_features(table, rows)
         predictions = (
@@ -374,10 +399,27 @@ def tables_for(
     }
 
 
-def save_models(directory: Path, fits: Mapping[str, tuple[MatchedFit, MatchedFit]]) -> None:
-    """Write the fitted models of every estimable system."""
+def save_models(
+    directory: Path,
+    fits: Mapping[str, tuple[MatchedFit, MatchedFit]],
+    categories: Mapping[str, Sequence[str]] | None = None,
+) -> None:
+    """Write the fitted models and the categories of every estimable system."""
     directory.mkdir(parents=True, exist_ok=True)
     joblib.dump(dict(fits), directory / MODELS_FILE)
+    used = {
+        s: list(categories[s]) if categories else list(CATEGORIES) for s in fits
+    }
+    (directory / CATEGORIES_FILE).write_text(json.dumps(used, sort_keys=True))
+
+
+def load_categories(directory: Path) -> dict[str, tuple[str, ...]]:
+    """Read the categories each system was trained on (AM-42)."""
+    path = directory / CATEGORIES_FILE
+    if not path.exists():
+        return {}
+    record = json.loads(path.read_text())
+    return {system: tuple(names) for system, names in record.items()}
 
 
 def load_models(directory: Path) -> dict[str, tuple[MatchedFit, MatchedFit]]:
@@ -397,6 +439,7 @@ def run_train(
     for seed in TRAIN_SEEDS:
         resolve_seed(seed)
     fits: dict[str, tuple[MatchedFit, MatchedFit]] = {}
+    used: dict[str, tuple[str, ...]] = {}
     summary: dict[str, object] = {}
     for system in spec.systems:
         cell = CellSpec(system, NOISE, SIZE).label
@@ -404,14 +447,16 @@ def run_train(
         result = train_system(tables, learner)
         if result["estimable"]:
             fits[system] = result.pop("fits")  # type: ignore[arg-type]
+            used[system] = tuple(result["categories"])  # type: ignore[arg-type]
             oof = result.pop("oof")
             for name, table in tables.items():
                 write_cell_predictions(
                     store.cell_directory(root, name, system, cell),
                     table, fits[system], oof[name],  # type: ignore[index]
+                    used[system],
                 )
         summary[system] = result
-    save_models(out_dir, fits)
+    save_models(out_dir, fits, used)
     record = {"systems": summary, "min_states": MIN_STATES,
               "label": label_text(seed_id)}
     (out_dir / "t5b_train.json").write_text(
@@ -431,6 +476,7 @@ def predict_heldout(
     if not (out_dir / MODELS_FILE).exists():
         return 0
     fits = load_models(out_dir)
+    used = load_categories(out_dir)
     written = 0
     for system, pair in fits.items():
         cell = CellSpec(system, NOISE, SIZE).label
@@ -438,7 +484,9 @@ def predict_heldout(
             directory = store.cell_directory(root, seed, system, cell)
             if (directory / store.PREDICTIONS_FILE).exists():
                 continue
-            write_cell_predictions(directory, build_table(directory), pair)
+            write_cell_predictions(
+                directory, build_table(directory), pair, None, used[system]
+            )
             written += 1
     return written
 
@@ -452,7 +500,9 @@ __all__ = [
     "build_table",
     "family_features",
     "history_features",
+    "load_categories",
     "load_models",
+    "select_categories",
     "residual_block",
     "save_models",
     "tables_for",
