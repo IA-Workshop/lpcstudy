@@ -1,0 +1,61 @@
+{
+ "label": "DEVELOPMENT (DEV-1): exploratory, not a hypothesis test; provisional thresholds",
+ "runs": [
+  {
+   "unit_scale": 1.0,
+   "transient": 0.0,
+   "features": 28,
+   "steps_inside": 5,
+   "pass": false
+  },
+  {
+   "unit_scale": 10.0,
+   "transient": 0.0,
+   "features": 28,
+   "steps_inside": 88,
+   "pass": true
+  },
+  {
+   "unit_scale": 20.0,
+   "transient": 0.0,
+   "features": 28,
+   "steps_inside": 88,
+   "pass": true
+  },
+  {
+   "unit_scale": 40.0,
+   "transient": 0.0,
+   "features": 28,
+   "steps_inside": 88,
+   "pass": true
+  },
+  {
+   "unit_scale": 1.0,
+   "transient": 40.0,
+   "features": 28,
+   "steps_inside": 16,
+   "pass": false
+  },
+  {
+   "unit_scale": 10.0,
+   "transient": 40.0,
+   "features": 28,
+   "steps_inside": 21,
+   "pass": false
+  },
+  {
+   "unit_scale": 20.0,
+   "transient": 40.0,
+   "features": 28,
+   "steps_inside": 88,
+   "pass": true
+  },
+  {
+   "unit_scale": 40.0,
+   "transient": 40.0,
+   "features": 28,
+   "steps_inside": 88,
+   "pass": true
+  }
+ ]
+}
