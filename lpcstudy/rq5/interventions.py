@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -32,6 +33,11 @@ GAIN_THRESHOLD = 0.05
 MARGIN_BAND = 0.01
 CATEGORIES = ("A", "B", "C", "D")
 PLP_CANDIDATES = (("F2-30", F2_STARTS, 30), ("F2-60", F2_STARTS, 60))
+MULTISTART = {"G1": 30, "G2": 30, "G3": 60}
+"""Redesigned PLP candidates of AM-41b: name to LM iterations per start."""
+PERTURBED_COUNT = 16
+NEIGHBOUR_COUNT = 8
+START_CHUNK = 250
 STATUSES = ("stable", "borderline", "unstable")
 BAND_DIGITS = 12
 """Gain differences are rounded here before the band test, so that 0.06 - 0.05
@@ -283,6 +289,229 @@ def enhanced_estimator(
     return replace(
         estimator, starts=starts, refine_steps=refine_steps, _fn=None
     )
+
+
+def perturbed_starts(
+    base: np.ndarray, scale: float, count: int, rng: np.random.Generator
+) -> np.ndarray:
+    """Return Gaussian starts around the network estimates (G1).
+
+    Parameters
+    ----------
+    base : np.ndarray
+        Network estimates in whitened latent units, ``(n, m)``.
+    scale : float
+        Standard deviation per whitened coordinate (the network's validation
+        error scale, ``network_scale``).
+    count : int
+        Starts per origin.
+    rng : np.random.Generator
+        Source of the draws (from ``make_rng``).
+
+    Returns
+    -------
+    np.ndarray
+        ``(n, count, m)``.
+    """
+    if scale <= 0.0 or count < 1:
+        raise ValueError(f"need scale > 0 and count >= 1, got {scale}, {count}")
+    base = np.asarray(base, dtype=np.float64)
+    noise = rng.standard_normal((base.shape[0], count, base.shape[1]))
+    return base[:, None, :] + scale * noise
+
+
+def network_scale(estimator: StateEstimator) -> float:
+    """Return the validation error of the network per whitened coordinate."""
+    dim = estimator.ctx.estimator_targets.shape[1]
+    return float(np.sqrt(estimator.network.val_loss / dim))
+
+
+def neighbour_starts(ctx: SystemContext, lib_idx: np.ndarray) -> np.ndarray:
+    """Return the whitened window-start states of library neighbours (G2).
+
+    Parameters
+    ----------
+    ctx : SystemContext
+        System context; the library trajectory is its ``library_states``.
+    lib_idx : np.ndarray
+        Library time indices of the neighbours (window ends), ``(n, k)``.
+
+    Returns
+    -------
+    np.ndarray
+        ``(n, k, m)``: the state ``ctx.history`` steps before each index,
+        whitened as the estimator targets are.
+    """
+    lib_idx = np.asarray(lib_idx)
+    if lib_idx.min() < ctx.history:
+        raise ValueError("a neighbour index precedes one window length")
+    states = ctx.library_states[lib_idx - ctx.history]
+    return (states - ctx.state_mean) @ ctx.whiten.T
+
+
+def multistart_estimate(
+    estimator: StateEstimator,
+    inputs: np.ndarray,
+    extra: np.ndarray,
+    iterations: int,
+) -> tuple[np.ndarray, np.ndarray, dict[str, int]]:
+    """Refine the network start and extra starts and keep the lowest cost.
+
+    The network start is always the first start, and ties go to it, as in
+    ``StateEstimator``. Every start runs ``iterations`` LM iterations of the
+    estimator's own loop. Only ``inputs``, the network and ``extra`` are used.
+
+    Parameters
+    ----------
+    estimator : StateEstimator
+        Supplies the loop, the network and the flow.
+    inputs : np.ndarray
+        Noisy normalized delay vectors, ``(n, D)``.
+    extra : np.ndarray
+        Extra starts in whitened latent units, ``(n, S, m)``.
+    iterations : int
+        LM iterations per start, at least 1.
+
+    Returns
+    -------
+    est_phys : np.ndarray
+        Physical state estimates at the end of the window, ``(n, m)``;
+        non-finite coordinates replaced by the invariant mean (counted).
+    residual : np.ndarray
+        Final window cost of the kept start, ``(n,)``.
+    counts : dict
+        ``replaced`` estimates, ``nonfinite_cost`` and ``nonfinite_jacobian``
+        starts, ``extra_selected`` origins whose kept start is not the
+        network's.
+    """
+    inputs = np.asarray(inputs, dtype=np.float64)
+    if iterations < 1:
+        raise ValueError(f"iterations must be >= 1, got {iterations}")
+    if extra.ndim != 3 or extra.shape[0] != inputs.shape[0]:
+        raise ValueError(f"extra must be (n, S, m), got {extra.shape}")
+    ctx = estimator.ctx
+    fixed = replace(estimator, refine_steps=iterations, _fn=None)
+    parts = fixed.refinement()
+    step = estimator.model_step
+
+    def advance(s_old: jnp.ndarray) -> jnp.ndarray:
+        return jax.lax.fori_loop(0, ctx.history, lambda _, s: step(s), s_old)
+
+    run = jax.jit(
+        jax.vmap(jax.vmap(parts.refine, in_axes=(0, None)), in_axes=(0, 0))
+    )
+    start_net = np.asarray(estimator.network.predict(jnp.asarray(inputs)))
+    starts = np.concatenate([start_net[:, None, :], extra], axis=1)
+    finals, residuals, bad_cost, bad_jac = [], [], 0, 0
+    for low in range(0, inputs.shape[0], START_CHUNK):
+        rows = slice(low, low + START_CHUNK)
+        u_end, diag = run(jnp.asarray(starts[rows]), jnp.asarray(inputs[rows]))
+        finals.append(np.asarray(u_end))
+        residuals.append(np.asarray(diag[0]))
+        bad_cost += int(np.asarray(diag[2]).sum())
+        bad_jac += int(np.asarray(diag[3]).sum())
+    finals = np.concatenate(finals)
+    residuals = np.concatenate(residuals)
+    pick = np.argmin(residuals, axis=1)
+    rows = np.arange(inputs.shape[0])
+    s_old = ctx.state_mean + finals[rows, pick] @ ctx.unwhiten.T
+    est = np.asarray(jax.jit(jax.vmap(advance))(jnp.asarray(s_old)))
+    finite = np.isfinite(est)
+    est = np.where(finite, est, ctx.state_mean)
+    counts = {
+        "replaced": int((~finite.all(axis=1)).sum()),
+        "nonfinite_cost": bad_cost,
+        "nonfinite_jacobian": bad_jac,
+        "extra_selected": int((pick > 0).sum()),
+    }
+    return est, residuals[rows, pick], counts
+
+
+def multistart_forecast(
+    setup: ForecastSetup,
+    estimator: StateEstimator,
+    noisy: np.ndarray,
+    horizons: np.ndarray,
+    extra: np.ndarray,
+    iterations: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, int]]:
+    """Return the PLP forecast of ``multistart_estimate``.
+
+    Parameters
+    ----------
+    setup : ForecastSetup
+        Supplies the compiled observation paths.
+    estimator : StateEstimator
+        State estimator.
+    noisy : np.ndarray
+        Noisy normalized delay vectors, ``(n, E, D)``.
+    horizons : np.ndarray
+        Horizons in steps, ``>= 1``.
+    extra : np.ndarray
+        Extra starts, ``(n E, S, m)`` in the row order of ``noisy``.
+    iterations : int
+        LM iterations per start.
+
+    Returns
+    -------
+    pred : np.ndarray
+        Forecast, ``(n, E, nH)``.
+    est_phys : np.ndarray
+        State estimates, ``(n E, m)``.
+    residual : np.ndarray
+        Final window cost, ``(n E,)``.
+    counts : dict
+        Counts of ``multistart_estimate``.
+    """
+    n_states, n_draws, dim = noisy.shape
+    est, residual, counts = multistart_estimate(
+        estimator, noisy.reshape(-1, dim), extra, iterations
+    )
+    path = np.asarray(setup.paths(int(horizons[-1]))(jnp.asarray(est)))
+    pred = path[:, horizons - 1].reshape(n_states, n_draws, -1)
+    return pred, est, residual, counts
+
+
+def candidate_starts(
+    name: str,
+    estimator: StateEstimator,
+    library: AnalogLibrary,
+    inputs: np.ndarray,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Return the extra starts of candidate G1, G2 or G3 (AM-41b).
+
+    Parameters
+    ----------
+    name : str
+        ``"G1"`` (16 perturbed starts), ``"G2"`` (8 analog neighbours) or
+        ``"G3"`` (both pooled).
+    estimator : StateEstimator
+        Supplies the network and context.
+    library : AnalogLibrary
+        Analog library of the study (``n_lib`` as in the cell).
+    inputs : np.ndarray
+        Noisy normalized delay vectors, ``(n, D)``.
+    rng : np.random.Generator
+        Source of the G1 draws.
+
+    Returns
+    -------
+    np.ndarray
+        ``(n, S, m)``.
+    """
+    if name not in MULTISTART:
+        raise ValueError(f"unknown candidate {name!r}")
+    parts = []
+    if name in ("G1", "G3"):
+        base = np.asarray(estimator.network.predict(jnp.asarray(inputs)))
+        parts.append(
+            perturbed_starts(base, network_scale(estimator), PERTURBED_COUNT, rng)
+        )
+    if name in ("G2", "G3"):
+        lib_idx, _ = library.query(inputs, NEIGHBOUR_COUNT)
+        parts.append(neighbour_starts(estimator.ctx, lib_idx))
+    return np.concatenate(parts, axis=1)
 
 
 def response_category(

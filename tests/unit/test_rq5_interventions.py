@@ -39,6 +39,9 @@ from lpcstudy.rq5.interventions import (
     enhanced_estimator,
     estimate_seed_sq,
     failed_origins,
+    multistart_estimate,
+    neighbour_starts,
+    perturbed_starts,
     plp_forecast,
     relative_gain,
     response_category,
@@ -325,3 +328,94 @@ def test_t8_categories_and_stability_truth_table() -> None:
     label, status = stable_labels(flip)
     assert label.tolist() == ["A", "A", "D"]
     assert status.tolist() == ["stable", "unstable", "stable"]
+
+
+def test_g_multistart_equals_bruteforce_over_single_starts() -> None:
+    """AM-41b: the kept start is the lowest-cost start, found one by one.
+
+    Reference: independent brute force. Each start (the network's and three
+    others, one of them the truth) is run alone through the existing
+    single-start ``StateEstimator``; the lowest final cost wins, ties to the
+    first. Tolerance: relative 1e-9, because the batched and the single run
+    execute the same LM loop and differ only by reduction order (a few
+    thousand float64 operations, about 1e-12 relative, with margin).
+    """
+    step, ctx, truth, observed, rng = _lorenz_world()
+    n = observed.shape[0]
+    net_start = truth + 0.3 * rng.standard_normal(truth.shape)
+    extra = np.stack(
+        [
+            truth,
+            truth + 0.1 * rng.standard_normal(truth.shape),
+            truth + 0.6 * rng.standard_normal(truth.shape),
+        ],
+        axis=1,
+    )
+    all_starts = np.concatenate([net_start[:, None, :], extra], axis=1)
+
+    class Network:
+        width = 0
+
+        def __init__(self, start):
+            self.start = start
+
+        def predict(self, inputs):
+            return jnp.asarray(self.start)
+
+    solo = []
+    for j in range(all_starts.shape[1]):
+        est = StateEstimator(
+            ctx=ctx, network=Network(all_starts[:, j]), model_step=step,
+            refine_steps=20,
+        )
+        states, _, _, _, lm = est.estimate_counted(observed)
+        solo.append((states, lm.residual))
+    cost = np.stack([c for _, c in solo], axis=1)
+    pick = np.argmin(cost, axis=1)
+    base = StateEstimator(
+        ctx=ctx, network=Network(net_start), model_step=step, refine_steps=5
+    )
+    got, residual, counts = multistart_estimate(base, observed, extra, 20)
+    rows = np.arange(n)
+    expected = np.stack([s for s, _ in solo], axis=1)[rows, pick]
+    np.testing.assert_allclose(residual, cost[rows, pick], rtol=1e-9)
+    np.testing.assert_allclose(got, expected, rtol=1e-9, atol=1e-9)
+    assert counts["extra_selected"] == int((pick > 0).sum())
+    assert counts["replaced"] == 0
+    assert np.all(residual <= cost[:, 0] * (1 + 1e-12))
+    with pytest.raises(ValueError, match="iterations"):
+        multistart_estimate(base, observed, extra, 0)
+    with pytest.raises(ValueError, match="extra"):
+        multistart_estimate(base, observed, extra[:3], 5)
+
+
+def test_g_start_builders() -> None:
+    """AM-41b: neighbour starts and Gaussian starts against hand references.
+
+    Neighbour reference: ``(states[i - history] - mean) @ whiten.T`` written
+    out for two rows. Gaussian reference: the sample mean and standard
+    deviation of 40 000 draws lie within 5 standard errors of 0 and ``scale``
+    (the sample mean has standard error scale/sqrt(N) = 0.005 scale; the
+    sample standard deviation scale/sqrt(2N) = 0.0035 scale).
+    """
+    rng = np.random.default_rng(31)
+    ctx = SimpleNamespace(
+        history=4,
+        library_states=rng.standard_normal((20, 3)),
+        state_mean=np.array([0.1, -0.2, 0.3]),
+        whiten=np.diag([2.0, 0.5, 1.0]),
+    )
+    idx = np.array([[4, 10], [19, 7]])
+    got = neighbour_starts(ctx, idx)
+    for r in range(2):
+        for k in range(2):
+            want = (ctx.library_states[idx[r, k] - 4] - ctx.state_mean) * np.array([2.0, 0.5, 1.0])
+            np.testing.assert_allclose(got[r, k], want, rtol=0, atol=1e-15)
+    with pytest.raises(ValueError, match="precedes"):
+        neighbour_starts(ctx, np.array([[3, 5]]))
+    scale = 0.2
+    draws = perturbed_starts(np.zeros((40000, 1)), scale, 1, np.random.default_rng(32))
+    assert abs(draws.mean()) < 5 * 0.005 * scale
+    assert abs(draws.std() - scale) < 5 * 0.0035 * scale
+    with pytest.raises(ValueError, match="scale"):
+        perturbed_starts(np.zeros((2, 1)), 0.0, 1, np.random.default_rng(1))
