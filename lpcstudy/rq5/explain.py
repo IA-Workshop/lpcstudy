@@ -30,6 +30,7 @@ from lpcstudy.rq5.diagnosis import HELD_OUT_SEEDS, distinct_states, label_text
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.interventions import (
     CATEGORIES,
+    GAIN_THRESHOLD,
     WINDOW,
     relative_gain,
     window_loss,
@@ -726,6 +727,31 @@ def _link_values(rows: np.ndarray, data: Mapping[str, np.ndarray], pred: np.ndar
     }
 
 
+def response_gates(data: Mapping[str, np.ndarray]) -> dict:
+    """Gate each intervention's binary response label by the AM-27 count rule.
+
+    A gain of at least ``GAIN_THRESHOLD`` is a response. An intervention is
+    estimable if each class of its label (``"on"``, ``"off"``) has at least
+    ``MIN_STATES`` distinct (seed, state) pairs (AM-42).
+
+    Returns
+    -------
+    dict
+        ``"cp"`` and ``"plp"`` to ``{"estimable", "distinct_states"}``.
+    """
+    out = {}
+    for side in ("cp", "plp"):
+        label = np.where(data[f"gain_{side}"] >= GAIN_THRESHOLD, "on", "off")
+        counts = distinct_states(
+            label, data["state"], data["seed_index"], labels=("on", "off")
+        )
+        out[side] = {
+            "estimable": all(c >= MIN_STATES for c in counts.values()),
+            "distinct_states": counts,
+        }
+    return out
+
+
 def explain_failures(
     data: Mapping[str, np.ndarray],
     pred: np.ndarray,
@@ -744,11 +770,9 @@ def explain_failures(
         Predicted ``(g_CP, g_PLP)`` of each origin, ``(m, 2)``, from models
         that did not see the origin's seed's outcomes (B5).
     """
-    counts = distinct_states(
-        data["category"], data["state"], data["seed_index"]
-    )
-    if not all(c >= MIN_STATES for c in counts.values()):
-        return {"estimable": False, "reason": "class count", "distinct_states": counts}
+    gates = response_gates(data)
+    if not any(g["estimable"] for g in gates.values()):
+        return {"estimable": False, "reason": "class count", "gates": gates}
     everything = np.arange(len(data["state"]))
     point = _link_values(everything, data, pred)
     boots = [
@@ -758,16 +782,34 @@ def explain_failures(
             n_resamples, rng_seed, system, seeds,
         )
     ]
-    out: dict = {"estimable": True, "distinct_states": counts, "b4": point["b4"]}
+    out: dict = {"estimable": True, "gates": gates, "b3": {}}
     for name in ("b1", "b2", "b5_cp", "b5_plp"):
+        side = "cp" if name in ("b1", "b5_cp") else "plp"
+        if not gates[side]["estimable"]:
+            out[name] = {"estimable": False, "distinct_states": gates[side]["distinct_states"]}
+            continue
         interval = interval_summary(np.array([b[name] for b in boots]))
         out[name] = {
             "point": point[name],
             **interval,
             "reading": direction_reading(point[name], interval),
         }
-    out["b3"] = {}
+    ab = distinct_states(
+        data["category"], data["state"], data["seed_index"], labels=("A", "B")
+    )
+    out["b4"] = (
+        point["b4"]
+        if all(c >= MIN_STATES for c in ab.values())
+        else {"estimable": False, "distinct_states": ab}
+    )
     for key, value in point["b3"].items():
+        side = "cp" if key.startswith("b1") else "plp"
+        if not gates[side]["estimable"]:
+            out["b3"][key] = {
+                "estimable": False,
+                "distinct_states": gates[side]["distinct_states"],
+            }
+            continue
         interval = interval_summary(np.array([b["b3"][key] for b in boots]))
         out["b3"][key] = {
             "point": value,
@@ -799,7 +841,7 @@ def run(
     and ``t5d_train.json``. A second call raises ``FileExistsError``.
     Stage ``heldout`` repeats both parts on ``HELD_OUT_SEEDS`` with the saved
     models and writes ``t5d_analysis.json``. A system without a model has part
-    B "not estimable". Every interval is unadjusted and every reading is a
+    B "not estimable"; each intervention is gated on its own (AM-42). Every interval is unadjusted and every reading is a
     development reading; ``seed_id`` keys the streams.
 
     Raises
@@ -831,10 +873,7 @@ def run(
         data = failure_data(root, seeds, system)
         pred = None
         if stage == "train":
-            counts = distinct_states(
-                data["category"], data["state"], data["seed_index"]
-            )
-            if all(c >= MIN_STATES for c in counts.values()):
+            if any(g["estimable"] for g in response_gates(data).values()):
                 fit = fit_effect_models(
                     data["profile"], data["gain_cp"], data["gain_plp"],
                     np.asarray(seeds)[data["seed_index"]], learner,

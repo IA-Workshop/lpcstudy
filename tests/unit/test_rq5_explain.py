@@ -158,3 +158,59 @@ def test_failure_links_values() -> None:
     assert abs(out["b4"]["agreement"] - (pred == truth).mean()) < 1e-15
     assert out["b4"]["majority"] == max(truth.mean(), 1 - truth.mean())
     assert set(out["b3"]) == {"b1_by_I", "b2_by_I", "b1_by_N", "b2_by_N"}
+
+
+def _gate_data(on_cp: int, on_plp: int, n: int = 120) -> dict:
+    return {
+        "state": np.arange(n),
+        "seed_index": np.zeros(n, dtype=int),
+        "gain_cp": np.where(np.arange(n) < on_cp, 0.05, 0.0),
+        "gain_plp": np.where(np.arange(n) < on_plp, 0.05, 0.0),
+    }
+
+
+def test_response_gates_hand_counts() -> None:
+    """Hand counts on a built fixture of 120 states: 70 CP responders, 49 PLP.
+
+    Reference: counts read off the construction; a gain equal to the threshold
+    responds, and 49 < 50 fails the gate. No tolerance (integer counts).
+    """
+    out = explain.response_gates(_gate_data(70, 49))
+    assert out["cp"] == {"estimable": True, "distinct_states": {"on": 70, "off": 50}}
+    assert out["plp"] == {"estimable": False, "distinct_states": {"on": 49, "off": 71}}
+    assert not explain.response_gates(_gate_data(70, 0))["plp"]["estimable"]
+    assert explain.response_gates(_gate_data(50, 70))["cp"]["estimable"]
+
+
+def test_response_gates_count_distinct_states() -> None:
+    """Repeated origins of one state count once; one state in two seeds counts twice."""
+    data = {
+        "state": np.array([0, 0, 0, 1]),
+        "seed_index": np.array([0, 0, 1, 0]),
+        "gain_cp": np.array([0.1, 0.1, 0.1, 0.0]),
+        "gain_plp": np.zeros(4),
+    }
+    assert explain.response_gates(data)["cp"]["distinct_states"] == {"on": 2, "off": 1}
+
+
+def test_explain_failures_gates_each_intervention() -> None:
+    """CP runs while PLP reports not estimable with its counts; none estimable stops."""
+    rng = make_rng(7, "test-explain", "gate")
+    n = 120
+    data = _gate_data(70, 0, n)
+    data["profile"] = rng.normal(size=(n, 4))
+    data["category"] = np.where(np.arange(n) < 70, "A", "D")
+    data["n_states"] = n
+    pred = rng.normal(size=(n, 2))
+    out = explain.explain_failures(data, pred, ["s"], "lorenz63", 1, 5)
+    expected = spearmanr(data["profile"][:, 0], data["gain_cp"]).statistic
+    assert out["estimable"] and abs(out["b1"]["point"] - expected) < 1e-12
+    assert out["b2"] == {"estimable": False, "distinct_states": {"on": 0, "off": 120}}
+    assert out["b5_plp"]["estimable"] is False
+    assert out["b3"]["b2_by_I"]["estimable"] is False
+    assert "point" in out["b3"]["b1_by_I"]
+    assert out["b4"]["estimable"] is False
+    empty = {**_gate_data(0, 0, n), "profile": data["profile"],
+             "category": data["category"], "n_states": n}
+    none = explain.explain_failures(empty, pred, ["s"], "lorenz63", 1, 5)
+    assert none["estimable"] is False and none["reason"] == "class count"
