@@ -280,8 +280,8 @@ def moment_cells(
     col = cfg.reference_horizon - 1
     terms = cfg.n_oracle_draws
     names = {"sq_cp": "E_C", "sq_plp": "E_P", "cross": "C"}
-    ref_c = states["split/test/E_C"][:, col]
-    ref_p = states["split/test/E_P"][:, col]
+    ref_c = states["split/test/E_C"][:MOMENT_STATES, col]
+    ref_p = states["split/test/E_P"][:MOMENT_STATES, col]
     scales = {
         "sq_cp": ref_c,
         "sq_plp": ref_p,
@@ -289,7 +289,7 @@ def moment_cells(
     }
     out: dict[str, object] = {"states": MOMENT_STATES, "terms": terms}
     for key, leaf in names.items():
-        ref = states[f"split/test/{leaf}"][:, col]
+        ref = states[f"split/test/{leaf}"][:MOMENT_STATES, col]
         out[f"groups1_vs_reference_{leaf}"] = compare(one[key][:, 0], ref) | {
             "bounded": bounded(one[key][:, 0], ref, scales[key], terms)
         }
@@ -297,7 +297,7 @@ def moment_cells(
             eight[key][:, 0], one[key][:, 0], scales[key], terms
         )
     out["groups1_vs_reference_eps_s"] = compare(
-        one["analog_seed"], states["split/test/eps_s"]
+        one["analog_seed"], states["split/test/eps_s"][:MOMENT_STATES]
     )
     out["pass"] = moment_pass(out)
     out["clip_entries"] = {
@@ -323,8 +323,13 @@ def check_system(
     system: str,
     references: dict[str, Path],
     seed: int,
+    moment_only: bool = False,
 ) -> dict[str, object]:
-    """Run one system's core cell and moment cells and apply the tiers."""
+    """Run one system's core cell and moment cells and apply the tiers.
+
+    With ``moment_only`` the per-leaf and T3 comparisons are skipped and only
+    the moment cells (AM-6b bound, per state) decide ``cp_pass``.
+    """
     cfg = study.config
     start = time.time()
     result = run_hybrid(study, system, cfg.core_noise, cfg.core_library)
@@ -345,7 +350,7 @@ def check_system(
     }
     cp_pass = True
     t3_pass = True
-    for name, directory in references.items():
+    for name, directory in {} if moment_only else references.items():
         states = reference_arrays(directory, system)
         ref_digests = digests_of(directory, system)
         ref_leaves = reference_leaves(states, cfg.reference_horizon)
@@ -513,6 +518,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--reference-full", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--systems", nargs="*")
+    parser.add_argument("--moment-only", action="store_true")
     options = parser.parse_args(args)
     if options.reevaluate is not None:
         record = json.loads(options.reevaluate.read_text())
@@ -543,7 +549,7 @@ def main(argv: list[str] | None = None) -> int:
         references["full"] = options.reference_full
     systems = options.systems or list(config.core_systems)
     reports = {
-        system: check_system(study, system, references, seed)
+        system: check_system(study, system, references, seed, options.moment_only)
         for system in systems
     }
     ok = all(r["cp_pass"] and r["t3_pass"] for r in reports.values())

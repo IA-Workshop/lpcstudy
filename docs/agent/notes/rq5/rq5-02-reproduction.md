@@ -16,3 +16,5 @@ Cause of cp_pass=False: `main_digest` compared against the `full` reference (n_t
 | C groups 8 vs 1 | AM-6b bound | rossler, chua within; lorenz63 inconclusive offline |
 
 Lorenz63 C groups 8 vs 1: only the maximum relative difference (3.3e-13, at a state with small |C|) was stored, so the per-state check cannot be formed; the aggregate form gives 4.4 times the bound and is not a finding of failure. The live check now stores per-state ratios. Verdict: passed=false, not established; one moment-only rerun with the per-state check settles it.
+
+2026-11-16 close (DEV-1, lorenz63 only, GPU slot 1, `--moment-only`, 1000 states, AM-6b bound 4.4e-14 unchanged): the per-state check passes. Max ratio to bound: C groups 8 vs 1 0.0061 (0 violations); E_C 0.0157, E_P 0.0140 (0 violations); groups 1 vs reference E_C 0.22, E_P 0.0, C 0.018 (0 violations); eps_s bitwise (0 differing). Clip counts 0. The earlier inconclusive item is closed: within bound. Tool changes: `--moment-only` option; reference slices cut to the first 1000 states (prefix). Data: `data/reproduction_moment_lorenz63.json`.
