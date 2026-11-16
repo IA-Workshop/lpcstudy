@@ -15,6 +15,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import sys
 import time
@@ -64,7 +65,7 @@ def _cell(root: Path, system: str) -> Path:
 
 def _failed(data: dict[str, np.ndarray], system: str) -> np.ndarray:
     return failed_origins(
-        data["weight_a5"],
+        data["weight_a5"][..., :STEPS],
         data["cp_err"][..., :STEPS],
         data["plp_err"][..., :STEPS],
         data["verify_noise"][..., :STEPS],
@@ -82,8 +83,36 @@ def _gain(weight, cp0, plp0, plp_new, window=WINDOW):
     return relative_gain(base, window_loss(weight, cp0, plp_new, window))
 
 
+def run_dump(root: Path) -> None:
+    """Pickle the GPU contexts and trained networks the driver used."""
+    import pickle
+
+    import jax
+
+    if jax.default_backend() == "cpu":
+        raise SystemExit("dump mode needs the GPU backend")
+    resolve_seed(SEED_ID)
+    study = driver.build_study(SEED_ID, "phasej", root / "scratch" / SEED_ID)
+    out = root / SEED_ID / "validation"
+    out.mkdir(parents=True, exist_ok=True)
+    for system in SYSTEMS:
+        ctx = study.context(system)
+        setup = study.setup(ctx, NOISE)
+        network = setup.estimator.network
+        network = dataclasses.replace(
+            network, params=jax.tree_util.tree_map(np.asarray, network.params)
+        )
+        digests = store.read_meta(_cell(root, system))["digests"]
+        if digests["main_digest"] != ctx.meta["main_digest"]:
+            raise ValueError(f"{system}: GPU rebuild differs from the store")
+        with open(out / f"state_{system}.pkl", "wb") as handle:
+            pickle.dump({"ctx": ctx, "network": network}, handle)
+
+
 def run_cpu(root: Path) -> None:
     """Rerun the failed-origin interventions and the costs on the CPU."""
+    import pickle
+
     import jax
 
     if jax.default_backend() != "cpu":
@@ -95,7 +124,11 @@ def run_cpu(root: Path) -> None:
     steps = np.arange(1, STEPS + 1)
     for system in SYSTEMS:
         data = store.read_deployable(_cell(root, system))
-        ctx = study.context(system)
+        with open(out / f"state_{system}.pkl", "rb") as handle:
+            state = pickle.load(handle)
+        ctx = state["ctx"]
+        study._contexts[(system, ctx.embed_dim)] = ctx
+        study._networks[(system, ctx.embed_dim, ctx.delay, NOISE)] = state["network"]
         setup = study.setup(ctx, NOISE)
         origins = build_origins(
             study, ctx, "test", NOISE, data["history"].shape[1],
@@ -224,7 +257,7 @@ def analyze(root: Path) -> dict[str, object]:
         directory = _cell(root, system)
         data = store.read_deployable(directory)
         oracle = store.read_oracle(directory)
-        weight = data["weight_a5"]
+        weight = data["weight_a5"][..., :STEPS]
         cp0, plp0 = data["cp_err"][..., :STEPS], data["plp_err"][..., :STEPS]
         failed = _failed(data, system)
         n_failed = int(failed.sum())
@@ -316,7 +349,7 @@ def analyze(root: Path) -> dict[str, object]:
                 "repeat_origins": meta["v6_repeat_origins"],
                 "q99_abs_dg_cpu_vs_gpu": q99_cpu_gpu,
                 "max_abs_dg_cpu_vs_gpu": float(np.max(np.concatenate([d30, d60]))),
-                "weights_digest_note": "CPU psi is retrained on the CPU; see report",
+                "weights_digest_note": "CPU reruns the GPU-trained psi from the dumped state",
             }
             row["V7"] = {
                 "q99_abs_g60_minus_g30": float(np.quantile(d7, 0.99)),
@@ -342,10 +375,12 @@ def analyze(root: Path) -> dict[str, object]:
 def main(argv: list[str]) -> int:
     """Run one mode."""
     parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
-    parser.add_argument("mode", choices=("cpu", "analyze"))
+    parser.add_argument("mode", choices=("dump", "cpu", "analyze"))
     parser.add_argument("--root", type=Path, default=REPO / "runs/dev/rq5")
     args = parser.parse_args(argv)
-    if args.mode == "cpu":
+    if args.mode == "dump":
+        run_dump(args.root)
+    elif args.mode == "cpu":
         run_cpu(args.root)
     else:
         print(json.dumps(analyze(args.root), indent=1, sort_keys=True))
