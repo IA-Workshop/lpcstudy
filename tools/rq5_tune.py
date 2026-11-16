@@ -121,7 +121,7 @@ def extend(data, rows, chosen, system, workers, log: Path):
     return rows + extra, sorted(ks), sorted(ms), sorted(alphas), record
 
 
-def stage1(tag, system, out: Path, workers: int) -> None:
+def stage1(tag, system, out: Path, workers: int, screen: int, promote: int) -> None:
     """Search the core cell, apply the edge rule once, run B1 to B3."""
     done = out / "stage1.json"
     if done.exists():
@@ -132,7 +132,7 @@ def stage1(tag, system, out: Path, workers: int) -> None:
     grid = tuning.search_grid(system, data.history)
     LOG.info("stage1 %s: %d structures x %d alphas", tag, len(grid), len(tuning.ALPHA_GRID))
     start = time.time()
-    rows = tuning.run_search(data, grid, promote=300, workers=workers)
+    rows = tuning.run_search(data, grid, promote=promote, screen=screen, workers=workers)
     tuning.write_log(log, rows)
     first = tuning.select(rows)
     LOG.info("stage1 search %.0fs; first pick %s", time.time() - start, first)
@@ -154,6 +154,7 @@ def stage1(tag, system, out: Path, workers: int) -> None:
     dump(done, {
         "label": LABEL, "tag": tag, "system": system, "history": data.history,
         "n_pairs": len(rows), "n_structures": len(grid),
+        "screen_origins": screen, "promote": promote,
         "n_promoted": int(sum(bool(r.get("promoted")) for r in rows)),
         "n_excluded": len(excluded), "n_screen_nonfinite": len(nonfinite),
         "first_pick": first, "extension": record, "selected": chosen,
@@ -166,7 +167,7 @@ def stage1(tag, system, out: Path, workers: int) -> None:
     LOG.info("stage1 %s selected %s checks %s", tag, chosen, checks)
 
 
-def stage2(tag, system, out: Path, workers: int, config) -> None:
+def stage2(tag, system, out: Path, workers: int, config, promote: int) -> None:
     """Search the sweep cells over the top 10 structures of stage 1."""
     top = json.loads((out / "stage1.json").read_text())["top10"]
     structs = [tuning.config_of(r) for r in top]
@@ -179,9 +180,18 @@ def stage2(tag, system, out: Path, workers: int, config) -> None:
         log = out / f"stage2-{name}.jsonl"
         log.unlink(missing_ok=True)
         start = time.time()
-        rows = tuning.run_search(data, structs, promote=30,
-                                 workers=2 if wide else workers)
-        chosen = tuning.select(rows)
+        used = promote
+        while True:
+            rows = tuning.run_search(data, structs, promote=used,
+                                     workers=2 if wide else workers)
+            try:
+                chosen = tuning.select(rows)
+                break
+            except ValueError:
+                LOG.info("stage2 %s %s: no admissible pair among %d promoted", tag, name, used)
+                if used >= len(structs) * len(tuning.ALPHA_GRID):
+                    raise
+                used *= 3
         record = {"alpha_extended": None}
         if chosen["alpha"] in (min(tuning.ALPHA_GRID), max(tuning.ALPHA_GRID)):
             value = EXT_ALPHA["low"] if chosen["alpha"] == min(tuning.ALPHA_GRID) else EXT_ALPHA["high"]
@@ -190,7 +200,7 @@ def stage2(tag, system, out: Path, workers: int, config) -> None:
             chosen = tuning.select(rows)
             record["alpha_extended"] = value
         tuning.write_log(log, rows)
-        dump(done, {"label": LABEL, "tag": tag, "cell": name, "noise": data.noise,
+        dump(done, {"label": LABEL, "tag": tag, "cell": name, "promote": used, "noise": data.noise,
                     "size": data.size, "selected": chosen, "extension": record,
                     "n_pairs": len(rows),
                     "n_excluded": int(sum(bool(r.get("excluded")) for r in rows)),
@@ -207,6 +217,9 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cache", type=Path, help="directory holding lyapunov.json")
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--promote2", type=int, default=6, help="stage 2 pairs scored in full")
+    parser.add_argument("--screen", type=int, default=500, help="screen origins")
+    parser.add_argument("--promote", type=int, default=300, help="pairs scored in full")
     options, extra = parser.parse_known_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     out = options.out / options.tag
@@ -229,9 +242,9 @@ def main() -> int:
     if "data" in stages:
         stage_data(Study(config, work), system, dim, out, config)
     if "stage1" in stages:
-        stage1(options.tag, system, out, options.workers)
+        stage1(options.tag, system, out, options.workers, options.screen, options.promote)
     if "stage2" in stages:
-        stage2(options.tag, system, out, options.workers, config)
+        stage2(options.tag, system, out, options.workers, config, options.promote2)
     return 0
 
 
