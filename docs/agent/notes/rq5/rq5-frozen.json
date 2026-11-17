@@ -6,7 +6,7 @@
   "strata": "seeds",
   "unit": "test states in time order"
  },
- "code_commit": "",
+ "code_commit": "6b74acd61c92d775160ee38b5fb80c263bb3fd4a",
  "fixed_on": "2026-11-15",
  "heldout": {
   "analysis_root": "runs/dev/rq5/heldout",
