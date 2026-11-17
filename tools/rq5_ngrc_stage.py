@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Fit the T5a NGRC per seed and store its errors (RQ5-15a).
+
+DEVELOPMENT tool. The context must be built on the device of the store (the
+CPU and GPU trajectories differ, DEF-0033), so the stage checks the
+``main_digest``. Usage (GPU under the lock; the NGRC fits are CPU work)::
+
+    flock -n /tmp/lpcstudy-gpu.lock env JAX_PLATFORMS=cuda \\
+        XLA_PYTHON_CLIENT_PREALLOCATE=false nohup python tools/rq5_ngrc_stage.py \\
+        --seed-id DEV-1 --systems lorenz63,rossler,chua > log 2>&1 &
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from lpcstudy.rq5 import driver, ngrc_stage  # noqa: E402
+from lpcstudy.rq5.guard import EXIT_REFUSED, RQ5Refusal, refuse_arguments  # noqa: E402
+from lpcstudy.rq5.spec import CellSpec  # noqa: E402
+from lpcstudy.seeds import SeedRefusal  # noqa: E402
+
+LOG = logging.getLogger("rq5_ngrc_stage")
+
+
+def main(argv: list[str]) -> int:
+    """Run the stage for one seed."""
+    try:
+        refuse_arguments(argv)
+    except RQ5Refusal as err:
+        print(f"refused: {err}", file=sys.stderr)
+        return EXIT_REFUSED
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--seed-id", required=True)
+    parser.add_argument("--systems", default="lorenz63,rossler,chua")
+    parser.add_argument("--preset", default="phasej")
+    parser.add_argument("--out", type=Path, default=REPO / "runs/dev/rq5")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    try:
+        study = driver.build_study(
+            args.seed_id, args.preset, args.out / "scratch" / args.seed_id
+        )
+    except (RQ5Refusal, SeedRefusal) as err:
+        print(f"refused: {err}", file=sys.stderr)
+        return EXIT_REFUSED
+    records = {}
+    for system in args.systems.split(","):
+        spec = CellSpec(system, 0.01, 10_000)
+        record = ngrc_stage.run_cell(study, args.out, system, spec, args.seed_id)
+        records[system] = {
+            k: record.get(k) for k in ("alpha", "alpha_extension", "seconds", "counts", "skipped")
+        }
+        LOG.info("%s %s %s", args.seed_id, system, records[system])
+    print(json.dumps(records, default=float))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

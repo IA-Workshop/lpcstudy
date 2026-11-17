@@ -8,6 +8,8 @@ holds the commit, device, timings, digests and the count of non-finite values
 of each array. A cell is written once: a second write raises. The T5b analysis
 stage writes its labels and predictions beside them in ``t5b_predictions.npz``
 (``write_predictions``, once), because the driver does not compute them (AM-32).
+The T5a NGRC stage writes its errors and its record beside them in
+``ngrc_errors.npz`` and ``ngrc_meta.json`` (``write_ngrc``, once).
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ DEPLOYABLE_FILE = "deployable.npz"
 ORACLE_FILE = "oracle.npz"
 META_FILE = "meta.json"
 PREDICTIONS_FILE = "t5b_predictions.npz"
+NGRC_FILE = "ngrc_errors.npz"
+NGRC_META_FILE = "ngrc_meta.json"
 REQUIRED_META = ("commit", "device", "timings", "digests")
 ORACLE_PREFIXES = ("oracle", "w_star", "a_star", "a4o", "profile_oracle")
 
@@ -173,3 +177,42 @@ def write_predictions(directory: Path, arrays: Mapping[str, np.ndarray]) -> None
 def read_predictions(directory: Path) -> dict[str, np.ndarray]:
     """Read the T5b labels and predictions of one cell."""
     return _load(directory / PREDICTIONS_FILE)
+
+
+def write_ngrc(
+    directory: Path, errors: np.ndarray, record: Mapping[str, object]
+) -> None:
+    """Write the NGRC errors and the stage record of one cell, once.
+
+    Parameters
+    ----------
+    directory : Path
+        The cell directory.
+    errors : np.ndarray
+        Errors against the noise-free truth after the clip, ``(n, E, H)``.
+    record : mapping
+        JSON-ready selection and count record.
+
+    Raises
+    ------
+    FileExistsError
+        If the cell already has NGRC errors.
+    ValueError
+        For non-finite errors or a non-floating array.
+    """
+    target = directory / NGRC_FILE
+    if target.exists():
+        raise FileExistsError(f"NGRC errors already written: {directory}")
+    array = np.asarray(errors)
+    if array.dtype.kind != "f" or not np.all(np.isfinite(array)):
+        raise ValueError("NGRC errors must be finite floats")
+    directory.mkdir(parents=True, exist_ok=True)
+    np.savez(target, errors_ngrc=array.astype(np.float64))
+    (directory / NGRC_META_FILE).write_text(
+        json.dumps(record, indent=2, sort_keys=True, default=float)
+    )
+
+
+def read_ngrc(directory: Path) -> dict[str, np.ndarray]:
+    """Read the NGRC errors of one cell (key ``errors_ngrc``)."""
+    return _load(directory / NGRC_FILE)

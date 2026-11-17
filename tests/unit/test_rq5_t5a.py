@@ -183,13 +183,11 @@ def test_analyze_cells_pools_stored_cells(tmp_path) -> None:
     for seed_id in ids:
         payload = {
             t5a.ERRORS_A_KEY: rng.normal(size=(t5a.PRIMARY_ORIGINS, 2, 30)),
-            t5a.ERRORS_B_KEY: rng.normal(size=(t5a.PRIMARY_ORIGINS, 2, 30)),
         }
-        store.write_cell(
-            store.cell_directory(tmp_path, seed_id, "lorenz63", cell.label),
-            payload,
-            {"clean_dummy": np.zeros(1)},
-            meta,
+        directory = store.cell_directory(tmp_path, seed_id, "lorenz63", cell.label)
+        store.write_cell(directory, payload, {"clean_dummy": np.zeros(1)}, meta)
+        store.write_ngrc(
+            directory, rng.normal(size=(t5a.PRIMARY_ORIGINS, 2, 30)), {}
         )
     out = t5a.analyze_cells(tmp_path, ids, ["lorenz63"], 5, "SYN-1", cell, 100)
     assert out["lorenz63"]["q"]["q_hat"] == pytest.approx(1.0, abs=0.15)

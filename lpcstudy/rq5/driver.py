@@ -39,8 +39,9 @@ states). Horizon columns run over steps 1 to ``H`` unless stated.
   ``A5_BACKGROUND`` construction-split profiles drawn with
   ``make_rng(seed, system, "rq5-t5d-background")`` (T5d).
 * ``errors_ngrc`` ``(n, E, H)``: only when the driver is given an NGRC hook
-  (``t5a.ERRORS_B_KEY``); it is absent otherwise and the T5a analysis then
-  fails with a ``KeyError``.
+  (``t5a.ERRORS_B_KEY``). The T5a NGRC stage (``rq5.ngrc_stage``) writes it
+  instead to ``ngrc_errors.npz`` beside the cell, and the T5a analysis reads
+  that file.
 
 ``deployable.npz``, every cell (the CP enhancement, ``ENHANCED_SIZE``, only
 where one exists), steps 1 to 36:

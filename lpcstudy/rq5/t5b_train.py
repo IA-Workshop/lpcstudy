@@ -152,13 +152,17 @@ def history_features(
 
 
 def build_table(
-    directory: Path, theta: float = THETA, variant: str = VARIANT
+    directory: Path,
+    theta: float = THETA,
+    variant: str = VARIANT,
+    stable_only: bool = True,
 ) -> OriginTable:
     """Build the T5b table of one cell from the driver's store.
 
     Gains are relative reductions of the window loss at windows 24, 30 and 36
     under the baseline weight (``interventions``). The primary population is
-    the stable failed origins at ``theta``.
+    the stable failed origins at ``theta``; with ``stable_only`` false it is
+    every failed origin with its point label (secondary analysis a).
 
     Raises
     ------
@@ -182,7 +186,7 @@ def build_table(
         )
     label, status = stable_labels(gains)
     failed = failed_origins(weight, cp0, plp0, noise, theta)
-    primary = failed & (status == "stable")
+    primary = failed & ((status == "stable") | (not stable_only))
     codes = np.where(
         primary, np.searchsorted(np.asarray(CATEGORIES), label), NOT_PRIMARY
     )

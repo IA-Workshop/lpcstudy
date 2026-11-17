@@ -663,7 +663,8 @@ def analyze_cells(
 ) -> dict[str, object]:
     """Read the stored cells and return the primary outcome per system.
 
-    Reads each seed's ``deployable.npz`` only; the oracle file is never opened.
+    Reads each seed's ``deployable.npz`` and ``ngrc_errors.npz`` only; the
+    oracle file is never opened.
     The first ``PRIMARY_ORIGINS`` test states are used (AM-3).
 
     Parameters
@@ -693,12 +694,12 @@ def analyze_cells(
         spec = cell or CellSpec(system, 0.01, 10_000)
         loss_a, loss_b = [], []
         for seed_id in seed_ids:
-            data = store.read_deployable(
-                store.cell_directory(root, seed_id, system, spec.label)
-            )
+            directory = store.cell_directory(root, seed_id, system, spec.label)
+            data = store.read_deployable(directory)
+            ngrc = store.read_ngrc(directory)
             first = slice(0, PRIMARY_ORIGINS)
             loss_a.append(origin_losses(data[ERRORS_A_KEY][first, :, H_REF - 1 : H_REF])[:, 0])
-            loss_b.append(origin_losses(data[ERRORS_B_KEY][first, :, H_REF - 1 : H_REF])[:, 0])
+            loss_b.append(origin_losses(ngrc[ERRORS_B_KEY][first, :, H_REF - 1 : H_REF])[:, 0])
         record, _ = q_bootstrap(
             loss_a, loss_b, rng_seed, system, rng_seed_id, n_resamples=n_resamples
         )
