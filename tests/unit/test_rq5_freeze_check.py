@@ -37,8 +37,14 @@ def repo(tmp_path: Path) -> Path:
     (tmp_path / "tools" / "rq5_x.py").write_text("y = 1\n")
     frozen = tmp_path / tool.FROZEN_RELATIVE
     frozen.parent.mkdir(parents=True)
+    (tmp_path / tool.DRAFT_RELATIVE).write_text("{}")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "code")
+    code = git(tmp_path, "rev-parse", "HEAD")
     manifest = {"cells": [{"system": "lorenz63", "noise": 0.01, "size": 10000, "variant": ""}]}
-    frozen.write_text(json.dumps({"manifests": {s: manifest for s in tool.HELD_OUT}}))
+    frozen.write_text(json.dumps(
+        {"code_commit": code, "manifests": {s: manifest for s in tool.HELD_OUT}}
+    ))
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-q", "-m", "freeze")
     return tmp_path
@@ -75,25 +81,48 @@ def test_p1_fails_for_output_older_than_the_tag(repo: Path) -> None:
     assert not result["pass"] and result["detail"]["outputs_before_tag"] == 1
 
 
-def test_p3_flags_extra_cells_and_repeat_analyses(repo: Path) -> None:
-    """A cell outside the manifest and a twice-written analysis fail P3."""
+def test_p3_flags_extra_cells_and_repeated_stages(repo: Path) -> None:
+    """A cell outside the manifest and a stage started twice fail P3; five per-seed files pass.
+
+    Reference: the stage log written by hand in the format of
+    ``tools/rq5_heldout.py``. The old check counted ``*_analysis.json`` by file
+    name and failed the five legitimate per-seed T5c files (R3); here those
+    pass, and the repeat is read from the log.
+    """
     root = repo / "runs"
     frozen = json.loads((repo / tool.FROZEN_RELATIVE).read_text())
     cell = root / "DEV-10" / "lorenz63" / "rho0.01_n10000"
     cell.mkdir(parents=True)
     (cell / "meta.json").write_text(json.dumps({"commit": ""}))
+    for seed in tool.HELD_OUT:
+        (root / seed).mkdir(exist_ok=True)
+        (root / seed / "t5c_analysis.json").write_text("{}")
     assert tool.check_p3(repo, root, frozen)["pass"]
+    log = root / "heldout" / "stages.jsonl"
+    log.parent.mkdir()
+    rows = [{"stage": "t5a", "event": "start"}, {"stage": "t5a", "event": "end"}]
+    log.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    assert tool.check_p3(repo, root, frozen)["pass"]
+    log.write_text(log.read_text() + json.dumps({"stage": "t5a", "event": "start"}) + "\n")
+    result = tool.check_p3(repo, root, frozen)
+    assert not result["pass"] and any("t5a" in p for p in result["detail"]["problems"])
+    log.unlink()
     extra = root / "DEV-10" / "chua" / "rho0.01_n10000"
     extra.mkdir(parents=True)
     (extra / "meta.json").write_text(json.dumps({"commit": ""}))
     assert not tool.check_p3(repo, root, frozen)["pass"]
-    (root / "DEV-10" / "chua" / "rho0.01_n10000" / "meta.json").unlink()
-    extra.rmdir()
-    (root / "a").mkdir()
-    (root / "b").mkdir()
-    (root / "a" / "t5a_analysis.json").write_text("{}")
-    (root / "b" / "t5a_analysis.json").write_text("{}")
-    assert not tool.check_p3(repo, root, frozen)["pass"]
+
+
+def test_p1_needs_the_code_commit(repo: Path) -> None:
+    """P1 fails when the frozen file in the tag has an empty ``code_commit``."""
+    path = repo / tool.FROZEN_RELATIVE
+    record = json.loads(path.read_text())
+    record["code_commit"] = ""
+    path.write_text(json.dumps(record))
+    git(repo, "commit", "-qam", "empty code commit")
+    git(repo, "tag", tool.TAG)
+    result = tool.check_p1(repo, repo / "runs")
+    assert not result["pass"] and "empty" in result["detail"]["code_commit_problem"]
 
 
 def test_spec_file_equals_the_code_constants() -> None:

@@ -10,13 +10,15 @@ same integers in float64); exact for counts, indices and readings.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from sklearn.metrics import f1_score
 
 from lpcstudy.contribution import Learner, Setting
 from lpcstudy.data import make_rng
-from lpcstudy.rq5 import diagnosis, guard, store
+from lpcstudy.rq5 import diagnosis, guard, store, t5b_train
 from lpcstudy.rq5.guard import RQ5Refusal
 from lpcstudy.statistics import block_resample_indices
 
@@ -225,7 +227,7 @@ def test_run_reads_store_and_refuses(tmp_path, monkeypatch) -> None:
     stored predictions (1e-12: ratios of the same integer counts); Rossler
     holds 3 primary origins (not estimable).
     """
-    monkeypatch.setattr(guard, "freeze_exists", lambda: True)
+    monkeypatch.setattr(guard, "freeze_exists", lambda repo=None: True)
     rng = make_rng(4, "test", "run")
     for seed_id in diagnosis.HELD_OUT_SEEDS:
         for system in diagnosis.SPEC.systems:
@@ -241,9 +243,31 @@ def test_run_reads_store_and_refuses(tmp_path, monkeypatch) -> None:
     (tmp_path / "t5b_categories.json").write_text(
         '{"lorenz63": ["A", "B", "C", "D"], "rossler": ["A", "B", "C", "D"], "chua": ["A", "D"]}'
     )
+    t5b_train.save_models(
+        tmp_path, {s: None for s in diagnosis.SPEC.systems},
+        {"lorenz63": ("A", "B", "C", "D"), "rossler": ("A", "B", "C", "D"), "chua": ("A", "D")},
+    )
+
+    def truth_refits(root, system, fits, categories, learner, tables):
+        # Both families "refit" to the true label: four identical pairs.
+        names = np.asarray(diagnosis.CATEGORIES)
+        rows = [t.primary & np.isin(t.codes, np.searchsorted(names, list(categories))) for t in tables]
+        truth = np.concatenate([names[t.codes[r]] for t, r in zip(tables, rows)])
+        return [(truth, truth)] * 4
+
+    def table_from_labels(directory, *args, **kwargs):
+        codes = store.read_predictions(directory)[diagnosis.LABEL_KEY]
+        return SimpleNamespace(codes=codes, primary=codes != diagnosis.NOT_PRIMARY)
+
+    monkeypatch.setattr(t5b_train, "refit_predictions", truth_refits)
+    monkeypatch.setattr(t5b_train, "build_table", table_from_labels)
     summary = diagnosis.run(
         diagnosis.SPEC, "DEV-1", "heldout", tmp_path, n_resamples=50
     )
+    # Equal refit predictions give a zero dF1 in every refit (reference: construction).
+    assert summary["refit_delta_avg"] == [0.0] * 4
+    assert summary["h5b"]["not_replicated"] is True
+    assert set(summary["block_sensitivity"]) == {"20", "40"}
     assert summary["systems"]["rossler"]["estimable"] is False
     assert summary["systems"]["lorenz63"]["estimable"] is True
     assert summary["h5b"]["systems"] == ("lorenz63", "chua")

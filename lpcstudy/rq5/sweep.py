@@ -18,6 +18,11 @@ from lpcstudy.rq5.spec import CellSpec, Manifest, RQ5Spec
 
 CORE_SYSTEMS: tuple[str, ...] = ("lorenz63", "rossler", "chua")
 HYPER_SYSTEM = "rossler_hyper"
+HYPER_D10 = "rossler_hyper_D10"
+"""Name of the D = 10 sensitivity row; its cells are the variant ``D10`` (AM-43)."""
+D10_VARIANT = "D10"
+D10_CELLS: tuple[tuple[float, int], ...] = ((0.01, 10_000), (0.01, 100_000), (0.02, 10_000))
+"""Cells of rossler_hyper at D = 10: the T5a core and the base T5c pairs."""
 BASE_NOISE = 0.01
 BASE_SIZE = 10_000
 RECALIBRATION_BUDGET = 200
@@ -102,13 +107,18 @@ VARIATIONS: tuple[Variation, ...] = (
     *_rows("labeled", 1.0, (0.3, 0.1), ("t5b", "t5c", "t5e")),
     *_rows("changed", 0, (RECALIBRATION_BUDGET,), ("t5b", "t5c", "t5e")),
     *_rows("cross_system", "none", ("loso", "to_hyper"), ("t5b", "t5c")),
-    *_rows("higher_dim", "none", (HYPER_SYSTEM,), ("t5a", "t5c")),
+    *_rows("higher_dim", "none", (HYPER_SYSTEM, HYPER_D10), ("t5a", "t5c")),
 )
 """The frozen table (AM-39): T5e has no cross-system row; hyper is T5a, T5c."""
 
 
 def applicable(variation: Variation, test: str) -> bool:
-    """Return whether ``variation`` applies to ``test``."""
+    """Return whether ``variation`` applies to ``test``.
+
+    The 5 % noise row is not run for T5c: no T5c pair starts at 5 % (AM-43).
+    """
+    if test == "t5c" and variation.axis == "noise" and float(variation.value) >= 0.05 - 1e-12:
+        return False
     return test in variation.tests
 
 
@@ -167,7 +177,9 @@ def build_manifest(seed_id: str) -> Manifest:
     for system in CORE_SYSTEMS + (HYPER_SYSTEM,):
         for pair in CHANGED_PAIRS:
             keys.update((system, noise, size) for noise, size in pair)
-    return Manifest(seed_id, tuple(CellSpec(*key) for key in sorted(keys)))
+    cells = tuple(CellSpec(*key) for key in sorted(keys))
+    d10 = tuple(CellSpec(HYPER_SYSTEM, n, s, D10_VARIANT) for n, s in D10_CELLS)
+    return Manifest(seed_id, cells + d10)
 
 
 def labeled_subset(n_states: int, fraction: float) -> range:

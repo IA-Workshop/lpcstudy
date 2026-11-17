@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -215,6 +215,43 @@ class QBootstrap:
     not_replicated: bool
     reading: str
     label: str
+    by_level: dict[str, dict[str, object]] = field(default_factory=dict)
+    """Level-dependent fields at each of ``HOLM_LEVELS`` (AM-9, AM-10, AM-43).
+
+    The Holm step fixes the level only after both p-values exist, so the
+    bound, its Monte Carlo error, ``at_margin``, ``seed_bound``,
+    ``not_replicated`` and ``reading`` are stored at both levels."""
+
+
+HOLM_LEVELS: tuple[float, ...] = (0.95, 0.975)
+"""One-sided levels a Holm step with two hypotheses can use (1 - alpha/2, 1 - alpha)."""
+
+
+def level_reading(
+    q_star: np.ndarray, q_seed: Sequence[float], level: float, margin: float
+) -> dict[str, object]:
+    """Return the level-dependent fields of a ``QBootstrap`` (AM-9, AM-10)."""
+    upper = float(np.quantile(q_star, level))
+    mc_error = endpoint_mc_error(q_star, 2.0 * level - 1.0)[1]
+    at_margin = bool(mc_error is not None and abs(upper - margin) < 2.0 * mc_error)
+    seed_bound = _seed_bound(q_seed, level)
+    not_replicated = bool(seed_bound >= margin and upper < margin)
+    below = upper < margin
+    pct = f"{100.0 * level:g}"
+    reading = (
+        f"U{pct} < {margin:.2f} (provisional margin)"
+        if below
+        else f"U{pct} not below {margin:.2f} (provisional margin)"
+    )
+    if at_margin:
+        reading += "; at the margin"
+    if not_replicated:
+        reading += "; not replicated across seeds"
+    return {
+        "level": level, "upper_bound": upper, "mc_error": mc_error,
+        "at_margin": at_margin, "seed_bound": seed_bound,
+        "not_replicated": not_replicated, "reading": reading,
+    }
 
 
 def q_bootstrap(
@@ -284,23 +321,8 @@ def q_bootstrap(
     q_hat = ratio_q(loss_a, loss_b)
     q_seed = tuple(ratio_q([a], [b]) for a, b in zip(loss_a, loss_b))
     u95, u975 = (float(np.quantile(q_star, q)) for q in (0.95, 0.975))
-    upper = float(np.quantile(q_star, level))
     p_value = (1.0 + float(np.sum(q_star >= margin))) / (n_resamples + 1.0)
-    mc_error = endpoint_mc_error(q_star, 2.0 * level - 1.0)[1]
-    at_margin = mc_error is not None and abs(upper - margin) < 2.0 * mc_error
-    seed_bound = _seed_bound(q_seed, level)
-    not_replicated = bool(seed_bound >= margin and upper < margin)
-    below = upper < margin
-    pct = f"{100.0 * level:g}"
-    reading = (
-        f"U{pct} < {margin:.2f} (provisional margin)"
-        if below
-        else f"U{pct} not below {margin:.2f} (provisional margin)"
-    )
-    if at_margin:
-        reading += "; at the margin"
-    if not_replicated:
-        reading += "; not replicated across seeds"
+    fields = level_reading(q_star, q_seed, level, margin)
     record = QBootstrap(
         q_hat=q_hat,
         q_seed=q_seed,
@@ -310,14 +332,17 @@ def q_bootstrap(
         u975=u975,
         p_value=p_value,
         level=level,
-        upper_bound=upper,
-        mc_error=mc_error,
-        at_margin=bool(at_margin),
-        bound_p_disagree=bool(below != (p_value < 1.0 - level)),
-        seed_bound=seed_bound,
-        not_replicated=not_replicated,
-        reading=reading,
+        upper_bound=fields["upper_bound"],
+        mc_error=fields["mc_error"],
+        at_margin=fields["at_margin"],
+        bound_p_disagree=bool((fields["upper_bound"] < margin) != (p_value < 1.0 - level)),
+        seed_bound=fields["seed_bound"],
+        not_replicated=fields["not_replicated"],
+        reading=fields["reading"],
         label=label_text(seed_id),
+        by_level={
+            f"{lv:g}": level_reading(q_star, q_seed, lv, margin) for lv in HOLM_LEVELS
+        },
     )
     return record, q_star
 
@@ -716,13 +741,16 @@ def analyze_cells(
     return out
 
 
-def hyper_row(root: Path, rng_seed: int, seed_id: str) -> dict[str, object]:
+def hyper_row(
+    root: Path, rng_seed: int, seed_id: str, variant: str = ""
+) -> dict[str, object]:
     """Return the rossler_hyper Q over the held-out seeds, or what is missing.
 
-    Reads the core cell of each held-out seed. A seed without NGRC errors is
+    Reads the core cell of each held-out seed: D = 7, or the ``D10`` variant
+    cell (the D = 10 sensitivity row, AM-43). A seed without NGRC errors is
     listed and no estimate is made (counted, never dropped silently).
     """
-    cell = CellSpec(HYPER_SYSTEM, 0.01, 10_000)
+    cell = CellSpec(HYPER_SYSTEM, 0.01, 10_000, variant)
     missing = [
         seed
         for seed in HELD_OUT_SEEDS
@@ -765,13 +793,15 @@ def run(
         return variation.t5a_variation(spec, seed_id, stage, out_dir, condition)
     for held_out in HELD_OUT_SEEDS:
         resolve_seed(held_out)
+    target = out_dir / "t5a_analysis.json"
+    if target.exists():
+        raise FileExistsError(f"{target} already written")
     root = out_dir.parent if out_dir.name == "t5a" else out_dir
     summary = analyze_cells(root, HELD_OUT_SEEDS, spec.systems, rng_seed, seed_id)
     summary[HYPER_SYSTEM] = hyper_row(root, rng_seed, seed_id)
+    summary[f"{HYPER_SYSTEM}_D10"] = hyper_row(root, rng_seed, seed_id, "D10")
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "t5a_analysis.json").write_text(
-        json.dumps(summary, indent=2, sort_keys=True, default=float)
-    )
+    target.write_text(json.dumps(summary, indent=2, sort_keys=True, default=float))
     return summary
 
 

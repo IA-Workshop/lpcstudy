@@ -415,7 +415,8 @@ def run_cell_record(
     study : Study
         The seed's study (one per process).
     spec : CellSpec
-        The cell; ``variant`` must be empty.
+        The cell; the variant ``D10`` needs a study at embedding dimension 10
+        (preset ``rq5hd``), and no other variant is accepted.
     root : Path
         Store root.
     settings : DriverSettings
@@ -430,6 +431,11 @@ def run_cell_record(
         Timings and the peak memory of the cell.
     """
     cfg = study.config
+    if (spec.variant == "D10") != (cfg.embedding_dim == 10):
+        raise ValueError(
+            f"cell {spec.label} (variant {spec.variant!r}) does not match the "
+            f"study's embedding dimension {cfg.embedding_dim} (AM-43)"
+        )
     timings: dict[str, float] = {}
     start = time.time()
     result = run_hybrid(study, spec.system, spec.noise, spec.size)

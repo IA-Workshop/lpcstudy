@@ -434,6 +434,58 @@ def load_models(directory: Path) -> dict[str, tuple[MatchedFit, MatchedFit]]:
     return joblib.load(directory / MODELS_FILE)
 
 
+def refit_predictions(
+    root: Path,
+    system: str,
+    fits: tuple[MatchedFit, MatchedFit],
+    categories: Sequence[str],
+    learner: Learner,
+    held_tables: Sequence[OriginTable],
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Predict held-out origins with the four leave-one-training-seed-out refits.
+
+    Each refit drops one of ``TRAIN_SEEDS`` and refits both families on the
+    other three, with the selected candidate and setting of ``fits`` kept
+    fixed (AM-10, AM-43). The held-out primary origins are those of
+    ``write_cell_predictions``: ``table.primary`` in ``categories``, in
+    row-major order, tables concatenated in the order given.
+
+    Returns
+    -------
+    list[tuple[np.ndarray, np.ndarray]]
+        One ``(LPC, empirical)`` pair of predicted category names per refit.
+    """
+    cell = CellSpec(system, NOISE, SIZE).label
+    lpc, emp, y, seeds, _, _ = _stack(tables_for(root, TRAIN_SEEDS, system, cell))
+    keep = np.isin(y, list(categories))
+    y, seeds = y[keep], seeds[keep]
+    train = (
+        ({k: v[keep] for k, v in lpc.items()}, fits[0]),
+        ({k: v[keep] for k, v in emp.items()}, fits[1]),
+    )
+    held = []
+    for table in held_tables:
+        rows = table.primary & np.isin(
+            table.codes, np.searchsorted(np.asarray(CATEGORIES), list(categories))
+        )
+        held.append(family_features(table, rows))
+    out = []
+    for left in TRAIN_SEEDS:
+        test = seeds == left
+        pair = []
+        for position, (matrices, fit) in enumerate(train):
+            model = make_estimator("classifier", fit.setting, learner.seed, 1)
+            model.fit(
+                matrices[fit.name][~test], y[~test],
+                sample_weight=_class_weights(y[~test], categories),
+            )
+            pair.append(np.concatenate(
+                [model.predict(features[position][fit.name]) for features in held]
+            ))
+        out.append((pair[0], pair[1]))
+    return out
+
+
 def run_train(
     spec: RQ5Spec, root: Path, out_dir: Path, learner: Learner, seed_id: str
 ) -> dict[str, object]:
@@ -477,11 +529,19 @@ def predict_heldout(
 ) -> int:
     """Write predictions of every held-out cell of a trained system.
 
-    Returns the number of cells written (0 without a models file); a cell with predictions is not
-    rewritten. Systems without a model are skipped (reported by the analysis).
+    Returns the number of cells written; a cell with predictions is not
+    rewritten. Systems absent from an existing models file are skipped
+    (reported by the analysis as "no trained model").
+
+    Raises
+    ------
+    FileNotFoundError
+        If the models file or the categories file is missing: a wrong
+        ``out_dir`` must stop the run, not read as "not estimable" (AM-43).
     """
-    if not (out_dir / MODELS_FILE).exists():
-        return 0
+    for name in (MODELS_FILE, CATEGORIES_FILE):
+        if not (out_dir / name).exists():
+            raise FileNotFoundError(f"{out_dir / name} is missing")
     fits = load_models(out_dir)
     used = load_categories(out_dir)
     written = 0

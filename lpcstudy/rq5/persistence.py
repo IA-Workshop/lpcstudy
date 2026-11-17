@@ -21,6 +21,7 @@ from lpcstudy.contribution import LABEL
 from lpcstudy.rq5 import diagnosis, policy, shift, sweep, t5a, variation
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.spec import RQ5Spec
+from lpcstudy.statistics import percentile_interval
 
 BASE_NAME = "base"
 RUNNERS: dict[str, tuple[RQ5Spec, Callable[..., Mapping[str, object]]]] = {
@@ -46,6 +47,8 @@ def run_row(
     directory = out_dir / variation.SWEEP_DIR / test / seed_id / (
         row.name if row else BASE_NAME
     )
+    if (directory / variation.PRIMARY_FILE).exists():
+        raise FileExistsError(f"{directory / variation.PRIMARY_FILE} already written")
     directory.mkdir(parents=True, exist_ok=True)
     overrides = {} if row is None else {sweep.OVERRIDE_KEYS[row.axis]: row.value}
     (directory / variation.OVERRIDES_FILE).write_text(json.dumps(overrides))
@@ -91,12 +94,20 @@ def read_pair(
     var = sweep.Primary(**var_summary["primaries"][key])
     base_stars = variation.read_stars(base_dir)
     var_stars = variation.read_stars(var_dir)
+    if base_key.startswith("average") and key.startswith("average"):
+        a = base_summary.get("average_systems", {}).get(base_key)
+        b = var_summary.get("average_systems", {}).get(key)
+        if a is not None and b is not None and a != b:
+            var = sweep.Primary(
+                var.estimate, var.lower, var.upper, var.null,
+                f"different system sets: base {a}, variation {b}",
+            )
+    nan3 = (float("nan"), float("nan"), float("nan"))
     if base.guard or var.guard or base_key not in base_stars or key not in var_stars:
-        return sweep.persistence_reading(
-            base, var, (float("nan"), float("nan"), float("nan"))
-        )
-    diff = var_stars[key] - base_stars[base_key]
-    low, high = np.quantile(diff, [0.025, 0.975])
+        return sweep.persistence_reading(base, var, nan3)
+    low, high, failed = percentile_interval(var_stars[key] - base_stars[base_key], 0.95)
+    if failed or not (np.isfinite(low) and np.isfinite(high)):
+        return sweep.persistence_reading(base, var, nan3)
     return sweep.persistence_reading(
         base, var, (var.estimate - base.estimate, float(low), float(high))
     )
@@ -138,7 +149,7 @@ def analyze(
         for seed in seeds:
             try:
                 base_dir, base = run_row(test, seed, None, out_dir, spec)
-            except (FileNotFoundError, ValueError) as error:
+            except FileNotFoundError as error:
                 missing.append({"test": test, "seed": seed, "row": BASE_NAME, "reason": str(error)})
                 continue
             base_keys = list(base["primaries"])  # type: ignore[call-overload]
@@ -147,7 +158,7 @@ def analyze(
                     continue
                 try:
                     var_dir, summary = run_row(test, seed, row, out_dir, spec)
-                except (FileNotFoundError, ValueError) as error:
+                except FileNotFoundError as error:
                     missing.append({"test": test, "seed": seed, "row": row.name, "reason": str(error)})
                     continue
                 for key in summary["primaries"]:  # type: ignore[attr-defined]
@@ -191,8 +202,9 @@ def _comparator_reading(
     stars = variation.read_stars(var_dir)
     if comparator.guard or var.guard or key not in stars or own not in stars:
         return sweep.persistence_reading(comparator, var, (float("nan"),) * 3)
-    diff = stars[own] - stars[key]
-    low, high = np.quantile(diff, [0.025, 0.975])
+    low, high, failed = percentile_interval(stars[own] - stars[key], 0.95)
+    if failed or not (np.isfinite(low) and np.isfinite(high)):
+        return sweep.persistence_reading(comparator, var, (float("nan"),) * 3)
     return sweep.persistence_reading(
         comparator, var, (var.estimate - comparator.estimate, float(low), float(high))
     )

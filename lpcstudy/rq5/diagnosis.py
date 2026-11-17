@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +40,11 @@ PRACTICAL_MARGIN = 0.05
 EMPTY_CLASS_FLAG = 0.01
 """Share of resamples with an empty true class that flags a reading (AM-28)."""
 SEED_LABELS = ("rq5", "t5b")
+BLOCK_SENSITIVITY: tuple[int, ...] = (20, 40)
+"""Blocks of the fixed sensitivity rows of the average (AM-11)."""
+BLOCK_RESAMPLES = 2000
+HOLM_LEVELS: tuple[float, ...] = (0.95, 0.975)
+"""One-sided levels of a two-hypothesis Holm step (AM-43)."""
 LABEL_KEY = "t5b_label"
 PRED_LPC_KEY = "t5b_pred_lpc"
 PRED_EMP_KEY = "t5b_pred_emp"
@@ -450,6 +455,8 @@ class H5bReading:
     not_replicated: bool
     reading: str
     label: str
+    by_level: dict[str, dict[str, object]] = field(default_factory=dict)
+    """At-margin label and reading at each of ``HOLM_LEVELS`` (AM-9, AM-43)."""
 
 
 def h5b_reading(
@@ -533,14 +540,29 @@ def h5b_reading(
     at_margin = mc_error is not None and abs(bound) < 2.0 * mc_error
     p_value = (1.0 + float(np.sum(star <= 0.0))) / (n_resamples + 1.0)
     meets = lower_95 > 0.0 and hat >= practical
-    reading = MEETS if meets else NOT_MEETS
-    for note, active in (
-        ("at the margin", at_margin),
-        ("empty-class resamples above 1 %", flag),
-        ("not replicated across training seeds", not_replicated),
-    ):
-        if active:
-            reading += f"; {note}"
+    base = MEETS if meets else NOT_MEETS
+
+    def text(at: bool) -> str:
+        out = base
+        for note, active in (
+            ("at the margin", at),
+            ("empty-class resamples above 1 %", flag),
+            ("not replicated across training seeds", not_replicated),
+        ):
+            if active:
+                out += f"; {note}"
+        return out
+
+    by_level = {}
+    for lv in HOLM_LEVELS:
+        err = endpoint_mc_error(star, 2.0 * lv - 1.0)[0]
+        low = float(percentile_interval(star, 2.0 * lv - 1.0)[0])
+        near = bool(err is not None and abs(low) < 2.0 * err)
+        by_level[f"{lv:g}"] = {
+            "level": lv, "lower_bound": low, "mc_error": err,
+            "at_margin": near, "reading": text(near),
+        }
+    reading = text(bool(at_margin))
     return H5bReading(
         systems=names,
         delta_hat=hat,
@@ -556,6 +578,7 @@ def h5b_reading(
         not_replicated=not_replicated,
         reading=reading,
         label=label_text(seed_id),
+        by_level=by_level,
     )
 
 
@@ -617,9 +640,15 @@ def run(
         return t5b_train.run_train(spec, root, out_dir, learner, seed_id)
     for held_out in HELD_OUT_SEEDS:
         resolve_seed(held_out)
+    target = out_dir / "t5b_analysis.json"
+    if target.exists():
+        raise FileExistsError(f"{target} already written")
     t5b_train.predict_heldout(spec, root, out_dir, HELD_OUT_SEEDS)
     results: dict[str, object] = {}
     deltas, hats, empties = {}, {}, {}
+    blocks: dict[int, dict[str, np.ndarray]] = {b: {} for b in BLOCK_SENSITIVITY}
+    refit_deltas: dict[str, list[float]] = {}
+    models = t5b_train.load_models(out_dir)
     categories_of = t5b_train.load_categories(out_dir)
     for system in spec.systems:
         cell = CellSpec(system, 0.01, 10_000)
@@ -640,6 +669,8 @@ def run(
                 store.cell_directory(root, held_out, system, cell.label)
             )
             code = data[LABEL_KEY]
+            if n_states and code.shape[0] != n_states:
+                raise ValueError("held-out seeds differ in the number of test states")
             n_states = code.shape[0]
             primary = np.nonzero(code != NOT_PRIMARY)
             all_labels.append(np.asarray(CATEGORIES)[code[primary]])
@@ -675,19 +706,62 @@ def run(
             )
             deltas[system], hats[system] = boot.delta, boot.delta_hat
             empties[system] = boot.empty_share
+            for width in BLOCK_SENSITIVITY:
+                blocks[width][system] = paired_f1_bootstrap(
+                    joined["y"], joined["lpc"], joined["emp"], joined["state"],
+                    joined["seed"], n_states, rng_seed, system, HELD_OUT_SEEDS,
+                    n_resamples=BLOCK_RESAMPLES, block=width, labels=categories,
+                ).delta
+            refits = t5b_train.refit_predictions(
+                root, system, models[system], categories, learner,
+                [
+                    t5b_train.build_table(
+                        store.cell_directory(root, h, system, cell.label)
+                    )
+                    for h in HELD_OUT_SEEDS
+                ],
+            )
+            refit_deltas[system] = [
+                macro_f1(joined["y"], pair[0], categories)
+                - macro_f1(joined["y"], pair[1], categories)
+                for pair in refits
+            ]
+            row["refit_delta_hat"] = refit_deltas[system]
             row.update(
                 f1_lpc=boot.f1_lpc_hat,
                 f1_emp=boot.f1_emp_hat,
                 delta_hat=boot.delta_hat,
                 empty_share=boot.empty_share,
+                unpredicted_lpc=unpredicted_classes(joined["lpc"], categories),
+                unpredicted_emp=unpredicted_classes(joined["emp"], categories),
             )
         results[system] = row
-    reading = h5b_reading(deltas, hats, seed_id, empty_share=empties)
-    summary = {"systems": results, "h5b": asdict(reading), "label": label_text(seed_id)}
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "t5b_analysis.json").write_text(
-        json.dumps(summary, indent=2, sort_keys=True, default=float)
+    averages = (
+        [float(np.mean(v)) for v in zip(*(refit_deltas[n] for n in deltas))]
+        if len(deltas) >= 2 else []
     )
+    refit_range = (min(averages), max(averages)) if averages else None
+    reading = h5b_reading(
+        deltas, hats, seed_id, empty_share=empties, refit_range=refit_range
+    )
+    sensitivity = {}
+    for width, per_system in blocks.items():
+        if len(per_system) >= 2:
+            star = np.mean(list(per_system.values()), axis=0)
+            low, _, failed = percentile_interval(star, 0.90)
+            sensitivity[str(width)] = {
+                "lower_95": float(low),
+                "lower_975": float(percentile_interval(star, 0.95)[0]),
+                "p_value": (1.0 + float(np.sum(star <= 0.0))) / (len(star) + 1.0),
+                "disagrees": bool((low > 0.0) != (reading.lower_95 > 0.0)),
+                "failed_resamples": int(failed),
+            }
+    summary = {
+        "systems": results, "h5b": asdict(reading), "label": label_text(seed_id),
+        "refit_delta_avg": averages, "block_sensitivity": sensitivity,
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(summary, indent=2, sort_keys=True, default=float))
     return summary
 
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections import Counter
 import subprocess
 import sys
 from pathlib import Path
@@ -24,11 +25,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
+if str(REPO / "tools") not in sys.path:
+    sys.path.insert(0, str(REPO / "tools"))
 
-FROZEN_RELATIVE = "docs/agent/notes/rq5/rq5-frozen.json"
-DRAFT_RELATIVE = "docs/agent/notes/rq5/rq5-10-ngrc-frozen-draft.json"
-TAG = "rq5-freeze"
-CODE_PATHS = ("lpcstudy", ":(glob)tools/rq5_*", FROZEN_RELATIVE)
+from lpcstudy.rq5 import guard  # noqa: E402
+from lpcstudy.rq5.guard import CODE_PATHS, DRAFT_RELATIVE, FROZEN_RELATIVE  # noqa: E402
+
+TAG = guard.FREEZE_TAG
 HELD_OUT = tuple(f"DEV-{n}" for n in range(10, 15))
 FIXED_DATE = "2026-11-15"
 LABEL = "DEVELOPMENT (held-out development seeds): exploratory, not a hypothesis test; provisional thresholds"
@@ -36,14 +39,8 @@ SCHEMA = "lpcstudy.rq5-frozen/1"
 REQUIRED = (
     "schema", "label", "fixed_on", "code_commit", "thresholds", "seeds",
     "t5a", "t5b", "t5c", "t5d", "t5e", "t5f", "ngrc", "plp", "theta",
-    "bootstrap", "holm", "preset", "rng", "manifests",
+    "bootstrap", "holm", "preset", "rng", "manifests", "heldout",
 )
-COSTS = {
-    "lorenz63": {"cp": 1.6423314809799195e-06, "plp_g2": 0.0011028081625699996},
-    "rossler": {"cp": 1.758873462677002e-06, "plp_g2": 0.001822386845946312},
-    "chua": {"cp": 1.7746537923812866e-06, "plp_g2": 0.005131279483437538},
-}
-"""Seconds per origin read from the DEV-1 cell meta (driver device, GPU)."""
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -71,6 +68,7 @@ def spec_from_code(repo: Path = REPO) -> dict[str, object]:
         diagnosis, explain, family, interventions, ngrc_stage, policy, shift,
         sweep, t5a, t5b_train, variation,
     )
+    import rq5_heldout as heldout
     from lpcstudy.rq5.spec import manifest_to_dict
     from lpcstudy.statistics import MIN_STATES
 
@@ -100,6 +98,7 @@ def spec_from_code(repo: Path = REPO) -> dict[str, object]:
             "h5b_practical": diagnosis.PRACTICAL_MARGIN,
             "class_minimum_distinct_states": MIN_STATES,
             "label_instability_flag": 0.40,
+            "label_instability_result": "evaluated on DEV-1 to DEV-4 (rq5-12-label-report.json): no system flagged (lorenz63 0.10, rossler 0.06, chua 0.10)",
             "empty_class_flag": diagnosis.EMPTY_CLASS_FLAG,
             "min_systems_for_average": family.MIN_SYSTEMS,
         },
@@ -140,12 +139,17 @@ def spec_from_code(repo: Path = REPO) -> dict[str, object]:
             "p": "p_s = (1 + #{Q*_s >= 1.20}) / (B + 1); p_a = max over systems",
             "systems": ["lorenz63", "rossler", "chua", "rossler_hyper"],
             "block_sensitivity": t5a.BLOCK_SENSITIVITY,
-            "seed_qualifier": "4-df t-bound on log Q per seed at the Holm level",
+            "seed_qualifier": "4-df t-bound on log Q per seed at the Holm-used level; stored at 0.95 and 0.975 (by_level), selected in the family stage (AM-43)",
+            "d10_row": "rossler_hyper_D10: the core cell at D = 10, variant D10 (AM-43)",
             "stored_steps": ngrc_stage.H_STORE,
         },
         "t5b": {
             "primary": "macro-F1 over the categories with >= 50 distinct states",
-            "categories_rule": "never merged; below-minimum categories dropped",
+            "categories_rule": "categories are fixed on the DEV-1 to DEV-4 pool (>= 50 distinct states, never merged); a held-out category below 50 distinct states in the pooled held-out set makes that system not estimable; no category is dropped at held-out (AM-43)",
+            "category_sets": "per system those in t5b_categories.json from the train stage (lorenz63 A, B, C, D; chua A, D; rossler not estimable at theta 0.2); the H5b average mixes a four-class and a two-class macro-F1 and the AM-42 wording 'A and D' is a simplification of this rule (AM-43)",
+            "refit_range": "AM-10: four leave-one-training-seed-out refits (three seeds each) of both families with the selected candidate and setting fixed; the dF1_avg of each refit on the held-out seeds; (min, max) is passed to h5b_reading as refit_range (AM-43)",
+            "block_sensitivity": {"blocks": list(diagnosis.BLOCK_SENSITIVITY), "resamples": diagnosis.BLOCK_RESAMPLES, "statistic": "dF1_avg (AM-11)"},
+            "held_out_checks": "equal number of test states in every held-out seed (raises); never-predicted classes counted per model; a missing models or categories file raises",
             "p": "p_b = (1 + #{dF1*_avg <= 0}) / (B + 1); 1 if inconclusive",
             "reading": "lower 95 % bound > 0 and dF1_avg >= 0.05 and >= 2 systems",
             "learner": "HistGradientBoosting, inverse-frequency class weights",
@@ -168,6 +172,8 @@ def spec_from_code(repo: Path = REPO) -> dict[str, object]:
             "modifications": {k: [[c.noise, c.size] for c in v]
                               for k, v in shift.MODIFICATIONS.items()},
             "categories": shift.CATEGORIES,
+            "consistency": "same reading on >= 4 of 5 held-out seeds, counted per (system, modification), no pooling (AM-1, AM-43)",
+            "consistency_reading": "wording of mae_empirical_over_lpc at the reference horizon",
         },
         "t5d": {
             "sample": explain.SAMPLE, "draws": explain.DRAWS,
@@ -183,8 +189,10 @@ def spec_from_code(repo: Path = REPO) -> dict[str, object]:
             "policies": policy.POLICIES,
             "cost_weighted_reference": "LP relaxation of the multiple-choice knapsack",
             "random": "analytic expectation recomputed per resample",
-            "costs_seconds_per_origin": COSTS,
-            "costs_source": "DEV-1 rho0.01_n10000 meta.json, driver device gpu; passed as the costs argument at held-out runs",
+            "costs_seconds_per_origin": {
+                k: {"cp": v[0], "plp_g2": v[1]} for k, v in policy.COSTS.items()
+            },
+            "costs_source": "DEV-1 rho0.01_n10000 meta.json, driver device gpu (AM-43); the default of policy.run and of the T5f T5e rows is policy.COSTS, per system",
         },
         "t5f": {
             "variations": [
@@ -196,17 +204,24 @@ def spec_from_code(repo: Path = REPO) -> dict[str, object]:
             "changed_pairs": [[list(a), list(b)] for a, b in sweep.CHANGED_PAIRS],
             "recalibration_budget": sweep.RECALIBRATION_BUDGET,
             "persistence_labels": "AM-40, descriptive, paired difference with interval",
-            "hyper": "rossler_hyper at D = 7 runs T5a and T5c only; D = 10 sensitivity",
+            "hyper": "rossler_hyper at D = 7 runs T5a and T5c only; the D = 10 sensitivity row is the variant D10 (preset rq5hd) of the T5a core cell and of the base T5c pair cells (AM-43)",
+            "not_applicable": ["t5c at noise 0.05: no pair starts at 5 % (AM-43)"],
             "variation_rules": {
-                "run": "one held-out seed per run; overrides.json selects the condition, an empty file is the base",
+                "run": "one held-out seed per run; overrides.json selects the condition, an empty file is the base; a run never overwrites primary.json",
                 "retrained": "T5b and T5e models are retrained on DEV-1 to DEV-4 at the condition",
-                "stream": list(variation.STREAM),
+                "stream": "T5a rows use ('rq5','t5a','q-boot',system) plus these extra labels; T5b, T5c and T5e rows reuse the streams of their primary analyses, which pairs them with the base",
+                "stream_extra_t5a": list(variation.STREAM),
+                "recalibration_states": "the earliest 200 test states of the evaluated seed (intervention labels exist only on test states, AM-43); every run keeps all 4000 states in the resampler and gives those states zero weight, in the R = 200 and the R = 0 run alike",
+                "costs": "T5e rows use policy.COSTS",
+                "cache": "counts of reused and built models are written in every summary; a held-out stage starts from an empty cache",
                 "resamples": variation.RESAMPLES,
                 "level": variation.LEVEL,
                 "steps_per_lyapunov": variation.STEPS_PER_LT,
                 "changed_cell": list(variation.CHANGED_CELL),
                 "noise_pairs": {str(k): [[c.noise, c.size] for c in v] for k, v in variation.NOISE_PAIRS.items()},
                 "library_pairs": {str(k): [[c.noise, c.size] for c in v] for k, v in variation.LIBRARY_PAIRS.items()},
+                "lib_pair_at_2pct": [[c.noise, c.size] for c in variation.LIB_AT_2PCT],
+                "noise_row_keys": "0.5 % reads |noise only; 2 % reads |noise (2 to 5 %) and |lib (2 %, 1e4 to 1e5)",
                 "transfer_pairs": {k: [[c.noise, c.size] for c in v] for k, v in variation.TRANSFER_PAIRS.items()},
                 "transfer_source": variation.TRANSFER_SOURCE,
                 "comparator": "at 5 % noise the 1 % base re-read at theta 0.3 (T5b)",
@@ -239,13 +254,25 @@ def spec_from_code(repo: Path = REPO) -> dict[str, object]:
         },
         "holm": {
             "family": ["H5a", "H5b"], "level": family.ALPHA,
-            "adjustment": "statistics.holm_adjust, applied once",
+            "adjustment": "statistics.holm_adjust, applied once, in the family stage of tools/rq5_heldout.py",
+            "level_rule": "family.holm_levels: the smaller p is read at 0.975, the larger at 0.95; at-margin labels and seed qualifiers are stored at both and selected there (AM-43)",
         },
         "rng": {
             "source": "lpcstudy.data.make_rng(seed, *labels)",
             "t5a": list(t5a.SEED_LABELS),
             "t5b": list(diagnosis.SEED_LABELS),
+            "streams": {
+                "t5a": "make_rng(master, 'rq5', 't5a', 'q-boot', system, *extra)",
+                "t5b": "make_rng(master, 'rq5', 't5b', 'f1-boot', system, seed_id)",
+                "t5c": "make_rng(master, system, 'bootstrap', 'rq5-t5c')",
+                "t5d": "make_rng(master, 'rq5', 't5d', 'boot', system, seed_id); samples make_rng(master, system, seed, 't5d-sample'), make_rng(master, system, seed, 't5d-resample')",
+                "t5e": "make_rng(master, 'rq5', 't5e', 'boot', system, seed_id)",
+                "t5f": "('t5f',) is the extra label of the T5a rows only",
+                "driver": "make_rng(seed, system, 'rq5-11b-starts'), make_rng(seed, system, 'rq5-t5d-background'); window fill and moments: make_rng(seed, system, D, split, label)",
+            },
+            "pooled_stream_seed_id": heldout.STREAM_SEED_ID,
         },
+        "heldout": heldout.heldout_spec(repo),
         "manifests": manifests,
     })
 
@@ -262,6 +289,28 @@ def write_spec(repo: Path = REPO) -> Path:
     if target.exists():
         raise FileExistsError(f"{target} exists")
     target.write_text(json.dumps(spec_from_code(repo), indent=1, sort_keys=True) + "\n")
+    return target
+
+
+def refresh_digests(repo: Path = REPO) -> Path:
+    """Rewrite the ``heldout`` section of the frozen file from the tool (before the tag only).
+
+    Use after retraining a training stage before the tag. Refuses if the tag
+    exists.
+
+    Raises
+    ------
+    RuntimeError
+        If the freeze tag exists.
+    """
+    if _git(repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{TAG}").returncode == 0:
+        raise RuntimeError("the tag exists; the frozen file is not edited")
+    import rq5_heldout as heldout
+
+    target = repo / FROZEN_RELATIVE
+    record = json.loads(target.read_text())
+    record["heldout"] = _plain(heldout.heldout_spec(repo))
+    target.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
     return target
 
 
@@ -289,7 +338,7 @@ def check_spec(repo: Path = REPO, code: dict | None = None) -> dict[str, object]
 
 
 def check_p1(repo: Path, root: Path) -> dict[str, object]:
-    """P1: the tag exists, holds the frozen file, and precedes every held-out output."""
+    """P1: the tag exists, holds the frozen file, names its code commit, precedes every held-out output."""
     tag = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{TAG}^{{commit}}")
     held = [p for s in HELD_OUT for p in (root / s,) if p.exists()]
     if tag.returncode != 0:
@@ -297,27 +346,40 @@ def check_p1(repo: Path, root: Path) -> dict[str, object]:
                 "detail": "no tag" + ("; held-out outputs exist" if held else "")}
     commit = tag.stdout.strip()
     holds = _git(repo, "cat-file", "-e", f"{commit}:{FROZEN_RELATIVE}").returncode == 0
+    problem = guard.code_commit_problem(repo, commit) if holds else "frozen file not in the tag"
     when = float(_git(repo, "show", "-s", "--format=%ct", commit).stdout.strip())
     earliest = [
         f.stat().st_mtime for p in held for f in p.rglob("*") if f.is_file()
     ]
     early = [t for t in earliest if t < when]
-    return {"id": "P1", "pass": holds and not early,
+    return {"id": "P1", "pass": holds and not early and not problem,
             "detail": {"tag_commit": commit, "holds_frozen_file": holds,
+                       "code_commit_problem": problem or "none",
                        "outputs_before_tag": len(early)}}
 
 
 def check_p2(repo: Path) -> dict[str, object]:
-    """P2: no difference from the tag in code, rq5 tools and the frozen file."""
-    diff = _git(repo, "diff", "--name-only", TAG, "--", *CODE_PATHS)
-    new = _git(repo, "ls-files", "--others", "--exclude-standard", "--", *CODE_PATHS)
-    names = [n for n in (diff.stdout + new.stdout).splitlines() if n]
-    ok = diff.returncode == 0 and not names
-    return {"id": "P2", "pass": ok, "detail": {"changed": names}}
+    """P2: no difference from the tag in code, rq5 tools, the NGRC structure and the frozen file."""
+    try:
+        names = guard.changed_paths(repo, TAG)
+    except RuntimeError as err:
+        return {"id": "P2", "pass": False, "detail": {"changed": [], "error": str(err)}}
+    return {"id": "P2", "pass": not names, "detail": {"changed": names}}
+
+
+def _stage_records(root: Path) -> list[dict]:
+    path = root / "heldout" / "stages.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line]
 
 
 def check_p3(repo: Path, root: Path, frozen: dict) -> dict[str, object]:
-    """P3: each held-out seed holds exactly its manifest, run once."""
+    """P3: each held-out seed holds exactly its manifest, run once; each analysis stage started once.
+
+    The stage records are those of ``tools/rq5_heldout.py`` (a per-seed T5c
+    file is one output of a seed, not a repeat). A stage with a start and no
+    end is reported. Overwrites are refused by the writers themselves."""
     problems, aborted = [], 0
     tag = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{TAG}^{{commit}}")
     for seed in HELD_OUT:
@@ -342,15 +404,19 @@ def check_p3(repo: Path, root: Path, frozen: dict) -> dict[str, object]:
             ).returncode != 0:
                 problems.append(f"{seed}: {meta.parent.name} ran on other code")
         log = root / f"driver-{seed}.log"
-        if log.exists() and log.read_text().count("\nexit ") > 1:
-            problems.append(f"{seed}: more than one run in the log")
+        if log.exists():
+            text = log.read_text()
+            if text.count("\nexit ") > 1 or text.count("RQ5_DRIVER_START") > 1:
+                problems.append(f"{seed}: more than one run in the log")
         aborted += len(list((root / "aborted").glob(f"{seed}*"))) if (root / "aborted").exists() else 0
-    names: dict[str, int] = {}
-    for path in root.rglob("*_analysis.json"):
-        if "analysis" in path.relative_to(root).parts[:1]:
-            continue
-        names[path.name] = names.get(path.name, 0) + 1
-    problems += [f"{n} written {c} times" for n, c in names.items() if c > 1]
+    stages = Counter(
+        r["stage"] for r in _stage_records(root) if r["event"] == "start"
+    )
+    problems += [f"stage {k} started {c} times" for k, c in stages.items() if c > 1]
+    ended = {r["stage"] for r in _stage_records(root) if r["event"] == "end"}
+    problems += [
+        f"stage {k} has a start and no end" for k in stages if k not in ended
+    ]
     return {"id": "P3", "pass": not problems,
             "detail": {"problems": problems, "aborted_outputs": aborted}}
 
@@ -376,11 +442,15 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--phase", choices=("before", "run"), default="before")
     parser.add_argument("--write", action="store_true")
+    parser.add_argument("--refresh-digests", action="store_true")
     parser.add_argument("--repo", type=Path, default=REPO)
     parser.add_argument("--root", type=Path)
     args = parser.parse_args(argv)
     if args.write:
         print(write_spec(args.repo))
+        return 0
+    if args.refresh_digests:
+        print(refresh_digests(args.repo))
         return 0
     results = run_checks(args.phase, args.repo, args.root)
     print(json.dumps(results, indent=1, default=str))

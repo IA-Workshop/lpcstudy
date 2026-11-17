@@ -840,7 +840,8 @@ def load_condition(
     root: Path, seed_id: str, system: str, spec: CellSpec
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
     directory = store.cell_directory(
-        root, seed_id, system, CellSpec(system, spec.noise, spec.size).label
+        root, seed_id, system,
+        CellSpec(system, spec.noise, spec.size, spec.variant).label,
     )
     return store.read_deployable(directory), store.read_oracle(directory)
 
@@ -954,6 +955,9 @@ def run(
         return variation.t5c_variation(  # type: ignore[return-value]
             spec, seed_id, stage, out_dir, condition, resamples
         )
+    target = out_dir / seed_id / "t5c_analysis.json"
+    if target.exists():
+        raise FileExistsError(f"{target} already written")
     learner = ctb.Learner(seed, grid)
     record: dict[str, object] = {
         "label": ctb.LABEL.format(seed_id=seed_id) + "; " + THRESHOLDS_NOTE,
@@ -982,7 +986,6 @@ def run(
             entry[name] = per_horizon
         record["systems"][system] = entry
     plain = _plain(record)
-    target = out_dir / seed_id / "t5c_analysis.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(plain, indent=2, sort_keys=True))
     return plain  # type: ignore[return-value]

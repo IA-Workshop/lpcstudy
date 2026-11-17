@@ -28,6 +28,7 @@ from lpcstudy.rq5.diagnosis import EMPTY_CLASS_FLAG, NOT_PRIMARY, paired_f1_boot
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.interventions import CATEGORIES
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
+from lpcstudy.statistics import percentile_interval
 from lpcstudy.rq5.sweep import (
     BASE_NOISE,
     BASE_SIZE,
@@ -51,16 +52,19 @@ CHANGED_CELL = (0.02, 10_000)
 NOISE_PAIRS: dict[float, tuple[CellSpec, CellSpec]] = {
     0.005: (CellSpec("", 0.005, 10_000), CellSpec("", 0.01, 10_000)),
     0.02: (CellSpec("", 0.02, 10_000), CellSpec("", 0.05, 10_000)),
-    0.05: (CellSpec("", 0.02, 10_000), CellSpec("", 0.05, 10_000)),
 }
-"""T5c pair of a noise row; the 5 % row reads the pair that ends at 5 %."""
+"""T5c noise pair of a noise row (AM-43): the pair that starts at the row's
+noise. The 5 % row has no pair that starts there and is not run for T5c."""
+LIB_AT_2PCT = (CellSpec("", 0.02, 10_000), CellSpec("", 0.02, 100_000))
+"""The library pair at 2 %, read by the 2 % noise row as ``|lib`` (T5cf matrix)."""
 LIBRARY_PAIRS: dict[int, tuple[CellSpec, CellSpec]] = {
     1_000: (CellSpec("", 0.01, 1_000), CellSpec("", 0.01, 3_162)),
     3_162: (CellSpec("", 0.01, 3_162), CellSpec("", 0.01, 10_000)),
-    31_623: (CellSpec("", 0.01, 31_623), CellSpec("", 0.01, 100_000)),
+    31_623: (CellSpec("", 0.01, 10_000), CellSpec("", 0.01, 31_623)),
     100_000: (CellSpec("", 0.01, 31_623), CellSpec("", 0.01, 100_000)),
 }
-"""T5c pair of a library row; the 1e5 row reads the pair that ends at 1e5."""
+"""T5c pair of a library row (AM-43): rows below the base read the pair that
+starts at the row's size, rows above it the pair that ends there."""
 TRANSFER_PAIRS: dict[str, tuple[CellSpec, CellSpec]] = {
     "C1": (CellSpec("", 0.02, 10_000), CellSpec("", 0.02, 100_000)),
     "C2": (CellSpec("", 0.02, 10_000), CellSpec("", 0.05, 10_000)),
@@ -71,6 +75,8 @@ C1 is read by a model trained on the 1 % library pair, C2 by one trained on the
 1 to 2 % noise pair."""
 TRANSFER_SOURCE = {"C1": "lib", "C2": "noise"}
 CORE: tuple[str, ...] = ("lorenz63", "rossler", "chua")
+D10 = "D10"
+"""Variant name of the D = 10 rossler_hyper cells (preset ``rq5hd``)."""
 
 
 @dataclass(frozen=True)
@@ -93,6 +99,9 @@ class Condition:
         ``"none"``, ``"loso"`` or ``"to_hyper"``.
     systems : tuple[str, ...]
         Systems of the row, empty for the test's own.
+    variant : str
+        Cell variant of the system's cells: ``"D10"`` for the D = 10
+        sensitivity row of rossler_hyper (AM-43), else empty.
     """
 
     noise: float = BASE_NOISE
@@ -102,6 +111,7 @@ class Condition:
     recalibration: int | None = None
     cross: str = "none"
     systems: tuple[str, ...] = ()
+    variant: str = ""
 
     @property
     def theta(self) -> float:
@@ -137,8 +147,10 @@ def read_condition(directory: Path) -> Condition | None:
         ),
         cross=str(record.get("cross_system", "none")),
         systems=(
-            (str(record["systems"]),) if "systems" in record else ()
+            (str(record["systems"]).removesuffix(f"_{D10}"),)
+            if "systems" in record else ()
         ),
+        variant=D10 if str(record.get("systems", "")).endswith(f"_{D10}") else "",
     )
 
 
@@ -160,8 +172,9 @@ def contrast(
     star: np.ndarray, estimate: float, null: float, guard: str = ""
 ) -> Primary:
     """Return a ``Primary`` with the two-sided percentile interval of ``star``."""
-    tail = (1.0 - LEVEL) / 2.0
-    lower, upper = np.quantile(star, [tail, 1.0 - tail])
+    lower, upper, failed = percentile_interval(star, LEVEL)
+    if failed and not guard:
+        guard = f"{failed} non-finite resamples"
     return Primary(float(estimate), float(lower), float(upper), null, guard)
 
 
@@ -188,6 +201,9 @@ def write_summary(
         **(extra or {}),
     }
     directory.mkdir(parents=True, exist_ok=True)
+    if (directory / PRIMARY_FILE).exists():
+        raise FileExistsError(f"{directory / PRIMARY_FILE} already written")
+    summary["cache"] = dict(CACHE_STATS)
     (directory / PRIMARY_FILE).write_text(
         json.dumps(summary, indent=2, sort_keys=True, default=float)
     )
@@ -201,10 +217,16 @@ def read_stars(directory: Path) -> dict[str, np.ndarray]:
         return {k.replace("~", "/"): data[k] for k in data.files}
 
 
+CACHE_STATS = {"hits": 0, "built": 0}
+"""Counts of cached models reused and built in this process (AM-43)."""
+
+
 def _cached(root: Path, name: str, build: Callable[[], object]) -> object:
     path = root / SWEEP_DIR / CACHE_DIR / f"{name}.joblib"
     if path.exists():
+        CACHE_STATS["hits"] += 1
         return joblib.load(path)
+    CACHE_STATS["built"] += 1
     value = build()
     path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(value, path)
@@ -239,7 +261,9 @@ def t5a_variation(
     first, step = slice(0, t5a.PRIMARY_ORIGINS), condition.horizon
     primaries, stars, records = {}, {}, {}
     for system in condition.systems or spec.systems:
-        label = CellSpec(system, condition.noise, condition.size).label
+        label = CellSpec(
+            system, condition.noise, condition.size, condition.variant
+        ).label
         directory = store.cell_directory(root, seed_id, system, label)
         errors_a = store.read_deployable(directory)[t5a.ERRORS_A_KEY]
         if not (directory / store.NGRC_FILE).exists():
@@ -348,7 +372,9 @@ def _t5b_system(
         return withheld(0.0, "input width differs from the training systems"), None
     if recalibration:
         train["recalibration"] = _earliest(evaluated, recalibration)
-        evaluated = _after(evaluated, recalibration)
+    if condition.recalibration:
+        # The R = 0 run evaluates the same states as the R run (AM-43).
+        evaluated = _after(evaluated, condition.recalibration)
     tag = f"t5b-{name}-th{theta:g}-f{condition.fraction:g}"
     if recalibration:
         tag += f"-r{recalibration}-{seed_id}"
@@ -380,8 +406,12 @@ def _average(
 def _collect(
     primaries: dict[str, Primary], stars: dict[str, np.ndarray],
     parts: Mapping[str, tuple[Primary, np.ndarray | None]], suffix: str = "",
-    null: float = 0.0,
+    null: float = 0.0, sets: dict[str, list[str]] | None = None,
 ) -> None:
+    if sets is not None:
+        sets["average" + suffix] = sorted(
+            k for k, v in parts.items() if not v[0].guard and v[1] is not None
+        )
     for system, (primary, star) in parts.items():
         primaries[system + suffix] = primary
         if star is not None:
@@ -428,6 +458,7 @@ def t5b_variation(
     runs = [(condition.recalibration or 0, "")]
     if condition.recalibration is not None:
         runs.append((0, "|R0"))
+    sets: dict[str, list[str]] = {}
     for recalibration, suffix in runs:
         parts = {
             system: _t5b_system(
@@ -436,8 +467,8 @@ def t5b_variation(
             )
             for system in systems
         }
-        _collect(primaries, stars, parts, suffix)
-    extra: dict[str, object] = {}
+        _collect(primaries, stars, parts, suffix, sets=sets)
+    extra: dict[str, object] = {"average_systems": sets}
     if condition.noise >= 0.05 - 1e-12 and condition.recalibration is None:
         base = replace(condition, noise=BASE_NOISE)
         parts = {
@@ -448,7 +479,7 @@ def t5b_variation(
             for system in systems
         }
         comparator: dict[str, Primary] = {}
-        _collect(comparator, stars, parts, "|theta0.3-base")
+        _collect(comparator, stars, parts, "|theta0.3-base", sets=sets)
         extra["comparator"] = {k: asdict(v) for k, v in comparator.items()}
     return write_summary(out_dir, "t5b", seed_id, primaries, stars, extra)
 
@@ -492,10 +523,14 @@ def _t5e_system(
         train.append(_slice_origins(origins, 0, stop))
     names = list(train_seeds)
     evaluated = load(seed_id, (noise, size))
+    skip = condition.recalibration or 0
     if recalibration:
         train.append(_slice_origins(evaluated, 0, recalibration))
         names.append("recalibration")
-        evaluated = _slice_origins(evaluated, recalibration, _count(evaluated))
+    if skip:
+        # Both the R and the R = 0 run evaluate the same states, after the
+        # recalibration states, and resample over all of them (AM-43).
+        evaluated = _slice_origins(evaluated, skip, _count(evaluated))
     tag = f"t5e-{system}-{base[0]:g}-{base[1]}-f{condition.fraction:g}"
     if recalibration:
         tag += f"-r{recalibration}-{seed_id}"
@@ -512,8 +547,8 @@ def _t5e_system(
     ]
     result = policy.evaluate_system(
         base_loss, evaluated.loss_cp[None], evaluated.loss_plp[None],
-        predictions[0], predictions[1], evaluated.costs, evaluated.draws,
-        (seed_id,), system, learner.seed, n_resamples,
+        predictions[0], predictions[1], policy.COSTS[system], evaluated.draws,
+        (seed_id,), system, learner.seed, n_resamples, skip_states=skip,
     )
     point = result["budgets"][str(policy.PRIMARY)]
     star = result["samples"]["lpc"] - result["samples"]["emp"]
@@ -550,6 +585,7 @@ def t5e_variation(
     runs = [(condition.recalibration or 0, "")]
     if condition.recalibration is not None:
         runs.append((0, "|R0"))
+    sets: dict[str, list[str]] = {}
     for recalibration, suffix in runs:
         parts = {
             system: _t5e_system(
@@ -558,8 +594,10 @@ def t5e_variation(
             )
             for system in spec.systems
         }
-        _collect(primaries, stars, parts, suffix)
-    return write_summary(out_dir, "t5e", seed_id, primaries, stars)
+        _collect(primaries, stars, parts, suffix, sets=sets)
+    return write_summary(
+        out_dir, "t5e", seed_id, primaries, stars, {"average_systems": sets}
+    )
 
 
 def _pair_rows(
@@ -630,7 +668,14 @@ def _t5c_plan(
             for name in TRANSFER_PAIRS
         }
     if condition.noise != BASE_NOISE:
-        return {f"{system}|noise": (NOISE_PAIRS[condition.noise], [])}
+        if condition.noise not in NOISE_PAIRS:
+            raise ValueError(
+                f"no T5c pair for the {condition.noise:g} noise row (AM-43)"
+            )
+        plan = {f"{system}|noise": (NOISE_PAIRS[condition.noise], [])}
+        if condition.noise == 0.02:
+            plan[f"{system}|lib"] = (LIB_AT_2PCT, [])
+        return plan
     if condition.size != BASE_SIZE:
         return {f"{system}|lib": (LIBRARY_PAIRS[condition.size], [])}
     return {f"{system}|lib": (lib, []), f"{system}|noise": (noise, [])}
@@ -666,6 +711,7 @@ def t5c_variation(
         runs.append((0, "|R0"))
     for system in systems:
         for key, (pair, sources) in _t5c_plan(condition, system).items():
+            pair = tuple(replace(c, variant=condition.variant) for c in pair)
             for recalibration, suffix in runs:
                 primary, star = _t5c_row(
                     root, seed_id, system, pair, condition, learner, n_resamples,

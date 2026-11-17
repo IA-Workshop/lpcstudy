@@ -33,7 +33,7 @@ EXPECTED_VALUES = {
     "labeled": {0.3, 0.1},
     "changed": {200},
     "cross_system": {"loso", "to_hyper"},
-    "higher_dim": {"rossler_hyper"},
+    "higher_dim": {"rossler_hyper", "rossler_hyper_D10"},
 }
 
 

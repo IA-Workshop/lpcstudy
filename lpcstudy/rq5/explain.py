@@ -470,8 +470,12 @@ def state_resamples(
     rng_seed: int,
     system: str,
     labels: Sequence[str],
+    stream: Sequence[str] = ("t5d", "boot"),
 ) -> Iterator[np.ndarray]:
     """Yield row indices of moving-block resamples of test states.
+
+    ``stream`` names the RNG labels after ``"rq5"`` (T5d: ``("t5d", "boot")``;
+    T5e passes its own, AM-43).
 
     Blocks of ``BLOCK`` consecutive states are drawn per seed (the strata) in
     time order over all ``n_states``, and every origin keeps the multiplicity
@@ -483,7 +487,7 @@ def state_resamples(
     streams = [
         block_resample_indices(
             n_states, n_resamples, BLOCK,
-            make_rng(rng_seed, "rq5", "t5d", "boot", system, label),
+            make_rng(rng_seed, "rq5", *stream, system, label),
         )
         for label in labels
     ]

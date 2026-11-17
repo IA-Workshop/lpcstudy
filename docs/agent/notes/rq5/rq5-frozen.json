@@ -8,13 +8,62 @@
  },
  "code_commit": "",
  "fixed_on": "2026-11-15",
+ "heldout": {
+  "analysis_root": "runs/dev/rq5/heldout",
+  "costs": "policy.COSTS (per system), passed to T5e and its T5f rows",
+  "holm": {
+   "alpha": 0.05,
+   "levels": [
+    0.95,
+    0.975
+   ],
+   "rule": "smaller p at 1 - alpha/2, larger p at 1 - alpha; qualifiers read at that level"
+  },
+  "model_digests": {
+   "t5b/t5b_categories.json": "0883b7182ad98b2039ef2baccb59c613a2e63ebf833daee8766f077bc9bd4df9",
+   "t5b/t5b_models.joblib": "240ecfabf20fa2879563a3b4a8da3130ce791dd6fc5347e678fd89a820d5b036",
+   "t5d/t5d_models.joblib": "86193ed07a6357b45f29a0ba3719461027642fb1517d28dc932d7ba5fbcf210d",
+   "t5e/t5e_models.joblib": "2a71cc66b378a7b24547d21c0a1642f86478350bce6e706e50b62472ab820f43"
+  },
+  "models": "trained on DEV-1 to DEV-4 before the tag, never retrained; digests checked at every stage",
+  "seeds": [
+   "DEV-10",
+   "DEV-11",
+   "DEV-12",
+   "DEV-13",
+   "DEV-14"
+  ],
+  "stage_log": "stages.jsonl",
+  "stages": [
+   "ngrc",
+   "t5a",
+   "t5b",
+   "t5d",
+   "t5e",
+   "family",
+   "t5c",
+   "t5f"
+  ],
+  "store_root": "runs/dev/rq5",
+  "stream_seed_id": "DEV-10",
+  "t5c_consistency": "same reading on >= 4 of 5 held-out seeds",
+  "t5f_cache": "fresh root, a non-empty cache refuses the stage; hits counted in each summary",
+  "training_root": "runs/dev/rq5/analysis",
+  "training_seeds": [
+   "DEV-1",
+   "DEV-2",
+   "DEV-3",
+   "DEV-4"
+  ]
+ },
  "holm": {
-  "adjustment": "statistics.holm_adjust, applied once",
+  "adjustment": "statistics.holm_adjust, applied once, in the family stage of tools/rq5_heldout.py",
   "family": [
    "H5a",
    "H5b"
   ],
-  "level": 0.05
+  "level": 0.05,
+  "level_rule": "family.holm_levels: the smaller p is read at 0.975, the larger at 0.95; at-margin labels and seed qualifiers are stored at both and selected there (AM-43)"
  },
  "label": "DEVELOPMENT (held-out development seeds): exploratory, not a hypothesis test; provisional thresholds",
  "manifests": {
@@ -271,6 +320,24 @@
      "size": 10000,
      "system": "rossler_hyper",
      "variant": ""
+    },
+    {
+     "noise": 0.01,
+     "size": 10000,
+     "system": "rossler_hyper",
+     "variant": "D10"
+    },
+    {
+     "noise": 0.01,
+     "size": 100000,
+     "system": "rossler_hyper",
+     "variant": "D10"
+    },
+    {
+     "noise": 0.02,
+     "size": 10000,
+     "system": "rossler_hyper",
+     "variant": "D10"
     }
    ],
    "schema": "lpcstudy.rq5-manifest/1",
@@ -529,6 +596,24 @@
      "size": 10000,
      "system": "rossler_hyper",
      "variant": ""
+    },
+    {
+     "noise": 0.01,
+     "size": 10000,
+     "system": "rossler_hyper",
+     "variant": "D10"
+    },
+    {
+     "noise": 0.01,
+     "size": 100000,
+     "system": "rossler_hyper",
+     "variant": "D10"
+    },
+    {
+     "noise": 0.02,
+     "size": 10000,
+     "system": "rossler_hyper",
+     "variant": "D10"
     }
    ],
    "schema": "lpcstudy.rq5-manifest/1",
@@ -787,6 +872,24 @@
      "size": 10000,
      "system": "rossler_hyper",
      "variant": ""
+    },
+    {
+     "noise": 0.01,
+     "size": 10000,
+     "system": "rossler_hyper",
+     "variant": "D10"
+    },
+    {
+     "noise": 0.01,
+     "size": 100000,
+     "system": "rossler_hyper",
+     "variant": "D10"
+    },
+    {
+     "noise": 0.02,
+     "size": 10000,
+     "system": "rossler_hyper",
+     "variant": "D10"
     }
    ],
    "schema": "lpcstudy.rq5-manifest/1",
@@ -1045,6 +1148,24 @@
      "size": 10000,
      "system": "rossler_hyper",
      "variant": ""
+    },
+    {
+     "noise": 0.01,
+     "size": 10000,
+     "system": "rossler_hyper",
+     "variant": "D10"
+    },
+    {
+     "noise": 0.01,
+     "size": 100000,
+     "system": "rossler_hyper",
+     "variant": "D10"
+    },
+    {
+     "noise": 0.02,
+     "size": 10000,
+     "system": "rossler_hyper",
+     "variant": "D10"
     }
    ],
    "schema": "lpcstudy.rq5-manifest/1",
@@ -1303,6 +1424,24 @@
      "size": 10000,
      "system": "rossler_hyper",
      "variant": ""
+    },
+    {
+     "noise": 0.01,
+     "size": 10000,
+     "system": "rossler_hyper",
+     "variant": "D10"
+    },
+    {
+     "noise": 0.01,
+     "size": 100000,
+     "system": "rossler_hyper",
+     "variant": "D10"
+    },
+    {
+     "noise": 0.02,
+     "size": 10000,
+     "system": "rossler_hyper",
+     "variant": "D10"
     }
    ],
    "schema": "lpcstudy.rq5-manifest/1",
@@ -1760,7 +1899,17 @@
   "steps_per_lyapunov": 30
  },
  "rng": {
+  "pooled_stream_seed_id": "DEV-10",
   "source": "lpcstudy.data.make_rng(seed, *labels)",
+  "streams": {
+   "driver": "make_rng(seed, system, 'rq5-11b-starts'), make_rng(seed, system, 'rq5-t5d-background'); window fill and moments: make_rng(seed, system, D, split, label)",
+   "t5a": "make_rng(master, 'rq5', 't5a', 'q-boot', system, *extra)",
+   "t5b": "make_rng(master, 'rq5', 't5b', 'f1-boot', system, seed_id)",
+   "t5c": "make_rng(master, system, 'bootstrap', 'rq5-t5c')",
+   "t5d": "make_rng(master, 'rq5', 't5d', 'boot', system, seed_id); samples make_rng(master, system, seed, 't5d-sample'), make_rng(master, system, seed, 't5d-resample')",
+   "t5e": "make_rng(master, 'rq5', 't5e', 'boot', system, seed_id)",
+   "t5f": "('t5f',) is the extra label of the T5a rows only"
+  },
   "t5a": [
    "rq5",
    "t5a"
@@ -1804,12 +1953,13 @@
    90,
    120
   ],
+  "d10_row": "rossler_hyper_D10: the core cell at D = 10, variant D10 (AM-43)",
   "horizon": 30,
   "hyper_row": "rossler_hyper (D = 7) is a separate row, outside p_a",
   "p": "p_s = (1 + #{Q*_s >= 1.20}) / (B + 1); p_a = max over systems",
   "primary_states": 1000,
   "q": "NMSE(A5) / NMSE(NGRC), ratio of means, seed-stratified moving blocks",
-  "seed_qualifier": "4-df t-bound on log Q per seed at the Holm level",
+  "seed_qualifier": "4-df t-bound on log Q per seed at the Holm-used level; stored at 0.95 and 0.975 (by_level), selected in the family stage (AM-43)",
   "stored_steps": 240,
   "systems": [
    "lorenz63",
@@ -1819,7 +1969,16 @@
   ]
  },
  "t5b": {
-  "categories_rule": "never merged; below-minimum categories dropped",
+  "block_sensitivity": {
+   "blocks": [
+    20,
+    40
+   ],
+   "resamples": 2000,
+   "statistic": "dF1_avg (AM-11)"
+  },
+  "categories_rule": "categories are fixed on the DEV-1 to DEV-4 pool (>= 50 distinct states, never merged); a held-out category below 50 distinct states in the pooled held-out set makes that system not estimable; no category is dropped at held-out (AM-43)",
+  "category_sets": "per system those in t5b_categories.json from the train stage (lorenz63 A, B, C, D; chua A, D; rossler not estimable at theta 0.2); the H5b average mixes a four-class and a two-class macro-F1 and the AM-42 wording 'A and D' is a simplification of this rule (AM-43)",
   "empirical_lengths": [
    "taps",
    "base",
@@ -1859,10 +2018,12 @@
     "name": "low"
    }
   ],
+  "held_out_checks": "equal number of test states in every held-out seed (raises); never-predicted classes counted per model; a missing models or categories file raises",
   "learner": "HistGradientBoosting, inverse-frequency class weights",
   "p": "p_b = (1 + #{dF1*_avg <= 0}) / (B + 1); 1 if inconclusive",
   "primary": "macro-F1 over the categories with >= 50 distinct states",
   "reading": "lower 95 % bound > 0 and dF1_avg >= 0.05 and >= 2 systems",
+  "refit_range": "AM-10: four leave-one-training-seed-out refits (three seeds each) of both families with the selected candidate and setting fixed; the dF1_avg of each refit on the held-out seeds; (min, max) is passed to h5b_reading as refit_range (AM-43)",
   "secondaries": "a all failed origins; b no residual; c binary tasks; d refit range; e rossler theta 0.1"
  },
  "t5c": {
@@ -1874,6 +2035,8 @@
    "BB-same",
    "BB-cross"
   ],
+  "consistency": "same reading on >= 4 of 5 held-out seeds, counted per (system, modification), no pooling (AM-1, AM-43)",
+  "consistency_reading": "wording of mae_empirical_over_lpc at the reference horizon",
   "delta": 0.1,
   "delta_sensitivity": [
    0.05,
@@ -1947,7 +2110,7 @@
     "plp_g2": 0.001822386845946312
    }
   },
-  "costs_source": "DEV-1 rho0.01_n10000 meta.json, driver device gpu; passed as the costs argument at held-out runs",
+  "costs_source": "DEV-1 rho0.01_n10000 meta.json, driver device gpu (AM-43); the default of policy.run and of the T5f T5e rows is policy.COSTS, per system",
   "policies": [
    "lpc",
    "emp",
@@ -2046,16 +2209,31 @@
    "3162": 31623,
    "31623": 100000
   },
-  "hyper": "rossler_hyper at D = 7 runs T5a and T5c only; D = 10 sensitivity",
+  "hyper": "rossler_hyper at D = 7 runs T5a and T5c only; the D = 10 sensitivity row is the variant D10 (preset rq5hd) of the T5a core cell and of the base T5c pair cells (AM-43)",
+  "not_applicable": [
+   "t5c at noise 0.05: no pair starts at 5 % (AM-43)"
+  ],
   "persistence_labels": "AM-40, descriptive, paired difference with interval",
   "recalibration_budget": 200,
   "variation_rules": {
+   "cache": "counts of reused and built models are written in every summary; a held-out stage starts from an empty cache",
    "changed_cell": [
     0.02,
     10000
    ],
    "comparator": "at 5 % noise the 1 % base re-read at theta 0.3 (T5b)",
+   "costs": "T5e rows use policy.COSTS",
    "level": 0.95,
+   "lib_pair_at_2pct": [
+    [
+     0.02,
+     10000
+    ],
+    [
+     0.02,
+     100000
+    ]
+   ],
    "library_pairs": {
     "1000": [
      [
@@ -2090,11 +2268,11 @@
     "31623": [
      [
       0.01,
-      31623
+      10000
      ],
      [
       0.01,
-      100000
+      31623
      ]
     ]
    },
@@ -2118,23 +2296,16 @@
       0.05,
       10000
      ]
-    ],
-    "0.05": [
-     [
-      0.02,
-      10000
-     ],
-     [
-      0.05,
-      10000
-     ]
     ]
    },
+   "noise_row_keys": "0.5 % reads |noise only; 2 % reads |noise (2 to 5 %) and |lib (2 %, 1e4 to 1e5)",
+   "recalibration_states": "the earliest 200 test states of the evaluated seed (intervention labels exist only on test states, AM-43); every run keeps all 4000 states in the resampler and gives those states zero weight, in the R = 200 and the R = 0 run alike",
    "resamples": 2000,
    "retrained": "T5b and T5e models are retrained on DEV-1 to DEV-4 at the condition",
-   "run": "one held-out seed per run; overrides.json selects the condition, an empty file is the base",
+   "run": "one held-out seed per run; overrides.json selects the condition, an empty file is the base; a run never overwrites primary.json",
    "steps_per_lyapunov": 30,
-   "stream": [
+   "stream": "T5a rows use ('rq5','t5a','q-boot',system) plus these extra labels; T5b, T5c and T5e rows reuse the streams of their primary analyses, which pairs them with the base",
+   "stream_extra_t5a": [
     "t5f"
    ],
    "transfer_pairs": {
@@ -2316,6 +2487,15 @@
      "t5c"
     ],
     "value": "rossler_hyper"
+   },
+   {
+    "axis": "higher_dim",
+    "name": "higher_dim=rossler_hyper_D10",
+    "tests": [
+     "t5a",
+     "t5c"
+    ],
+    "value": "rossler_hyper_D10"
    }
   ]
  },
@@ -2349,6 +2529,7 @@
   "h5a_margin_q_upper": 1.2,
   "h5b_practical": 0.05,
   "label_instability_flag": 0.4,
+  "label_instability_result": "evaluated on DEV-1 to DEV-4 (rq5-12-label-report.json): no system flagged (lorenz63 0.10, rossler 0.06, chua 0.10)",
   "min_systems_for_average": 2,
   "response_gain": 0.05,
   "stability_band": 0.01,

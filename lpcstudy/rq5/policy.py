@@ -43,6 +43,17 @@ SPEC = RQ5Spec("t5e", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
 PRIMARY = 0.25
 FRACTIONS = (0.10, 0.25, 0.50)
 MODELS_FILE = "t5e_models.joblib"
+STREAM = ("t5e", "boot")
+"""RQ5 stream labels of the T5e resamples (distinct from T5d's, AM-43)."""
+COSTS: dict[str, tuple[float, float]] = {
+    "lorenz63": (1.6423314809799195e-06, 0.0011028081625699996),
+    "rossler": (1.758873462677002e-06, 0.001822386845946312),
+    "chua": (1.7746537923812866e-06, 0.005131279483437538),
+}
+"""Seconds per origin of the CP and PLP (G2) actions, frozen (AM-43).
+
+Measured in the DEV-1 cell meta (driver device GPU), recorded in AM-43. T5e
+and its T5f rows read these, not the held-out seed's own meta."""
 POLICIES = ("lpc", "emp", "oracle")
 
 
@@ -533,6 +544,7 @@ def evaluate_system(
     rng_seed: int,
     n_resamples: int,
     fractions: Sequence[float] = FRACTIONS,
+    skip_states: int = 0,
 ) -> dict:
     """Outcomes of the LPC, empirical, random and oracle policies of a system.
 
@@ -546,7 +558,14 @@ def evaluate_system(
     the multiple-choice knapsack) are point values. Gains and the bound are
     per origin (the bound is the seed total divided by ``N``). Each
     cost-weighted row counts the seeds whose budget binds, that is, is below
-    the cost of every useful action (``binding_seeds`` of ``seeds``).
+    the total cost of all useful hull increments (``binding_seeds`` of
+    ``seeds``).
+
+    ``skip_states`` is the number of earlier test states that were removed
+    from the arrays (recalibration states, AM-43). The resampler still draws
+    blocks over all ``skip_states + N / E`` states, so that a variation's
+    resamples align with the base condition's; the removed states have no
+    origins and carry zero weight.
 
     Returns
     -------
@@ -608,12 +627,13 @@ def evaluate_system(
         "gain_lpc": realized_gain(acts["lpc"], dl_cp, dl_plp).ravel(),
         "gain_emp": realized_gain(acts["emp"], dl_cp, dl_plp).ravel(),
     }
-    state = np.tile(np.arange(size) // draws, seed_count)
+    state = np.tile(np.arange(size) // draws, seed_count) + skip_states
     owner = np.repeat(np.arange(seed_count), size)
     samples = [
         _resample_statistics(rows, arrays, PRIMARY, seed_count, size)
         for rows in state_resamples(
-            state, owner, size // draws, n_resamples, rng_seed, system, seeds
+            state, owner, size // draws + skip_states, n_resamples, rng_seed,
+            system, seeds, STREAM,
         )
     ]
     column = {k: np.array([s[k] for s in samples]) for k in samples[0]}
@@ -745,8 +765,11 @@ def train_system(
 
 
 def _system_costs(
-    root: Path, system: str, override: tuple[float, float] | None
+    root: Path, system: str,
+    override: tuple[float, float] | Mapping[str, tuple[float, float]] | None,
 ) -> tuple[float, float]:
+    if isinstance(override, Mapping):
+        return override[system]
     if override is not None:
         return override
     cell = CellSpec(system, NOISE, SIZE).label
@@ -766,7 +789,7 @@ def _record(
 def binding_counts(systems: Mapping[str, Mapping[str, object]]) -> dict[str, int]:
     """Count the cost-weighted budgets that bind, over systems, budgets and seeds.
 
-    A budget binds when it is below the cost of every useful action. A count of
+    A budget binds when it is below the total cost of all useful hull increments. A count of
     zero in ``binding`` means the cost-weighted secondary never separated the
     budgets (reported, not changed).
     """
@@ -789,7 +812,7 @@ def run(
     out_dir: Path,
     n_resamples: int = 2000,
     learner: Learner | None = None,
-    costs: tuple[float, float] | None = None,
+    costs: tuple[float, float] | Mapping[str, tuple[float, float]] | None = None,
 ) -> Mapping[str, object]:
     """Run a T5e stage (the ``RQ5Run`` protocol).
 
@@ -802,8 +825,8 @@ def run(
     the same budget ``beta N`` per seed and the same rows. The per-origin
     actions of the LPC, empirical and oracle policies go to
     ``actions_<system>_<seed>.npz`` (AM-32); the random policy is analytic.
-    Costs default to the seconds per origin in DEV-1's cell metadata
-    (``costs`` overrides, for the frozen constants). Writes ``t5e_train.json``
+    Costs default to the seconds per origin in DEV-1's cell metadata;
+    ``costs`` is one pair or a per-system mapping (the frozen ``COSTS``). Writes ``t5e_train.json``
     or ``t5e_analysis.json``; a second call raises ``FileExistsError``. If
     ``out_dir/overrides.json`` exists, one held-out seed is read at the
     condition it names (``rq5.variation``). The summary counts the

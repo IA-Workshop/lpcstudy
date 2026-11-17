@@ -68,8 +68,12 @@ def structure_name(spec: CellSpec) -> str:
     ValueError
         For a cell that varies noise and size together or has a variant.
     """
-    if spec.variant:
+    if spec.variant and spec.variant != "D10":
         raise ValueError("variant cells have no NGRC structure")
+    if spec.variant:
+        if spec.noise != BASE_NOISE or spec.size != BASE_SIZE:
+            raise ValueError("only the core cell has a D = 10 NGRC structure")
+        return "core"
     if spec.noise == BASE_NOISE and spec.size == BASE_SIZE:
         return "core"
     if spec.size == BASE_SIZE:
@@ -91,6 +95,8 @@ def load_structure(
     """
     record = draft or json.loads(DRAFT.read_text())
     tag = STRUCTURE_KEY.get(system, system)
+    if spec.variant == "D10":
+        tag = "hyper10"
     name = structure_name(spec)
     entry = record["systems"][tag]  # type: ignore[index]
     row = entry["core"] if name == "core" else entry["cells"][name]
