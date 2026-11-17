@@ -34,6 +34,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from lpcstudy import config as cfg_module  # noqa: E402
+from lpcstudy.config import StudyConfig  # noqa: E402
 from lpcstudy.pipeline import Study  # noqa: E402
 from lpcstudy.rq5 import tuning  # noqa: E402
 from lpcstudy.rq5.guard import EXIT_REFUSED, RQ5Refusal, resolve_seed  # noqa: E402
@@ -53,7 +54,7 @@ CORE = (0.01, 10_000)
 EXT_ALPHA = {"low": 1e-13, "high": 10.0}
 
 
-def cells(config) -> dict[str, tuple[float, int]]:
+def cells(config: StudyConfig) -> dict[str, tuple[float, int]]:
     """Return the core cell and the seven sweep cells."""
     out = {"core": CORE}
     for noise in config.noise_levels:
@@ -70,7 +71,9 @@ def dump(path: Path, record: object) -> None:
     path.write_text(json.dumps(record, indent=1, default=float))
 
 
-def stage_data(study, system, dim, out: Path, config) -> None:
+def stage_data(
+    study: Study, system: str, dim: int, out: Path, config: StudyConfig
+) -> None:
     """Build and save the data of every cell."""
     for name, (noise, size) in cells(config).items():
         target = out / f"data-{name}.npz"
@@ -83,7 +86,10 @@ def stage_data(study, system, dim, out: Path, config) -> None:
                  time.time() - start, len(data.series), data.windows.shape)
 
 
-def extend(data, rows, chosen, system, workers, log: Path):
+def extend(
+    data: tuning.TuneData, rows: list[dict], chosen: dict, system: str,
+    workers: int, log: Path,
+) -> tuple[list[dict], list[int], list[int], list[float], dict]:
     """Apply the edge rule once. Returns rows, the new edges and a record."""
     ks, ms, alphas = list(tuning.K_GRID), list(tuning.M_GRID), list(tuning.ALPHA_GRID)
     edges = tuning.edge_axes(chosen)
@@ -121,7 +127,7 @@ def extend(data, rows, chosen, system, workers, log: Path):
     return rows + extra, sorted(ks), sorted(ms), sorted(alphas), record
 
 
-def stage1(tag, system, out: Path, workers: int, screen: int, promote: int) -> None:
+def stage1(tag: str, system: str, out: Path, workers: int, screen: int, promote: int) -> None:
     """Search the core cell, apply the edge rule once, run B1 to B3."""
     done = out / "stage1.json"
     if done.exists():
@@ -167,7 +173,9 @@ def stage1(tag, system, out: Path, workers: int, screen: int, promote: int) -> N
     LOG.info("stage1 %s selected %s checks %s", tag, chosen, checks)
 
 
-def stage2(tag, system, out: Path, workers: int, config, promote: int) -> None:
+def stage2(
+    tag: str, system: str, out: Path, workers: int, config: StudyConfig, promote: int
+) -> None:
     """Search the sweep cells over the top 10 structures of stage 1."""
     top = json.loads((out / "stage1.json").read_text())["top10"]
     structs = [tuning.config_of(r) for r in top]

@@ -30,7 +30,7 @@ if str(REPO) not in sys.path:
 sys.path.insert(0, str(REPO / "tools"))
 
 import rq5_validate as val  # noqa: E402
-from lpcstudy.data import make_rng  # noqa: E402
+from lpcstudy.data import SystemContext, make_rng  # noqa: E402
 from lpcstudy.ensemble import AnalogLibrary  # noqa: E402
 from lpcstudy.rq5 import driver, store  # noqa: E402
 from lpcstudy.rq5.guard import resolve_seed  # noqa: E402
@@ -65,13 +65,15 @@ def _share(mask: np.ndarray) -> float:
     return float(mask.mean()) if mask.size else float("nan")
 
 
-def _noise_floor(ctx, noise: float) -> float:
+def _noise_floor(ctx: SystemContext, noise: float) -> float:
     """Expected window cost of a correct fit: (D - m) rho^2."""
     return (ctx.embed_dim - ctx.estimator_targets.shape[1]) * noise**2
 
 
 def _scores(
-    weight, cp0, plp0, new_err, rows, base_sq, new_sq, lm0, lm_new, failed, seed, tag
+    weight: np.ndarray, cp0: np.ndarray, plp0: np.ndarray, new_err: np.ndarray,
+    rows: tuple[np.ndarray, np.ndarray], base_sq: np.ndarray, new_sq: np.ndarray,
+    lm0: np.ndarray, lm_new: np.ndarray, failed: np.ndarray, seed: int, tag: str,
 ) -> dict[str, object]:
     """V2, V4 and V5 of one candidate on the failed origins."""
     states, draws = rows

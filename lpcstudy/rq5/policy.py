@@ -544,7 +544,9 @@ def evaluate_system(
     oracle are recomputed inside every resample (AM-31). Other budgets and the
     cost-weighted budget ``B = beta N c_PLP`` (greedy against the LP bound of
     the multiple-choice knapsack) are point values. Gains and the bound are
-    per origin (the bound is the seed total divided by ``N``).
+    per origin (the bound is the seed total divided by ``N``). Each
+    cost-weighted row counts the seeds whose budget binds, that is, is below
+    the cost of every useful action (``binding_seeds`` of ``seeds``).
 
     Returns
     -------
@@ -575,7 +577,15 @@ def evaluate_system(
         bound = float(np.mean(
             [mckp_bound(a, b, costs, budget) for a, b in zip(dl_cp, dl_plp)]
         )) / size
-        cost_row: dict = {"budget": budget, "bound_gain": bound}
+        needed = [
+            float(_ordered_steps(a, b, costs)[1].sum()) for a, b in zip(dl_cp, dl_plp)
+        ]
+        cost_row: dict = {
+            "budget": budget,
+            "bound_gain": bound,
+            "binding_seeds": int(sum(need > budget for need in needed)),
+            "seeds": seed_count,
+        }
         for name, pred in (("lpc", pred_lpc), ("emp", pred_emp)):
             chosen = np.stack([
                 cost_budget_policy(p[:, 0], p[:, 1], costs, budget) for p in pred
@@ -673,7 +683,8 @@ def _flat_fit(
     )
 
 
-def _predict(models: tuple, x: np.ndarray) -> np.ndarray:
+def predict_gains(models: tuple, x: np.ndarray) -> np.ndarray:
+    """Return the predicted gains of the CP and PLP models, ``(N, 2)``."""
     return np.stack([m.predict(x) for m in models], axis=1)
 
 
@@ -682,17 +693,19 @@ def train_system(
     seeds: Sequence[str],
     seed: int,
     grid: Sequence[Setting] = GRID,
+    with_oof: bool = True,
 ) -> dict:
     """Tune and refit the LPC and empirical reduction models of one system.
 
     The empirical family also chooses its history length, the more favorable
     choice to it, by the same CV metric. Returns ``selection`` (names and CV
     scores), ``models`` (refit on all seeds) and ``oof`` (leave-one-seed-out
-    predictions per seed, both families, ``(S, N, 2)``).
+    predictions per seed, both families, ``(S, N, 2)``; empty with
+    ``with_oof`` false, which also allows seeds with different numbers of origins).
     """
-    base, loss_cp, loss_plp = _gains(origins)
-    ids = np.repeat(np.asarray(seeds), base.shape[1])
-    dl_cp, dl_plp = base.ravel() - loss_cp.ravel(), base.ravel() - loss_plp.ravel()
+    ids = np.concatenate([np.full(len(o.base), s) for s, o in zip(seeds, origins)])
+    dl_cp = np.concatenate([o.base - o.loss_cp for o in origins])
+    dl_plp = np.concatenate([o.base - o.loss_plp for o in origins])
     fits = {}
     for name in ("lpc", *(f"history_{k}" for k in LENGTHS)):
         fits[name] = fit_reduction_models(
@@ -705,9 +718,9 @@ def train_system(
     )
     by_name = {s.name: s for s in grid}
     chosen = {"lpc": "lpc", "emp": emp}
-    oof = {
+    oof = {} if not with_oof else {
         family: np.stack([
-            _predict(
+            predict_gains(
                 _flat_fit(origins, name, by_name[fits[name]["setting"]], held, seed),
                 origins[held].features[name],
             )
@@ -750,6 +763,25 @@ def _record(
         ).save(out_dir)
 
 
+def binding_counts(systems: Mapping[str, Mapping[str, object]]) -> dict[str, int]:
+    """Count the cost-weighted budgets that bind, over systems, budgets and seeds.
+
+    A budget binds when it is below the cost of every useful action. A count of
+    zero in ``binding`` means the cost-weighted secondary never separated the
+    budgets (reported, not changed).
+    """
+    rows = [
+        row
+        for entry in systems.values()
+        if "cost_weighted" in entry
+        for row in entry["cost_weighted"].values()  # type: ignore[union-attr]
+    ]
+    return {
+        "budget_seeds": sum(int(r["seeds"]) for r in rows),
+        "binding": sum(int(r["binding_seeds"]) for r in rows),
+    }
+
+
 def run(
     spec: RQ5Spec,
     seed_id: str,
@@ -772,7 +804,10 @@ def run(
     ``actions_<system>_<seed>.npz`` (AM-32); the random policy is analytic.
     Costs default to the seconds per origin in DEV-1's cell metadata
     (``costs`` overrides, for the frozen constants). Writes ``t5e_train.json``
-    or ``t5e_analysis.json``; a second call raises ``FileExistsError``.
+    or ``t5e_analysis.json``; a second call raises ``FileExistsError``. If
+    ``out_dir/overrides.json`` exists, one held-out seed is read at the
+    condition it names (``rq5.variation``). The summary counts the
+    cost-weighted budgets that bind (``cost_weighted_binding``).
 
     Raises
     ------
@@ -781,7 +816,14 @@ def run(
     lpcstudy.rq5.guard.RQ5Refusal
         For a refused seed id.
     """
+    from lpcstudy.rq5 import variation
+
     rng_seed = spec.check(seed_id, stage)
+    condition = variation.read_condition(out_dir)
+    if condition is not None:
+        return variation.t5e_variation(
+            spec, seed_id, stage, out_dir, condition, n_resamples=n_resamples
+        )
     root = out_dir.parent if out_dir.name == "t5e" else out_dir
     learner = learner or Learner(seed=rng_seed)
     seeds = TRAIN_SEEDS if stage == "train" else HELD_OUT_SEEDS
@@ -809,7 +851,7 @@ def run(
             pair = saved[system]
             preds = tuple(
                 np.stack([
-                    _predict(pair[family], o.features[
+                    predict_gains(pair[family], o.features[
                         "lpc" if family == "lpc" else pair["emp_name"]
                     ])
                     for o in origins
@@ -847,6 +889,7 @@ def run(
         joblib.dump(models, out_dir / MODELS_FILE)
     summary = {"stage": stage, "seeds": list(seeds), "systems": systems,
                "average": average, "plp_action": PLP_INTERVENTION,
+               "cost_weighted_binding": binding_counts(systems),
                "label": label_text(seed_id)}
     target.write_text(json.dumps(summary, indent=2, sort_keys=True, default=float))
     return summary

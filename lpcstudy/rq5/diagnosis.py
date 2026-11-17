@@ -590,7 +590,8 @@ def run(
     ``seed_id`` keys the bootstrap stream. Each held-out seed goes through
     ``guard.resolve_seed``. A system is estimable if every category has at
     least ``MIN_STATES`` distinct states in the pooled held-out origins
-    (AM-27). Reads each cell's ``t5b_predictions.npz`` only, which the T5b fit stage writes (AM-32). The summary is written
+    (AM-27). If ``out_dir/overrides.json`` exists, one held-out seed is read at
+    the condition it names (``rq5.variation``). Reads each cell's ``t5b_predictions.npz`` only, which the T5b fit stage writes (AM-32). The summary is written
     to ``out_dir/t5b_analysis.json``.
 
     Raises
@@ -602,7 +603,14 @@ def run(
     """
     from lpcstudy.rq5 import t5b_train
 
+    from lpcstudy.rq5 import variation
+
     rng_seed = spec.check(seed_id, stage)
+    condition = variation.read_condition(out_dir)
+    if condition is not None:
+        return variation.t5b_variation(
+            spec, seed_id, stage, out_dir, condition, n_resamples=n_resamples
+        )
     root = out_dir.parent if out_dir.name == "t5b" else out_dir
     learner = learner or Learner(seed=rng_seed)
     if stage == "train":

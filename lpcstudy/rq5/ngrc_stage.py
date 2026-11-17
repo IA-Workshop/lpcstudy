@@ -17,6 +17,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -27,7 +28,10 @@ from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.ngrc import NgrcConfig, count_excursions, fit_ridge, rollout
 from lpcstudy.rq5.origins import build_origins
 from lpcstudy.rq5.spec import CellSpec
-from lpcstudy.rq5.sweep import BASE_NOISE, BASE_SIZE
+from lpcstudy.rq5.sweep import BASE_NOISE, BASE_SIZE, VARIATIONS
+
+if TYPE_CHECKING:
+    from lpcstudy.pipeline import Study
 
 DRAFT = Path(__file__).resolve().parents[2] / "docs/agent/notes/rq5/rq5-10-ngrc-frozen-draft.json"
 STRUCTURE_KEY = {"rossler_hyper": "hyper7"}
@@ -35,6 +39,22 @@ EDGE_EXTENSION = {"low": 1e-13, "high": 10.0}
 STATES = 1000
 """Test states scored (the T5a primary set, AM-3)."""
 H_STORE = 240
+
+
+def t5a_cells(system: str) -> tuple[CellSpec, ...]:
+    """Return the cells T5a and its T5f rows read: the core and the T5a variations.
+
+    The horizon and higher-dimension rows reuse the core cell.
+    """
+    cells = [CellSpec(system, BASE_NOISE, BASE_SIZE)]
+    for row in VARIATIONS:
+        if "t5a" not in row.tests:
+            continue
+        if row.axis == "noise":
+            cells.append(CellSpec(system, float(row.value), BASE_SIZE))
+        elif row.axis == "library":
+            cells.append(CellSpec(system, BASE_NOISE, int(row.value)))
+    return tuple(cells)
 
 
 def structure_name(spec: CellSpec) -> str:
@@ -159,7 +179,7 @@ def clipped_errors(
 
 
 def fit_cell(
-    study,
+    study: Study,
     system: str,
     spec: CellSpec,
     seed_id: str,
@@ -252,7 +272,7 @@ def fit_cell(
 
 
 def run_cell(
-    study, root: Path, system: str, spec: CellSpec, seed_id: str
+    study: Study, root: Path, system: str, spec: CellSpec, seed_id: str
 ) -> dict[str, object]:
     """Fit and store one cell; a stored cell is not refitted.
 

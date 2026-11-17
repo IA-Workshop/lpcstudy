@@ -156,13 +156,16 @@ def build_table(
     theta: float = THETA,
     variant: str = VARIANT,
     stable_only: bool = True,
+    noise: float = NOISE,
+    size: int = SIZE,
 ) -> OriginTable:
     """Build the T5b table of one cell from the driver's store.
 
     Gains are relative reductions of the window loss at windows 24, 30 and 36
     under the baseline weight (``interventions``). The primary population is
     the stable failed origins at ``theta``; with ``stable_only`` false it is
-    every failed origin with its point label (secondary analysis a).
+    every failed origin with its point label (secondary analysis a). ``noise``
+    and ``size`` are the cell's condition features.
 
     Raises
     ------
@@ -175,7 +178,7 @@ def build_table(
     meta = store.read_meta(directory)
     weight = _weight(data["weight_a5"])
     cp0, plp0 = data["cp_err"][..., :STEPS], data["plp_err"][..., :STEPS]
-    noise = data["verify_noise"][..., :STEPS]
+    verify = data["verify_noise"][..., :STEPS]
     cp1, plp2 = data["cp_err1"], data[f"plp_err2_{variant}"]
     gains = {}
     for window in (WINDOW, *STABILITY_WINDOWS):
@@ -185,14 +188,14 @@ def build_table(
             relative_gain(base, window_loss(weight, cp0, plp2, window)),
         )
     label, status = stable_labels(gains)
-    failed = failed_origins(weight, cp0, plp0, noise, theta)
+    failed = failed_origins(weight, cp0, plp0, verify, theta)
     primary = failed & ((status == "stable") | (not stable_only))
     codes = np.where(
         primary, np.searchsorted(np.asarray(CATEGORIES), label), NOT_PRIMARY
     )
-    residual = residual_block(weight, cp0, plp0, noise, theta)
+    residual = residual_block(weight, cp0, plp0, verify, theta)
     conditions = np.broadcast_to(
-        [NOISE, np.log10(SIZE)], residual.shape[:-1] + (2,)
+        [noise, np.log10(size)], residual.shape[:-1] + (2,)
     )
     taps = tuple(int(v) for v in meta["taps"])  # type: ignore[attr-defined]
     return OriginTable(

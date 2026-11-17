@@ -31,6 +31,7 @@ from lpcstudy.oracle import realized_horizon
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
+from lpcstudy.rq5.sweep import HYPER_SYSTEM
 from lpcstudy.statistics import (
     SurvivalCurve,
     block_resample_indices,
@@ -715,6 +716,26 @@ def analyze_cells(
     return out
 
 
+def hyper_row(root: Path, rng_seed: int, seed_id: str) -> dict[str, object]:
+    """Return the rossler_hyper Q over the held-out seeds, or what is missing.
+
+    Reads the core cell of each held-out seed. A seed without NGRC errors is
+    listed and no estimate is made (counted, never dropped silently).
+    """
+    cell = CellSpec(HYPER_SYSTEM, 0.01, 10_000)
+    missing = [
+        seed
+        for seed in HELD_OUT_SEEDS
+        if not (store.cell_directory(root, seed, HYPER_SYSTEM, cell.label) / store.NGRC_FILE).exists()
+    ]
+    if missing:
+        return {"available": False, "missing_seeds": missing}
+    record = analyze_cells(
+        root, HELD_OUT_SEEDS, (HYPER_SYSTEM,), rng_seed, seed_id, cell
+    )
+    return {"available": True, **record[HYPER_SYSTEM]}  # type: ignore[dict-item]
+
+
 def run(
     spec: RQ5Spec, seed_id: str, stage: str, out_dir: Path
 ) -> Mapping[str, object]:
@@ -722,7 +743,12 @@ def run(
 
     ``seed_id`` keys the bootstrap stream (the plan names DEV-10). Every
     pooled seed goes through ``guard.resolve_seed``. The summary is written to
-    ``out_dir/t5a_analysis.json``.
+    ``out_dir/t5a_analysis.json``. The ``rossler_hyper`` entry (D = 7) is a
+    separate row: it is outside ``p_intersection_union``, which stays the
+    maximum over ``spec.systems``; it holds ``available: false`` and the
+    missing cells if a held-out seed has no NGRC errors there. If
+    ``out_dir/overrides.json`` exists, one held-out seed is read at the
+    condition it names (``rq5.variation``).
 
     Raises
     ------
@@ -731,16 +757,17 @@ def run(
     lpcstudy.rq5.guard.RQ5Refusal
         For a refused seed id.
     """
+    from lpcstudy.rq5 import variation
+
     rng_seed = spec.check(seed_id, stage)
+    condition = variation.read_condition(out_dir)
+    if condition is not None:
+        return variation.t5a_variation(spec, seed_id, stage, out_dir, condition)
     for held_out in HELD_OUT_SEEDS:
         resolve_seed(held_out)
-    summary = analyze_cells(
-        out_dir.parent if out_dir.name == "t5a" else out_dir,
-        HELD_OUT_SEEDS,
-        spec.systems,
-        rng_seed,
-        seed_id,
-    )
+    root = out_dir.parent if out_dir.name == "t5a" else out_dir
+    summary = analyze_cells(root, HELD_OUT_SEEDS, spec.systems, rng_seed, seed_id)
+    summary[HYPER_SYSTEM] = hyper_row(root, rng_seed, seed_id)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "t5a_analysis.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True, default=float)

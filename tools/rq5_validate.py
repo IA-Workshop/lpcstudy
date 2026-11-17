@@ -27,13 +27,12 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from lpcstudy.data import make_rng  # noqa: E402
+from lpcstudy.data import SystemContext, make_rng  # noqa: E402
 from lpcstudy.ensemble import AnalogLibrary  # noqa: E402
 from lpcstudy.rq5 import driver, store  # noqa: E402
 from lpcstudy.rq5.guard import resolve_seed  # noqa: E402
 from lpcstudy.rq5.interventions import (  # noqa: E402
     GAIN_THRESHOLD,
-    MARGIN_BAND,
     WINDOW,
     cp_forecast,
     enhanced_estimator,
@@ -73,12 +72,15 @@ def _failed(data: dict[str, np.ndarray], system: str) -> np.ndarray:
     )
 
 
-def _inputs(history: np.ndarray, ctx) -> np.ndarray:
+def _inputs(history: np.ndarray, ctx: SystemContext) -> np.ndarray:
     last = history.shape[-1] - 1
     return history[..., last - np.arange(ctx.embed_dim) * ctx.delay]
 
 
-def _gain(weight, cp0, plp0, plp_new, window=WINDOW):
+def _gain(
+    weight: np.ndarray, cp0: np.ndarray, plp0: np.ndarray, plp_new: np.ndarray,
+    window: int = WINDOW,
+) -> np.ndarray:
     base = window_loss(weight, cp0, plp0, window)
     return relative_gain(base, window_loss(weight, cp0, plp_new, window))
 

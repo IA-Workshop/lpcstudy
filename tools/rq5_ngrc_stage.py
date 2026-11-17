@@ -40,6 +40,8 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--seed-id", required=True)
     parser.add_argument("--systems", default="lorenz63,rossler,chua")
+    parser.add_argument("--cells", choices=("core", "t5a"), default="core")
+    parser.add_argument("--only", default="", help="comma list of cell labels")
     parser.add_argument("--preset", default="phasej")
     parser.add_argument("--out", type=Path, default=REPO / "runs/dev/rq5")
     args = parser.parse_args(argv)
@@ -53,12 +55,22 @@ def main(argv: list[str]) -> int:
         return EXIT_REFUSED
     records = {}
     for system in args.systems.split(","):
-        spec = CellSpec(system, 0.01, 10_000)
-        record = ngrc_stage.run_cell(study, args.out, system, spec, args.seed_id)
-        records[system] = {
-            k: record.get(k) for k in ("alpha", "alpha_extension", "seconds", "counts", "skipped")
-        }
-        LOG.info("%s %s %s", args.seed_id, system, records[system])
+        cells = (
+            ngrc_stage.t5a_cells(system)
+            if args.cells == "t5a"
+            else (CellSpec(system, 0.01, 10_000),)
+        )
+        wanted = set(filter(None, args.only.split(",")))
+        for spec in cells:
+            if wanted and spec.label not in wanted:
+                continue
+            record = ngrc_stage.run_cell(study, args.out, system, spec, args.seed_id)
+            key = f"{system}/{spec.label}"
+            records[key] = {
+                k: record.get(k)
+                for k in ("alpha", "alpha_extension", "seconds", "counts", "skipped")
+            }
+            LOG.info("%s %s %s", args.seed_id, key, records[key])
     print(json.dumps(records, default=float))
     return 0
 

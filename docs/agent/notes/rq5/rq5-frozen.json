@@ -1805,6 +1805,7 @@
    120
   ],
   "horizon": 30,
+  "hyper_row": "rossler_hyper (D = 7) is a separate row, outside p_a",
   "p": "p_s = (1 + #{Q*_s >= 1.20}) / (B + 1); p_a = max over systems",
   "primary_states": 1000,
   "q": "NMSE(A5) / NMSE(NGRC), ratio of means, seed-stratified moving blocks",
@@ -2048,6 +2049,121 @@
   "hyper": "rossler_hyper at D = 7 runs T5a and T5c only; D = 10 sensitivity",
   "persistence_labels": "AM-40, descriptive, paired difference with interval",
   "recalibration_budget": 200,
+  "variation_rules": {
+   "changed_cell": [
+    0.02,
+    10000
+   ],
+   "comparator": "at 5 % noise the 1 % base re-read at theta 0.3 (T5b)",
+   "level": 0.95,
+   "library_pairs": {
+    "1000": [
+     [
+      0.01,
+      1000
+     ],
+     [
+      0.01,
+      3162
+     ]
+    ],
+    "100000": [
+     [
+      0.01,
+      31623
+     ],
+     [
+      0.01,
+      100000
+     ]
+    ],
+    "3162": [
+     [
+      0.01,
+      3162
+     ],
+     [
+      0.01,
+      10000
+     ]
+    ],
+    "31623": [
+     [
+      0.01,
+      31623
+     ],
+     [
+      0.01,
+      100000
+     ]
+    ]
+   },
+   "noise_pairs": {
+    "0.005": [
+     [
+      0.005,
+      10000
+     ],
+     [
+      0.01,
+      10000
+     ]
+    ],
+    "0.02": [
+     [
+      0.02,
+      10000
+     ],
+     [
+      0.05,
+      10000
+     ]
+    ],
+    "0.05": [
+     [
+      0.02,
+      10000
+     ],
+     [
+      0.05,
+      10000
+     ]
+    ]
+   },
+   "resamples": 2000,
+   "retrained": "T5b and T5e models are retrained on DEV-1 to DEV-4 at the condition",
+   "run": "one held-out seed per run; overrides.json selects the condition, an empty file is the base",
+   "steps_per_lyapunov": 30,
+   "stream": [
+    "t5f"
+   ],
+   "transfer_pairs": {
+    "C1": [
+     [
+      0.02,
+      10000
+     ],
+     [
+      0.02,
+      100000
+     ]
+    ],
+    "C2": [
+     [
+      0.02,
+      10000
+     ],
+     [
+      0.05,
+      10000
+     ]
+    ]
+   },
+   "transfer_source": {
+    "C1": "lib",
+    "C2": "noise"
+   }
+  },
   "variations": [
    {
     "axis": "noise",
@@ -2212,6 +2328,12 @@
    "supporting": 0.1
   },
   "rule": "smallest admissible theta >= 0.2 on the grid 0.1, 0.2, 0.3, 0.5",
+  "supporting_rows": {
+   "t5d_part_b": {
+    "rossler": 0.1
+   },
+   "t5e": "none: T5e uses all origins and does not depend on theta"
+  },
   "t5b_library": 10000,
   "t5b_noise": 0.01,
   "t5b_theta": 0.2,

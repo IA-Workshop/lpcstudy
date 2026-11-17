@@ -24,16 +24,21 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from math import comb
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from lpcstudy.rq5.ngrc import (
     NgrcConfig,
+    NgrcModel,
     count_excursions,
     feature_count,
     fit_ridge,
     rollout,
 )
+
+if TYPE_CHECKING:
+    from lpcstudy.pipeline import Study
 
 K_GRID: tuple[int, ...] = (2, 3, 4, 5, 6, 7)
 S_GRID: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 8, 10)
@@ -114,7 +119,7 @@ class TuneData:
 
 
 def build_data(
-    study, system: str, embed_dim: int, noise: float, size: int, seed_id: str
+    study: Study, system: str, embed_dim: int, noise: float, size: int, seed_id: str
 ) -> TuneData:
     """Build the data of one cell from a study context.
 
@@ -263,7 +268,7 @@ def _subsample(data: TuneData, count: int) -> np.ndarray:
     return np.linspace(0, len(data.windows) - 1, count).round().astype(int)
 
 
-def _score(model, data: TuneData, rows: np.ndarray, steps: int) -> dict:
+def _score(model: NgrcModel, data: TuneData, rows: np.ndarray, steps: int) -> dict:
     pred = rollout(model, data.windows[rows], steps)
     truth = data.future[rows, :steps][:, None, :]
     loss, nonfinite = clipped_loss(pred[..., H_LOSS - 1], truth[..., H_LOSS - 1])
@@ -276,7 +281,7 @@ def _score(model, data: TuneData, rows: np.ndarray, steps: int) -> dict:
     }
 
 
-def _fit(config: NgrcConfig, data: TuneData, alphas: Sequence[float]):
+def _fit(config: NgrcConfig, data: TuneData, alphas: Sequence[float]) -> list[NgrcModel]:
     memory_guard(len(data.series), feature_count(config, 1))
     center = data.center if config.odd_only else None
     return fit_ridge(config, data.series, alphas, center=center)
@@ -420,7 +425,12 @@ def select(rows: Sequence[dict]) -> dict:
     )
 
 
-def edge_axes(row: dict, ks=K_GRID, ms=M_GRID, alphas=ALPHA_GRID) -> list[str]:
+def edge_axes(
+    row: dict,
+    ks: Sequence[int] = K_GRID,
+    ms: Sequence[int] = M_GRID,
+    alphas: Sequence[float] = ALPHA_GRID,
+) -> list[str]:
     """Return the axes (alpha, k, m) on which a row sits at a grid edge."""
     out = []
     if row["alpha"] in (min(alphas), max(alphas)):

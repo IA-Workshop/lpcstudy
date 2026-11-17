@@ -10,7 +10,7 @@ origin with its point label, (b) no residual block, (c) two binary tasks,
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -19,6 +19,7 @@ import numpy as np
 from lpcstudy.contribution import Learner
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.diagnosis import (
+    PairedF1,
     h5b_reading,
     label_text,
     paired_f1_bootstrap,
@@ -77,7 +78,7 @@ def oof_reading(
     system: str,
     rng_seed: int,
     n_resamples: int,
-):
+) -> PairedF1:
     """Return the paired bootstrap of the out-of-fold predictions of a system.
 
     Rows follow ``train_system``: the kept categories of each table in
@@ -170,7 +171,7 @@ def secondaries(
             for s in seeds
         }
 
-    def block(make) -> dict[str, object]:
+    def block(make: Callable[[str], dict[str, OriginTable]]) -> dict[str, object]:
         records, boots, ranges = {}, {}, {}
         for system in systems:
             records[system], boot = system_record(make(system), system, learner, n_resamples)

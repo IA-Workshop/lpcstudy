@@ -14,8 +14,8 @@ Every number is a development reading: ``contribution.LABEL`` plus
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +26,7 @@ from lpcstudy.data import make_rng
 from lpcstudy.ensemble import DRAW_COUNTERS, ENTRY_COUNTERS
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
+from lpcstudy.rq5.sweep import labeled_subset
 from lpcstudy.statistics import block_resample_indices, percentile_interval
 
 DELTA = 0.10
@@ -407,6 +408,8 @@ class ShiftData:
         Input sets ``(n, r, p)``, keys from ``INPUT_SETS``.
     seed_id : str
         Development seed id, for the label.
+    fraction : float
+        Share of the training states used, the earliest in time order.
     """
 
     targets: ShiftTargets
@@ -416,6 +419,56 @@ class ShiftData:
     order: np.ndarray
     inputs: dict[str, np.ndarray]
     seed_id: str
+    fraction: float = 1.0
+
+
+def train_mask(data: ShiftData) -> np.ndarray:
+    """Return the training states: non-test, the earliest ``fraction`` of them."""
+    mask = ~data.is_test
+    if data.fraction >= 1.0:
+        return mask
+    rows = np.nonzero(mask)[0]
+    earliest = rows[np.argsort(data.order[rows], kind="stable")]
+    keep = np.zeros_like(mask)
+    keep[earliest[: len(labeled_subset(len(rows), data.fraction))]] = True
+    return keep
+
+
+def transfer_data(
+    sources: Sequence[ShiftData], target: ShiftData, recalibration: int = 0
+) -> ShiftData:
+    """Train on ``sources`` and the first ``recalibration`` states of ``target``.
+
+    The rows are the sources' non-test states, the target's earliest
+    ``recalibration`` non-test states (time order), then the target's test
+    states, which are the only test rows. Each part keeps its own time order.
+    """
+    rows = np.nonzero(~target.is_test)[0]
+    chosen = np.zeros_like(target.is_test)
+    chosen[rows[np.argsort(target.order[rows], kind="stable")][:recalibration]] = True
+    parts = [(source, ~source.is_test, False) for source in sources]
+    parts += [(target, chosen, False), (target, target.is_test, True)]
+    names = [f.name for f in fields(ShiftTargets)]
+    offsets = np.cumsum([0] + [int(p.order.max()) + 1 for p, _, _ in parts])
+    with_half = all(p.se_half is not None for p, _, _ in parts)
+    return ShiftData(
+        targets=ShiftTargets(*(
+            np.concatenate([getattr(p.targets, n)[m] for p, m, _ in parts])
+            for n in names
+        )),
+        se=np.concatenate([p.se[m] for p, m, _ in parts]),
+        se_half=(
+            np.concatenate([p.se_half[m] for p, m, _ in parts]) if with_half else None
+        ),
+        is_test=np.concatenate([np.full(int(m.sum()), test) for _, m, test in parts]),
+        order=np.concatenate([p.order[m] + o for (p, m, _), o in zip(parts, offsets)]),
+        inputs={
+            key: np.concatenate([p.inputs[key][m] for p, m, _ in parts])
+            for key in target.inputs
+        },
+        seed_id=target.seed_id,
+        fraction=target.fraction,
+    )
 
 
 def shift_jobs(data: ShiftData, name: str) -> dict[str, ctb.FitJob]:
@@ -425,7 +478,7 @@ def shift_jobs(data: ShiftData, name: str) -> dict[str, ctb.FitJob]:
     follows the phase J allocation fit: target ``u_base``, weight
     ``kappa / mean kappa`` and the ``kappa_excess`` loss.
     """
-    train, test = ~data.is_test, data.is_test
+    train, test = train_mask(data), data.is_test
     x_train, x_test = data.inputs[name][train], data.inputs[name][test]
     target = data.targets
     every = np.ones(int(train.sum()), dtype=bool)
@@ -496,7 +549,7 @@ def _fit_rows(
 
 
 def _constant_rows(data: ShiftData) -> dict[str, np.ndarray]:
-    train, test = ~data.is_test, data.is_test
+    train, test = train_mask(data), data.is_test
     width = data.inputs["lpc"].shape[1]
     size = (int(test.sum()), width)
     return {
@@ -614,6 +667,7 @@ def analyze_shift(
     resamples: int = RESAMPLES,
     block: int = BLOCK,
     counters: Mapping[str, np.ndarray] | None = None,
+    draws_out: dict[str, np.ndarray] | None = None,
 ) -> dict[str, object]:
     """Fit matched predictors of ``dw*`` and read them (no verdict).
 
@@ -632,6 +686,8 @@ def analyze_shift(
         Moving-block bootstrap size and block length, in test states.
     counters : mapping, optional
         Inputs of ``handling_record``.
+    draws_out : dict, optional
+        Receives the resampled primary ratio under ``"primary"``.
 
     Returns
     -------
@@ -700,6 +756,10 @@ def analyze_shift(
                     summary[rival][stat], summary["lpc"][stat], weights, indices,
                     int(mask.sum()), stat == "mae" and bool(guard_all["fires"]),
                 )
+                if draws_out is not None and key == "mae_empirical_over_lpc":
+                    draws_out["primary"] = np.asarray(
+                        _masked_ratio(summary[rival][stat], summary["lpc"][stat], weights, indices)
+                    )
                 if thin:
                     row["reading"], row["reason"] = "undetermined", f"n={meaningful}"
                     row["wording"] = WORDING["undetermined"]
@@ -776,7 +836,7 @@ def _plain(value: object) -> object:
     return value
 
 
-def _load_condition(
+def load_condition(
     root: Path, seed_id: str, system: str, spec: CellSpec
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
     directory = store.cell_directory(
@@ -797,6 +857,51 @@ def _first(moments: PairMoments, count: int) -> PairMoments:
     return PairMoments(
         moments.sq_cp[:, :count], moments.sq_plp[:, :count], moments.cross[:, :count]
     )
+
+
+def shift_data(
+    base_dep: Mapping[str, np.ndarray],
+    base_ora: Mapping[str, np.ndarray],
+    mod_ora: Mapping[str, np.ndarray],
+    column: int,
+    seed_id: str,
+    inputs: dict[str, np.ndarray],
+    fraction: float = 1.0,
+) -> tuple[ShiftData, dict[str, np.ndarray]]:
+    """Return the shift data of one horizon column and the handling counters."""
+    base_groups = _moments(base_ora, column)
+    mod_groups = _moments(mod_ora, column)
+    targets = shift_targets(combine_moments(base_groups), combine_moments(mod_groups))
+    half = max(2, base_groups.sq_cp.shape[1] // 2)
+    data = ShiftData(
+        targets=targets,
+        se=jackknife_se(base_groups, mod_groups),
+        se_half=jackknife_se(_first(base_groups, half), _first(mod_groups, half)),
+        is_test=base_dep["is_test"].astype(bool),
+        order=base_dep["state_index"],
+        inputs=inputs,
+        seed_id=seed_id,
+        fraction=fraction,
+    )
+    counters = {
+        "handled_base": base_ora["oracle_handled"],
+        "handled_mod": mod_ora["oracle_handled"],
+        "clip_base": base_ora["oracle_clip_entries"],
+        "clip_mod": mod_ora["oracle_clip_entries"],
+    }
+    return data, counters
+
+
+def condition_inputs(base_dep: Mapping[str, np.ndarray], base_ora: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Return the four input sets of a base cell."""
+    return {
+        "lpc": base_dep["profile_deployable"],
+        "empirical": base_dep["delay_eval"],
+        "xf": np.concatenate(
+            [base_dep["delay_eval"], base_dep["profile_deployable"]], axis=2
+        ),
+        "oracle": base_ora["profile_oracle"],
+    }
 
 
 def run(
@@ -837,9 +942,18 @@ def run(
     Returns
     -------
     dict
-        The record that was written.
+        The record that was written. If ``out_dir/overrides.json`` exists, one
+        seed is read at the condition it names (``rq5.variation``) and the
+        primary summary is returned.
     """
+    from lpcstudy.rq5 import variation
+
     seed = spec.check(seed_id, stage)
+    condition = variation.read_condition(out_dir)
+    if condition is not None:
+        return variation.t5c_variation(  # type: ignore[return-value]
+            spec, seed_id, stage, out_dir, condition, resamples
+        )
     learner = ctb.Learner(seed, grid)
     record: dict[str, object] = {
         "label": ctb.LABEL.format(seed_id=seed_id) + "; " + THRESHOLDS_NOTE,
@@ -847,42 +961,17 @@ def run(
     }
     for system in spec.systems:
         base_spec = MODIFICATIONS["lib"][0]
-        base_dep, base_ora = _load_condition(out_dir, seed_id, system, base_spec)
-        inputs = {
-            "lpc": base_dep["profile_deployable"],
-            "empirical": base_dep["delay_eval"],
-            "xf": np.concatenate(
-                [base_dep["delay_eval"], base_dep["profile_deployable"]], axis=2
-            ),
-            "oracle": base_ora["profile_oracle"],
-        }
+        base_dep, base_ora = load_condition(out_dir, seed_id, system, base_spec)
+        inputs = condition_inputs(base_dep, base_ora)
         horizons = base_ora["oracle_horizons"]
         entry: dict[str, object] = {}
         for name, (_, changed) in MODIFICATIONS.items():
-            _, mod_ora = _load_condition(out_dir, seed_id, system, changed)
+            _, mod_ora = load_condition(out_dir, seed_id, system, changed)
             per_horizon: dict[str, object] = {}
             for column, horizon in enumerate(horizons):
-                base_groups = _moments(base_ora, column)
-                mod_groups = _moments(mod_ora, column)
-                targets = shift_targets(
-                    combine_moments(base_groups), combine_moments(mod_groups)
+                data, counters = shift_data(
+                    base_dep, base_ora, mod_ora, column, seed_id, inputs
                 )
-                half = max(2, base_groups.sq_cp.shape[1] // 2)
-                data = ShiftData(
-                    targets=targets,
-                    se=jackknife_se(base_groups, mod_groups),
-                    se_half=jackknife_se(_first(base_groups, half), _first(mod_groups, half)),
-                    is_test=base_dep["is_test"].astype(bool),
-                    order=base_dep["state_index"],
-                    inputs=inputs,
-                    seed_id=seed_id,
-                )
-                counters = {
-                    "handled_base": base_ora["oracle_handled"],
-                    "handled_mod": mod_ora["oracle_handled"],
-                    "clip_base": base_ora["oracle_clip_entries"],
-                    "clip_mod": mod_ora["oracle_clip_entries"],
-                }
 
                 def factory() -> np.random.Generator:
                     return make_rng(seed, system, "bootstrap", "rq5-t5c")

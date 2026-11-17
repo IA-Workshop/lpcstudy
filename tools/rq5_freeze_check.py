@@ -69,7 +69,7 @@ def spec_from_code(repo: Path = REPO) -> dict[str, object]:
     from lpcstudy.config import PRESETS
     from lpcstudy.rq5 import (
         diagnosis, explain, family, interventions, ngrc_stage, policy, shift,
-        sweep, t5a, t5b_train,
+        sweep, t5a, t5b_train, variation,
     )
     from lpcstudy.rq5.spec import manifest_to_dict
     from lpcstudy.statistics import MIN_STATES
@@ -128,10 +128,13 @@ def spec_from_code(repo: Path = REPO) -> dict[str, object]:
             "t5b_theta": t5b_train.THETA,
             "rossler": {"primary": "not estimable at 0.2 (class-count rule)",
                         "supporting": 0.1, "enters_average": False},
+            "supporting_rows": {"t5d_part_b": explain.SUPPORTING_THETA,
+                                "t5e": "none: T5e uses all origins and does not depend on theta"},
         },
         "t5a": {
             "primary_states": t5a.PRIMARY_ORIGINS,
             "horizon": t5a.H_REF,
+            "hyper_row": "rossler_hyper (D = 7) is a separate row, outside p_a",
             "curve_horizons": t5a.CURVE_HORIZONS,
             "q": "NMSE(A5) / NMSE(NGRC), ratio of means, seed-stratified moving blocks",
             "p": "p_s = (1 + #{Q*_s >= 1.20}) / (B + 1); p_a = max over systems",
@@ -194,6 +197,20 @@ def spec_from_code(repo: Path = REPO) -> dict[str, object]:
             "recalibration_budget": sweep.RECALIBRATION_BUDGET,
             "persistence_labels": "AM-40, descriptive, paired difference with interval",
             "hyper": "rossler_hyper at D = 7 runs T5a and T5c only; D = 10 sensitivity",
+            "variation_rules": {
+                "run": "one held-out seed per run; overrides.json selects the condition, an empty file is the base",
+                "retrained": "T5b and T5e models are retrained on DEV-1 to DEV-4 at the condition",
+                "stream": list(variation.STREAM),
+                "resamples": variation.RESAMPLES,
+                "level": variation.LEVEL,
+                "steps_per_lyapunov": variation.STEPS_PER_LT,
+                "changed_cell": list(variation.CHANGED_CELL),
+                "noise_pairs": {str(k): [[c.noise, c.size] for c in v] for k, v in variation.NOISE_PAIRS.items()},
+                "library_pairs": {str(k): [[c.noise, c.size] for c in v] for k, v in variation.LIBRARY_PAIRS.items()},
+                "transfer_pairs": {k: [[c.noise, c.size] for c in v] for k, v in variation.TRANSFER_PAIRS.items()},
+                "transfer_source": variation.TRANSFER_SOURCE,
+                "comparator": "at 5 % noise the 1 % base re-read at theta 0.3 (T5b)",
+            },
         },
         "ngrc": {
             "structure_source": DRAFT_RELATIVE,

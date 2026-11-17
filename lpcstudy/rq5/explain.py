@@ -22,7 +22,7 @@ from scipy.stats import rankdata
 
 from lpcstudy.ablation import SUBSETS, shapley_weight
 from lpcstudy.allocation import RegimeMap
-from lpcstudy.contribution import GRID, Learner, make_estimator
+from lpcstudy.contribution import Learner, Setting, make_estimator
 from lpcstudy.data import make_rng
 from lpcstudy.mechanisms import spearman, terciles
 from lpcstudy.rq5 import store
@@ -37,7 +37,7 @@ from lpcstudy.rq5.interventions import (
 )
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
 from lpcstudy.rq5.sweep import PLP_INTERVENTION
-from lpcstudy.rq5.t5b_train import NOISE, SIZE, TRAIN_SEEDS, VARIANT, build_table
+from lpcstudy.rq5.t5b_train import NOISE, SIZE, THETA, TRAIN_SEEDS, VARIANT, build_table
 from lpcstudy.statistics import (
     MIN_STATES,
     block_resample_indices,
@@ -51,6 +51,8 @@ DRAWS = 20
 NEIGHBORS = 20
 BLOCK = 5
 MODELS_FILE = "t5d_models.joblib"
+SUPPORTING_THETA: dict[str, float] = {"rossler": 0.1}
+"""Supporting part B rows: never enter any average (AM-22)."""
 FAITHFUL_SPEARMAN = 0.5
 FAITHFUL_DELETION = 0.5
 STABLE_SPEARMAN = 0.8
@@ -613,8 +615,10 @@ def explain_allocation(
     return out
 
 
-def failure_data(root: Path, seeds: Sequence[str], system: str) -> dict:
-    """Stable failed origins pooled over seeds, with their responses.
+def failure_data(
+    root: Path, seeds: Sequence[str], system: str, theta: float = THETA
+) -> dict:
+    """Stable failed origins pooled over seeds at ``theta``, with their responses.
 
     Returns
     -------
@@ -629,7 +633,8 @@ def failure_data(root: Path, seeds: Sequence[str], system: str) -> dict:
     sizes = set()
     for position, seed in enumerate(seeds):
         directory = store.cell_directory(root, seed, system, cell)
-        table, data = build_table(directory), store.read_deployable(directory)
+        table = build_table(directory, theta=theta)
+        data = store.read_deployable(directory)
         rows = table.primary
         weight = data["weight_a5"][..., :36]
         cp0, plp0 = data["cp_err"][..., :36], data["plp_err"][..., :36]
@@ -679,7 +684,7 @@ def fit_effect_models(
     if len(folds) < 2:
         raise ValueError("need at least two seeds")
 
-    def fit(setting, mask):  # noqa: ANN001, ANN202
+    def fit(setting: Setting, mask: np.ndarray) -> tuple:
         return tuple(
             make_estimator("regression", setting, learner.seed, 1).fit(x[mask], g[mask])
             for g in targets
@@ -823,6 +828,34 @@ def explain_failures(
     return out
 
 
+def _failures_at(
+    root: Path,
+    seeds: Sequence[str],
+    system: str,
+    theta: float,
+    stage: str,
+    saved: tuple | None,
+    learner: Learner,
+    rng_seed: int,
+    n_resamples: int,
+) -> tuple[dict, tuple | None]:
+    """Return the part B record at ``theta`` and the models fitted in training."""
+    data = failure_data(root, seeds, system, theta)
+    models, pred = None, None
+    if stage == "train":
+        if any(g["estimable"] for g in response_gates(data).values()):
+            fit = fit_effect_models(
+                data["profile"], data["gain_cp"], data["gain_plp"],
+                np.asarray(seeds)[data["seed_index"]], learner,
+            )
+            models, pred = fit["models"], fit["oof"]
+    elif saved is not None:
+        pred = np.stack([m.predict(data["profile"]) for m in saved], axis=1)
+    if pred is None:
+        return {"estimable": False, "reason": "no trained model or class count"}, None
+    return explain_failures(data, pred, seeds, system, rng_seed, n_resamples), models
+
+
 def run(
     spec: RQ5Spec,
     seed_id: str,
@@ -842,7 +875,8 @@ def run(
     Stage ``heldout`` repeats both parts on ``HELD_OUT_SEEDS`` with the saved
     models and writes ``t5d_analysis.json``. A system without a model has part
     B "not estimable"; each intervention is gated on its own (AM-42). Every interval is unadjusted and every reading is a
-    development reading; ``seed_id`` keys the streams.
+    development reading; ``seed_id`` keys the streams. Rössler also gets part
+    B at ``SUPPORTING_THETA`` under ``supporting`` (never in an average).
 
     Raises
     ------
@@ -870,23 +904,20 @@ def run(
         allocation = explain_allocation(
             root, seeds, system, rng_seed, n_resamples, sample
         )
-        data = failure_data(root, seeds, system)
-        pred = None
-        if stage == "train":
-            if any(g["estimable"] for g in response_gates(data).values()):
-                fit = fit_effect_models(
-                    data["profile"], data["gain_cp"], data["gain_plp"],
-                    np.asarray(seeds)[data["seed_index"]], learner,
-                )
-                fitted[system], pred = fit["models"], fit["oof"]
-        elif system in models:
-            pred = np.stack([m.predict(data["profile"]) for m in models[system]], axis=1)
-        failures = (
-            explain_failures(data, pred, seeds, system, rng_seed, n_resamples)
-            if pred is not None
-            else {"estimable": False, "reason": "no trained model or class count"}
+        failures, fitted[system] = _failures_at(
+            root, seeds, system, THETA, stage, models.get(system), learner,
+            rng_seed, n_resamples,
         )
         systems[system] = {"allocation": allocation, "failures": failures}
+        if system in SUPPORTING_THETA:
+            theta = SUPPORTING_THETA[system]
+            key = f"{system}@{theta:g}"
+            supporting, fitted[key] = _failures_at(
+                root, seeds, system, theta, stage, models.get(key), learner,
+                rng_seed, n_resamples,
+            )
+            systems[system]["supporting"] = {"theta": theta, "failures": supporting}
+    fitted = {k: v for k, v in fitted.items() if v is not None}
     out_dir.mkdir(parents=True, exist_ok=True)
     if stage == "train":
         joblib.dump(fitted, out_dir / MODELS_FILE)
