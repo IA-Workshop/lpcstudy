@@ -543,7 +543,8 @@ def evaluate_system(
     unadjusted intervals of the reduction differences and regrets; random and
     oracle are recomputed inside every resample (AM-31). Other budgets and the
     cost-weighted budget ``B = beta N c_PLP`` (greedy against the LP bound of
-    the multiple-choice knapsack) are point values.
+    the multiple-choice knapsack) are point values. Gains and the bound are
+    per origin (the bound is the seed total divided by ``N``).
 
     Returns
     -------
@@ -573,7 +574,7 @@ def evaluate_system(
         budget = fraction * size * costs[1]
         bound = float(np.mean(
             [mckp_bound(a, b, costs, budget) for a, b in zip(dl_cp, dl_plp)]
-        ))
+        )) / size
         cost_row: dict = {"budget": budget, "bound_gain": bound}
         for name, pred in (("lpc", pred_lpc), ("emp", pred_emp)):
             chosen = np.stack([

@@ -173,3 +173,30 @@ def test_fit_reduction_models_selects_and_predicts() -> None:
     fit = policy.fit_reduction_models(x, dl_cp, dl_plp, ids, 0.25, 10, 1)
     assert max(fit["scores"].values()) > 0.3
     assert fit["models"][0].predict(x).shape == (n,)
+
+
+def test_cost_weighted_bound_is_per_origin_and_dominates_the_gains() -> None:
+    """``bound_gain`` is in the units of ``gain``: per origin, and at least it.
+
+    Reference: with one seed, equal costs and a budget of ``beta N`` actions,
+    the LP bound is the sum of the largest ``beta N`` of ``max(dl, 0)``,
+    computed by sorting in the test (independent of the hull greedy). The
+    comparison is exact up to round-off of one sum.
+    """
+    rng = np.random.default_rng(11)
+    size = 200
+    base = np.ones((1, size))
+    loss_cp = base - rng.uniform(-0.2, 0.5, size=(1, size))
+    loss_plp = base - rng.uniform(-0.2, 0.5, size=(1, size))
+    pred = rng.uniform(size=(1, size, 2))
+    out = policy.evaluate_system(
+        base, loss_cp, loss_plp, pred, pred, (1.0, 1.0), 1, ("DEV-1",),
+        "syn", 3, 20, fractions=(0.25,),
+    )
+    row = out["cost_weighted"]["0.25"]
+    best = np.sort(np.maximum(np.maximum(base - loss_cp, base - loss_plp), 0.0)[0])[::-1]
+    expected = best[: size // 4].sum() / size
+    assert row["bound_gain"] == pytest.approx(expected, rel=1e-12)
+    for name in ("lpc", "emp"):
+        assert row[name]["gain"] <= row["bound_gain"] + 1e-12
+        assert 0.0 <= row[name]["gap_to_bound"] <= 1.0
