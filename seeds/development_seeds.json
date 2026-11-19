@@ -97,7 +97,7 @@
     {
       "id": "DEV-13",
       "value": 806884917587082111,
-      "status": "unused",
+      "status": "used",
       "use": "RQ5 (Central Fair) held-out development set: run only after the RQ5 analysis commit is frozen (docs/agent/notes/rq5).",
       "note": "Drawn 2026-11-15 by Claude (claude-sonnet-5-5, main session) with Python secrets.randbits(62), under the owner request to execute the Central Fair campaign. Development seed; never confirmatory."
     },
