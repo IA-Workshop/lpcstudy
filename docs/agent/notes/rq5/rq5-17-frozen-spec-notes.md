@@ -52,3 +52,7 @@ Evaluated seed DEV-2, training seeds DEV-1 to DEV-4, outputs under `runs/dev/rq5
 Defects found and fixed on the way: `policy.train_system` assumed equal origin counts per seed (needed for recalibration rows; with_oof added, results unchanged); the T5b `to_hyper` row listed the core systems instead of rossler_hyper; the T5a variation raised for a missing NGRC cell instead of counting it.
 
 Tests: `tests/unit/test_rq5_variation.py` (12 tests) and the blast radius of 13 files, 126 passed. `tools/rq5_freeze_check.py --phase run`: spec and P3 pass; P1 and P2 fail only for the missing tag (the two new modules are not in the tag yet).
+
+## Correction, 2026-11-21 (agent claude-sonnet-5-5, from the independent audit `t5f-audit.md`)
+
+The T5f rehearsal paragraph above overstates what ran. On DEV-2 the T5b rows `noise=0.005` and `noise=0.02` hold only `overrides.json`; `analysis/t5f-t5b.log` is empty. The `noise=0.005` row raised the same `ValueError` (empty pooled state array for Rössler at 0.5 % noise, `diagnosis.py:590`) that failed the held-out t5f stage; the driver printed `ERR` and carried on. Later rows ran for lorenz63 and chua only. T5e ran 11 rows, not 15. The T5a noise 0.02 row has no stored read. No row was rehearsed on the frozen code, and `persistence.analyze` was not run end to end on design seeds. "Defects found and fixed" omits this error. The earlier text is kept unchanged.

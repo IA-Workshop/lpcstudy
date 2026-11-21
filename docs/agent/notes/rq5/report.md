@@ -522,6 +522,7 @@ Label: DEVELOPMENT (DEV-10 to DEV-14): exploratory, not a hypothesis test; provi
 | D15 | Overflow warnings | NGRC stdout logs contain `RuntimeWarning: overflow encountered in multiply` (ngrc.py:357): 6 (DEV-10), 3 (DEV-12), 5 (DEV-13), 5 (DEV-14); DEV-11 unknown (log lost). The non-finite entries that rollouts produce are counted in T21. | T21 |
 | D16 | 109 excluded states in T5d | The fidelity analysis excluded 109 origins with constant |phi| or constant response (Chua 108, Rössler 1). They are counted, not hidden. | T12 |
 | D17 | Report tools added after the tag | `tools/rq5_report_figures.py` and `tools/rq5_report_tables.py` were committed after the `rq5-freeze` tag (commit aafce41). The freeze check P2 therefore reports them as changed files. They read stored outputs, change none and run no analysis. | `git diff rq5-freeze HEAD -- tools/rq5_report_figures.py tools/rq5_report_tables.py` |
+| D18 | T5f rehearsal record was incomplete | The DEV-2 dry run before the tag hit the same `ValueError` that later failed the held-out t5f stage (Rössler, 0.5 % noise, empty pooled training states). It was not recorded, and the pre-freeze notes listed T5f as exercised. The correction is appended to the notes file. | `rq5-17-frozen-spec-notes.md` (correction of 2026-11-21); `t5f-audit.md` F2 |
 
 ### T21. Clips, divergences, exclusions, failed folds and aborted runs
 
