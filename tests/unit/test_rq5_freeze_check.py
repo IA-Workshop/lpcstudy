@@ -133,3 +133,74 @@ def test_spec_file_equals_the_code_constants() -> None:
     """
     result = tool.check_spec()
     assert result["pass"], result
+
+
+def _second_tag(repo: Path, change: str = "lpcstudy/rq5/guard.py") -> None:
+    """Commit one change after tag 1, then the second frozen file, and tag it."""
+    from lpcstudy.rq5 import guard
+
+    git(repo, "tag", tool.TAG)
+    target = repo / change
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("g = 2\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "fix")
+    code = git(repo, "rev-parse", "HEAD")
+    (repo / guard.FROZEN_2_RELATIVE).write_text(json.dumps({"code_commit": code}))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "freeze 2")
+    git(repo, "tag", guard.FREEZE_TAG_2)
+
+
+def test_p2_accepts_tag_two_for_allowed_files_only(repo: Path) -> None:
+    """P2 compares with rq5-freeze-2 when it exists; the tags may differ only in allowed files.
+
+    Reference: a throwaway git repository; verdicts are what ``git diff`` lists
+    (AM-44). Report tools are excluded; a changed file outside the allowed list
+    fails; a change after the second tag fails.
+    """
+    _second_tag(repo)
+    result = tool.check_p2(repo)
+    assert result["pass"] and result["detail"]["reference"] == "rq5-freeze-2"
+    (repo / "tools" / "rq5_report_x.py").write_text("r = 1\n")
+    assert tool.check_p2(repo)["pass"]
+    (repo / "lpcstudy" / "rq5" / "guard.py").write_text("g = 3\n")
+    assert tool.check_p2(repo)["detail"]["changed"] == ["lpcstudy/rq5/guard.py"]
+    git(repo, "checkout", "lpcstudy/rq5/guard.py")
+
+
+def test_p2_refuses_tags_differing_outside_the_allowed_files(repo: Path) -> None:
+    """A second tag whose diff from the first touches a non-allowed file fails P2 (AM-44)."""
+    _second_tag(repo, change="lpcstudy/a.py")
+    result = tool.check_p2(repo)
+    assert not result["pass"] and "allowed" in result["detail"]["error"]
+
+
+def test_p3_accepts_one_authorized_t5f_restart(repo: Path) -> None:
+    """An aborted t5f passes P3 only with the authorization file, and only one restart is allowed.
+
+    Reference: stage logs written by hand in the tool's format (AM-44 rule:
+    one authorized restart, a second failure closes the stage).
+    """
+    root = repo / "runs"
+    frozen = json.loads((repo / tool.FROZEN_RELATIVE).read_text())
+    log = root / "heldout" / "stages.jsonl"
+    log.parent.mkdir(parents=True)
+
+    def write(*events: str) -> None:
+        log.write_text("".join(json.dumps({"stage": "t5f", "event": e}) + "\n" for e in events))
+
+    write("start", "error")
+    assert not tool.check_p3(repo, root, frozen)["pass"]
+    auth = root / "heldout" / "restart-authorization-t5f.json"
+    auth.write_text(json.dumps({"stage": "t5f", "restarts": 1, "ledger_note": "after seq 72"}))
+    assert tool.check_p3(repo, root, frozen)["pass"]
+    write("start", "error", "start", "end")
+    assert tool.check_p3(repo, root, frozen)["pass"]
+    write("start", "error", "start", "error")
+    assert not tool.check_p3(repo, root, frozen)["pass"]
+    write("start", "error", "start", "error", "start")
+    assert any("3 times" in p for p in tool.check_p3(repo, root, frozen)["detail"]["problems"])
+    auth.write_text(json.dumps({"stage": "t5f", "restarts": 2, "ledger_note": "x"}))
+    write("start", "error")
+    assert not tool.check_p3(repo, root, frozen)["pass"]

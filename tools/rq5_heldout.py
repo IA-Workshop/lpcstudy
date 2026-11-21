@@ -176,9 +176,14 @@ def _records(root: Path) -> list[dict[str, object]]:
 
 
 def begin_stage(
-    root: Path, key: str, repo: Path = REPO, restart_aborted: bool = False
+    root: Path, key: str, repo: Path = REPO, restart_aborted: bool = False,
+    before_start: Callable[[], None] | None = None,
 ) -> None:
     """Record the start of a stage once (P3); handle an aborted start.
+
+    The outputs of an aborted attempt move aside first, then ``before_start``
+    runs (the empty-cache check of t5f, AM-44), then the start record is
+    written; a refusal in between writes no start record.
 
     Raises
     ------
@@ -203,6 +208,8 @@ def begin_stage(
                 target = root / "aborted" / f"{key.replace(':', '-')}-{count + 1}"
                 target.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(root / name), str(target / name))
+    if before_start is not None:
+        before_start()
     _log(root, key, "start", repo)
 
 
@@ -476,9 +483,10 @@ def execute(
     if stage not in ("ngrc", "family") and stage != "t5c":
         verify_models(frozen, train_root)
     prepare_root(root, store_root)
-    if stage == "t5f":
-        require_empty_cache(root)
-    begin_stage(root, key, repo, restart_aborted)
+    begin_stage(
+        root, key, repo, restart_aborted,
+        (lambda: require_empty_cache(root)) if stage == "t5f" else None,
+    )
     try:
         record = _run(stage, seed_id, repo, root, train_root, store_root)
     except BaseException:

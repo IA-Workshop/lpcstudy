@@ -586,7 +586,13 @@ def distinct_states(
     y: np.ndarray, state_index: np.ndarray, seed_index: np.ndarray,
     labels: Sequence[str] = CATEGORIES,
 ) -> dict[str, int]:
-    """Return the number of distinct (seed, state) pairs of each class (AM-27)."""
+    """Return the number of distinct (seed, state) pairs of each class (AM-27).
+
+    An empty input has zero states in every class (AM-44: a training pool with
+    no stable failed origin reads "not estimable (class count)", AM-22).
+    """
+    if np.size(state_index) == 0:
+        return {name: 0 for name in labels}
     pairs = np.asarray(seed_index) * (int(np.max(state_index)) + 1) + np.asarray(state_index)
     return {
         name: int(len(np.unique(pairs[np.asarray(y) == name]))) for name in labels

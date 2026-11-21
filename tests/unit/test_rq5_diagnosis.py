@@ -294,3 +294,59 @@ def test_run_reads_store_and_refuses(tmp_path, monkeypatch) -> None:
         diagnosis.run(diagnosis.SPEC, "DEV-5", "heldout", tmp_path)
     with pytest.raises(ValueError):
         diagnosis.run(diagnosis.SPEC, "DEV-1", "predict", tmp_path)
+
+
+def _old_distinct_states(y, state_index, seed_index, labels=LABELS) -> dict[str, int]:
+    """The body of ``distinct_states`` at tag ``rq5-freeze``, copied here as the reference."""
+    pairs = np.asarray(seed_index) * (int(np.max(state_index)) + 1) + np.asarray(state_index)
+    return {
+        name: int(len(np.unique(pairs[np.asarray(y) == name]))) for name in labels
+    }
+
+
+def test_distinct_states_unchanged_on_non_empty_input() -> None:
+    """The AM-44 guard leaves every non-empty result identical to the frozen body.
+
+    Reference: the frozen body copied verbatim (``_old_distinct_states``); the
+    counts are integers, so the tolerance is exact equality. Inputs: 40
+    random draws with repeated states, plus one element and absent labels.
+    """
+    rng = np.random.default_rng(20261121)
+    for _ in range(40):
+        n = int(rng.integers(1, 60))
+        y = np.asarray(LABELS)[rng.integers(0, 4, n)]
+        states = rng.integers(0, 12, n)
+        seeds = rng.integers(0, 4, n)
+        assert diagnosis.distinct_states(y, states, seeds) == _old_distinct_states(y, states, seeds)
+    one = (np.array(["A"]), np.array([0]), np.array([0]))
+    assert diagnosis.distinct_states(*one) == _old_distinct_states(*one)
+    assert diagnosis.distinct_states(*one, labels=("A", "Z")) == {"A": 1, "Z": 0}
+
+
+def test_distinct_states_empty_input_is_zero_and_not_estimable() -> None:
+    """An empty pool counts zero in every class and reads not estimable (AM-44, AM-22).
+
+    Reference: the definition (a count over an empty set is 0); the frozen body
+    raises ``ValueError`` on it, asserted here. The row reading goes through
+    ``t5b_train.train_system`` on tables with no stable failed origin, whose
+    ``estimable`` False is what ``variation._t5b_system`` maps to "not
+    estimable (class count)". Exact equality (integers and booleans).
+    """
+    empty = (np.array([], dtype=str), np.array([], dtype=int), np.array([], dtype=int))
+    with pytest.raises(ValueError):
+        _old_distinct_states(*empty)
+    assert diagnosis.distinct_states(*empty) == {name: 0 for name in LABELS}
+    assert diagnosis.distinct_states(*empty, labels=("A", "D")) == {"A": 0, "D": 0}
+    table = t5b_train.OriginTable(
+        codes=np.full((5, 3), t5b_train.NOT_PRIMARY),
+        status={"failed": 0, "stable": 0, "total": 15},
+        profile=np.zeros((5, 3, 4)),
+        history=np.zeros((5, 3, 12)),
+        shared=np.zeros((5, 3, 6)),
+        taps=(3, 2),
+    )
+    tables = {name: table for name in ("DEV-1", "DEV-2")}
+    report = t5b_train.train_system(tables, FAST)
+    assert report["estimable"] is False
+    assert report["categories"] == []
+    assert report["distinct_states"] == {name: 0 for name in LABELS}

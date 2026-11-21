@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections import Counter
 import subprocess
 import sys
 from pathlib import Path
@@ -359,12 +358,24 @@ def check_p1(repo: Path, root: Path) -> dict[str, object]:
 
 
 def check_p2(repo: Path) -> dict[str, object]:
-    """P2: no difference from the tag in code, rq5 tools, the NGRC structure and the frozen file."""
+    """P2: no difference from the code reference in code, rq5 tools, the NGRC structure and the frozen files.
+
+    The reference is ``rq5-freeze-2`` once that tag exists (AM-44), with the
+    report tools excluded and the tags' own difference limited to
+    ``guard.ALLOWED_2``; before that it is ``rq5-freeze``.
+    """
+    reference = TAG
+    tag_two = guard._git(repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{guard.FREEZE_TAG_2}")
+    if tag_two.returncode == 0:
+        problem = guard.tag_2_problem(repo)
+        if problem:
+            return {"id": "P2", "pass": False, "detail": {"changed": [], "error": problem}}
+        reference = guard.FREEZE_TAG_2
     try:
-        names = guard.changed_paths(repo, TAG)
+        names = guard.changed_paths(repo, reference)
     except RuntimeError as err:
         return {"id": "P2", "pass": False, "detail": {"changed": [], "error": str(err)}}
-    return {"id": "P2", "pass": not names, "detail": {"changed": names}}
+    return {"id": "P2", "pass": not names, "detail": {"reference": reference, "changed": names}}
 
 
 def _stage_records(root: Path) -> list[dict]:
@@ -372,6 +383,28 @@ def _stage_records(root: Path) -> list[dict]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text().splitlines() if line]
+
+
+RESTART_FILE = "restart-authorization-{stage}.json"
+
+
+def _authorized_restarts(root: Path, problems: list[str]) -> dict[str, int]:
+    """Return the restarts the owner authorized (AM-44): only t5f, once, naming a ledger note."""
+    path = root / "heldout" / RESTART_FILE.format(stage="t5f")
+    if not path.is_file():
+        return {}
+    try:
+        record = json.loads(path.read_text())
+        valid = (
+            record["stage"] == "t5f" and record["restarts"] == 1
+            and bool(str(record["ledger_note"]).strip())
+        )
+    except (json.JSONDecodeError, KeyError, TypeError):
+        valid = False
+    if not valid:
+        problems.append("the t5f restart authorization file is malformed")
+        return {}
+    return {"t5f": 1}
 
 
 def check_p3(repo: Path, root: Path, frozen: dict) -> dict[str, object]:
@@ -409,14 +442,22 @@ def check_p3(repo: Path, root: Path, frozen: dict) -> dict[str, object]:
             if text.count("\nexit ") > 1 or text.count("RQ5_DRIVER_START") > 1:
                 problems.append(f"{seed}: more than one run in the log")
         aborted += len(list((root / "aborted").glob(f"{seed}*"))) if (root / "aborted").exists() else 0
-    stages = Counter(
-        r["stage"] for r in _stage_records(root) if r["event"] == "start"
-    )
-    problems += [f"stage {k} started {c} times" for k, c in stages.items() if c > 1]
-    ended = {r["stage"] for r in _stage_records(root) if r["event"] == "end"}
-    problems += [
-        f"stage {k} has a start and no end" for k in stages if k not in ended
-    ]
+    records = _stage_records(root)
+    restarts = _authorized_restarts(root, problems)
+    for stage in sorted({r["stage"] for r in records}):
+        events = [r["event"] for r in records if r["stage"] == stage]
+        starts = events.count("start")
+        allowed = 1 + restarts.get(stage, 0)
+        if starts > allowed:
+            problems.append(f"stage {stage} started {starts} times")
+        elif "end" in events[:-1]:
+            problems.append(f"stage {stage} restarted after an end")
+        elif events[-1] == "end":
+            continue
+        elif events[-1] == "error" and starts <= restarts.get(stage, 0):
+            continue  # one authorized restart is still unused (AM-44)
+        else:
+            problems.append(f"stage {stage} has a start and no end")
     return {"id": "P3", "pass": not problems,
             "detail": {"problems": problems, "aborted_outputs": aborted}}
 

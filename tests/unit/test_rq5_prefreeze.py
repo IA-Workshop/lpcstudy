@@ -393,6 +393,32 @@ def test_heldout_stage_runs_once(tmp_path: Path) -> None:
         heldout.begin_stage(root, "t5a", tmp_path, restart_aborted=True)
 
 
+def test_heldout_t5f_restart_moves_old_outputs_before_the_cache_check(tmp_path: Path) -> None:
+    """A t5f restart moves the aborted outputs (and their cache) aside, then needs an empty cache (AM-44).
+
+    Reference: the file system state set up by hand. A refusal before the start
+    record writes no record, so it does not consume the single attempt.
+    """
+    root = tmp_path / "heldout"
+    heldout.begin_stage(root, "t5f", tmp_path)
+    heldout._log(root, "t5f", "error", tmp_path)
+    cache = root / heldout.variation.SWEEP_DIR / heldout.variation.CACHE_DIR
+    cache.mkdir(parents=True)
+    (cache / "model.joblib").write_text("x")
+    (root / "t5f").mkdir(exist_ok=True)
+
+    def refuse() -> None:
+        raise RuntimeError("refused")
+
+    before = (root / heldout.STAGE_LOG).read_text()
+    with pytest.raises(RuntimeError, match="refused"):
+        heldout.begin_stage(root, "t5f", tmp_path, True, refuse)
+    assert (root / heldout.STAGE_LOG).read_text() == before
+    assert any((root / "aborted" / "t5f-1").rglob("model.joblib"))
+    heldout.begin_stage(root, "t5f", tmp_path, True, lambda: heldout.require_empty_cache(root))
+    assert [r["event"] for r in heldout._records(root)] == ["start", "error", "start"]
+
+
 def test_heldout_models_digest_and_cache_and_overwrite(tmp_path: Path) -> None:
     """A changed model file, a non-empty cache, a missing or already staged model and an existing output refuse (R4, R6)."""
     train = tmp_path / "analysis"
