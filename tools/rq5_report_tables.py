@@ -923,10 +923,32 @@ def class_counts_table() -> str:
         "model'). " + HELD_LABEL)
 
 
+def persistence_table() -> str:
+    """Build T18: reading counts per T5f row, summed over system pairs and seeds.
+
+    Returns
+    -------
+    str
+        Markdown table from ``heldout/t5f/persistence_analysis.json`` key ``counts``.
+    """
+    counts = load_json(HELD / "t5f" / "persistence_analysis.json")["counts"]
+    readings = ["persists", "attenuated", "attenuated (sign change)", "appears", "reversed",
+                "none in either", "undetermined"]
+    rows = []
+    for test, by_row in counts.items():
+        for row, by_pair in by_row.items():
+            total = {name: 0 for name in readings}
+            for pair in by_pair.values():
+                for name, number in pair.items():
+                    total[name] += number
+            rows.append([test, row, *[str(total[name]) for name in readings], str(sum(total.values()))])
+    return markdown_table(["Test", "Variation", *readings, "Total"], rows)
+
+
 BUILDERS = {"T5": class_counts_table, "T6": family_table, "T7": q_table, "T8": cost_table,
             "T9": macro_f1_table, "T10": class_f1_table, "T11": secondary_table, "T12": fidelity_table,
             "T13": failure_table, "T14": utility_table, "T15": clip_table, "T16": ratio_table,
-            "T17": direction_table, "T19": hyper_table, "T21": counter_table, "T21C": count_summary_table}
+            "T17": direction_table, "T18": persistence_table, "T19": hyper_table, "T21": counter_table, "T21C": count_summary_table}
 
 
 def main(argv: list[str]) -> int:

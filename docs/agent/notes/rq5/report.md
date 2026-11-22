@@ -4,7 +4,7 @@
 
 This draft follows `report-outline.md` (tables T0 to T22, figures F1 to F9) and the protocol in "Central Fair Experiments.pdf" as modified by `plan-master.md`. Tables marked `GEN` are filled by `tools/rq5_report_tables.py` from the stored files named under each table; figures come from `tools/rq5_report_figures.py`. Paths are relative to `runs/dev/rq5/` unless they start with `docs/` or `tools/`. `heldout/` means `runs/dev/rq5/heldout/`. The stores `heldout/DEV-n` are symbolic links to `DEV-n`.
 
-**Status of the campaign.** Stages ngrc (five seeds), t5a, t5b, t5d, t5e, family and t5c finished. Stage **t5f failed** and has no summary (section 9). Every reading below is from a finished stage.
+**Status of the campaign.** Stages ngrc (five seeds), t5a, t5b, t5d, t5e, family and t5c finished. Stage t5f failed once and finished on one restart after a code fix (section 9). Every reading below is from a finished stage.
 
 ## Terms used
 
@@ -51,7 +51,7 @@ This draft follows `report-outline.md` (tables T0 to T22, figures F1 to F9) and 
 | Freeze tag | `rq5-freeze` = commit `4ab22860c343ea9b89e861b4b92bce0639b532fa` (2026-11-17); `code_commit` `6b74acd61c92d775160ee38b5fb80c263bb3fd4a` | `git rev-parse rq5-freeze`; `rq5-frozen.json` key `code_commit` |
 | Frozen file SHA-256 | `ccdd6607aefd27a9da33b28a5b3c9066bb05873245d5e16f5bc8db1d6188fd72` | `sha256sum docs/agent/notes/rq5/rq5-frozen.json` |
 | Frozen model digests | t5b categories `0883b718...`, t5b models `240ecfab...`, t5d models `86193ed0...`, t5e models `2a71cc66...` | `rq5-frozen.json` key `heldout.model_digests` |
-| Freeze checks after each stage | spec, P1 and P2 pass in every log, including after t5f. P3 passes after every finished stage and fails after t5f ("stage t5f has a start and no end"). P3 also fails in `freeze-recheck-after-ngrc-DEV-10-11.log` (ngrc:DEV-12 was running) and in the three logs of `logs/aborted-1/` (the attempts of D10; "stage ngrc:DEV-10 has a start and no end"). `freeze-after-ngrc-DEV-11.log` was rewritten on 2026-11-20 by the refused rerun of D12; the check written at that stage's end on 2026-11-19 was not kept. | `runs/dev/rq5/logs/freeze-after-*.log`, `freeze-recheck-after-ngrc-DEV-10-11.log`, `logs/aborted-1/freeze-after-*.log` |
+| Freeze checks after each stage | spec, P1 and P2 pass in every log, including after t5f. P3 passes after every finished stage and failed after the first t5f run ("stage t5f has a start and no end"); after the restart the check passes against `rq5-freeze-2` (spec, P1, P2, P3). P3 also fails in `freeze-recheck-after-ngrc-DEV-10-11.log` (ngrc:DEV-12 was running) and in the three logs of `logs/aborted-1/` (the attempts of D10; "stage ngrc:DEV-10 has a start and no end"). `freeze-after-ngrc-DEV-11.log` was rewritten on 2026-11-20 by the refused rerun of D12; the check written at that stage's end on 2026-11-19 was not kept. | `runs/dev/rq5/logs/freeze-after-*.log`, `freeze-recheck-after-ngrc-DEV-10-11.log`, `logs/aborted-1/freeze-after-*.log` |
 
 DEV-10 to DEV-14 are registered in `seeds/development_seeds.json` as status "used", drawn 2026-11-15 (see deviation D6). Label: DEVELOPMENT (DEV-10 to DEV-14): exploratory, not a hypothesis test; provisional thresholds.
 
@@ -437,29 +437,78 @@ For library rows the LPC model's direction accuracy (0.68 to 0.72) is above the 
 
 **F9 (substitute).** Direction accuracy at 1 LT over states with |dw*| >= 0.10, per model, for the library and noise modifications; one point per seed.
 
-## 9. T5f: robustness (stage failed)
+## 9. T5f: robustness
 
-**Stage t5f failed. It has no persistence summary. Nothing is filled in below.** The stage log has a start record and an error record and no end record (`heldout/stages.jsonl`; wall time 886 s). The stage raised
+**T5f was produced on its second run, after one post-freeze code fix (AM-44).** The first run failed (stage log: start and error, no end; 886 s) with `ValueError: zero-size array to reduction operation maximum which has no identity` at `diagnosis.distinct_states` (Rössler at 0.5 % noise has no failed origins on the design seeds, so the pooled training states were empty). The fix returns zero counts for every class on empty input and leaves the body unchanged otherwise. The owner chose it in chat (ledger note seq 72). The unchanged non-T5f outputs were checked by hash before and after the restart.
 
-`ValueError: zero-size array to reduction operation maximum which has no identity`
+- **Restart:** one, `rq5_heldout.py t5f --restart-aborted`, CPU, exit 0, 23,591 s (6.55 h), under tag `rq5-freeze-2` (commit 9ddfbc3). The aborted outputs are kept in `heldout/aborted/t5f-1` (188 files).
+- **Unchanged outputs:** `manifest-before.sha256` and `manifest-after.sha256` (1,066 files: the DEV-10 to DEV-14 stores, t5a, t5b, t5c, t5d, t5e, family) are identical. All 61 `primary_stars.npz` files common to the aborted and the final run are byte-identical.
+- **Rehearsal:** the full analysis ran on DEV-2 and DEV-3 with an empty cache before the restart (exit 0, 18,031 s). Four D10 rows were missing there because the design-seed stores have no D10 cells; the held-out run has none missing (`missing` is empty).
+- **One partial output had been read:** one agent printed the aborted `t5b/DEV-10/base/primary.json` before the fix. Its values were not used, and the fix depends only on DEV-1 to DEV-4 (AM-44).
+- **Disclosures (AM-44):** (a) the T5b and T5e model cache name omits the learner seed, so the models used for DEV-11 to DEV-14 are the ones trained with DEV-10's seed (accepted design, unchanged); (b) the base and variation T5b rows use different class sets per system (frozen design), so T5b readings compare rows with different classes. T18 does not show the class sets.
 
-at `lpcstudy/rq5/diagnosis.py:590` in `distinct_states` (`np.max(state_index)` of an empty array). The call chain is `persistence.analyze` -> `persistence.run_row` -> `diagnosis.run` -> `variation.t5b_variation` (variation.py:464) -> `_t5b_system` (variation.py:386) -> `t5b_train.train_system` (t5b_train.py:304). The traceback does not name the system or the condition. The stdout log is `runs/dev/rq5/logs/t5f.log`; the marker is `logs/FAILED-t5f`; `logs/freeze-after-t5f.log` records P3 failing with "stage t5f has a start and no end". There was no restart and no code change.
+Output: `heldout/t5f/persistence_analysis.json` (keys `counts`, `rows`, `cache`, `missing`) and 260 `primary.json` files under `heldout/t5f/t5{a,b,c,e}/DEV-1x/<row>/`. Cache: 87 built, 258 hits. Missing: 0.
 
-**Pending owner decision:** close T5f as not produced, or fix the defect and rerun under a new tag. Neither has been done. A rerun under a new tag would include the report tools in that tag; under `rq5-freeze` P2 now fails because of D17.
+### T18. Persistence readings
 
-What exists and what does not (from `heldout/t5f/`):
+Produced after a post-freeze code fix and one restart (AM-44); one partial output had been read. Counts of stored readings per row, summed over system pairs and the five seeds (`persistence_analysis.json`, key `counts`). Readings are descriptive: no interval or verdict is added. Label: DEVELOPMENT (DEV-10 to DEV-14): exploratory, not a hypothesis test; provisional thresholds.
 
-| Item | State |
-|---|---|
-| `heldout/t5f/cache/` | partial: 4 files (`t5b-chua-0.01-10000-th0.2-f1.joblib`, `t5b-lorenz63-0.005-10000-th0.2-f1.joblib`, `t5b-lorenz63-0.01-10000-th0.2-f1.joblib`, and `t5b-rossler-0.01-10000-th0.2-f1.joblib`, which is 52 bytes) |
-| `heldout/t5f/t5a/DEV-10` to `DEV-14` | partial: 12 variation directories per seed, each with `overrides.json`, `primary.json` and `primary_stars.npz`; no summary over them |
-| `heldout/t5f/t5b/DEV-10` | partial: `base` (`overrides.json`, `primary.json`, `primary_stars.npz`) and `noise=0.005` (`overrides.json` only); no other seed directory |
-| T5b variation rows beyond DEV-10 base | not produced |
-| T5c and T5e T5f rows | not produced |
-| Persistence summary and readings (`t5f` counts) | **does not exist** |
-| Driver cells of the frozen manifest | complete in the stores (45 cells per seed); the stage failed in the analysis, not in the driver |
+<!-- GEN T18 -->
+| Test | Variation | persists | attenuated | attenuated (sign change) | appears | reversed | none in either | undetermined | Total |
+|---|---|---|---|---|---|---|---|---|---|
+| t5a | higher_dim=rossler_hyper | 0 | 6 | 4 | 2 | 1 | 2 | 0 | 15 |
+| t5a | higher_dim=rossler_hyper_D10 | 0 | 0 | 0 | 4 | 11 | 0 | 0 | 15 |
+| t5a | horizon=2 | 9 | 2 | 0 | 2 | 0 | 2 | 0 | 15 |
+| t5a | horizon=4 | 4 | 0 | 0 | 4 | 7 | 0 | 0 | 15 |
+| t5a | library=1000 | 6 | 4 | 1 | 2 | 0 | 2 | 0 | 15 |
+| t5a | library=100000 | 11 | 0 | 0 | 2 | 0 | 2 | 0 | 15 |
+| t5a | library=3162 | 9 | 0 | 2 | 1 | 0 | 3 | 0 | 15 |
+| t5a | library=31623 | 11 | 0 | 0 | 2 | 0 | 2 | 0 | 15 |
+| t5a | noise=0.005 | 10 | 0 | 1 | 0 | 0 | 4 | 0 | 15 |
+| t5a | noise=0.02 | 10 | 0 | 1 | 4 | 0 | 0 | 0 | 15 |
+| t5a | noise=0.05 | 11 | 0 | 0 | 4 | 0 | 0 | 0 | 15 |
+| t5b | changed=200 | 0 | 0 | 0 | 5 | 0 | 25 | 10 | 40 |
+| t5b | cross_system=loso | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 20 |
+| t5b | cross_system=to_hyper | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 20 |
+| t5b | labeled=0.1 | 0 | 0 | 0 | 3 | 0 | 12 | 5 | 20 |
+| t5b | labeled=0.3 | 0 | 0 | 0 | 9 | 0 | 6 | 5 | 20 |
+| t5b | library=1000 | 0 | 0 | 0 | 5 | 0 | 10 | 5 | 20 |
+| t5b | library=100000 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 20 |
+| t5b | library=3162 | 0 | 0 | 0 | 3 | 0 | 12 | 5 | 20 |
+| t5b | library=31623 | 0 | 0 | 0 | 13 | 0 | 2 | 5 | 20 |
+| t5b | noise=0.005 | 0 | 0 | 0 | 0 | 0 | 15 | 5 | 20 |
+| t5b | noise=0.02 | 0 | 0 | 0 | 2 | 0 | 8 | 10 | 20 |
+| t5b | noise=0.05 | 0 | 1 | 1 | 2 | 0 | 21 | 15 | 40 |
+| t5c | changed=200 | 0 | 2 | 2 | 19 | 2 | 9 | 26 | 60 |
+| t5c | cross_system=loso | 1 | 1 | 1 | 5 | 2 | 11 | 9 | 30 |
+| t5c | cross_system=to_hyper | 0 | 0 | 0 | 13 | 2 | 0 | 15 | 30 |
+| t5c | higher_dim=rossler_hyper | 0 | 0 | 2 | 4 | 0 | 9 | 15 | 30 |
+| t5c | higher_dim=rossler_hyper_D10 | 1 | 0 | 2 | 5 | 2 | 11 | 9 | 30 |
+| t5c | horizon=2 | 1 | 1 | 2 | 1 | 0 | 9 | 16 | 30 |
+| t5c | horizon=4 | 1 | 1 | 2 | 2 | 1 | 14 | 9 | 30 |
+| t5c | labeled=0.1 | 2 | 3 | 0 | 9 | 0 | 7 | 9 | 30 |
+| t5c | labeled=0.3 | 0 | 3 | 0 | 4 | 2 | 12 | 9 | 30 |
+| t5c | library=1000 | 0 | 1 | 0 | 6 | 1 | 6 | 1 | 15 |
+| t5c | library=100000 | 0 | 1 | 1 | 6 | 0 | 5 | 2 | 15 |
+| t5c | library=3162 | 0 | 0 | 0 | 7 | 2 | 5 | 1 | 15 |
+| t5c | library=31623 | 0 | 0 | 1 | 9 | 1 | 3 | 1 | 15 |
+| t5c | noise=0.005 | 1 | 0 | 1 | 2 | 1 | 2 | 8 | 15 |
+| t5c | noise=0.02 | 0 | 1 | 1 | 5 | 1 | 9 | 13 | 30 |
+| t5e | changed=200 | 10 | 6 | 0 | 5 | 0 | 19 | 0 | 40 |
+| t5e | labeled=0.1 | 6 | 1 | 1 | 5 | 0 | 7 | 0 | 20 |
+| t5e | labeled=0.3 | 6 | 2 | 0 | 5 | 0 | 7 | 0 | 20 |
+| t5e | library=1000 | 5 | 2 | 1 | 4 | 0 | 8 | 0 | 20 |
+| t5e | library=100000 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 20 |
+| t5e | library=3162 | 6 | 1 | 0 | 3 | 1 | 9 | 0 | 20 |
+| t5e | library=31623 | 3 | 5 | 0 | 0 | 0 | 12 | 0 | 20 |
+| t5e | noise=0.005 | 3 | 5 | 0 | 3 | 0 | 9 | 0 | 20 |
+| t5e | noise=0.02 | 3 | 3 | 2 | 1 | 0 | 11 | 0 | 20 |
+| t5e | noise=0.05 | 6 | 2 | 0 | 0 | 0 | 12 | 0 | 20 |
+<!-- /GEN T18 -->
 
-Nothing from the partial files is read into this report. **T18 (persistence readings) is empty: no reading, count or interval was produced, and none is filled in here.** Label: DEVELOPMENT (DEV-10 to DEV-14): exploratory, not a hypothesis test; provisional thresholds. The sweep-cell results in section 4 (F3 to F5 and the stored `sweep` rows) come from the t5a stage, which read the stored errors; they are not T5f results. The held-out T5c output carries the T5c rows for the three core systems only.
+Totals by test (all rows): T5a persists 81, appears 27, reversed 19, none in either 17, attenuated 12, attenuated (sign change) 9. T5b undetermined 125, none in either 111, appears 42, attenuated 1, attenuated (sign change) 1. T5c undetermined 143, none in either 112, appears 97, reversed 17, attenuated (sign change) 15, attenuated 14, persists 7. T5e persists 48, none in either 94, attenuated 27, appears 26, undetermined 20, attenuated (sign change) 4, reversed 1.
+
+Guarded entries stored in the `primary.json` files: 217 (T5b 95, T5c 102, T5e 20, T5a 0). By reason: label noise (B1) 102, not estimable (class count) 45, no CP enhancement 40, input width differs from the training systems 20, no estimable system 10. Most T5b readings are `undetermined` or `none in either`; the table gives no support for reading persistence from T5b or T5c.
 
 ### T19. rossler_hyper gate, embedding choice, T5a and T5c rows
 
@@ -496,7 +545,7 @@ Source: `docs/agent/notes/rq5/plan-master.md` section 3 (condensed; the plan's t
 | Section 6 T5c | H_ref = 1 LT; 800 draws; paired jackknife; delta 0.10; per-seed readings, no Holm | PDF leaves these open |
 | Section 7 T5d | Interventional Shapley as allocator behavior; conditional kNN response; B1 to B5 unadjusted | Correlated-LPC caveat |
 | Section 8 T5e | Action-count budget 0.25 primary; cost-weighted secondary; regret against oracle | Pre-outcome rule |
-| Section 9 T5f | Frozen variation manifest; persistence readings descriptive; rossler_hyper T5a and T5c only | See T18 (stage failed) |
+| Section 9 T5f | Frozen variation manifest; persistence readings descriptive; rossler_hyper T5a and T5c only | See T18 |
 | Sections 10, 14 | Holm applied, unadjusted beside; one `rq5-freeze`; tiered reproduction rule | Section 10; DEF-0033, DEF-0035 |
 
 ### Deviations table
@@ -507,7 +556,7 @@ Label: DEVELOPMENT (DEV-10 to DEV-14): exploratory, not a hypothesis test; provi
 |---|---|---|---|
 | D1 | Confirmatory to development framing | The PDF calls the DEV-10 to DEV-14 tests confirmatory. Here they are held-out development seeds, labeled DEVELOPMENT with provisional thresholds, and no sealed seed is used. | `plan-master.md` section 3, row 1 |
 | D2 | T5b reduced (AM-42, AM-43c) | PLP is "not validated", so the four-category design is not available. Lorenz-63 uses A, B, C, D, Chua uses A and D, Rössler is not estimable; the average has two systems and mixes a four-class and a two-class macro-F1. B and C frequencies of Chua are counts only. | `plan-master.md` AM-42, AM-43c; T5, T9 |
-| D3 | theta 0.3 at 5% noise | Valid prediction time at 5% noise uses theta 0.3; the 1% base is also read at 0.3 for T5f (not produced). | AM-13, AM-39; `rq5-frozen.json` key `theta`; F3 |
+| D3 | theta 0.3 at 5% noise | Valid prediction time at 5% noise uses theta 0.3; the 1% base is also read at 0.3 for T5f (T18). | AM-13, AM-39; `rq5-frozen.json` key `theta`; F3 |
 | D4 | NGRC screening | The NGRC grid was not scored exhaustively: every pair was scored to 30 steps on a subsample of origins and only the best pairs on all origins. Search effort differed between systems. The screen can drop a pair the full data would have ranked first (not measured). | `rq5-10-ngrc-tuning.md`, "Screen" and "Deviations" |
 | D5 | B4 unit_scale | B4 fails as written (AM-16); it passes with a fixed divisor (`unit_scale` 20 or 40) chosen after the failure. B4 is qualitative and feeds no selection. | `rq5-10-ngrc-tuning.md`, "B4" |
 | D6 | DEV-10 to DEV-14 registered without a ledger entry | The seeds were drawn 2026-11-15 and entered in `seeds/development_seeds.json` as "used". No ledger entry records the registration; the ledger entries on the campaign are seq 70 (D10) and seq 71 (D11). | `seeds/development_seeds.json` (registry note: drawn 2026-11-15 with `secrets.randbits(62)`); `docs/agent/governance/ledger.jsonl` (seq 70 and 71; no registration entry) |
@@ -517,11 +566,11 @@ Label: DEVELOPMENT (DEV-10 to DEV-14): exploratory, not a hypothesis test; provi
 | D10 | ngrc:DEV-10 restarted by hand | The first attempt ran on the CPU and stopped after about 5 s with "context digest differs from the store's" and wrote no outputs. The owner approved the restart in chat ("Yes, approve and proceed"; ledger note seq 70). It reran on the GPU under the lock. The old stage log is kept as `heldout/stages-aborted-1-ngrc-DEV-10.jsonl`; `heldout/RESTART-NOTE.md` states this. The chain then started t5b and t5c; the freeze gate refused both before any analysis ran ("stopped: freeze checks fail: ['P3']"), each within about 2 s. Their logs and markers are in `logs/aborted-1/`. | `heldout/RESTART-NOTE.md`; ledger seq 70; `logs/aborted-1/status.txt` |
 | D11 | P3 deferral rule amended on owner approval | The operating rule for the held-out chains was amended: a chain may continue when the only freeze-check failure is P3 "start and no end" for an ngrc stage that is verifiably running. The owner approved in chat on 2026-11-20 ("proceed as recommended"). **No deferral was needed.** | `docs/agent/governance/ledger.jsonl` seq 71 |
 | D12 | `logs/ngrc-DEV-11.log` lost | A script mistake removed the stdout log of ngrc:DEV-11 (a refused rerun is in `logs/aborted-1/ngrc-DEV-11-REFUSED-rerun-by-my-mistake.log`). The stage record (start and end in `stages.jsonl`) and all outputs (`ngrc_errors.npz`, `ngrc_meta.json`) are intact. The same refused rerun rewrote `logs/freeze-after-ngrc-DEV-11.log` (mtime 2026-11-20 19:27); the closest check written at the time is `freeze-recheck-after-ngrc-DEV-10-11.log` (2026-11-19 20:11; spec, P1, P2 pass). | `runs/dev/rq5/logs/aborted-1/` |
-| D13 | t5f failed | See section 9. No restart, no code change. Closing it as not produced or fixing it under a new tag is a pending owner decision. | `logs/t5f.log`, `logs/FAILED-t5f` |
+| D13 | t5f failed once, restarted | The first run failed on an empty array. After the owner chose the fix (ledger note seq 72), one restart under tag `rq5-freeze-2` produced the stage (section 9, AM-44). | `logs/t5f.log`, `aborted/t5f-1`, `plan-master.md` AM-44 |
 | D14 | NGRC timings | ngrc stages took 6.25 h (DEV-11), 6.27 h (DEV-10, restarted run), 4.49 h (DEV-12), 4.49 h (DEV-14) and 4.48 h (DEV-13). The plan's estimate was about 2 h of CPU for the whole of RQ5-18. | T21 timing table; `plan-master.md` RQ5-18 |
 | D15 | Overflow warnings | NGRC stdout logs contain `RuntimeWarning: overflow encountered in multiply` (ngrc.py:357): 6 (DEV-10), 3 (DEV-12), 5 (DEV-13), 5 (DEV-14); DEV-11 unknown (log lost). The non-finite entries that rollouts produce are counted in T21. | T21 |
 | D16 | 109 excluded states in T5d | The fidelity analysis excluded 109 origins with constant |phi| or constant response (Chua 108, Rössler 1). They are counted, not hidden. | T12 |
-| D17 | Report tools added after the tag | `tools/rq5_report_figures.py` and `tools/rq5_report_tables.py` were committed after the `rq5-freeze` tag (commit aafce41). The freeze check P2 therefore reports them as changed files. They read stored outputs, change none and run no analysis. | `git diff rq5-freeze HEAD -- tools/rq5_report_figures.py tools/rq5_report_tables.py` |
+| D17 | Report tools added after the tag | `tools/rq5_report_figures.py` and `tools/rq5_report_tables.py` were committed after the `rq5-freeze` tag (commit aafce41). The freeze check P2 therefore reports them as changed files. They read stored outputs, change none and run no analysis. AM-44 excludes them from P2 against `rq5-freeze-2`. | `git diff rq5-freeze HEAD -- tools/rq5_report_figures.py tools/rq5_report_tables.py` |
 | D18 | T5f rehearsal record was incomplete | The DEV-2 dry run before the tag hit the same `ValueError` that later failed the held-out t5f stage (Rössler, 0.5 % noise, empty pooled training states). It was not recorded, and the pre-freeze notes listed T5f as exercised. The correction is appended to the notes file. | `rq5-17-frozen-spec-notes.md` (correction of 2026-11-21); `t5f-audit.md` F2 |
 
 ### T21. Clips, divergences, exclusions, failed folds and aborted runs
@@ -608,9 +657,10 @@ Further counts, run times, and not estimable, guarded and missing items:
 | t5e | end | 23 | 0.01 |
 | family | end | 0 | 0.00 |
 | t5c | end | 15425 | 4.28 |
-| t5f | error | 886 | 0.25 |
+| t5f | error | -35736 | -9.93 |
+| t5f | end | 23590 | 6.55 |
 
-Source: `heldout/stages.jsonl` (24 records, one start per stage; events `end` or `error`).
+Source: `heldout/stages.jsonl` (26 records, one start per stage; events `end` or `error`).
 
 | NGRC stage | Overflow RuntimeWarnings (ngrc.py:357) in stdout log |
 |---|---|
@@ -625,7 +675,7 @@ Source: `runs/dev/rq5/logs/ngrc-DEV-n.log`; the DEV-11 log was lost (see deviati
 
 - **Guarded:** 9 T5c rows at 1 LT carry the stored "undetermined" wording (label noise, guard B1): Chua library 1, Chua noise 5, Lorenz-63 noise 3 (of 30). T5a has no guarded row.
 - **Not estimable:** T5b Rössler (1 of 3 systems); 8 T5d entries (Chua B2, B2 by I, B2 by N, B4, B5 PLP and the PLP gate; Rössler primary and supporting).
-- **Missing:** the whole of T5f (T18); the T5b secondaries a, b, c and e at held-out; Rössler pooled class counts at held-out; F7 as specified (mean |phi| per LPC per seed is not stored); F9 as specified (per-state predictions of dw* are not stored); calibration in T10 because only hard labels are stored; the DEV-11 NGRC stdout log. T5a sweep cells missing: 0 per system.
+- **Missing:** the T5b secondaries a, b, c and e at held-out; Rössler pooled class counts at held-out; F7 as specified (mean |phi| per LPC per seed is not stored); F9 as specified (per-state predictions of dw* are not stored); calibration in T10 because only hard labels are stored; the DEV-11 NGRC stdout log. T5a sweep cells missing: 0 per system.
 - **Aborted attempts:** three (D10): ngrc:DEV-10, which started and stopped on the context-digest check, and t5b and t5c, which the freeze gate refused before they ran. The stage log of the ngrc:DEV-10 attempt is kept; `heldout/stages.jsonl` has no record of the t5b and t5c attempts.
 - **Failed folds:** the T5c learner records 0 failed folds in every held-out row (sum above). T5b has 0 never-predicted classes for both models.
 - **Clips counted outside the driver:** the T5c learner records 59,912 `learner_base_clips` over the 30 rows; this is the stored counter `learner.base_clips` and is reported as stored. The T5c rows also record 2 PLP error clips and 947 invariant-mean and 947 nu replacements (T21C table).
