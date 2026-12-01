@@ -1,6 +1,6 @@
 # Can local predictability conditions guide a chaotic forecast?
 
-This page explains the RQ5 experiments of the LPC study, a science-fair project in mathematics, and what they found. The study asks whether four simple measurements, taken at each moment, can tell a forecaster how much to trust each of two very different prediction methods when the system being predicted is chaotic. The short version: on these development runs, the combined forecaster did not beat a standard data-driven method, the measurements helped only a little with most tasks, and the clearest benefit appeared when predicting how the best mix of the two methods shifts as more past data becomes available.
+This page explains the RQ5 experiments of the LPC study, which asks whether four simple measurements, taken at each moment, can tell a forecaster how much to trust each of two very different prediction methods when the system being predicted is chaotic. On these development runs, the combined forecaster did not beat a standard data-driven method, the measurements helped only a little with most tasks, and the clearest benefit appeared when predicting how the best mix of the two methods shifts as more past data becomes available.
 
 ## Forecasting a chaotic system
 
@@ -8,7 +8,7 @@ Some systems follow exact equations and still cannot be predicted far ahead. The
 
 dx/dt = 10 (y − x),  dy/dt = x (28 − z) − y,  dz/dt = x y − (8/3) z.
 
-The three numbers (x, y, z) at one moment make up the state of the system, and the state fixes everything that follows. Start two copies at states that differ by one part in a million and their difference grows roughly like e^(λt), where λ is a positive constant of the system, until the two copies have nothing in common. Systems that behave this way are called chaotic, and λ is the largest Lyapunov exponent. The study uses three such systems with known equations, Lorenz-63, Rössler and Chua's circuit (an electronic circuit), and in some tests a harder fourth one, hyperchaotic Rössler, in which small differences grow in two independent directions instead of one.
+The three numbers (x, y, z) at one moment define the state of the system and its evolution at future times. If two copies of the system start at states that differ by one part in a million, their difference will grow roughly like e^(λt), where λ is a positive constant of the system, until the two copies have nothing in common. Systems that behave this way are called chaotic, and λ is the largest Lyapunov exponent. The study uses three such systems with known equations, Lorenz-63, Rössler and Chua's circuit (an electronic circuit), and in some tests a harder fourth one, hyperchaotic Rössler, in which small differences grow in two independent directions instead of one.
 
 Because errors grow like e^(λt), the natural clock for a forecast is 1/λ, the time over which an error grows by a factor e ≈ 2.72. This is one Lyapunov time (LT). The equations are solved in small equal time increments, and the study chose the increment for each system so that 1 LT is always 30 steps. A forecast of a chaotic system is useful for a few Lyapunov times at most.
 
