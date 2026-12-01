@@ -1,0 +1,406 @@
+{
+ "label": "DEVELOPMENT (DEV-1): exploratory, not a hypothesis test; provisional thresholds",
+ "status": "draft, not frozen",
+ "mode": "pipeline",
+ "alpha_rule": "per seed: refit on that seed's library and take the alpha of the 13-value grid (1e-12..1e0, plus the one extension if used) that minimizes the h = 30 clipped MSE over construction and calibration, all 4 draws (AM-17)",
+ "loss": "mean squared error at h = 30 in sigma_x units, clip 10, non-finite counted as the clip; exclusion when more than 1 % of rollouts leave |y| <= 10 or are non-finite within 120 steps",
+ "taps": "k taps spaced s steps on the observable; odd_only: symmetric rescaling about c = -obs_mean / obs_scale, no centering, no intercept (AM-15); otherwise rescale to [-1, 1] by training min and max",
+ "systems": {
+  "lorenz63": {
+   "core": {
+    "k": 7,
+    "s": 5,
+    "m": 5,
+    "basis": "monomial",
+    "odd_only": false,
+    "alpha": 1e-11,
+    "features": 791
+   },
+   "cells": {
+    "n1000": {
+     "k": 8,
+     "s": 4,
+     "m": 5,
+     "basis": "chebyshev",
+     "odd_only": true,
+     "alpha": 1e-06,
+     "features": 920
+    },
+    "n100000": {
+     "k": 7,
+     "s": 5,
+     "m": 5,
+     "basis": "monomial",
+     "odd_only": true,
+     "alpha": 1e-09,
+     "features": 553
+    },
+    "n3162": {
+     "k": 8,
+     "s": 4,
+     "m": 5,
+     "basis": "monomial",
+     "odd_only": true,
+     "alpha": 1e-07,
+     "features": 920
+    },
+    "n31623": {
+     "k": 8,
+     "s": 4,
+     "m": 5,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-10,
+     "features": 1286
+    },
+    "rho0.005": {
+     "k": 8,
+     "s": 4,
+     "m": 5,
+     "basis": "chebyshev",
+     "odd_only": true,
+     "alpha": 1e-09,
+     "features": 920
+    },
+    "rho0.02": {
+     "k": 7,
+     "s": 5,
+     "m": 5,
+     "basis": "chebyshev",
+     "odd_only": true,
+     "alpha": 1e-09,
+     "features": 553
+    },
+    "rho0.05": {
+     "k": 8,
+     "s": 4,
+     "m": 5,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-06,
+     "features": 1286
+    }
+   }
+  },
+  "rossler": {
+   "core": {
+    "k": 7,
+    "s": 3,
+    "m": 6,
+    "basis": "monomial",
+    "odd_only": false,
+    "alpha": 1e-10,
+    "features": 1715
+   },
+   "cells": {
+    "n1000": {
+     "k": 7,
+     "s": 3,
+     "m": 6,
+     "basis": "monomial",
+     "odd_only": false,
+     "alpha": 1e-06,
+     "features": 1715
+    },
+    "n100000": {
+     "k": 7,
+     "s": 3,
+     "m": 6,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-13,
+     "features": 1715
+    },
+    "n3162": {
+     "k": 7,
+     "s": 3,
+     "m": 6,
+     "basis": "monomial",
+     "odd_only": false,
+     "alpha": 1e-08,
+     "features": 1715
+    },
+    "n31623": {
+     "k": 7,
+     "s": 3,
+     "m": 6,
+     "basis": "monomial",
+     "odd_only": false,
+     "alpha": 1e-13,
+     "features": 1715
+    },
+    "rho0.005": {
+     "k": 7,
+     "s": 3,
+     "m": 6,
+     "basis": "monomial",
+     "odd_only": false,
+     "alpha": 1e-11,
+     "features": 1715
+    },
+    "rho0.02": {
+     "k": 7,
+     "s": 3,
+     "m": 6,
+     "basis": "monomial",
+     "odd_only": false,
+     "alpha": 1e-10,
+     "features": 1715
+    },
+    "rho0.05": {
+     "k": 7,
+     "s": 3,
+     "m": 6,
+     "basis": "monomial",
+     "odd_only": false,
+     "alpha": 1e-07,
+     "features": 1715
+    }
+   }
+  },
+  "chua": {
+   "core": {
+    "k": 4,
+    "s": 8,
+    "m": 11,
+    "basis": "chebyshev",
+    "odd_only": true,
+    "alpha": 0.0001,
+    "features": 784
+   },
+   "cells": {
+    "n1000": {
+     "k": 6,
+     "s": 5,
+     "m": 7,
+     "basis": "monomial",
+     "odd_only": true,
+     "alpha": 1e-06,
+     "features": 1106
+    },
+    "n100000": {
+     "k": 5,
+     "s": 6,
+     "m": 9,
+     "basis": "chebyshev",
+     "odd_only": true,
+     "alpha": 1e-13,
+     "features": 1211
+    },
+    "n3162": {
+     "k": 5,
+     "s": 6,
+     "m": 9,
+     "basis": "monomial",
+     "odd_only": true,
+     "alpha": 1e-09,
+     "features": 1211
+    },
+    "n31623": {
+     "k": 5,
+     "s": 6,
+     "m": 9,
+     "basis": "monomial",
+     "odd_only": true,
+     "alpha": 1e-12,
+     "features": 1211
+    },
+    "rho0.005": {
+     "k": 4,
+     "s": 8,
+     "m": 11,
+     "basis": "chebyshev",
+     "odd_only": true,
+     "alpha": 1e-05,
+     "features": 784
+    },
+    "rho0.02": {
+     "k": 5,
+     "s": 6,
+     "m": 9,
+     "basis": "chebyshev",
+     "odd_only": true,
+     "alpha": 1e-05,
+     "features": 1211
+    },
+    "rho0.05": {
+     "k": 6,
+     "s": 5,
+     "m": 7,
+     "basis": "chebyshev",
+     "odd_only": true,
+     "alpha": 1e-06,
+     "features": 1106
+    }
+   }
+  },
+  "hyper7": {
+   "core": {
+    "k": 5,
+    "s": 5,
+    "m": 9,
+    "basis": "chebyshev",
+    "odd_only": false,
+    "alpha": 0.0001,
+    "features": 2001
+   },
+   "cells": {
+    "n1000": {
+     "k": 6,
+     "s": 4,
+     "m": 7,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 0.001,
+     "features": 1715
+    },
+    "n100000": {
+     "k": 5,
+     "s": 5,
+     "m": 9,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-06,
+     "features": 2001
+    },
+    "n3162": {
+     "k": 5,
+     "s": 4,
+     "m": 9,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-05,
+     "features": 2001
+    },
+    "n31623": {
+     "k": 5,
+     "s": 5,
+     "m": 9,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-06,
+     "features": 2001
+    },
+    "rho0.005": {
+     "k": 5,
+     "s": 5,
+     "m": 9,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 0.0001,
+     "features": 2001
+    },
+    "rho0.02": {
+     "k": 6,
+     "s": 4,
+     "m": 7,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-05,
+     "features": 1715
+    },
+    "rho0.05": {
+     "k": 6,
+     "s": 4,
+     "m": 6,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-06,
+     "features": 923
+    }
+   }
+  },
+  "hyper10": {
+   "core": {
+    "k": 6,
+    "s": 4,
+    "m": 7,
+    "basis": "chebyshev",
+    "odd_only": false,
+    "alpha": 0.0001,
+    "features": 1715
+   },
+   "cells": {
+    "n1000": {
+     "k": 6,
+     "s": 5,
+     "m": 7,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 0.001,
+     "features": 1715
+    },
+    "n100000": {
+     "k": 4,
+     "s": 6,
+     "m": 11,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-10,
+     "features": 1364
+    },
+    "n3162": {
+     "k": 6,
+     "s": 4,
+     "m": 7,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 0.0001,
+     "features": 1715
+    },
+    "n31623": {
+     "k": 5,
+     "s": 6,
+     "m": 9,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-07,
+     "features": 2001
+    },
+    "rho0.005": {
+     "k": 4,
+     "s": 6,
+     "m": 11,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-05,
+     "features": 1364
+    },
+    "rho0.02": {
+     "k": 5,
+     "s": 6,
+     "m": 9,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-06,
+     "features": 2001
+    },
+    "rho0.05": {
+     "k": 5,
+     "s": 6,
+     "m": 9,
+     "basis": "chebyshev",
+     "odd_only": false,
+     "alpha": 1e-05,
+     "features": 2001
+    }
+   }
+  }
+ },
+ "hyperchaos": {
+  "chosen_D": 7,
+  "sensitivity_D": 10,
+  "note": "rq5-09-hyperchaos-gate.md"
+ },
+ "alpha_grid": {
+  "base": "1e-12 .. 1e0 (13 values)",
+  "extension_used_in_stage2": {
+   "rossler n31623": 1e-13,
+   "rossler n100000": 1e-13,
+   "chua n31623": 1e-13,
+   "chua n100000": 1e-13
+  }
+ },
+ "stage2_rule": "structure and alpha of each sweep cell come from the top 10 structures of the core stage 1; held-out seeds re-select only alpha per alpha_rule",
+ "unit_scale_B4": "B4 reference mode only; not part of the study NGRC"
+}

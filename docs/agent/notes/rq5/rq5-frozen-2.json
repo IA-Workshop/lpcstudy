@@ -1,0 +1,53 @@
+{
+ "allowed_files": [
+  "docs/agent/notes/rq5/rq5-frozen-2.json",
+  "lpcstudy/rq5/diagnosis.py",
+  "lpcstudy/rq5/guard.py",
+  "tools/rq5_freeze_check.py",
+  "tools/rq5_heldout.py"
+ ],
+ "amendment": "AM-44 in docs/agent/notes/rq5/plan-master.md",
+ "assurance": {
+  "environment_before": {
+   "file": "runs/dev/rq5/heldout/environment-before.txt",
+   "sha256": "203a882b05a3cf2266e343ca2e3eaa99a6765d4d5a0d4a004320386100f5b10a"
+  },
+  "manifest_before": {
+   "covers": "DEV-10..DEV-14 seed stores and heldout/{t5a,t5b,t5c,t5d,t5e,family}",
+   "file": "runs/dev/rq5/heldout/manifest-before.sha256",
+   "files": 1066,
+   "sha256": "23b2502d052fef095aba168be90aa1be8b0054100d69bac8bf13e8e181f87b32"
+  }
+ },
+ "base_tag": "rq5-freeze",
+ "code_commit": "39e53838a115379d67dfa307279ea06b85e2d943",
+ "excluded_from_P2": "tools/rq5_report_*.py (report tools, D17)",
+ "fix": "diagnosis.distinct_states returns zero counts for an empty state_index; body unchanged otherwise",
+ "rehearsal": {
+  "cache": {
+   "built": 69,
+   "hits": 69
+  },
+  "code_commit": "39e53838a115379d67dfa307279ea06b85e2d943",
+  "cpu_threads": 4,
+  "evaluated_seeds": [
+   "DEV-2",
+   "DEV-3"
+  ],
+  "exit": 0,
+  "missing": 4,
+  "missing_reason": "higher_dim=rossler_hyper_D10 rows of T5a and T5c: the D10 variant cells are absent from the design-seed stores (held-out manifests include them); read as missing by the existing FileNotFoundError path",
+  "note": "plumbing only; design seeds are in the training pool",
+  "stage_logic": "persistence.analyze",
+  "wall_seconds": 18031
+ },
+ "restart": {
+  "authorization_file": "runs/dev/rq5/heldout/restart-authorization-t5f.json (outside git)",
+  "count": 1,
+  "ledger_note_seq": 72,
+  "stage": "t5f"
+ },
+ "schema": "lpcstudy.rq5-frozen-2/1",
+ "stop_rule": "if t5f fails again it is closed as not produced; no third freeze, no partial-row fallback; a hash-manifest difference of any finished output stops the work and the finished results stand as stored",
+ "training_pool_evidence": "rossler, noise 0.005, theta 0.2: 0 failed origins on each of DEV-1 to DEV-4 (t5f-failure-cause.md, reproduced in t5f-audit.md)"
+}

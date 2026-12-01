@@ -1,0 +1,32 @@
+{
+ "label": "DEVELOPMENT (DEV-1): exploratory, not a hypothesis test; provisional thresholds",
+ "tag": "chua",
+ "cell": "n100000",
+ "promote": 6,
+ "noise": 0.01,
+ "size": 100000,
+ "selected": {
+  "k": 5,
+  "s": 6,
+  "m": 9,
+  "basis": "chebyshev",
+  "odd_only": true,
+  "alpha": 1e-13,
+  "features": 1211,
+  "screen_loss": 0.005261906825669567,
+  "full_loss": 0.008327867237437808,
+  "diverged": 0.0,
+  "nonfinite_h30": 0,
+  "excursions": 0,
+  "excluded": false,
+  "peak_rss_gb": 6.705181121826172,
+  "promoted": true
+ },
+ "extension": {
+  "alpha_extended": 1e-13
+ },
+ "n_pairs": 140,
+ "n_excluded": 0,
+ "wall_seconds": 725.455423116684,
+ "peak_rss_gb": 0.5965805053710938
+}

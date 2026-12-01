@@ -1,0 +1,32 @@
+{
+ "label": "DEVELOPMENT (DEV-1): exploratory, not a hypothesis test; provisional thresholds",
+ "tag": "rossler",
+ "cell": "rho0.005",
+ "promote": 12,
+ "noise": 0.005,
+ "size": 10000,
+ "selected": {
+  "k": 7,
+  "s": 3,
+  "m": 6,
+  "basis": "monomial",
+  "odd_only": false,
+  "alpha": 1e-11,
+  "features": 1715,
+  "screen_loss": 8.529325272996408e-05,
+  "full_loss": 0.00010030646406886927,
+  "diverged": 0.0,
+  "nonfinite_h30": 0,
+  "excursions": 132,
+  "excluded": false,
+  "peak_rss_gb": 0.9220962524414062,
+  "promoted": true
+ },
+ "extension": {
+  "alpha_extended": null
+ },
+ "n_pairs": 130,
+ "n_excluded": 0,
+ "wall_seconds": 369.2663879394531,
+ "peak_rss_gb": 1.0419158935546875
+}

@@ -139,7 +139,7 @@ def _edge_targets(node: ast.AST, package: Path) -> list[str]:
             parts = alias.name.split(".")
             if parts[0] == name and len(parts) > 1:
                 targets.append(parts[1])
-    return targets
+    return [t for t in targets if not (package / t).is_dir()]
 
 
 def build_graph(package_dir: str | Path) -> dict[str, list[str]]:
@@ -153,7 +153,9 @@ def build_graph(package_dir: str | Path) -> dict[str, list[str]]:
     ``from . import x`` gives ``x`` when ``x.py`` exists and ``__init__``
     otherwise; ``import lpcstudy.x``, ``from lpcstudy.x import y`` and
     ``from lpcstudy import x`` give ``x``. Two-dot, third-party and
-    standard-library imports and self-edges give none. The implicit import of
+    standard-library imports and self-edges give none. A subpackage such as
+    ``lpcstudy/rq5`` is not a node of the graph and gives no edge; its modules
+    are mapped by their own rule in the selection. The implicit import of
     ``__init__`` by every submodule is not an edge.
 
     Parameters
@@ -525,6 +527,16 @@ def _map_file(
         return "test helper: tests naming it", _helper_paths(
             path, tier, root, warnings
         )
+    if (
+        len(parts) == 3
+        and parts[:2] == (PACKAGE, "rq5")
+        and path.endswith(".py")
+    ):
+        stem = Path(path).stem
+        test = f"tests/unit/test_rq5_{stem}.py"
+        if not (root / test).is_file():
+            warnings.append(f"{path} has no test ({test})")
+        return "rq5 module: its test file", _exists(root, test)
     if len(parts) == 2 and parts[0] == PACKAGE and path.endswith(".py"):
         return _module_paths(
             Path(path).stem, graph, reverse, root, core, warnings

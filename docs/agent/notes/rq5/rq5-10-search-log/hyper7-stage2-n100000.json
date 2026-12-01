@@ -1,0 +1,32 @@
+{
+ "label": "DEVELOPMENT (DEV-1): exploratory, not a hypothesis test; provisional thresholds",
+ "tag": "hyper7",
+ "cell": "n100000",
+ "promote": 18,
+ "noise": 0.01,
+ "size": 100000,
+ "selected": {
+  "k": 5,
+  "s": 5,
+  "m": 9,
+  "basis": "chebyshev",
+  "odd_only": false,
+  "alpha": 1e-06,
+  "features": 2001,
+  "screen_loss": 0.02346707589566619,
+  "full_loss": 0.02605294197905699,
+  "diverged": 0.007,
+  "nonfinite_h30": 0,
+  "excursions": 379,
+  "excluded": false,
+  "peak_rss_gb": 7.806171417236328,
+  "promoted": true
+ },
+ "extension": {
+  "alpha_extended": null
+ },
+ "n_pairs": 130,
+ "n_excluded": 11,
+ "wall_seconds": 1405.7300567626953,
+ "peak_rss_gb": 0.2663116455078125
+}

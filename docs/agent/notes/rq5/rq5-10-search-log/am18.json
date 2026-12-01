@@ -1,0 +1,77 @@
+{
+ "lorenz63": {
+  "unconstrained": {
+   "k": 7,
+   "s": 5,
+   "m": 5,
+   "basis": "monomial",
+   "odd_only": false,
+   "alpha": 1e-11,
+   "features": 791,
+   "full_loss": 0.01011565127635236,
+   "diverged": 0.00016666666666666666,
+   "excluded": false
+  },
+  "same_as_selected": true
+ },
+ "rossler": {
+  "unconstrained": {
+   "k": 7,
+   "s": 3,
+   "m": 6,
+   "basis": "monomial",
+   "odd_only": false,
+   "alpha": 1e-10,
+   "features": 1715,
+   "full_loss": 0.0003798205470018967,
+   "diverged": 0.0,
+   "excluded": false
+  },
+  "same_as_selected": true
+ },
+ "chua": {
+  "unconstrained": {
+   "k": 4,
+   "s": 8,
+   "m": 11,
+   "basis": "chebyshev",
+   "odd_only": true,
+   "alpha": 0.0001,
+   "features": 784,
+   "full_loss": 0.01140305301329101,
+   "diverged": 0.0,
+   "excluded": false
+  },
+  "same_as_selected": true
+ },
+ "hyper7": {
+  "unconstrained": {
+   "k": 5,
+   "s": 5,
+   "m": 9,
+   "basis": "chebyshev",
+   "odd_only": false,
+   "alpha": 0.0001,
+   "features": 2001,
+   "full_loss": 0.06255011920386402,
+   "diverged": 0.0,
+   "excluded": false
+  },
+  "same_as_selected": true
+ },
+ "hyper10": {
+  "unconstrained": {
+   "k": 6,
+   "s": 4,
+   "m": 7,
+   "basis": "chebyshev",
+   "odd_only": false,
+   "alpha": 0.0001,
+   "features": 1715,
+   "full_loss": 0.07861587779764942,
+   "diverged": 0.0003333333333333333,
+   "excluded": false
+  },
+  "same_as_selected": true
+ }
+}
