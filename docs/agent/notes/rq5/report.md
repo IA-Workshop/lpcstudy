@@ -1,10 +1,35 @@
-# RQ5 held-out development report (RQ5-21, draft v2 after review)
+# RQ5 held-out development report (RQ5-21, v3)
 
 **Label on every number, table and figure: DEVELOPMENT (DEV-10 to DEV-14): exploratory, not a hypothesis test; provisional thresholds.** The stored readings are quoted in their stored words ("U95 not below 1.20 (provisional margin)", "does not meet", and so on). No threshold, margin, grid or rule was changed after a held-out result. Changes made at the development stage after a development result are listed in T22 and in deviations D4 and D5. The stored `label` field of the pooled held-out analyses (`t5a`, `t5b`, `t5d`, `t5e` and `family` analysis files) reads "DEVELOPMENT (DEV-10): exploratory, not a hypothesis test; provisional thresholds" although each pools DEV-10 to DEV-14; this report writes "DEV-10 to DEV-14". The stored files are not changed (the label code is outside this report's scope; see "Items not traced to a file and key"). No result here is placed beside a sealed result. No sealed seed, `--confirmatory` path or DEV-5 to DEV-9 output was read.
 
 This draft follows `report-outline.md` (tables T0 to T22, figures F1 to F9) and the protocol in "Central Fair Experiments.pdf" as modified by `plan-master.md`. Tables marked `GEN` are filled by `tools/rq5_report_tables.py` from the stored files named under each table; figures come from `tools/rq5_report_figures.py`. Paths are relative to `runs/dev/rq5/` unless they start with `docs/` or `tools/`. `heldout/` means `runs/dev/rq5/heldout/`. The stores `heldout/DEV-n` are symbolic links to `DEV-n`.
 
 **Status of the campaign.** Stages ngrc (five seeds), t5a, t5b, t5d, t5e, family and t5c finished. Stage t5f failed once and finished on one restart after a code fix (section 9). Every reading below is from a finished stage.
+
+## Summary of results
+
+All values are from the held-out development seeds DEV-10 to DEV-14 and carry the label DEVELOPMENT, provisional thresholds. Readings are quoted as stored. Each row points to the table that holds its source and file keys.
+
+| Test | Question | Held-out values | Stored reading | Table |
+|---|---|---|---|---|
+| Family (H5a, H5b) | Do the two formal hypotheses hold after Holm? | adjusted p_a 1.0000; adjusted p_b 0.0400 | `h5a_holds` False; `h5b_holds` False | T6 |
+| T5a | Is the A5 hybrid within 20% of NGRC's error at 1 LT? | Q 2.516 (Lorenz-63), 1.974 (Rössler), 1.126 (Chua); U95 3.648, 2.061, 2.101 | U95 not below 1.20 (provisional margin), all three | T7 |
+| T5b | Do LPC inputs diagnose the response category better than raw history? | dF1 0.0190 (Lorenz-63), 0.0078 (Chua); Rössler not estimable; dF1_avg 0.0134, lower 95% 0.0027 | does not meet | T9 |
+| T5d | Are the allocator's explanations faithful and stable? | fidelity 0.885, 0.642, 0.863; minimum pairwise stability 0.738, 0.632, -0.258 (need 0.8) | faithful True, stable False, all three | T12 |
+| T5e | Does an LPC action policy reduce error more than an empirical policy? | mean reduction at budget 0.25: LPC 0.111, empirical 0.149 (average of 3 systems) | empirical better (average, Lorenz-63); LPC policy better (Rössler); not resolved (Chua) | T14 |
+| T5c | Does the LPC model predict how the best blend weight shifts? | library change: direction accuracy LPC 0.685 to 0.725, empirical 0.541 to 0.567; noise change: 0.616 to 0.648 against 0.543 to 0.637 | library: LPC higher on 5 of 5 seeds, all three systems; noise: mostly no difference shown | T16, T17 |
+| T5f | Do the T5a to T5e readings persist under 12 to 15 variations per test? | T5a: persists 81 of 165 entries; T5b: undetermined or none in either 236 of 280; T5c: 255 of 405; T5e: persists 48 of 220 | counts of stored readings | T18 |
+
+In plain words:
+
+- **The hybrid is less accurate than NGRC.** At 1 LT and 1 % noise it has the larger error in all three core systems, and every upper bound is above the 1.20 margin.
+- **The LPC diagnostic gain is small.** It is positive in both estimable systems, but at 0.0134 it is well below the 0.05 practical criterion.
+- **The explanations are faithful but not stable.** They track the measured response in each system, but the LPC rankings change from seed to seed.
+- **The LPC action policy does not beat the empirical policy** on average.
+- **The clearest LPC signal is in T5c.** When the library grows, the LPC model predicts the direction of the weight shift better than the empirical and constant models, on every seed and system. When the noise grows it does not.
+- **Under the T5f variations,** most T5a readings persist. Most T5b and T5c readings are `undetermined` or `none in either`.
+
+T5f was produced after one post-freeze code fix and one restart (AM-44). Section 10 lists every deviation.
 
 ## Terms used
 
