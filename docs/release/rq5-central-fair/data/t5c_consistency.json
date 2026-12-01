@@ -1,0 +1,96 @@
+{
+  "horizon_steps": 30,
+  "rows": {
+    "chua|lib": {
+      "by_seed": {
+        "DEV-10": "no practical difference",
+        "DEV-11": "LPC better, small",
+        "DEV-12": "no practical difference",
+        "DEV-13": "undetermined",
+        "DEV-14": "no practical difference"
+      },
+      "consistent": false,
+      "counts": {
+        "LPC better, small": 1,
+        "no practical difference": 3,
+        "undetermined": 1
+      },
+      "modal": "no practical difference"
+    },
+    "chua|noise": {
+      "by_seed": {
+        "DEV-10": "undetermined",
+        "DEV-11": "undetermined",
+        "DEV-12": "undetermined",
+        "DEV-13": "undetermined",
+        "DEV-14": "undetermined"
+      },
+      "consistent": true,
+      "counts": {
+        "undetermined": 5
+      },
+      "modal": "undetermined"
+    },
+    "lorenz63|lib": {
+      "by_seed": {
+        "DEV-10": "no practical difference",
+        "DEV-11": "no practical difference",
+        "DEV-12": "no practical difference",
+        "DEV-13": "no practical difference",
+        "DEV-14": "no practical difference"
+      },
+      "consistent": true,
+      "counts": {
+        "no practical difference": 5
+      },
+      "modal": "no practical difference"
+    },
+    "lorenz63|noise": {
+      "by_seed": {
+        "DEV-10": "no practical difference",
+        "DEV-11": "LPC better, size undetermined",
+        "DEV-12": "undetermined",
+        "DEV-13": "undetermined",
+        "DEV-14": "undetermined"
+      },
+      "consistent": false,
+      "counts": {
+        "LPC better, size undetermined": 1,
+        "no practical difference": 1,
+        "undetermined": 3
+      },
+      "modal": "undetermined"
+    },
+    "rossler|lib": {
+      "by_seed": {
+        "DEV-10": "no practical difference",
+        "DEV-11": "no practical difference",
+        "DEV-12": "no practical difference",
+        "DEV-13": "LPC better, size undetermined",
+        "DEV-14": "no practical difference"
+      },
+      "consistent": true,
+      "counts": {
+        "LPC better, size undetermined": 1,
+        "no practical difference": 4
+      },
+      "modal": "no practical difference"
+    },
+    "rossler|noise": {
+      "by_seed": {
+        "DEV-10": "empirical better",
+        "DEV-11": "no practical difference",
+        "DEV-12": "no practical difference",
+        "DEV-13": "no practical difference",
+        "DEV-14": "empirical better"
+      },
+      "consistent": false,
+      "counts": {
+        "empirical better": 2,
+        "no practical difference": 3
+      },
+      "modal": "no practical difference"
+    }
+  },
+  "rule": "same reading on >= 4 of 5 seeds"
+}
