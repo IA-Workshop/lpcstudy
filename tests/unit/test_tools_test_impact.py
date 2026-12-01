@@ -842,6 +842,26 @@ def test_function_level_import_is_an_edge(tmp_path: Path) -> None:
     assert tool.build_graph(pkg) == expected
 
 
+def test_subpackage_import_is_not_an_edge(tmp_path: Path) -> None:
+    """An import of a subpackage module gives no edge.
+
+    Reference: the fixture, whose values are module stems only (schema test).
+    A copy of the package gets ``def _probe(): from .rq5 import guard``
+    appended to ``embedding.py``; the graph must still equal the fixture.
+    Exact equality.
+    """
+    pkg = tmp_path / "lpcstudy"
+    shutil.copytree(
+        ROOT / "lpcstudy", pkg, ignore=shutil.ignore_patterns("__pycache__")
+    )
+    with (pkg / "embedding.py").open("a") as handle:
+        handle.write(
+            "\n\ndef _probe():\n    from .rq5 import guard\n    return guard\n"
+        )
+    expected = json.loads(FIXTURE.read_text())["graph"]
+    assert tool.build_graph(pkg) == expected
+
+
 def test_selection_runtime_on_the_real_package_is_under_one_second() -> None:
     """Graph build and selection on the real package take under 1 s.
 
@@ -1188,3 +1208,16 @@ def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:
     assert sel.tiers["integration"] == [] or all(
         pattern.search((ROOT / p).read_text()) for p in sel.tiers["integration"]
     )
+
+
+def test_rq5_module_selects_only_its_own_test(repo: Path) -> None:
+    """A change to ``lpcstudy/rq5/<m>.py`` selects ``tests/unit/test_rq5_<m>.py``.
+
+    Reference: the mapping stated in the RQ5-01 row of the master plan, applied
+    by hand to a synthetic file pair. A module without a test file selects
+    nothing and warns. Exact equality.
+    """
+    write(repo, "tests/unit/test_rq5_store.py", "def test_a():\n    pass\n")
+    sel = pick(repo, ["lpcstudy/rq5/store.py", "lpcstudy/rq5/nothing.py"])
+    assert sel.tiers["unit"] == [UNIT + "test_rq5_store.py"]
+    assert any("rq5/nothing.py has no test" in w for w in sel.warnings)

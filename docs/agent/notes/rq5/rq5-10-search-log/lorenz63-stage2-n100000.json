@@ -1,0 +1,31 @@
+{
+ "label": "DEVELOPMENT (DEV-1): exploratory, not a hypothesis test; provisional thresholds",
+ "tag": "lorenz63",
+ "cell": "n100000",
+ "noise": 0.01,
+ "size": 100000,
+ "selected": {
+  "k": 7,
+  "s": 5,
+  "m": 5,
+  "basis": "monomial",
+  "odd_only": true,
+  "alpha": 1e-09,
+  "features": 553,
+  "screen_loss": 0.007009172431775672,
+  "full_loss": 0.012748748588091403,
+  "diverged": 0.0,
+  "nonfinite_h30": 0,
+  "excursions": 11,
+  "excluded": false,
+  "peak_rss_gb": 6.704982757568359,
+  "promoted": true
+ },
+ "extension": {
+  "alpha_extended": null
+ },
+ "n_pairs": 130,
+ "n_excluded": 0,
+ "wall_seconds": 684.5455906391144,
+ "peak_rss_gb": 0.5978813171386719
+}

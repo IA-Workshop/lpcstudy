@@ -28,7 +28,7 @@ def test_every_preset_seed_pair_is_a_registry_entry() -> None:
     """
     with REGISTRY_PATH.open() as handle:
         registry = {e["id"]: e["value"] for e in json.load(handle)["seeds"]}
-    assert set(PRESETS) == {"full", "phasej", "pilot", "smoke"}
+    assert set(PRESETS) == {"full", "phasej", "pilot", "rq5hd", "smoke"}
     for name, preset in PRESETS.items():
         assert preset.seed_id == "DEV-0", name
         assert registry[preset.seed_id] == preset.seed == 20261005, name
@@ -131,3 +131,30 @@ def test_phasej_differs_from_full_only_in_n_test() -> None:
     ) == (2000, 1000, 1000)
     assert (phasej.seed, phasej.seed_id) == (20261005, "DEV-0")
     assert PRESETS["full"] == full
+
+
+def test_rq5hd_differs_from_full_in_four_fields() -> None:
+    """``rq5hd`` is ``full`` with D = 10 on rossler_hyper alone (RQ5-09).
+
+    Reference: the plan row RQ5-09 and T5cf section 5.1, written out here:
+    name ``rq5hd``, ``embedding_dim`` 10, ``core_systems`` the one extension
+    system, no robustness systems; every other field as ``full``, and the
+    existing presets unchanged. Tolerance: none (exact equality of fields).
+    """
+    full, hd = StudyConfig(), PRESETS["rq5hd"]
+    differing = {
+        f.name
+        for f in dataclasses.fields(StudyConfig)
+        if getattr(hd, f.name) != getattr(full, f.name)
+    }
+    assert differing == {
+        "name",
+        "embedding_dim",
+        "core_systems",
+        "robustness_systems",
+    }
+    assert (hd.name, hd.embedding_dim) == ("rq5hd", 10)
+    assert hd.core_systems == ("rossler_hyper",)
+    assert hd.robustness_systems == ()
+    assert PRESETS["full"] == full
+    assert (hd.seed, hd.seed_id) == (20261005, "DEV-0")

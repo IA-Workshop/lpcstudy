@@ -1,0 +1,825 @@
+"""T5a: the LPC-guided hybrid against a partially observed NGRC (H5a).
+
+**Needs owner review before freeze** (statistics code: ``q_bootstrap``).
+
+The primary outcome is Q = NMSE(A) / NMSE(NGRC) at h = 30, pooled over seeds,
+with an upper one-sided bound from a seed-stratified moving-block bootstrap
+(AM-8 to AM-11). The module also holds the supporting outcomes S1 to S5: the
+horizon curves, realized valid prediction time, the noise and library sweeps,
+and the cost harness.
+
+Losses are squared errors in ``sigma_x`` units against the noise-free truth,
+after the v3 error clip. The clip is applied before this module and is counted
+there. Every statistic here raises on a non-finite loss instead of dropping it.
+Every record carries the label of AM-5.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+from scipy import stats as scipy_stats
+
+from lpcstudy.contribution import LABEL
+from lpcstudy.data import make_rng
+from lpcstudy.oracle import realized_horizon
+from lpcstudy.rq5 import store
+from lpcstudy.rq5.guard import resolve_seed
+from lpcstudy.rq5.spec import CellSpec, RQ5Spec
+from lpcstudy.rq5.sweep import HYPER_SYSTEM
+from lpcstudy.statistics import (
+    SurvivalCurve,
+    block_resample_indices,
+    endpoint_mc_error,
+    kaplan_meier,
+)
+
+SPEC = RQ5Spec("t5a", ("analyze",), ("lorenz63", "rossler", "chua"))
+HELD_OUT_SEEDS: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(10, 15))
+MARGIN = 1.20
+"""Provisional margin on Q (AM-12)."""
+HOLM_LEVEL = 0.95
+H_REF = 30
+CURVE_HORIZONS: tuple[int, ...] = (30, 60, 90, 120)
+PRIMARY_ORIGINS = 1000
+"""First test states used by T5a (AM-3)."""
+BLOCK_SENSITIVITY: tuple[int, ...] = (20, 40)
+"""Fixed sensitivity blocks (AM-11)."""
+THETA_SENSITIVITY: tuple[float, ...] = (0.1, 0.3, 0.5)
+ERRORS_A_KEY = "errors_a5"
+ERRORS_B_KEY = "errors_ngrc"
+"""Store keys of the two methods; see the key table of ``rq5.driver``."""
+SEED_LABELS = ("rq5", "t5a")
+
+
+def label_text(seed_id: str) -> str:
+    """Return the label of every T5a record (AM-5)."""
+    return f"{LABEL.format(seed_id=seed_id)}; provisional thresholds"
+
+
+def theta_primary(noise: float) -> float:
+    """Return the VPT tolerance: 0.3 at 5 % noise and above, else 0.2 (AM-13)."""
+    return 0.3 if noise >= 0.05 - 1e-12 else 0.2
+
+
+def origin_losses(errors: np.ndarray) -> np.ndarray:
+    """Return the per-origin loss: the mean over draws of the squared error.
+
+    Parameters
+    ----------
+    errors : np.ndarray
+        Errors against the noise-free truth, ``(n, E, ...)``.
+
+    Returns
+    -------
+    np.ndarray
+        ``(n, ...)``.
+
+    Raises
+    ------
+    ValueError
+        If ``errors`` has fewer than two axes or holds a non-finite value.
+    """
+    array = np.asarray(errors, dtype=np.float64)
+    if array.ndim < 2:
+        raise ValueError("errors need an origin axis and a draw axis")
+    if not np.all(np.isfinite(array)):
+        raise ValueError("non-finite error; count it upstream, never drop it")
+    return np.mean(array**2, axis=1)
+
+
+def ratio_q(
+    loss_a: Sequence[np.ndarray], loss_b: Sequence[np.ndarray]
+) -> float:
+    """Return Q = sum(a) / sum(b), pooled over all seeds and origins.
+
+    Raises
+    ------
+    ValueError
+        If the seeds differ in count or origins, or the denominator is not
+        positive.
+    """
+    _check_pairs(loss_a, loss_b)
+    numerator = sum(float(np.sum(a)) for a in loss_a)
+    denominator = sum(float(np.sum(b)) for b in loss_b)
+    if not denominator > 0.0:
+        raise ValueError("denominator of Q is not positive")
+    return numerator / denominator
+
+
+def _check_pairs(
+    loss_a: Sequence[np.ndarray], loss_b: Sequence[np.ndarray]
+) -> None:
+    if len(loss_a) != len(loss_b) or not len(loss_a):
+        raise ValueError("need the same non-zero number of seeds for A and B")
+    for a, b in zip(loss_a, loss_b):
+        if np.shape(a) != np.shape(b) or np.ndim(a) < 1 or not len(a):
+            raise ValueError("per-seed losses must share a non-empty shape")
+
+
+def stratified_sums(
+    values: Sequence[np.ndarray],
+    n_resamples: int,
+    block: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Return the per-seed sums of moving-block resamples.
+
+    Origins are resampled within each seed, so no index leaves its seed. All
+    columns of one origin move together, which keeps the draws and the two
+    methods paired.
+
+    Parameters
+    ----------
+    values : sequence of np.ndarray
+        One ``(n_s, K)`` array per seed.
+    n_resamples : int
+        Number of resamples ``B``.
+    block : int
+        Block length.
+    rng : np.random.Generator
+        Consumed; seeds are served in order.
+
+    Returns
+    -------
+    np.ndarray
+        ``(B, S, K)`` sums over each resampled seed.
+    """
+    sums = np.empty((n_resamples, len(values), values[0].shape[1]))
+    for s, seed_values in enumerate(values):
+        indices = block_resample_indices(len(seed_values), n_resamples, block, rng)
+        for b, index in enumerate(indices):
+            sums[b, s] = seed_values[index].sum(axis=0)
+    return sums
+
+
+def _stream(seed: int, system: str, *extra: object) -> np.random.Generator:
+    return make_rng(seed, *SEED_LABELS, "q-boot", system, *extra)
+
+
+@dataclass(frozen=True)
+class QBootstrap:
+    """The primary outcome of one system.
+
+    Attributes
+    ----------
+    q_hat : float
+        Pooled ratio of mean losses.
+    q_seed : tuple[float, ...]
+        ``Q`` of each seed.
+    n_resamples, block : int
+        Bootstrap size and block length.
+    u95, u975 : float
+        95th and 97.5th percentiles of ``Q*``.
+    p_value : float
+        ``(1 + #{Q* >= margin}) / (B + 1)`` (AM-8).
+    level : float
+        One-sided level used for the reading (the Holm-used level).
+    upper_bound : float
+        ``Q*`` quantile at ``level``.
+    mc_error : float or None
+        Monte Carlo error of that bound (``None`` if undefined).
+    at_margin : bool
+        ``|upper_bound - margin| < 2 * mc_error`` (AM-9); label only.
+    bound_p_disagree : bool
+        The bound and the p-value disagree about the margin (AM-8); counted.
+    seed_bound : float
+        Seed-level t bound on ``log Q`` (``n_seeds - 1`` df), as a ratio.
+    not_replicated : bool
+        Seed-level bound at or above the margin while the pooled one is below
+        (AM-10).
+    reading : str
+        The development reading with its qualifiers; no verdict word.
+    label : str
+        The AM-5 label.
+    """
+
+    q_hat: float
+    q_seed: tuple[float, ...]
+    n_resamples: int
+    block: int
+    u95: float
+    u975: float
+    p_value: float
+    level: float
+    upper_bound: float
+    mc_error: float | None
+    at_margin: bool
+    bound_p_disagree: bool
+    seed_bound: float
+    not_replicated: bool
+    reading: str
+    label: str
+    by_level: dict[str, dict[str, object]] = field(default_factory=dict)
+    """Level-dependent fields at each of ``HOLM_LEVELS`` (AM-9, AM-10, AM-43).
+
+    The Holm step fixes the level only after both p-values exist, so the
+    bound, its Monte Carlo error, ``at_margin``, ``seed_bound``,
+    ``not_replicated`` and ``reading`` are stored at both levels."""
+
+
+HOLM_LEVELS: tuple[float, ...] = (0.95, 0.975)
+"""One-sided levels a Holm step with two hypotheses can use (1 - alpha/2, 1 - alpha)."""
+
+
+def level_reading(
+    q_star: np.ndarray, q_seed: Sequence[float], level: float, margin: float
+) -> dict[str, object]:
+    """Return the level-dependent fields of a ``QBootstrap`` (AM-9, AM-10)."""
+    upper = float(np.quantile(q_star, level))
+    mc_error = endpoint_mc_error(q_star, 2.0 * level - 1.0)[1]
+    at_margin = bool(mc_error is not None and abs(upper - margin) < 2.0 * mc_error)
+    seed_bound = _seed_bound(q_seed, level)
+    not_replicated = bool(seed_bound >= margin and upper < margin)
+    below = upper < margin
+    pct = f"{100.0 * level:g}"
+    reading = (
+        f"U{pct} < {margin:.2f} (provisional margin)"
+        if below
+        else f"U{pct} not below {margin:.2f} (provisional margin)"
+    )
+    if at_margin:
+        reading += "; at the margin"
+    if not_replicated:
+        reading += "; not replicated across seeds"
+    return {
+        "level": level, "upper_bound": upper, "mc_error": mc_error,
+        "at_margin": at_margin, "seed_bound": seed_bound,
+        "not_replicated": not_replicated, "reading": reading,
+    }
+
+
+def q_bootstrap(
+    loss_a: Sequence[np.ndarray],
+    loss_b: Sequence[np.ndarray],
+    seed: int,
+    system: str,
+    seed_id: str,
+    n_resamples: int = 10_000,
+    block: int = 5,
+    level: float = HOLM_LEVEL,
+    margin: float = MARGIN,
+    stream_extra: Sequence[object] = (),
+) -> tuple[QBootstrap, np.ndarray]:
+    """Bootstrap ``Q`` with a seed-stratified moving-block resample.
+
+    **Needs owner review before freeze** (statistics code).
+
+    The estimand is conditional on the trained instances in ``loss_a`` and
+    ``loss_b`` (AM-10). Each resample draws blocks of ``block`` consecutive
+    origins within every seed, with the same origins for both methods.
+
+    Parameters
+    ----------
+    loss_a, loss_b : sequence of np.ndarray
+        Per-origin losses of method A and NGRC, one ``(n_s,)`` array per seed.
+    seed : int
+        Master seed that keys the stream.
+    system : str
+        System name, a stream label.
+    seed_id : str
+        Id for the record label.
+    n_resamples : int
+        ``B``.
+    block : int
+        Block length (5, ``cfg.bootstrap_block``).
+    level : float
+        One-sided level the reading uses (the level the Holm step used).
+    margin : float
+        Margin on ``Q``.
+    stream_extra : sequence
+        Extra stream labels for sensitivity rows.
+
+    Returns
+    -------
+    tuple[QBootstrap, np.ndarray]
+        The record and the ``B`` values of ``Q*``.
+
+    Raises
+    ------
+    ValueError
+        For a non-finite or non-positive loss total, or ``n_resamples < 20``.
+    """
+    _check_pairs(loss_a, loss_b)
+    if n_resamples < 20:
+        raise ValueError("need at least 20 resamples")
+    for part in (*loss_a, *loss_b):
+        if not np.all(np.isfinite(part)):
+            raise ValueError("non-finite loss")
+    pairs = [np.column_stack([a, b]) for a, b in zip(loss_a, loss_b)]
+    rng = _stream(seed, system, *stream_extra)
+    sums = stratified_sums(pairs, n_resamples, block, rng)
+    totals = sums.sum(axis=1)
+    if not np.all(totals[:, 1] > 0.0):
+        raise ValueError("a resample has a non-positive denominator")
+    q_star = totals[:, 0] / totals[:, 1]
+    q_hat = ratio_q(loss_a, loss_b)
+    q_seed = tuple(ratio_q([a], [b]) for a, b in zip(loss_a, loss_b))
+    u95, u975 = (float(np.quantile(q_star, q)) for q in (0.95, 0.975))
+    p_value = (1.0 + float(np.sum(q_star >= margin))) / (n_resamples + 1.0)
+    fields = level_reading(q_star, q_seed, level, margin)
+    record = QBootstrap(
+        q_hat=q_hat,
+        q_seed=q_seed,
+        n_resamples=n_resamples,
+        block=block,
+        u95=u95,
+        u975=u975,
+        p_value=p_value,
+        level=level,
+        upper_bound=fields["upper_bound"],
+        mc_error=fields["mc_error"],
+        at_margin=fields["at_margin"],
+        bound_p_disagree=bool((fields["upper_bound"] < margin) != (p_value < 1.0 - level)),
+        seed_bound=fields["seed_bound"],
+        not_replicated=fields["not_replicated"],
+        reading=fields["reading"],
+        label=label_text(seed_id),
+        by_level={
+            f"{lv:g}": level_reading(q_star, q_seed, lv, margin) for lv in HOLM_LEVELS
+        },
+    )
+    return record, q_star
+
+
+def _seed_bound(q_seed: Sequence[float], level: float) -> float:
+    logs = np.log(np.asarray(q_seed, dtype=np.float64))
+    if len(logs) < 2:
+        return float("nan")
+    spread = float(logs.std(ddof=1)) / np.sqrt(len(logs))
+    quantile = float(scipy_stats.t.ppf(level, len(logs) - 1))
+    return float(np.exp(logs.mean() + quantile * spread))
+
+
+def block_sensitivity(
+    loss_a: Sequence[np.ndarray],
+    loss_b: Sequence[np.ndarray],
+    seed: int,
+    system: str,
+    seed_id: str,
+    primary: QBootstrap,
+    n_resamples: int = 2000,
+    blocks: Sequence[int] = BLOCK_SENSITIVITY,
+) -> dict[str, object]:
+    """Return the blocks 20 and 40 rows beside the primary (AM-11).
+
+    A reading that differs from the primary is flagged, not resolved.
+    """
+    rows = {}
+    for block in blocks:
+        record, _ = q_bootstrap(
+            loss_a,
+            loss_b,
+            seed,
+            system,
+            seed_id,
+            n_resamples=n_resamples,
+            block=block,
+            level=primary.level,
+            stream_extra=("block", block),
+        )
+        rows[str(block)] = {
+            "upper_bound": record.upper_bound,
+            "u975": record.u975,
+            "p_value": record.p_value,
+            "disagrees": (record.upper_bound < MARGIN)
+            != (primary.upper_bound < MARGIN),
+        }
+    return {"blocks": rows, "label": label_text(seed_id)}
+
+
+def intersection_p(p_by_system: Mapping[str, float]) -> float:
+    """Return the intersection-union p-value: the maximum over systems."""
+    if not p_by_system:
+        raise ValueError("no systems")
+    return max(p_by_system.values())
+
+
+def horizon_curves(
+    errors: Mapping[str, Sequence[np.ndarray]],
+    numerator: str,
+    denominator: str,
+    seed: int,
+    system: str,
+    n_resamples: int = 2000,
+    block: int = 5,
+    level: float = 0.95,
+) -> dict[str, np.ndarray]:
+    """Return NMSE(h) for each method and Q(h) with pointwise bands (S1).
+
+    Parameters
+    ----------
+    errors : mapping
+        Method name to one ``(n_s, E, H)`` error array per seed. An oracle
+        method must be named with the prefix ``oracle`` by the caller.
+    numerator, denominator : str
+        Methods whose ratio is ``Q(h)``.
+    seed, system : int, str
+        Stream keys.
+    n_resamples, block, level : int, int, float
+        Bootstrap size, block length and two-sided band level.
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        ``nmse_<m>``, ``nmse_<m>_lower`` and ``_upper`` of shape ``(H,)``,
+        and ``q``, ``q_lower``, ``q_upper``.
+    """
+    names = list(errors)
+    losses = {name: [origin_losses(e) for e in errors[name]] for name in names}
+    n_horizons = losses[names[0]][0].shape[1]
+    stacked = [
+        np.concatenate([losses[name][s] for name in names], axis=1)
+        for s in range(len(losses[names[0]]))
+    ]
+    rng = _stream(seed, system, "curves")
+    sums = stratified_sums(stacked, n_resamples, block, rng).sum(axis=1)
+    counts = sum(len(part) for part in losses[names[0]])
+    point = np.sum([part.sum(axis=0) for part in stacked], axis=0)
+    out: dict[str, np.ndarray] = {}
+    alpha = 100.0 * (1.0 - level) / 2.0
+    for m, name in enumerate(names):
+        columns = slice(m * n_horizons, (m + 1) * n_horizons)
+        out[f"nmse_{name}"] = point[columns] / counts
+        low, high = np.percentile(sums[:, columns] / counts, [alpha, 100.0 - alpha], axis=0)
+        out[f"nmse_{name}_lower"], out[f"nmse_{name}_upper"] = low, high
+    top = names.index(numerator) * n_horizons
+    bottom = names.index(denominator) * n_horizons
+    q_star = sums[:, top : top + n_horizons] / sums[:, bottom : bottom + n_horizons]
+    out["q"] = point[top : top + n_horizons] / point[bottom : bottom + n_horizons]
+    out["q_lower"], out["q_upper"] = np.percentile(q_star, [alpha, 100.0 - alpha], axis=0)
+    return out
+
+
+def vpt_summary(
+    errors_a: Sequence[np.ndarray],
+    errors_b: Sequence[np.ndarray],
+    verify_noise: Sequence[np.ndarray],
+    theta: float,
+    seed: int,
+    system: str,
+    n_resamples: int = 2000,
+    block: int = 5,
+    level: float = 0.95,
+) -> dict[str, object]:
+    """Return realized valid prediction time for both methods (S2).
+
+    The primary row passes ``error - verify_noise`` to ``realized_horizon``
+    (the forecast against the noisy truth). The secondary row uses the
+    clean-truth error. Each row gives the Kaplan-Meier median, the RMST to
+    ``H_max`` and the paired RMST difference (A minus B) with a stratified
+    block-bootstrap percentile interval.
+
+    Parameters
+    ----------
+    errors_a, errors_b, verify_noise : sequence of np.ndarray
+        One ``(n_s, E, H)`` array per seed.
+    theta : float
+        Tolerance.
+    seed, system : int, str
+        Stream keys.
+    n_resamples, block, level : int, int, float
+        Bootstrap size, block and two-sided level.
+
+    Returns
+    -------
+    dict[str, object]
+        ``realized`` and ``clean`` rows.
+    """
+    n_horizons = errors_a[0].shape[-1]
+    horizons = np.arange(1, n_horizons + 1)
+    rows = {}
+    for kind in ("realized", "clean"):
+        passes = []
+        for method in (errors_a, errors_b):
+            per_seed = []
+            for err, noise in zip(method, verify_noise):
+                used = err - noise if kind == "realized" else err
+                per_seed.append(realized_horizon(used, horizons, theta))
+            passes.append(per_seed)
+        rng = _stream(seed, system, "vpt", kind)
+        rows[kind] = _vpt_row(passes, n_horizons, n_resamples, block, level, rng)
+    return {"theta": theta, **rows}
+
+
+def _vpt_row(
+    passes: list[list[tuple[np.ndarray, np.ndarray]]],
+    h_max: int,
+    n_resamples: int,
+    block: int,
+    level: float,
+    rng: np.random.Generator,
+) -> dict[str, float]:
+    def curves(index: Sequence[np.ndarray] | None) -> list[SurvivalCurve]:
+        out = []
+        for method in passes:
+            first = np.concatenate(
+                [
+                    (d if index is None else d[index[s]]).ravel()
+                    for s, (d, _) in enumerate(method)
+                ]
+            )
+            event = np.concatenate(
+                [
+                    (e if index is None else e[index[s]]).ravel()
+                    for s, (_, e) in enumerate(method)
+                ]
+            )
+            out.append(kaplan_meier(first, event, h_max))
+        return out
+
+    base_a, base_b = curves(None)
+    sizes = [len(d) for d, _ in passes[0]]
+    draws = [
+        block_resample_indices(n, n_resamples, block, rng) for n in sizes
+    ]
+    diffs = np.empty(n_resamples)
+    for b, chosen in enumerate(zip(*draws)):
+        resampled_a, resampled_b = curves(chosen)
+        diffs[b] = resampled_a.restricted_mean() - resampled_b.restricted_mean()
+    alpha = (1.0 - level) / 2.0
+    return {
+        "median_a": base_a.median(),
+        "median_b": base_b.median(),
+        "rmst_a": base_a.restricted_mean(),
+        "rmst_b": base_b.restricted_mean(),
+        "rmst_diff": base_a.restricted_mean() - base_b.restricted_mean(),
+        "rmst_diff_lower": float(np.quantile(diffs, alpha)),
+        "rmst_diff_upper": float(np.quantile(diffs, 1.0 - alpha)),
+    }
+
+
+def sweep_row(
+    errors_a: Sequence[np.ndarray],
+    errors_b: Sequence[np.ndarray],
+    seed: int,
+    seed_id: str,
+    system: str,
+    cell: str,
+    n_resamples: int = 2000,
+    block: int = 5,
+    horizons: Sequence[int] = CURVE_HORIZONS,
+) -> dict[str, object]:
+    """Return one sweep cell: Q, U95 and the NMSE at 1 to 4 LT (S3, S4).
+
+    Parameters
+    ----------
+    errors_a, errors_b : sequence of np.ndarray
+        One ``(n_s, E, H)`` array per seed, with ``H >= max(horizons)``.
+    seed, seed_id, system, cell : int, str, str, str
+        Stream keys and labels; ``cell`` joins the stream label.
+    n_resamples, block : int, int
+        Bootstrap size and block length.
+    horizons : sequence of int
+        Horizons in steps, 1-based.
+
+    Returns
+    -------
+    dict[str, object]
+        ``q`` (a ``QBootstrap`` as a dict) at ``H_REF`` and ``nmse_a`` and
+        ``nmse_b`` keyed by horizon.
+    """
+    loss_a = [origin_losses(e) for e in errors_a]
+    loss_b = [origin_losses(e) for e in errors_b]
+    record, _ = q_bootstrap(
+        [part[:, H_REF - 1] for part in loss_a],
+        [part[:, H_REF - 1] for part in loss_b],
+        seed,
+        system,
+        seed_id,
+        n_resamples=n_resamples,
+        block=block,
+        stream_extra=("sweep", cell),
+    )
+
+    def pooled(parts: Sequence[np.ndarray], h: int) -> float:
+        return float(np.concatenate([p[:, h - 1] for p in parts]).mean())
+
+    return {
+        "q": asdict(record),
+        "nmse_a": {str(h): pooled(loss_a, h) for h in horizons},
+        "nmse_b": {str(h): pooled(loss_b, h) for h in horizons},
+    }
+
+
+def smallest_within(
+    sizes: Sequence[int], nmse: Sequence[float], tolerance: float = 0.2
+) -> int | None:
+    """Return the smallest size whose NMSE is within ``tolerance`` of the last.
+
+    The last size is the largest library (10^5). ``None`` if no size
+    qualifies, which cannot happen for a finite last NMSE but is returned for
+    a non-finite one.
+    """
+    order = np.argsort(sizes)
+    sorted_sizes = np.asarray(sizes)[order]
+    values = np.asarray(nmse, dtype=np.float64)[order]
+    best = values[-1]
+    if not np.isfinite(best):
+        return None
+    hit = np.nonzero(values <= (1.0 + tolerance) * best)[0]
+    return int(sorted_sizes[hit[0]]) if hit.size else None
+
+
+def median_seconds(
+    work: Callable[[], object], repeats: int = 3
+) -> tuple[float, tuple[float, ...]]:
+    """Return the median wall time of ``work`` and every timing (S5)."""
+    timings = []
+    for _ in range(repeats):
+        start = time.perf_counter()
+        work()
+        timings.append(time.perf_counter() - start)
+    return float(np.median(timings)), tuple(timings)
+
+
+def cost_harness(
+    training: Mapping[str, Callable[[], object]],
+    prediction: Mapping[str, Callable[[], object]],
+    n_origins: int,
+    data_needs: Mapping[str, Mapping[str, int]],
+    repeats: int = 3,
+) -> dict[str, object]:
+    """Time training and prediction of both methods (S5).
+
+    Parameters
+    ----------
+    training, prediction : mapping
+        Method name to a zero-argument callable. ``prediction`` runs all
+        ``n_origins`` origins once.
+    n_origins : int
+        Origins the prediction callables cover.
+    data_needs : mapping
+        Method name to counts (noisy samples, clean pairs, oracle draws,
+        calibration origins).
+    repeats : int
+        Timings per callable; the median is reported. The caller fixes the
+        thread count (4) and the device (CPU).
+
+    Returns
+    -------
+    dict[str, object]
+        Training seconds, prediction seconds per origin, and the data needs.
+    """
+    train = {name: median_seconds(fn, repeats) for name, fn in training.items()}
+    predict = {name: median_seconds(fn, repeats) for name, fn in prediction.items()}
+    return {
+        "train_seconds": {k: v[0] for k, v in train.items()},
+        "train_timings": {k: list(v[1]) for k, v in train.items()},
+        "seconds_per_origin": {k: v[0] / n_origins for k, v in predict.items()},
+        "predict_timings": {k: list(v[1]) for k, v in predict.items()},
+        "n_origins": n_origins,
+        "data_needs": {k: dict(v) for k, v in data_needs.items()},
+    }
+
+
+def analyze_cells(
+    root: Path,
+    seed_ids: Sequence[str],
+    systems: Sequence[str],
+    rng_seed: int,
+    rng_seed_id: str,
+    cell: CellSpec | None = None,
+    n_resamples: int = 10_000,
+) -> dict[str, object]:
+    """Read the stored cells and return the primary outcome per system.
+
+    Reads each seed's ``deployable.npz`` and ``ngrc_errors.npz`` only; the
+    oracle file is never opened.
+    The first ``PRIMARY_ORIGINS`` test states are used (AM-3).
+
+    Parameters
+    ----------
+    root : Path
+        Store root.
+    seed_ids : sequence of str
+        Seeds to pool.
+    systems : sequence of str
+        Systems to analyze.
+    rng_seed, rng_seed_id : int, str
+        Master seed of the bootstrap stream and its id for the label.
+    cell : CellSpec, optional
+        The core cell; defaults to rho 1 %, n_lib 1e4 for each system.
+    n_resamples : int
+        ``B``.
+
+    Returns
+    -------
+    dict[str, object]
+        Per system the ``QBootstrap`` record and the block sensitivity, and the
+        intersection-union p-value.
+    """
+    out: dict[str, object] = {}
+    p_values = {}
+    for system in systems:
+        spec = cell or CellSpec(system, 0.01, 10_000)
+        loss_a, loss_b = [], []
+        for seed_id in seed_ids:
+            directory = store.cell_directory(root, seed_id, system, spec.label)
+            data = store.read_deployable(directory)
+            ngrc = store.read_ngrc(directory)
+            first = slice(0, PRIMARY_ORIGINS)
+            loss_a.append(origin_losses(data[ERRORS_A_KEY][first, :, H_REF - 1 : H_REF])[:, 0])
+            loss_b.append(origin_losses(ngrc[ERRORS_B_KEY][first, :, H_REF - 1 : H_REF])[:, 0])
+        record, _ = q_bootstrap(
+            loss_a, loss_b, rng_seed, system, rng_seed_id, n_resamples=n_resamples
+        )
+        out[system] = {
+            "q": asdict(record),
+            "sensitivity": block_sensitivity(
+                loss_a, loss_b, rng_seed, system, rng_seed_id, record
+            ),
+        }
+        p_values[system] = record.p_value
+    out["p_intersection_union"] = intersection_p(p_values)
+    out["label"] = label_text(rng_seed_id)
+    return out
+
+
+def hyper_row(
+    root: Path, rng_seed: int, seed_id: str, variant: str = ""
+) -> dict[str, object]:
+    """Return the rossler_hyper Q over the held-out seeds, or what is missing.
+
+    Reads the core cell of each held-out seed: D = 7, or the ``D10`` variant
+    cell (the D = 10 sensitivity row, AM-43). A seed without NGRC errors is
+    listed and no estimate is made (counted, never dropped silently).
+    """
+    cell = CellSpec(HYPER_SYSTEM, 0.01, 10_000, variant)
+    missing = [
+        seed
+        for seed in HELD_OUT_SEEDS
+        if not (store.cell_directory(root, seed, HYPER_SYSTEM, cell.label) / store.NGRC_FILE).exists()
+    ]
+    if missing:
+        return {"available": False, "missing_seeds": missing}
+    record = analyze_cells(
+        root, HELD_OUT_SEEDS, (HYPER_SYSTEM,), rng_seed, seed_id, cell
+    )
+    return {"available": True, **record[HYPER_SYSTEM]}  # type: ignore[dict-item]
+
+
+def run(
+    spec: RQ5Spec, seed_id: str, stage: str, out_dir: Path
+) -> Mapping[str, object]:
+    """Run the T5a analysis over the held-out seeds (the ``RQ5Run`` protocol).
+
+    ``seed_id`` keys the bootstrap stream (the plan names DEV-10). Every
+    pooled seed goes through ``guard.resolve_seed``. The summary is written to
+    ``out_dir/t5a_analysis.json``. The ``rossler_hyper`` entry (D = 7) is a
+    separate row: it is outside ``p_intersection_union``, which stays the
+    maximum over ``spec.systems``; it holds ``available: false`` and the
+    missing cells if a held-out seed has no NGRC errors there. If
+    ``out_dir/overrides.json`` exists, one held-out seed is read at the
+    condition it names (``rq5.variation``).
+
+    Raises
+    ------
+    ValueError
+        For an unknown stage.
+    lpcstudy.rq5.guard.RQ5Refusal
+        For a refused seed id.
+    """
+    from lpcstudy.rq5 import variation
+
+    rng_seed = spec.check(seed_id, stage)
+    condition = variation.read_condition(out_dir)
+    if condition is not None:
+        return variation.t5a_variation(spec, seed_id, stage, out_dir, condition)
+    for held_out in HELD_OUT_SEEDS:
+        resolve_seed(held_out)
+    target = out_dir / "t5a_analysis.json"
+    if target.exists():
+        raise FileExistsError(f"{target} already written")
+    root = out_dir.parent if out_dir.name == "t5a" else out_dir
+    summary = analyze_cells(root, HELD_OUT_SEEDS, spec.systems, rng_seed, seed_id)
+    summary[HYPER_SYSTEM] = hyper_row(root, rng_seed, seed_id)
+    summary[f"{HYPER_SYSTEM}_D10"] = hyper_row(root, rng_seed, seed_id, "D10")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(summary, indent=2, sort_keys=True, default=float))
+    return summary
+
+
+__all__ = [
+    "QBootstrap",
+    "SPEC",
+    "analyze_cells",
+    "block_sensitivity",
+    "cost_harness",
+    "horizon_curves",
+    "intersection_p",
+    "origin_losses",
+    "q_bootstrap",
+    "ratio_q",
+    "run",
+    "smallest_within",
+    "stratified_sums",
+    "sweep_row",
+    "theta_primary",
+    "vpt_summary",
+]

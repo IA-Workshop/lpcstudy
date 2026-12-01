@@ -797,3 +797,99 @@ def estimate_lyapunov(
     the largest Lyapunov exponent per natural time unit.
     """
     return lyapunov_guarded(spec, interval, n_steps, burn_in)[0]
+
+
+def lyapunov_spectrum(
+    spec: SystemSpec, interval: float, n_steps: int, burn_in: int
+) -> np.ndarray:
+    """Estimate the full Lyapunov spectrum by Benettin's method (RQ5-09).
+
+    The same loop as :func:`lyapunov_guarded`, with the log growth of every
+    direction averaged instead of the first one. The orbit guard of
+    DEF-0015 applies: a failing orbit raises.
+
+    Parameters
+    ----------
+    spec : SystemSpec
+        System description (``orbit_bound`` is required).
+    interval : float
+        Step length used for tangent propagation (natural time units).
+    n_steps : int
+        Number of averaging steps.
+    burn_in : int
+        Steps discarded before averaging.
+
+    Returns
+    -------
+    np.ndarray
+        Exponents per natural time unit, sorted from the largest, shape
+        ``(spec.dim,)``.
+
+    Raises
+    ------
+    OrbitDivergence
+        If the orbit fails the guard.
+    """
+    bound = checked_bound(spec)
+    step_fn = make_flow_step(spec, spec.params, interval)
+    jac_fn = jax.jacfwd(step_fn)
+    state = jnp.asarray(spec.initial_state, dtype=jnp.float64)
+
+    def burn_body(_, current):
+        return step_fn(current)
+
+    state = jax.jit(lambda s: jax.lax.fori_loop(0, burn_in, burn_body, s))(
+        state
+    )
+
+    def body(carry, _):
+        current, basis = carry
+        q_mat, r_mat = jnp.linalg.qr(jac_fn(current) @ basis)
+        q_mat = q_mat * jnp.sign(jnp.diag(r_mat))
+        size = jnp.where(
+            jnp.all(jnp.isfinite(current)), jnp.abs(current[0]), jnp.nan
+        )
+        return (step_fn(current), q_mat), (
+            jnp.log(jnp.abs(jnp.diag(r_mat))),
+            size,
+        )
+
+    _, (growth, sizes) = jax.jit(
+        lambda c: jax.lax.scan(body, c, None, length=n_steps)
+    )((state, jnp.eye(spec.dim)))
+    largest = float(jnp.max(sizes))
+    if not largest <= bound:
+        raise OrbitDivergence(
+            f"{spec.name}: spectrum orbit max {largest!r} fails the bound "
+            f"{bound:g}"
+        )
+    return np.sort(np.asarray(jnp.sum(growth, axis=0)) / (n_steps * interval))[
+        ::-1
+    ]
+
+
+def kaplan_yorke(exponents: np.ndarray) -> float:
+    """Return the Kaplan-Yorke dimension of a spectrum.
+
+    ``D_KY = j + (lambda_1 + ... + lambda_j) / |lambda_{j+1}|`` with ``j`` the
+    largest index whose partial sum is non-negative. A spectrum whose first
+    exponent is negative has dimension 0, and one whose partial sums are all
+    non-negative has dimension ``len(exponents)``.
+
+    Parameters
+    ----------
+    exponents : np.ndarray
+        Exponents sorted from the largest.
+
+    Returns
+    -------
+    float
+        The Kaplan-Yorke dimension.
+    """
+    sums = np.cumsum(exponents)
+    if sums[0] < 0.0:
+        return 0.0
+    if sums[-1] >= 0.0:
+        return float(len(exponents))
+    j = int(np.max(np.nonzero(sums >= 0.0)[0])) + 1
+    return j + float(sums[j - 1]) / abs(float(exponents[j]))

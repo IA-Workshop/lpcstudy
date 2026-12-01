@@ -891,3 +891,77 @@ def test_lyapunov_rows_of_s4_to_s6_have_no_published_value() -> None:
         assert ("published Lorenz-96 spectra" in row[0]) == (
             name == "lorenz96_4"
         )
+
+
+def _linear_spec(rates: tuple[float, ...]) -> systems.SystemSpec:
+    """Return a spec of ``x' = diag(rates) x`` with a loose orbit bound."""
+    rate_vec = jnp.asarray(rates, dtype=jnp.float64)
+    return systems.SystemSpec(
+        name="linear",
+        field_fn=lambda state, params: rate_vec * state,
+        params={},
+        dim=len(rates),
+        observed_index=0,
+        initial_state=(1.0,) * len(rates),
+        max_dt=0.05,
+        orbit_bound=1e6,
+    )
+
+
+def test_spectrum_of_a_linear_system_is_its_rates() -> None:
+    """The spectrum of ``x' = diag(r) x`` is ``r`` (sorted, largest first).
+
+    Reference: the exact solution (exponents are the rates). Tolerance 1e-7:
+    RK4 over one substep of 0.05 has relative growth error ``(r dt)^5 / 120``
+    (about 8e-11 for r = 0.5), divided by dt, so 2e-9; the QR round-off is
+    near 1e-13. 1e-7 is 50 times the discretization error.
+    """
+    rates = (0.1, -0.2, -0.5)
+    got = systems.lyapunov_spectrum(_linear_spec(rates), 0.5, 200, 10)
+    assert got.shape == (3,)
+    np.testing.assert_allclose(got, rates, atol=1e-7, rtol=0.0)
+
+
+def test_spectrum_of_lorenz63_sums_to_minus_trace() -> None:
+    """The Lorenz-63 exponents sum to ``-(sigma + 1 + beta)`` (Liouville).
+
+    Reference: the constant divergence of the field, ``-(10 + 1 + 8/3)``,
+    computed here by hand. Tolerance 1e-3: the sum is a property of the
+    flow; the RK4 map's determinant differs from it by ``O(dt^4)`` with
+    dt = 0.005 (about 1e-9 per unit time times a constant under 10 ^ 4),
+    and the finite average adds only round-off since the sum of log-growths
+    is exact per step. The bound is 1e-3, fixed before the run.
+    """
+    spec = systems.SYSTEMS["lorenz63"]
+    got = systems.lyapunov_spectrum(spec, 20 * spec.max_dt, 3000, 500)
+    assert abs(got.sum() + (10.0 + 1.0 + 8.0 / 3.0)) < 1e-3
+    assert got[0] > 0.0 and abs(got[1]) < 0.05
+
+
+def test_spectrum_refuses_a_diverging_orbit() -> None:
+    """A growing linear system past the bound raises (PRIME.4).
+
+    Reference: ``e^(r T)`` with r = 1, T = 100 is 2.7e43, above the bound.
+    """
+    with pytest.raises(systems.OrbitDivergence):
+        systems.lyapunov_spectrum(_linear_spec((1.0, -1.0)), 0.5, 200, 0)
+
+
+def test_kaplan_yorke_values() -> None:
+    """Kaplan-Yorke dimension against hand arithmetic.
+
+    Reference: the Lorenz-63 literature spectrum (0.9056, 0, -14.5723) gives
+    2 + 0.9056 / 14.5723 = 2.06215; the quoted four-exponent spectrum of the
+    researcher note gives 3 + 0.131 / 25.188; edge cases by definition.
+    Tolerance 1e-12 (a few operations in float64).
+    """
+    lorenz = np.array([0.9056, 0.0, -14.5723])
+    assert systems.kaplan_yorke(lorenz) == pytest.approx(
+        2.0 + 0.9056 / 14.5723, abs=1e-12
+    )
+    hyper = np.array([0.112, 0.019, 0.0, -25.188])
+    assert systems.kaplan_yorke(hyper) == pytest.approx(
+        3.0 + 0.131 / 25.188, abs=1e-12
+    )
+    assert systems.kaplan_yorke(np.array([-1.0, -2.0])) == 0.0
+    assert systems.kaplan_yorke(np.array([1.0, 0.5])) == 2.0

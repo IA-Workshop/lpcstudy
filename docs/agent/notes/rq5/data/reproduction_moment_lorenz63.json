@@ -1,0 +1,106 @@
+{
+ "label": "DEVELOPMENT (DEV-1): not a hypothesis test",
+ "seed_id": "DEV-1",
+ "preset": "phasej",
+ "passed": true,
+ "systems": {
+  "lorenz63": {
+   "label": "DEVELOPMENT (DEV-1): not a hypothesis test",
+   "main_digest": "50e7a7436cd634fb21d15e06e5d2a546c03fbaf7d88b95f16436023d8a02118d",
+   "weights_digest": {
+    "('lorenz63', 7, 5, 0.01)": "e35f0e9d67219a67a4510186a3389797d0f7a0bc112b8acf1b2987ccc09b1d77"
+   },
+   "seconds_run_hybrid": 185.6020872592926,
+   "references": {},
+   "moment_cells": {
+    "states": 1000,
+    "terms": 200,
+    "groups1_vs_reference_E_C": {
+     "rows": 1000,
+     "comparable": true,
+     "differing": 970,
+     "total": 1000,
+     "max_abs": 3.6415315207705135e-14,
+     "bounded": {
+      "terms": 200,
+      "bound_rel": 4.4408920985007246e-14,
+      "max_ratio_to_bound": 0.2245867661890863,
+      "violations": 0,
+      "pass": true
+     }
+    },
+    "groups8_vs_groups1_E_C": {
+     "terms": 200,
+     "bound_rel": 4.4408920985007246e-14,
+     "max_ratio_to_bound": 0.015700682692120584,
+     "violations": 0,
+     "pass": true
+    },
+    "groups1_vs_reference_E_P": {
+     "rows": 1000,
+     "comparable": true,
+     "differing": 0,
+     "total": 1000,
+     "max_abs": 0.0,
+     "bounded": {
+      "terms": 200,
+      "bound_rel": 4.4408920985007246e-14,
+      "max_ratio_to_bound": 0.0,
+      "violations": 0,
+      "pass": true
+     }
+    },
+    "groups8_vs_groups1_E_P": {
+     "terms": 200,
+     "bound_rel": 4.4408920985007246e-14,
+     "max_ratio_to_bound": 0.013961840854199267,
+     "violations": 0,
+     "pass": true
+    },
+    "groups1_vs_reference_C": {
+     "rows": 1000,
+     "comparable": true,
+     "differing": 827,
+     "total": 1000,
+     "max_abs": 3.3306690738754696e-16,
+     "bounded": {
+      "terms": 200,
+      "bound_rel": 4.4408920985007246e-14,
+      "max_ratio_to_bound": 0.018374507130077777,
+      "violations": 0,
+      "pass": true
+     }
+    },
+    "groups8_vs_groups1_C": {
+     "terms": 200,
+     "bound_rel": 4.4408920985007246e-14,
+     "max_ratio_to_bound": 0.006124835710025925,
+     "violations": 0,
+     "pass": true
+    },
+    "groups1_vs_reference_eps_s": {
+     "rows": 1000,
+     "comparable": true,
+     "differing": 0,
+     "total": 1000,
+     "max_abs": 0.0
+    },
+    "pass": true,
+    "clip_entries": {
+     "1": {
+      "error_clips_cp": 0,
+      "error_clips_plp": 0,
+      "error_clips_nonfinite": 0
+     },
+     "8": {
+      "error_clips_cp": 0,
+      "error_clips_plp": 0,
+      "error_clips_nonfinite": 0
+     }
+    }
+   },
+   "cp_pass": true,
+   "t3_pass": true
+  }
+ }
+}
