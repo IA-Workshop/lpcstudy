@@ -6,18 +6,18 @@ These are the development results of the RQ5 test campaign (T5a to T5f) of the L
 
 ## Contents
 
-| File | For whom | What it is |
-|---|---|---|
-| [explainer.md](explainer.md) | Early undergraduates and newcomers | The full story from first principles, with worked examples and check questions |
-| this README | Practitioners in forecasting, dynamical systems or ML | One-page summary, design and caveats |
-| [figures/](figures/) | Both | The nine report figures (F1 to F9) |
-| [data/](data/) | Anyone checking a number | The seven summary JSON files behind every value here, with `SHA256SUMS` |
-| [Technical report](../../agent/notes/rq5/report.md) | Reviewers | All tables T0 to T22, sources by file and key, deviations D1 to D18 |
+| File | What it is |
+|---|---|
+| [explainer.md](explainer.md) | The full story from first principles, in plain prose, with a glossary |
+| this README | One-page summary, design and caveats |
+| [figures/](figures/) | The nine report figures (F1 to F9) |
+| [data/](data/) | The seven summary JSON files behind every value here, with `SHA256SUMS` |
+| [Technical report](../../agent/notes/rq5/report.md) | All tables T0 to T22, sources by file and key, deviations D1 to D18 |
 
 ## Setup in brief
 
 - **Systems:** Lorenz-63, Rössler and Chua's circuit (core), plus hyperchaotic Rössler (embedding dimension 7 and 10) as a sensitivity system. Scalar noisy observation; noise ρ as a fraction of σ_x; errors against the noise-free truth. 1 Lyapunov time (LT) = 30 steps.
-- **Forecasters:** CP (context parroting, analog nearest-neighbour continuation from a library) and PLP (latent-state estimation plus integration of the known equations). The A5 hybrid blends them with a weight allocated from the LPCs: recurrence R, observability O, instability I, noise sensitivity N.
+- **Forecasters:** CP (context parroting, analog nearest-neighbor continuation from a library) and PLP (latent-state estimation plus integration of the known equations). The A5 hybrid blends them with a weight allocated from the LPCs: recurrence R, observability O, instability I, noise sensitivity N.
 - **Baseline:** NGRC (ridge regression on delay taps and polynomial features), structure tuned on DEV-1 and α reselected per held-out seed. NGRC is model-free; A5 uses the true equations, so T5a compares complete systems and does not isolate the value of the LPCs.
 - **Discipline:** design and tuning on DEV-1 to DEV-4; thresholds fixed 2026-11-15; code frozen at tag `rq5-freeze` (2026-11-17); each held-out seed DEV-10 to DEV-14 and each analysis run once, with write-once outputs and a software freeze check after every stage.
 - **Inference:** seed-stratified block bootstrap (B = 10,000, block 5). H5a and H5b form a Holm family of two.
@@ -39,7 +39,7 @@ These are the development results of the RQ5 test campaign (T5a to T5f) of the L
 ## Caveats
 
 - **Development, not confirmatory.** Five development seeds; provisional thresholds; no claim of a hypothesis test.
-- **PLP intervention not validated.** No PLP candidate reached 10 % of failed origins improved by 5 %. The PLP side of T5b, T5d and T5e uses candidate G2, labelled "not validated".
+- **PLP intervention not validated.** No PLP candidate reached 10 % of failed origins improved by 5 %. The PLP side of T5b, T5d and T5e uses candidate G2, labeled "not validated".
 - **Reduced T5b.** Rössler is not estimable (no class reaches 50 distinct states); Chua keeps categories A and D only. dF1_avg averages a four-class and a two-class macro-F1.
 - **NGRC clipping.** Non-finite NGRC predictions are replaced by a 10 σ_x clip and counted (1,731 Lorenz-63 and 5,182 Chua entries of 4.8 million per system). The effect on Q was not computed.
 - **T5f restart.** The first T5f run failed on an empty array (Rössler at 0.5 % noise has no failed origins). After an owner-approved fix to one function, recorded as AM-44, T5f was restarted once under tag `rq5-freeze-2`. SHA-256 manifests of the 1,066 earlier output files are identical before and after. One partial output had been printed before the fix; its values were not used.
