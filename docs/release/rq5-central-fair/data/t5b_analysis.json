@@ -1,0 +1,134 @@
+{
+  "block_sensitivity": {
+    "20": {
+      "disagrees": false,
+      "failed_resamples": 0,
+      "lower_95": 0.0027708832786669108,
+      "lower_975": 0.0012852353697764159,
+      "p_value": 0.01999000499750125
+    },
+    "40": {
+      "disagrees": false,
+      "failed_resamples": 0,
+      "lower_95": 0.003131645804928403,
+      "lower_975": 0.0012658927848835072,
+      "p_value": 0.012993503248375811
+    }
+  },
+  "h5b": {
+    "at_margin": false,
+    "bound_p_disagree": false,
+    "by_level": {
+      "0.95": {
+        "at_margin": false,
+        "level": 0.95,
+        "lower_bound": 0.0027357042740076324,
+        "mc_error": 0.0001589922100481173,
+        "reading": "does not meet"
+      },
+      "0.975": {
+        "at_margin": false,
+        "level": 0.975,
+        "lower_bound": 0.0005403031094718756,
+        "mc_error": 0.00017406428346079464,
+        "reading": "does not meet"
+      }
+    },
+    "by_system": {
+      "chua": {
+        "delta_hat": 0.007793520572960344,
+        "lower_95": 0.0013749984011026774,
+        "upper_95": 0.014119492998944203
+      },
+      "lorenz63": {
+        "delta_hat": 0.018985711951215456,
+        "lower_95": -0.0014689570782366454,
+        "upper_95": 0.0396011022827955
+      }
+    },
+    "delta_hat": 0.0133896162620879,
+    "empty_flag": false,
+    "label": "DEVELOPMENT (DEV-10): exploratory, not a hypothesis test; provisional thresholds",
+    "lower_95": 0.0027357042740076298,
+    "lower_975": 0.0005403031094718756,
+    "mc_error": 0.0001589922100481173,
+    "n_resamples": 10000,
+    "not_replicated": false,
+    "p_value": 0.019998000199980003,
+    "reading": "does not meet",
+    "systems": [
+      "lorenz63",
+      "chua"
+    ]
+  },
+  "label": "DEVELOPMENT (DEV-10): exploratory, not a hypothesis test; provisional thresholds",
+  "refit_delta_avg": [
+    0.02248142115062768,
+    0.02259893636330529,
+    0.018365653882400412,
+    0.025535133553053757
+  ],
+  "systems": {
+    "chua": {
+      "categories": [
+        "A",
+        "D"
+      ],
+      "delta_hat": 0.007793520572960344,
+      "distinct_states": {
+        "A": 1657,
+        "B": 29,
+        "C": 3,
+        "D": 2320
+      },
+      "empty_share": 0.0,
+      "estimable": true,
+      "f1_emp": 0.8038422244390606,
+      "f1_lpc": 0.811635745012021,
+      "origins_dropped": {
+        "B": 45,
+        "C": 4
+      },
+      "refit_delta_hat": [
+        0.017860128968243294,
+        0.006458453695001198,
+        0.013076486964932688,
+        0.014588350029991926
+      ],
+      "unpredicted_emp": 0,
+      "unpredicted_lpc": 0
+    },
+    "lorenz63": {
+      "categories": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "delta_hat": 0.018985711951215456,
+      "distinct_states": {
+        "A": 3389,
+        "B": 380,
+        "C": 100,
+        "D": 1727
+      },
+      "empty_share": 0.0,
+      "estimable": true,
+      "f1_emp": 0.7657374493423473,
+      "f1_lpc": 0.7847231612935628,
+      "origins_dropped": {},
+      "refit_delta_hat": [
+        0.027102713333012063,
+        0.03873941903160938,
+        0.023654820799868137,
+        0.03648191707611559
+      ],
+      "unpredicted_emp": 0,
+      "unpredicted_lpc": 0
+    },
+    "rossler": {
+      "estimable": false,
+      "reason": "no trained model"
+    }
+  }
+}
