@@ -103,6 +103,7 @@ from .statistics import (
     endpoint_mc_error,
     percentile_interval,
 )
+from .vocabulary import SPLITS, TINY
 
 # The reading levels and margins (A4_LEVEL, A5_LEVEL, PROFILE_LEVEL,
 # RATIO_MARGIN, IDENTIFIABLE_CHANGE) are in ``criteria``.
@@ -115,7 +116,7 @@ from .statistics import (
 # positive number. On development data, b was 1e-16 to 1e-7 with a weight
 # change of at most 8.4e-8. A b' that was not at the bound was 2.4e-3 to
 # 1.3e-2. A weight change of 1e-6 moves r by about 1e-5 at most.
-UNDEFINED_FLOOR: float = 1e-300
+UNDEFINED_FLOOR: float = TINY
 """Floor of the denominator of ``closed_form_weight``.
 
 A denominator below the floor gives an undefined weight.
@@ -969,7 +970,7 @@ def a5_ablation_block(
     lt = config.steps_per_lyapunov
     col = config.reference_horizon - 1
     con, cal, test = (
-        core.splits[s] for s in ("construction", "calibration", "test")
+        core.splits[s] for s in SPLITS
     )
     profiles = [
         deployable_profile(s.evals, rules.proxies, core.noise, lt)

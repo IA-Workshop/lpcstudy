@@ -70,6 +70,7 @@ from .validation import (
     check_p2_bound,
     gate_status,
 )
+from .vocabulary import TINY
 
 LOG = logging.getLogger("lpcstudy")
 
@@ -224,7 +225,7 @@ def convergence_check(study: Study, cell: Cell) -> dict:
         # and the V4-convergence block counts their clips.
         num = np.mean(p * (p - c), axis=-1)
         den = np.mean((c - p) ** 2, axis=-1)
-        return np.clip(num / np.maximum(den, 1e-300), 0, 1)
+        return np.clip(num / np.maximum(den, TINY), 0, 1)
 
     # One random stream for the whole loop over M.
     rng = make_rng(cfg.seed, cell.system, "V4-convergence")

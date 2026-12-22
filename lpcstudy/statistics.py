@@ -29,6 +29,7 @@ import numpy as np
 from scipy import stats as sps
 
 from .criteria import MIN_STATES  # verdict guard, DEC-0008 A3
+from .vocabulary import CORE_SYSTEMS
 
 # The three verdict words of one criterion.
 Verdict = Literal["pass", "fail", "inconclusive"]
@@ -36,7 +37,7 @@ Verdict = Literal["pass", "fail", "inconclusive"]
 # The same words, for the check of a verdict label at run time.
 _VERDICTS: tuple[str, ...] = ("pass", "fail", "inconclusive")
 
-V3_SYSTEMS: tuple[str, ...] = ("lorenz63", "rossler", "chua")
+V3_SYSTEMS: tuple[str, ...] = CORE_SYSTEMS
 """The three systems of v3, section 7. The overall verdict covers these."""
 
 

@@ -53,6 +53,7 @@ from .identifiers import (  # noqa: E402
 )
 from .statistics import overall_verdict  # noqa: E402
 from .statistics import V3_SYSTEMS  # noqa: E402
+from .vocabulary import LM_KINDS, PROFILES  # noqa: E402
 
 # Line colors of the figure series, in plot order (hex RGB).
 SERIES = [
@@ -1081,9 +1082,8 @@ def _p2c_lines(results: dict, systems: list[str]) -> list[str]:
     return lines
 
 
-# Kinds of estimate in the ``lm`` block of a cell, in report order (the
-# keys of ``pipeline.KINDS``).
-LM_KINDS: tuple[str, ...] = ("oracle", "eval", "check")
+# The kinds of estimate in the ``lm`` block of a cell, in report order, are
+# ``vocabulary.LM_KINDS``.
 
 
 def _lm_lines(
@@ -1808,7 +1808,7 @@ def ablation_lines(results: dict, systems: list[str]) -> list[str]:
         ]
         for s in with_block:
             block = blocks[s]["profile_conditions"]
-            for kind in ("oracle", "deployable"):
+            for kind in PROFILES:
                 for target, label in ABLATION_TARGETS.items():
                     entry = block[kind][target][rows]
                     cells = " | ".join(
@@ -1820,7 +1820,7 @@ def ablation_lines(results: dict, systems: list[str]) -> list[str]:
     gap = max(
         abs(t["shapley_sum"] - t["r2_full_minus_empty"])
         for s in with_block
-        for kind in ("oracle", "deployable")
+        for kind in PROFILES
         for t in blocks[s]["profile_conditions"][kind].values()
     )
     a5_level = level_text(first["A5_without_condition"]["level"])

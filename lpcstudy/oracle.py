@@ -36,6 +36,7 @@ from scipy.spatial import cKDTree
 from .data import SystemContext, make_rng
 from .dynamics import growth_exponent, make_amplification, make_observability
 from .ensemble import EnsembleMoments, worker_count
+from .vocabulary import TINY
 
 ORACLE_COUNTERS: tuple[str, ...] = (
     "local_dim_zero_distance",
@@ -138,8 +139,8 @@ def local_dimension_counted(
     dist, _ = cKDTree(reference).query(
         queries, k=n_neighbors, workers=worker_count()
     )
-    floored = (dist < 1e-300).any(axis=1)
-    dist = np.maximum(dist, 1e-300)
+    floored = (dist < TINY).any(axis=1)
+    dist = np.maximum(dist, TINY)
     logs = np.log(dist[:, -1:] / dist[:, :-1])
     return (n_neighbors - 2) / np.sum(logs, axis=1), floored
 
@@ -302,7 +303,7 @@ def oracle_handling(
     np.ndarray
         Flags, shape ``(n, 3)``, int64.
     """
-    floor = (gains[:, :window] < 1e-300).any(axis=1)
+    floor = (gains[:, :window] < TINY).any(axis=1)
     nonfinite = ~np.isfinite(nu) | ~np.isfinite(gains).all(axis=1)
     return np.column_stack([zero_distance, floor, nonfinite]).astype(np.int64)
 
@@ -333,7 +334,7 @@ def oracle_weight(moments: EnsembleMoments, clip: bool = True) -> np.ndarray:
         Weights, shape ``(n, nH)`` (dimensionless).
     """
     curv = curvature(moments)
-    raw = (moments.sq_plp - moments.cross) / np.maximum(curv, 1e-300)
+    raw = (moments.sq_plp - moments.cross) / np.maximum(curv, TINY)
     return np.clip(raw, 0.0, 1.0) if clip else raw
 
 

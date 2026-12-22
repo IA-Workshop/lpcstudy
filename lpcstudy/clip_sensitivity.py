@@ -128,6 +128,7 @@ from .statistics import (
     ols_slope,
     percentile_interval,
 )
+from .vocabulary import SPLITS
 
 LOG = logging.getLogger("lpcstudy")
 
@@ -1185,7 +1186,7 @@ def _block(
         "reason": None,
     }
     con, cal, test = (
-        cell.splits[s] for s in ("construction", "calibration", "test")
+        cell.splits[s] for s in SPLITS
     )
     sweeps = _unique_cells(noise_cells, library_cells)
     reason = _arrays_missing(
@@ -1289,7 +1290,7 @@ def _compute(
         config.steps_per_lyapunov,
     )
     con, cal, test = (
-        cell.splits[s] for s in ("construction", "calibration", "test")
+        cell.splits[s] for s in SPLITS
     )
     names = _part_names(results)
     q = {

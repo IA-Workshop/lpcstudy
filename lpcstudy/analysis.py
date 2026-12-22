@@ -126,6 +126,7 @@ from .statistics import (
     percentile_interval,
     spearman,
 )
+from .vocabulary import PROFILES, TINY
 
 # The pre-registered levels, bands and bounds are in ``criteria``.
 
@@ -1676,7 +1677,7 @@ def qn_profile_block(
     return out
 
 
-QN_PROFILES: tuple[str, str] = ("oracle", "deployable")
+QN_PROFILES: tuple[str, ...] = PROFILES
 """The two Q-N profiles: oracle (primary) and deployable (secondary)."""
 
 
@@ -2327,7 +2328,7 @@ def _per_state_spearman_counted(
     ranks_c = ranks - ranks.mean(axis=1, keepdims=True)
     denom = np.sqrt(np.sum(ranks_c**2, axis=1) * np.sum(lev_c**2))
     return (
-        np.where(denom > 0, ranks_c @ lev_c / np.maximum(denom, 1e-300), 0.0),
+        np.where(denom > 0, ranks_c @ lev_c / np.maximum(denom, TINY), 0.0),
         int((~(denom > 0)).sum()),
     )
 

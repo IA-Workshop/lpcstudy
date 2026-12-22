@@ -171,6 +171,7 @@ from .contribution import (
 )
 from .data import make_rng
 from .statistics import endpoint_mc_error, percentile_interval
+from .vocabulary import CORE_SYSTEMS
 
 AMPLITUDE_LIMIT: float = 0.5
 """Largest RMS error of a kept mismatch entry (fraction of ``sigma_x``).
@@ -841,7 +842,7 @@ def h3c_block(
 def h3c_reading(blocks: dict[str, dict]) -> dict:
     """Return the E-H3c reading of one seed from the blocks of three systems."""
     widths = {s: b["H3c"]["width"] for s, b in blocks.items()}
-    needed = ("lorenz63", "rossler", "chua")
+    needed = CORE_SYSTEMS
     if any(widths.get(s) is None for s in needed):
         return {
             "reading": "not determined (an H3c interval is missing)",

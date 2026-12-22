@@ -68,9 +68,10 @@ from .systems import (
     make_flow_step,
     simulate_trajectory,
 )
+from .vocabulary import SPLITS
 
-# The three evaluation splits, in the order they lie on the trajectory.
-SPLITS: tuple[str, ...] = ("construction", "calibration", "test")
+# The three evaluation splits, in the order they lie on the trajectory, are
+# ``vocabulary.SPLITS``.
 
 
 def make_rng(seed: int, *keys: object) -> np.random.Generator:

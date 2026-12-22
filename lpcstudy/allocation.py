@@ -46,6 +46,7 @@ from .oracle import (
 )
 from .provenance import index_digest
 from .statistics import kaplan_meier
+from .vocabulary import TINY
 
 # Display label of each allocation rule, by rule ID.
 RULE_LABELS: dict[str, str] = {
@@ -99,7 +100,7 @@ def log_scale_fit(
 
     def residual(log_coef: np.ndarray) -> np.ndarray:
         """Return the log residuals for log coefficients ``log_coef``."""
-        return np.log(design @ np.exp(log_coef) + 1e-300) - log_seed
+        return np.log(design @ np.exp(log_coef) + TINY) - log_seed
 
     sol = least_squares(residual, start, loss="soft_l1")
     return np.exp(sol.x), int(sol.nfev), int(sol.status)
@@ -344,7 +345,7 @@ def closed_form_weight(eps_sq: np.ndarray, delta_sq: np.ndarray) -> np.ndarray:
     more weight. The denominator is floored at ``1e-300``. The arguments
     have any common shape.
     """
-    return delta_sq / np.maximum(eps_sq + delta_sq, 1e-300)
+    return delta_sq / np.maximum(eps_sq + delta_sq, TINY)
 
 
 def closed_form_floor_count(eps_sq: np.ndarray, delta_sq: np.ndarray) -> int:
@@ -366,7 +367,7 @@ def closed_form_floor_count(eps_sq: np.ndarray, delta_sq: np.ndarray) -> int:
     int
         Number of entries with ``eps_sq + delta_sq < 1e-300``.
     """
-    return int(np.sum(eps_sq + delta_sq < 1e-300))
+    return int(np.sum(eps_sq + delta_sq < TINY))
 
 
 def nu_cap_clip_count(est_nu: np.ndarray, nu_cap: float) -> int:
@@ -464,7 +465,7 @@ def pooled_floor_count(
         Number of horizons with ``sum c < 1e-300``.
     """
     _, denominator = _pooled_sums(moments, members)
-    return int(np.sum(denominator < 1e-300))
+    return int(np.sum(denominator < TINY))
 
 
 @dataclass
@@ -579,7 +580,7 @@ def _pooled_weight(
     ``_pooled_sums``.
     """
     numerator, denominator = _pooled_sums(moments, members)
-    return np.clip(numerator / np.maximum(denominator, 1e-300), 0.0, 1.0)
+    return np.clip(numerator / np.maximum(denominator, TINY), 0.0, 1.0)
 
 
 def global_weight(moments: EnsembleMoments) -> np.ndarray:

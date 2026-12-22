@@ -98,6 +98,7 @@ from .oracle import (
 )
 from .statistics import kaplan_meier
 from .systems import make_flow_step
+from .vocabulary import LM_KINDS, TINY
 
 LOG = logging.getLogger("lpcstudy")
 
@@ -866,8 +867,8 @@ def moment_counters(
         "zero_variance_corr": int((cp | plp).sum()),
         "zero_variance_corr_cp": int(cp.sum()),
         "zero_variance_corr_plp": int(plp.sum()),
-        "curvature_floor": int((curvature(moments) < 1e-300).sum()),
-        "decisive_floor": int((moments.sq_plp[:, where[0]] < 1e-300).sum()),
+        "curvature_floor": int((curvature(moments) < TINY).sum()),
+        "decisive_floor": int((moments.sq_plp[:, where[0]] < TINY).sum()),
     }
 
 
@@ -1130,11 +1131,8 @@ ALL_COUNTERS: tuple[str, ...] = (
 )
 """All counter names. The ``totals`` of a block have exactly these keys."""
 
-KINDS: tuple[str, ...] = ("oracle", "eval", "check")
-"""Sources of the counts of a cell record.
-
-The sources are the oracle draws, the evaluation draws, and a validation
-check (V3 or V4) that makes its own forecasts."""
+# Sources of the counts of a cell record (``vocabulary.LM_KINDS``).
+KINDS: tuple[str, ...] = LM_KINDS
 
 # Denominators of a cell record. Each is the number of units that a counter
 # counts over, for example states or estimates.
@@ -1957,7 +1955,7 @@ def score_rules(
     ev, moments = split.evals, split.moments
     ref = int(np.nonzero(horizons == config.reference_horizon)[0][0])
     decisive_ratio = np.sqrt(
-        moments.sq_cp[:, ref] / np.maximum(moments.sq_plp[:, ref], 1e-300)
+        moments.sq_cp[:, ref] / np.maximum(moments.sq_plp[:, ref], TINY)
     )
     decisive = np.abs(np.log(decisive_ratio)) >= np.log(1.1)
     cp_better = decisive_ratio < 1.0

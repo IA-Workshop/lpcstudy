@@ -35,6 +35,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from .vocabulary import CORE_SYSTEMS
+
 
 @dataclass(frozen=True)
 class StudyConfig:
@@ -166,7 +168,7 @@ class StudyConfig:
     """
 
     name: str = "full"
-    core_systems: tuple[str, ...] = ("lorenz63", "rossler", "chua")
+    core_systems: tuple[str, ...] = CORE_SYSTEMS
     steps_per_lyapunov: int = 30
     burn_in_lyapunov: float = 100.0
     embedding_dim: int = 7

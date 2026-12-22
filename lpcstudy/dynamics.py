@@ -36,6 +36,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from .vocabulary import TINY
+
 # Type of a flow map: a state (m,) to the state one step later (m,).
 StepFn = Callable[[jnp.ndarray], jnp.ndarray]
 
@@ -164,7 +166,7 @@ def growth_exponent(gains: np.ndarray, window: int) -> np.ndarray:
     centered = horizons - horizons.mean()
     # The floor 1e-300 keeps the logarithm finite if a gain is 0. It is not
     # counted.
-    logs = np.log(np.maximum(gains[:, :window], 1e-300))
+    logs = np.log(np.maximum(gains[:, :window], TINY))
     return ((logs - logs.mean(axis=1, keepdims=True)) @ centered) / np.sum(
         centered**2
     )

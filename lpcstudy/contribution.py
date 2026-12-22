@@ -152,6 +152,7 @@ from .statistics import (
     holm_adjust,
     percentile_interval,
 )
+from .vocabulary import PROFILES, SPLITS, TINY
 
 LABEL: str = "DEVELOPMENT ({seed_id}): exploratory, not a hypothesis test"
 """Label of every table and record (phase J plan, section 3.4)."""
@@ -159,7 +160,7 @@ TAUS: tuple[float, float, float] = (0.1, 0.5, 0.9)
 """Quantile levels of the horizon models (dimensionless)."""
 N_FOLDS: int = 5
 """Number of inner cross-validation folds, contiguous in time order."""
-CURVATURE_FLOOR: float = 1e-300
+CURVATURE_FLOOR: float = TINY
 """Floor on the curvature, as in ``oracle.oracle_weight`` (squared error
 units). A curvature below it is counted.
 """
@@ -1497,7 +1498,7 @@ def shapley_rows(
 
 
 # The dump of one system.
-SPLIT_NAMES: tuple[str, str, str] = ("construction", "calibration", "test")
+SPLIT_NAMES: tuple[str, ...] = SPLITS
 """Names of the three splits of the dump."""
 
 
@@ -1707,8 +1708,8 @@ def qn_cross_check(
 
 
 # Model inputs and fit jobs.
-PROFILES: tuple[str, str] = ("oracle", "deployable")
-"""The two profiles: oracle (moment form) and deployable (realized score)."""
+# The two profiles, oracle (moment form) and deployable (realized score),
+# are ``vocabulary.PROFILES``.
 
 
 def profile_inputs(data: SystemData, kind: str, split: str) -> np.ndarray:

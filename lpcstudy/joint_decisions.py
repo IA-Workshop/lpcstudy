@@ -158,6 +158,7 @@ from .criteria import RETAIN_LEVEL, TRUST_LEVEL
 from .mechanisms import spearman
 from .oracle import realized_horizon
 from .statistics import kaplan_meier, percentile_interval
+from .vocabulary import PROFILES
 
 FULL_KEY: str = subset_key(cb.FULL)
 """Key of the full profile, ``"ROIN"``."""
@@ -1241,7 +1242,7 @@ def analyze_joint(
                 )
                 for c, h in enumerate(data.horizons)
             }
-            for kind in ("oracle", "deployable")
+            for kind in PROFILES
         },
         "gw_L_w": {
             kind: {
@@ -1255,12 +1256,12 @@ def analyze_joint(
                 )
                 for c, h in enumerate(data.horizons)
             }
-            for kind in ("oracle", "deployable")
+            for kind in PROFILES
         },
         "n_pred_clipped": clipped,
         "settings": {
             f"g/{kind}/{int(h)}": res1[("g", kind, c, "full")].setting
-            for kind in ("oracle", "deployable")
+            for kind in PROFILES
             for c, h in enumerate(data.horizons)
         },
     }

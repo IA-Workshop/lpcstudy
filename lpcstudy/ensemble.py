@@ -41,6 +41,7 @@ from .dynamics import (
 )
 from .embedding import delay_vectors
 from .estimation import StateEstimator
+from .vocabulary import TINY
 
 ERROR_CLIP: float = 10.0
 """Clip level of a forecast error (units of sigma_x).
@@ -1080,7 +1081,7 @@ def sanitize_gains(
     """
     replaced = ~np.isfinite(gains).all(axis=1)
     clean = np.nan_to_num(gains, nan=1e300, posinf=1e300)
-    floored = (clean[:, :window] < 1e-300).any(axis=1)
+    floored = (clean[:, :window] < TINY).any(axis=1)
     return clean, replaced, floored
 
 

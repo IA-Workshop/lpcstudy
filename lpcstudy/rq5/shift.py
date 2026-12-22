@@ -36,6 +36,7 @@ from lpcstudy.rq5 import store
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
 from lpcstudy.rq5.sweep import labeled_subset
 from lpcstudy.statistics import block_resample_indices, percentile_interval
+from lpcstudy.vocabulary import TINY
 
 # Smallest |dw*| that counts as a meaningful shift, in weight units
 # (dimensionless).
@@ -53,7 +54,7 @@ RESAMPLES = 2000
 LEVEL = 0.95
 # Floor on the curvature before division, as in oracle.oracle_weight
 # (squared error units).
-KAPPA_FLOOR = 1e-300
+KAPPA_FLOOR = TINY
 # A curvature below this fraction of E_C + E_P flags the state as
 # near-degenerate (dimensionless).
 RELATIVE_FLOOR = 0.01
