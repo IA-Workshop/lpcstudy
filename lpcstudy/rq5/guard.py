@@ -39,8 +39,6 @@ DRAFT_RELATIVE = "docs/agent/notes/rq5/rq5-10-ngrc-frozen-draft.json"
 
 NGRC is the next-generation reservoir computer, the benchmark forecaster.
 """
-FROZEN_FILE = REPO_ROOT / FROZEN_RELATIVE
-"""Absolute path of the frozen specification file."""
 FROZEN_2_RELATIVE = "docs/agent/notes/rq5/rq5-frozen-2.json"
 """Path of the second frozen specification file, relative to the root."""
 FREEZE_TAG = "rq5-freeze"

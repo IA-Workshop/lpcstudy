@@ -60,8 +60,6 @@ SPEC = RQ5Spec("t5a", ("analyze",), CORE_SYSTEMS)
 """Name, stages and core systems of this test."""
 MARGIN = 1.20
 """Provisional margin on ``Q``. H5a needs a bound below it (dimensionless)."""
-HOLM_LEVEL = 0.95
-"""Default one-sided level of the reading (dimensionless)."""
 H_REF = REFERENCE_STEPS
 """Horizon of the primary outcome, in steps (30 steps = 1 Lyapunov time)."""
 CURVE_HORIZONS: tuple[int, ...] = (30, 60, 90, 120)
@@ -339,7 +337,7 @@ def q_bootstrap(
     seed_id: str,
     n_resamples: int = 10_000,
     block: int = 5,
-    level: float = HOLM_LEVEL,
+    level: float = HOLM_LEVELS[0],
     margin: float = MARGIN,
     stream_extra: Sequence[object] = (),
 ) -> tuple[QBootstrap, np.ndarray]:

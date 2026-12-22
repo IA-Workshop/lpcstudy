@@ -22,7 +22,7 @@ from ``lpcstudy.rq5.origins``. This module makes none.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import jax
@@ -32,7 +32,6 @@ import numpy as np
 from lpcstudy.ensemble import AnalogLibrary, clip_errors
 from lpcstudy.estimation import LMDiagnostics, StateEstimator
 from lpcstudy.joint_decisions import realized_policy_horizon
-from lpcstudy.systems import F2_STARTS
 
 if TYPE_CHECKING:
     from lpcstudy.data import SystemContext
@@ -48,12 +47,6 @@ MARGIN_BAND = 0.01
 """Half-width of the borderline band around the threshold (dimensionless)."""
 CATEGORIES = ("A", "B", "C", "D")
 """The four response categories."""
-PLP_CANDIDATES = (("F2-30", F2_STARTS, 30), ("F2-60", F2_STARTS, 60))
-"""The first PLP candidates: name, starts and LM iterations of each.
-
-LM is the Levenberg-Marquardt fit of the window. Both candidates use the
-three starts of ``systems.F2_STARTS``.
-"""
 MULTISTART = {"G1": 30, "G2": 30, "G3": 60}
 """The multi-start PLP candidates: name to LM iterations for each start.
 
@@ -672,55 +665,3 @@ def stable_labels(
         [borderline, flipped], ["borderline", "unstable"], default="stable"
     )
     return label, status
-
-
-@dataclass
-class ConditionRecord:
-    """Hold the arrays of each origin in the three conditions of one cell.
-
-    The cell is one system and one seed. Each array has the shape
-    ``(n, E, 36)`` on steps 1 to 36, unless stated: ``n`` states and ``E``
-    draws. The ``oracle`` group is stored apart and is never a model input.
-
-    Attributes
-    ----------
-    weight : np.ndarray
-        Baseline CP weight (dimensionless).
-    cp_err0, plp_err0, cp_err1, plp_err2 : np.ndarray
-        Errors of condition 0 (both), 1 (CP) and 2 (PLP).
-    verify_noise : np.ndarray
-        Noise of the observation that the forecast is checked against.
-    loss0, loss1, loss2 : dict
-        Window (24, 30, 36) to the ``(n, E)`` window losses of condition 0,
-        1 (CP) and 2 (PLP).
-    distance0, distance1 : np.ndarray
-        Distance to the nearest analog, ``(n, E)``.
-    lm_residual0, lm_residual2 : np.ndarray
-        Final LM cost, ``(n, E)``.
-    profile, history : np.ndarray
-        Deployable profile ``(n, E, 4)`` and noisy history ``(n, E, W)``,
-        with ``W`` samples of history.
-    clip_counts, wall_seconds : dict
-        Condition name to clip and replacement counts, and to seconds.
-    oracle : dict
-        ``analog_seed_sq`` and ``est_seed_sq`` of each condition, ``(n, E)``.
-    """
-
-    weight: np.ndarray
-    cp_err0: np.ndarray
-    plp_err0: np.ndarray
-    cp_err1: np.ndarray
-    plp_err2: np.ndarray
-    verify_noise: np.ndarray
-    loss0: dict[int, np.ndarray]
-    loss1: dict[int, np.ndarray]
-    loss2: dict[int, np.ndarray]
-    distance0: np.ndarray
-    distance1: np.ndarray
-    lm_residual0: np.ndarray
-    lm_residual2: np.ndarray
-    profile: np.ndarray
-    history: np.ndarray
-    clip_counts: dict[str, dict[str, int]] = field(default_factory=dict)
-    wall_seconds: dict[str, float] = field(default_factory=dict)
-    oracle: dict[str, np.ndarray] = field(default_factory=dict)

@@ -51,8 +51,6 @@ from lpcstudy.rq5.t5b_train import (
     train_system,
 )
 
-RESPONSIVE, NOT_RESPONSIVE = "A", "D"
-"""Category names that the two classes of a binary task use again."""
 BINARY = {"cp": ("A", "C"), "plp": ("B", "C")}
 """Categories that count as responsive in each binary task."""
 N_STATES = 4000
