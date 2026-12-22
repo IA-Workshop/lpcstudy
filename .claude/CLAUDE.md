@@ -31,10 +31,11 @@ python3 tools/ledger.py verify && python3 tools/ledger.py status
 - Runs take `--seed-id DEV-n` from `seeds/development_seeds.json`.
 - On the GPU workstation, use `jax[cuda12]==0.11.2`.
 - The owner sets up `.venv` once with `pip install -r requirements.txt`. Further installs prompt.
+- On this shared machine, start builds and tests with `jobpool run -- COMMAND` (K threads: `jobpool run --cpus K --`); `tools/run_preset.sh` and `tools/run_tests.sh` do this themselves.
 
 ## How work flows
 
-- **Plan and status.** `ROADMAP.md` is the plan. CONF-1 (phases A–G) is promoted (ledger seq 40). The current work is phase I, the follow-on extension study and ablations: it has no deadline and runs until done.
+- **Plan and status.** `ROADMAP.md` is the plan. CONF-1 (phases A–G) is promoted (ledger seq 40). Phase J and the RQ5 campaign are done. Phase I is paused, awaiting the owner's choice to resume or retire it.
 - **Minimal formality** (ledger seq 42). Do the work directly with one agent per task, fix accuracy problems found, and move on. Review rounds, audits, unit-file logs, decision and incident records and manifest bookkeeping are not required unless the owner asks. Acceptance criteria are still fixed before results are seen.
 - **What stays.** The sealed seed and its script are the owner's; the ledger chain; verdict words and labels exactly as stored; development numbers never beside a sealed result; merges to `main` only with the owner's authorization.
 - **Ledger.** The main session appends entries that record statements the owner approved in chat, quoting the approving words (ledger seq 41).

@@ -277,3 +277,14 @@ Phase I P3 to P6 (WU-0040 to WU-0043) are paused behind phase J (DV-1). Plan and
 - 2026-10-28 (later), claude-opus-5-5 (main session): phase J promoted and merged to main by the owner (a160924). Presentation figures at the owner's request: `tools/phasej_figures.py` → `docs/agent/notes/2026-10-28-phase-j-figures/` (F1 to F5, made after the freeze, no new statistic, `promoted/phase-J` unchanged).
 - 2026-10-29, claude-opus-5-5 (main session): figures merged to main (c68b462, owner). Interpretation guide for the owner and the student: `docs/agent/notes/2026-10-29-phase-j-interpretation-guide.md`, values printed from `promoted/phase-J` by its `.values.py` (no statistic, no development or CONF-1 numbers).
 - 2026-10-29, claude-opus-5-5 (main session): unified results guide `docs/results_guide.md` (CONF-1 and phase J, words and stored values only, no comparison across the two) and judges' README updated with both results, at the owner's request for a new release (tag `phase-j-promoted`). CONF-1 words checked against `promoted/CONF-1/results.json` and phase J verdicts against `promoted/phase-J/confirm/confirm.json`: 0 mismatches.
+
+## 2026-12-22: RQ5 Central Fair campaign (done) and December cleanup
+
+- RQ5 (T5a to T5f) ran on design seeds DEV-1 to DEV-4 and held-out development seeds DEV-10 to DEV-14 under plan `docs/agent/notes/rq5/plan-master.md` (RQ5-01 to RQ5-21). Report `docs/agent/notes/rq5/report.md` (v3); release `docs/release/rq5-central-fair/`. Merged to main 2026-12-01 (ledger seq 73).
+- Headline readings (report, "Summary of results"; all DEVELOPMENT, provisional thresholds): H5a, H5b `h5a_holds` False, `h5b_holds` False; T5a "U95 not below 1.20 (provisional margin), all three"; T5b "does not meet"; T5d "faithful True, stable False, all three"; T5e "empirical better (average, Lorenz-63); LPC policy better (Rössler); not resolved (Chua)"; T5c "library: LPC higher on 5 of 5 seeds, all three systems; noise: mostly no difference shown".
+- Cleanup, 2026-12-22:
+  - B2 label fix: pooled analyses now label all pooled seeds. Stored outputs are unchanged.
+  - Worktrees under `lpcstudy-wt/` and `.claude/worktrees/` removed, after their ignored files were archived to `../worktree-archive-2026-12-22/runs.tar.zst` (paths relative to the `chaos/` folder; list in `archived-paths.txt`).
+  - `ROADMAP.md` is no longer hash-tracked by the ledger (owner, 2026-12-22: "if git can track it, that's sufficient").
+  - Runs and tests go through `jobpool` when it is installed.
+- Still open: phase I P3 to P6 paused (resume or retire is the owner's call); WU-0019 owner-held.

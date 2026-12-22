@@ -460,3 +460,11 @@ Acceptance criteria: as in the plan's section 5 (fixed now; tightened, never loo
 8. **DC-8, phase I.** Phase I stays paused.
 
 Units and acceptance criteria: plan §4 (fixed now; tightened, never loosened). Owner-only acts: approving the pre-registration, the merge to `main`, sealing CONF-5 to CONF-9, the sealed runs, and promotion.
+
+## 11. RQ5 Central Fair campaign (done, development)
+
+- Plan `docs/agent/notes/rq5/plan-master.md` (RQ5-01 to RQ5-21); report `docs/agent/notes/rq5/report.md` (v3); release `docs/release/rq5-central-fair/`.
+- Seeds: design and tuning DEV-1 to DEV-4; held-out DEV-10 to DEV-14. DEV-5 to DEV-9 not used.
+- Every RQ5 result is DEVELOPMENT (exploratory, not a hypothesis test; provisional thresholds). It is kept apart from the sealed results.
+- Merged to `main` 2026-12-01 (ledger seq 73).
+- No confirmatory round is planned unless the owner asks for one.
