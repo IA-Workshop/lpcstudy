@@ -358,7 +358,9 @@ command+=("${passthrough[@]}")
 
 export JAX_PLATFORMS="$platform"
 runner=()
-if [ "${LPC_JOBPOOL:-1}" != 0 ] && command -v jobpool >/dev/null 2>&1; then
+# Inside a pool job (JOBPOOL_HELD set), the parent already holds the slots.
+if [ "${LPC_JOBPOOL:-1}" != 0 ] && [ -z "${JOBPOOL_HELD:-}" ] \
+    && command -v jobpool >/dev/null 2>&1; then
     runner=(jobpool run --cpus "$threads" --)
 fi
 mkdir -p "$out/$preset" || refuse "cannot create $out/$preset"

@@ -1,4 +1,4 @@
-"""Shared test helper: a throwaway repository folder with fake programs in it.
+"""Make a temporary repository folder with fake programs, for wrapper tests.
 
 The shell wrappers ``tools/run_tests.sh`` and ``tools/run_preset.sh`` start
 Python, ``timeout`` and a GPU tally tool. Testing them against the real programs
@@ -20,6 +20,9 @@ they were called, so a test can check what a wrapper did.
   unless ``real_tally=True`` copies the real tool.
 * ``bin/timeout`` records its arguments in ``$FAKE_DIR/timeout.log`` and runs
   the command that follows the duration.
+* ``bin/jobpool`` records its arguments in ``$FAKE_DIR/jobpool.log`` and
+  runs the command after ``--``. The real pool is never used, so the load
+  of the shared machine cannot make a test wait.
 """
 
 from __future__ import annotations
@@ -66,6 +69,13 @@ shift
 exec "$@"
 """
 
+FAKE_JOBPOOL = """#!/usr/bin/env bash
+echo "$*" >>"$FAKE_DIR/jobpool.log"
+while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+"""
+
 FAKE_TALLY = """import json, os, sys
 
 with open(os.path.join(os.environ["FAKE_DIR"], "tally.jsonl"), "a") as handle:
@@ -83,7 +93,7 @@ def write_script(path: Path, text: str) -> Path:
 
 
 class FakeRoot:
-    """A throwaway repository root with the wrappers, a seed registry and fakes.
+    """Hold a temporary repository root with the wrappers, registry and fakes.
 
     Parameters
     ----------
@@ -96,6 +106,7 @@ class FakeRoot:
     """
 
     def __init__(self, base: Path, real_tally: bool = False) -> None:
+        """Make the root, the fakes and the lock under ``base``."""
         self.base = base
         self.root = (base / "root").resolve()
         self.fake_dir = base / "fake"
@@ -118,6 +129,7 @@ class FakeRoot:
             (test_dir / "test_x.py").write_text("")
         self.python = write_script(base / "fakepy", FAKE_PYTHON)
         write_script(self.bin / "timeout", FAKE_TIMEOUT)
+        write_script(self.bin / "jobpool", FAKE_JOBPOOL)
 
     def environment(self, **extra: str) -> dict[str, str]:
         """Return a clean environment for running a wrapper.
@@ -141,6 +153,7 @@ class FakeRoot:
                     "PYTEST_",
                     "PJRT_",
                     "NPROC",
+                    "JOBPOOL_",
                 )
             )
         }
@@ -161,9 +174,7 @@ class FakeRoot:
         env: dict[str, str] | None = None,
         timeout: float = 20.0,
     ) -> subprocess.CompletedProcess[str]:
-        """Run ``<root>/tools/<tool>`` from the root; return the finished
-        process.
-        """
+        """Run ``<root>/tools/<tool>`` from the root and return the process."""
         return subprocess.run(
             [str(self.root / "tools" / tool), *args],
             cwd=self.root,
@@ -175,8 +186,9 @@ class FakeRoot:
         )
 
     def calls(self) -> list[dict]:
-        """Return the fake Python's JSON records, in order (empty if it never
-        ran).
+        """Return the JSON records of the fake Python, in order.
+
+        The list is empty if the fake never ran.
         """
         path = self.fake_dir / "python.jsonl"
         if not path.exists():
@@ -184,9 +196,7 @@ class FakeRoot:
         return [json.loads(line) for line in path.read_text().splitlines()]
 
     def tally_calls(self) -> list[list[str]]:
-        """Return the arguments of each fake ``gpu_hours.py`` call (empty if
-        none).
-        """
+        """Return the arguments of each fake ``gpu_hours.py`` call, if any."""
         path = self.fake_dir / "tally.jsonl"
         return (
             [json.loads(line) for line in path.read_text().splitlines()]
@@ -194,8 +204,15 @@ class FakeRoot:
             else []
         )
 
+    def jobpool_calls(self) -> list[list[str]]:
+        """Return the arguments of each fake ``jobpool`` call, if any."""
+        path = self.fake_dir / "jobpool.log"
+        if not path.exists():
+            return []
+        return [line.split() for line in path.read_text().splitlines()]
+
     def timeout_calls(self) -> list[list[str]]:
-        """Return the arguments of each fake ``timeout`` call (none: empty)."""
+        """Return the arguments of each fake ``timeout`` call, if any."""
         path = self.fake_dir / "timeout.log"
         return (
             [line.split() for line in path.read_text().splitlines()]
