@@ -48,7 +48,14 @@ from lpcstudy.contribution import Learner, Setting, make_estimator
 from lpcstudy.data import make_rng
 from lpcstudy.mechanisms import spearman, terciles
 from lpcstudy.rq5 import store
-from lpcstudy.rq5.diagnosis import HELD_OUT_SEEDS, distinct_states, label_text
+from lpcstudy.rq5.constants import (
+    CORE_SYSTEMS,
+    HELD_OUT_SEEDS,
+    REFERENCE_STEPS,
+    T5D_MODELS_FILE,
+    label_text,
+)
+from lpcstudy.rq5.diagnosis import distinct_states
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.interventions import (
     CATEGORIES,
@@ -66,7 +73,7 @@ from lpcstudy.statistics import (
     percentile_interval,
 )
 
-SPEC = RQ5Spec("t5d", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
+SPEC = RQ5Spec("t5d", ("train", "heldout"), CORE_SYSTEMS)
 """Stages and systems of this test."""
 SAMPLE = 2000
 """Number of origins of each system that get an explanation.
@@ -80,7 +87,7 @@ NEIGHBORS = 20
 """Number of nearest profiles from which a conditional resample comes."""
 BLOCK = 5
 """Length of a bootstrap block, in consecutive test states."""
-MODELS_FILE = "t5d_models.joblib"
+MODELS_FILE = T5D_MODELS_FILE
 """File name of the gain regressors that the training stage fits."""
 SUPPORTING_THETA: dict[str, float] = {"rossler": 0.1}
 """Failure threshold of each supporting part B row (dimensionless).
@@ -97,7 +104,7 @@ STABLE_SPEARMAN = 0.8
 MEANINGFUL = 0.1
 """Smallest Spearman correlation of a link that counts as meaningful."""
 
-HORIZON_REFERENCE = 30
+HORIZON_REFERENCE = REFERENCE_STEPS
 """Last horizon of the window over which the weight is averaged (steps)."""
 
 Allocator = Callable[[np.ndarray], np.ndarray]

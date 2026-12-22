@@ -31,6 +31,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from lpcstudy.rq5 import driver, ngrc_stage  # noqa: E402
+from lpcstudy.rq5.constants import BASE_NOISE, BASE_SIZE  # noqa: E402
 from lpcstudy.rq5.guard import EXIT_REFUSED, RQ5Refusal, refuse_arguments  # noqa: E402
 from lpcstudy.rq5.spec import CellSpec  # noqa: E402
 from lpcstudy.seeds import SeedRefusal  # noqa: E402
@@ -85,7 +86,7 @@ def main(argv: list[str]) -> int:
         cells = (
             ngrc_stage.t5a_cells(system)
             if args.cells == "t5a"
-            else (CellSpec(system, 0.01, 10_000),)
+            else (CellSpec(system, BASE_NOISE, BASE_SIZE),)
         )
         wanted = set(filter(None, args.only.split(",")))
         for spec in cells:

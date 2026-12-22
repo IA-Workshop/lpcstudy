@@ -37,7 +37,12 @@ import numpy as np
 
 from lpcstudy.contribution import GRID, LABEL, Learner, Setting, make_estimator
 from lpcstudy.rq5 import store
-from lpcstudy.rq5.diagnosis import HELD_OUT_SEEDS, label_text
+from lpcstudy.rq5.constants import (
+    CORE_SYSTEMS,
+    HELD_OUT_SEEDS,
+    T5E_MODELS_FILE,
+    label_text,
+)
 from lpcstudy.rq5.explain import interval_summary, state_resamples
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.interventions import WINDOW, window_loss
@@ -56,13 +61,13 @@ from lpcstudy.rq5.t5b_train import (
 NONE, CP, PLP = 0, 1, 2
 """Action codes: no action, enhance CP, enhance PLP."""
 
-SPEC = RQ5Spec("t5e", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
+SPEC = RQ5Spec("t5e", ("train", "heldout"), CORE_SYSTEMS)
 """Stages and systems of this test."""
 PRIMARY = 0.25
 """Primary count budget ``beta``: a fraction of the origins (dimensionless)."""
 FRACTIONS = (0.10, 0.25, 0.50)
 """All count budgets that the test reports (dimensionless)."""
-MODELS_FILE = "t5e_models.joblib"
+MODELS_FILE = T5E_MODELS_FILE
 """File name of the gain regressors that the training stage fits."""
 STREAM = ("t5e", "boot")
 """Random-number labels of the resamples of this test.

@@ -33,6 +33,7 @@ from lpcstudy.ablation import ratio_reading_reason
 from lpcstudy.data import make_rng
 from lpcstudy.ensemble import DRAW_COUNTERS, ENTRY_COUNTERS
 from lpcstudy.rq5 import store
+from lpcstudy.rq5.constants import REFERENCE_STEPS
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
 from lpcstudy.rq5.sweep import labeled_subset
 from lpcstudy.statistics import block_resample_indices, percentile_interval
@@ -66,7 +67,7 @@ MIN_SWITCHES = 20
 # value is sqrt(2) (dimensionless).
 SE_RATIO_BAND = (1.2, 1.7)
 # Primary horizon H_ref, in steps (30 steps = 1 Lyapunov time).
-REFERENCE_HORIZON = 30
+REFERENCE_HORIZON = REFERENCE_STEPS
 # Number of draw groups G of the oracle moments.
 GROUPS = 8
 # Clip categories of a state, base then modified condition: I is interior

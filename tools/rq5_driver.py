@@ -46,13 +46,14 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from lpcstudy.rq5 import driver  # noqa: E402
+from lpcstudy.rq5.constants import HELD_OUT_SEEDS  # noqa: E402
 from lpcstudy.rq5.guard import EXIT_REFUSED, RQ5Refusal, refuse_arguments, resolve_seed  # noqa: E402
 from lpcstudy.rq5.spec import manifest_from_dict  # noqa: E402
 from lpcstudy.seeds import SeedRefusal  # noqa: E402
 
 
 # The held-out seeds.
-HELD_OUT = tuple(f"DEV-{n}" for n in range(10, 15))
+HELD_OUT = HELD_OUT_SEEDS
 # Default root folder of the stores.
 DEFAULT_OUT = REPO / "runs/dev/rq5"
 

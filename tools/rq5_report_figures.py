@@ -43,6 +43,7 @@ import numpy as np  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from lpcstudy import contribution  # noqa: E402
+from lpcstudy.rq5.constants import CORE_SYSTEMS, HELD_OUT_SEEDS  # noqa: E402
 from lpcstudy.rq5.diagnosis import (  # noqa: E402
     LABEL_KEY,
     NOT_PRIMARY,
@@ -58,9 +59,9 @@ HELD = ROOT / "runs/dev/rq5/heldout"
 # Directory of the stores of each seed.
 STORE = ROOT / "runs/dev/rq5"
 # The five held-out development seeds.
-SEEDS = tuple(f"DEV-{n}" for n in range(10, 15))
+SEEDS = HELD_OUT_SEEDS
 # The three core systems, in panel order.
-SYSTEMS = ("lorenz63", "rossler", "chua")
+SYSTEMS = CORE_SYSTEMS
 # Display name of each system.
 NAMES = {"lorenz63": "Lorenz-63", "rossler": "Rössler", "chua": "Chua"}
 # Okabe-Ito colors.

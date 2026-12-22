@@ -46,12 +46,13 @@ if str(REPO / "tools") not in sys.path:
     sys.path.insert(0, str(REPO / "tools"))
 
 from lpcstudy.rq5 import guard  # noqa: E402
+from lpcstudy.rq5.constants import HELD_OUT_SEEDS  # noqa: E402
 from lpcstudy.rq5.guard import CODE_PATHS, DRAFT_RELATIVE, FROZEN_RELATIVE  # noqa: E402
 
 # Git tag of the first freeze.
 TAG = guard.FREEZE_TAG
 # Held-out seed ids.
-HELD_OUT = tuple(f"DEV-{n}" for n in range(10, 15))
+HELD_OUT = HELD_OUT_SEEDS
 # Date on which the values of the frozen spec were fixed.
 FIXED_DATE = "2026-11-15"
 # Development label of the frozen spec.

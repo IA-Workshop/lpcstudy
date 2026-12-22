@@ -152,9 +152,9 @@ from .statistics import (
     holm_adjust,
     percentile_interval,
 )
-from .vocabulary import PROFILES, SPLITS, TINY
+from .vocabulary import DEVELOPMENT_LABEL, PROFILES, SPLITS, TINY
 
-LABEL: str = "DEVELOPMENT ({seed_id}): exploratory, not a hypothesis test"
+LABEL: str = DEVELOPMENT_LABEL
 """Label of every table and record (phase J plan, section 3.4)."""
 TAUS: tuple[float, float, float] = (0.1, 0.5, 0.9)
 """Quantile levels of the horizon models (dimensionless)."""

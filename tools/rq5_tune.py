@@ -55,6 +55,7 @@ from lpcstudy import config as cfg_module  # noqa: E402
 from lpcstudy.config import StudyConfig  # noqa: E402
 from lpcstudy.pipeline import Study  # noqa: E402
 from lpcstudy.rq5 import tuning  # noqa: E402
+from lpcstudy.rq5.constants import BASE_NOISE, BASE_SIZE  # noqa: E402
 from lpcstudy.rq5.guard import EXIT_REFUSED, RQ5Refusal, resolve_seed  # noqa: E402
 from lpcstudy.seeds import SeedRefusal, with_seed  # noqa: E402
 
@@ -73,7 +74,7 @@ TAGS = {
     "hyper10": ("rossler_hyper", "rq5hd", 10),
 }
 # Core cell: noise level (fraction of sigma_x) and library size.
-CORE = (0.01, 10_000)
+CORE = (BASE_NOISE, BASE_SIZE)
 # Value of alpha that the edge rule adds below or above the alpha grid
 # (dimensionless).
 EXT_ALPHA = {"low": 1e-13, "high": 10.0}

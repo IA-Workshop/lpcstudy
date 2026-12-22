@@ -47,6 +47,7 @@ import numpy as np
 from lpcstudy import contribution as ctb
 from lpcstudy.data import make_rng
 from lpcstudy.rq5 import policy, shift, store, t5a, t5b_train
+from lpcstudy.rq5.constants import CORE_SYSTEMS, REFERENCE_STEPS
 from lpcstudy.rq5.diagnosis import EMPTY_CLASS_FLAG, NOT_PRIMARY, paired_f1_bootstrap
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.interventions import CATEGORIES
@@ -71,7 +72,7 @@ SWEEP_DIR = "t5f"
 """Name of the directory of the robustness sweep, under the store root."""
 CACHE_DIR = "cache"
 """Name of the model cache directory, under the sweep directory."""
-STEPS_PER_LT = 30
+STEPS_PER_LT = REFERENCE_STEPS
 """Number of steps in one Lyapunov time."""
 LEVEL = 0.95
 """Confidence level of the two-sided intervals (dimensionless)."""
@@ -118,7 +119,7 @@ on the noise pair from 1 % to 2 % predicts it.
 """
 TRANSFER_SOURCE = {"C1": "lib", "C2": "noise"}
 """The base modification that trains the model of each changed condition."""
-CORE: tuple[str, ...] = ("lorenz63", "rossler", "chua")
+CORE: tuple[str, ...] = CORE_SYSTEMS
 """The three core systems."""
 D10 = "D10"
 """Variant name of the rossler_hyper cells with embedding dimension 10.

@@ -48,6 +48,13 @@ from lpcstudy.rq5.diagnosis import (
     label_text,
     unpredicted_classes,
 )
+from lpcstudy.rq5.constants import (
+    BASE_NOISE,
+    BASE_SIZE,
+    T5B_CATEGORIES_FILE,
+    T5B_MODELS_FILE,
+    TRAIN_SEEDS,
+)
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
 from lpcstudy.rq5.interventions import (
@@ -61,8 +68,6 @@ from lpcstudy.rq5.interventions import (
 )
 from lpcstudy.statistics import MIN_STATES
 
-TRAIN_SEEDS: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(1, 5))
-"""The training seeds DEV-1 to DEV-4."""
 STEPS = 36
 """Number of stored steps that the tables read."""
 THETA = 0.2
@@ -73,13 +78,13 @@ VARIANT = "g2"
 It is candidate G2. That candidate did not pass the validation of the PLP
 intervention.
 """
-NOISE = 0.01
+NOISE = BASE_NOISE
 """Noise level of the training cell (fraction of sigma_x)."""
-SIZE = 10_000
+SIZE = BASE_SIZE
 """Library size of the training cell (points)."""
-MODELS_FILE = "t5b_models.joblib"
+MODELS_FILE = T5B_MODELS_FILE
 """Name of the file of the fitted models."""
-CATEGORIES_FILE = "t5b_categories.json"
+CATEGORIES_FILE = T5B_CATEGORIES_FILE
 """Name of the file of the categories of each trained system."""
 LENGTHS = ("taps", "base", "full")
 """History length options of the empirical candidates (``history_features``)."""

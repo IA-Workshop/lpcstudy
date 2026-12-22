@@ -35,10 +35,17 @@ from pathlib import Path
 import numpy as np
 from scipy import stats as scipy_stats
 
-from lpcstudy.contribution import LABEL
 from lpcstudy.data import make_rng
 from lpcstudy.oracle import realized_horizon
 from lpcstudy.rq5 import store
+from lpcstudy.rq5.constants import (
+    BASE_NOISE,
+    BASE_SIZE,
+    CORE_SYSTEMS,
+    HELD_OUT_SEEDS,
+    REFERENCE_STEPS,
+    label_text,
+)
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
 from lpcstudy.rq5.sweep import HYPER_SYSTEM
@@ -49,15 +56,13 @@ from lpcstudy.statistics import (
     kaplan_meier,
 )
 
-SPEC = RQ5Spec("t5a", ("analyze",), ("lorenz63", "rossler", "chua"))
+SPEC = RQ5Spec("t5a", ("analyze",), CORE_SYSTEMS)
 """Name, stages and core systems of this test."""
-HELD_OUT_SEEDS: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(10, 15))
-"""Held-out development seeds DEV-10 to DEV-14, pooled in the analysis."""
 MARGIN = 1.20
 """Provisional margin on ``Q``. H5a needs a bound below it (dimensionless)."""
 HOLM_LEVEL = 0.95
 """Default one-sided level of the reading (dimensionless)."""
-H_REF = 30
+H_REF = REFERENCE_STEPS
 """Horizon of the primary outcome, in steps (30 steps = 1 Lyapunov time)."""
 CURVE_HORIZONS: tuple[int, ...] = (30, 60, 90, 120)
 """Horizons of the sweep NMSE rows, 1 to 4 Lyapunov times (steps)."""
@@ -78,16 +83,6 @@ ERRORS_B_KEY = "errors_ngrc"
 """Store key of the errors of the NGRC. See the key table of ``rq5.driver``."""
 SEED_LABELS = ("rq5", "t5a")
 """First labels of each random stream of this module."""
-
-
-def label_text(seed_id: str | Sequence[str]) -> str:
-    """Return the development label of each record of this test.
-
-    A pooled record gives the sequence of its seeds. Then the label names
-    all of them, joined by "/".
-    """
-    seeds = seed_id if isinstance(seed_id, str) else "/".join(seed_id)
-    return f"{LABEL.format(seed_id=seeds)}; provisional thresholds"
 
 
 def theta_primary(noise: float) -> float:
@@ -858,7 +853,7 @@ def analyze_cells(
     out: dict[str, object] = {}
     p_values = {}
     for system in systems:
-        spec = cell or CellSpec(system, 0.01, 10_000)
+        spec = cell or CellSpec(system, BASE_NOISE, BASE_SIZE)
         loss_a, loss_b = [], []
         for seed_id in seed_ids:
             directory = store.cell_directory(root, seed_id, system, spec.label)
@@ -892,7 +887,7 @@ def hyper_row(
     a seed has no NGRC errors, the result lists it and has no estimate. No
     seed is dropped silently.
     """
-    cell = CellSpec(HYPER_SYSTEM, 0.01, 10_000, variant)
+    cell = CellSpec(HYPER_SYSTEM, BASE_NOISE, BASE_SIZE, variant)
     missing = [
         seed
         for seed in HELD_OUT_SEEDS

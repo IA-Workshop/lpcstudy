@@ -73,6 +73,14 @@ from lpcstudy.rq5 import (  # noqa: E402
     diagnosis, explain, family, ngrc_stage, persistence, policy, shift, store,
     sweep, t5a, variation,
 )
+from lpcstudy.rq5.constants import (  # noqa: E402
+    HELD_OUT_SEEDS,
+    T5B_CATEGORIES_FILE,
+    T5B_MODELS_FILE,
+    T5D_MODELS_FILE,
+    T5E_MODELS_FILE,
+    TRAIN_SEEDS,
+)
 from lpcstudy.rq5.guard import EXIT_REFUSED, RQ5Refusal, refuse_arguments  # noqa: E402
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec, manifest_from_dict  # noqa: E402
 
@@ -80,9 +88,9 @@ LOG = logging.getLogger("rq5_heldout")
 STREAM_SEED_ID = "DEV-10"
 """Seed id of every pooled bootstrap stream of T5a, T5b, T5d and T5e."""
 # Held-out seed ids.
-HELD_OUT: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(10, 15))
+HELD_OUT: tuple[str, ...] = HELD_OUT_SEEDS
 # Training seed ids.
-TRAIN: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(1, 5))
+TRAIN: tuple[str, ...] = TRAIN_SEEDS
 # Store root of the RQ5 runs, relative to the repository.
 STORE_RELATIVE = "runs/dev/rq5"
 # Name of the held-out analysis root under the store root.
@@ -94,9 +102,9 @@ The frozen models are under this root.
 """
 # Frozen model files of each test, relative to the training root.
 MODEL_FILES: dict[str, tuple[str, ...]] = {
-    "t5b": ("t5b_models.joblib", "t5b_categories.json"),
-    "t5d": ("t5d_models.joblib",),
-    "t5e": ("t5e_models.joblib",),
+    "t5b": (T5B_MODELS_FILE, T5B_CATEGORIES_FILE),
+    "t5d": (T5D_MODELS_FILE,),
+    "t5e": (T5E_MODELS_FILE,),
 }
 # Stage names, in order of use.
 STAGES = ("ngrc", "t5a", "t5b", "t5d", "t5e", "family", "t5c", "t5f")

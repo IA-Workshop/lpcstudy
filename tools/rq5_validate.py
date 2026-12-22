@@ -52,6 +52,7 @@ if str(REPO) not in sys.path:
 from lpcstudy.data import SystemContext, make_rng  # noqa: E402
 from lpcstudy.ensemble import AnalogLibrary  # noqa: E402
 from lpcstudy.rq5 import driver, store  # noqa: E402
+from lpcstudy.rq5.constants import BASE_NOISE, BASE_SIZE, CORE_SYSTEMS  # noqa: E402
 from lpcstudy.rq5.guard import resolve_seed  # noqa: E402
 from lpcstudy.rq5.interventions import (  # noqa: E402
     GAIN_THRESHOLD,
@@ -70,12 +71,12 @@ from lpcstudy.systems import F2_STARTS  # noqa: E402
 # The only seed of this tool.
 SEED_ID = "DEV-1"
 # Systems of the validation.
-SYSTEMS = ("lorenz63", "rossler", "chua")
+SYSTEMS = CORE_SYSTEMS
 # Failure tolerance theta of each system (fraction of sigma_x). Rossler has
 # too few failed origins at 0.2.
 THETA = {"lorenz63": 0.2, "rossler": 0.1, "chua": 0.2}
 # Noise level (fraction of sigma_x) and library size (points) of the cell.
-NOISE, SIZE = 0.01, 10_000
+NOISE, SIZE = BASE_NOISE, BASE_SIZE
 # Forecast steps that the tool reads (30 steps = 1 Lyapunov time).
 STEPS = 36
 # LM iteration counts of the F2 estimator in the CPU run.

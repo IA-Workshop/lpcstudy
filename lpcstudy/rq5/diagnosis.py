@@ -28,9 +28,16 @@ from pathlib import Path
 
 import numpy as np
 
-from lpcstudy.contribution import GRID, LABEL, Learner, Setting, make_estimator
+from lpcstudy.contribution import GRID, Learner, Setting, make_estimator
 from lpcstudy.data import make_rng
 from lpcstudy.rq5 import store
+from lpcstudy.rq5.constants import (
+    BASE_NOISE,
+    BASE_SIZE,
+    CORE_SYSTEMS,
+    HELD_OUT_SEEDS,
+    label_text,
+)
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.interventions import CATEGORIES
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
@@ -41,10 +48,8 @@ from lpcstudy.statistics import (
     percentile_interval,
 )
 
-SPEC = RQ5Spec("t5b", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
+SPEC = RQ5Spec("t5b", ("train", "heldout"), CORE_SYSTEMS)
 """Name, stages and core systems of this test."""
-HELD_OUT_SEEDS: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(10, 15))
-"""Held-out development seeds DEV-10 to DEV-14."""
 PRACTICAL_MARGIN = 0.05
 """Smallest mean macro-F1 difference that is meaningful (dimensionless)."""
 EMPTY_CLASS_FLAG = 0.01
@@ -75,16 +80,6 @@ NOT_MEETS = "does not meet"
 """Reading if the H5b criteria are not met."""
 INCONCLUSIVE = "inconclusive"
 """Reading if fewer than two systems are estimable."""
-
-
-def label_text(seed_id: str | Sequence[str]) -> str:
-    """Return the development label of each record of this test.
-
-    A pooled record gives the sequence of its seeds. Then the label names
-    all of them, joined by "/".
-    """
-    seeds = seed_id if isinstance(seed_id, str) else "/".join(seed_id)
-    return f"{LABEL.format(seed_id=seeds)}; provisional thresholds"
 
 
 def _codes(values: np.ndarray, labels: Sequence[str]) -> np.ndarray:
@@ -710,7 +705,7 @@ def run(
     models = t5b_train.load_models(out_dir)
     categories_of = t5b_train.load_categories(out_dir)
     for system in spec.systems:
-        cell = CellSpec(system, 0.01, 10_000)
+        cell = CellSpec(system, BASE_NOISE, BASE_SIZE)
         columns: dict[str, list[np.ndarray]] = {
             k: [] for k in ("y", "lpc", "emp", "state", "seed")
         }

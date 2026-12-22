@@ -26,11 +26,11 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from lpcstudy.rq5.constants import BASE_NOISE, BASE_SIZE, CORE_SYSTEMS
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.spec import CellSpec, Manifest, RQ5Spec
 
-# The three core systems of the study.
-CORE_SYSTEMS: tuple[str, ...] = ("lorenz63", "rossler", "chua")
+# The three core systems of the study are ``constants.CORE_SYSTEMS``.
 # The higher-dimensional system: the hyperchaotic Rossler system.
 HYPER_SYSTEM = "rossler_hyper"
 HYPER_D10 = "rossler_hyper_D10"
@@ -46,10 +46,7 @@ D10_CELLS: tuple[tuple[float, int], ...] = ((0.01, 10_000), (0.01, 100_000), (0.
 Each condition is (noise as a fraction of sigma_x, library size). They are
 the core cell of t5a and the cells of the base condition pairs of t5c.
 """
-# Base noise level, as a fraction of sigma_x (dimensionless).
-BASE_NOISE = 0.01
-# Base library size of CP (points).
-BASE_SIZE = 10_000
+# The base cell is ``constants.BASE_NOISE`` and ``constants.BASE_SIZE``.
 # Number of states of the new condition for the recalibration row.
 RECALIBRATION_BUDGET = 200
 PLP_INTERVENTION = "G2, not validated"

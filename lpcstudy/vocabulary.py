@@ -10,6 +10,11 @@ from __future__ import annotations
 # The three core systems of v3, section 7. The overall verdict covers them.
 CORE_SYSTEMS: tuple[str, ...] = ("lorenz63", "rossler", "chua")
 
+# Label of every development table and record (phase J plan, section 3.4).
+DEVELOPMENT_LABEL: str = (
+    "DEVELOPMENT ({seed_id}): exploratory, not a hypothesis test"
+)
+
 # The three splits of a trajectory, in time order.
 SPLITS: tuple[str, ...] = ("construction", "calibration", "test")
 
