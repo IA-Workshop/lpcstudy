@@ -39,6 +39,7 @@ import jax.numpy as jnp
 import numpy as np
 from scipy import special
 
+from .criteria import V1_REL_ERR, V2_BAND, V5_MAX_DEV, V6_MAX_DEV
 from .data import SystemContext
 from .dynamics import delay_map_forward, make_amplification, make_observability
 from .ensemble import (
@@ -425,12 +426,12 @@ def gate_status(validation: dict, v7: dict) -> dict[str, bool]:
         and only if V1, V2, V4, V5, V6 and V7 all pass.
     """
     flags = {
-        "V1": validation["delay_jacobian_rel_err"] < 1e-4
-        and validation["gain_rel_err"] < 1e-4,
-        "V2": 0.8 <= validation["crlb_ratio_median"] <= 1.2,
+        "V1": validation["delay_jacobian_rel_err"] < V1_REL_ERR
+        and validation["gain_rel_err"] < V1_REL_ERR,
+        "V2": V2_BAND[0] <= validation["crlb_ratio_median"] <= V2_BAND[1],
         "V4": bool(validation["convergence"]["pass"]),
-        "V5": validation["km_max_abs_dev"] < 0.01,
-        "V6": validation["integrator_max_dev_sigma"] < 1e-3,
+        "V5": validation["km_max_abs_dev"] < V5_MAX_DEV,
+        "V6": validation["integrator_max_dev_sigma"] < V6_MAX_DEV,
         "V7": bool(v7["pass"]),
     }
     flags["gate_pass"] = all(flags.values())

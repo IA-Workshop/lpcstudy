@@ -28,12 +28,7 @@ from typing import Literal
 import numpy as np
 from scipy import stats as sps
 
-MIN_STATES: int = 50
-"""Fewest states that a bootstrap statistic can use: 10 blocks of 5 states.
-
-With fewer states, a verdict is inconclusive. See DEC-0008 A3 (verdict
-guards) in docs/agent/records/decisions.md.
-"""
+from .criteria import MIN_STATES  # verdict guard, DEC-0008 A3
 
 # The three verdict words of one criterion.
 Verdict = Literal["pass", "fail", "inconclusive"]

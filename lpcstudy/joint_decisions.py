@@ -154,17 +154,11 @@ import numpy as np
 
 from . import contribution as cb
 from .ablation import CONDITIONS, subset_key
+from .criteria import RETAIN_LEVEL, TRUST_LEVEL
 from .mechanisms import spearman
 from .oracle import realized_horizon
 from .statistics import kaplan_meier, percentile_interval
 
-RETAIN_LEVEL: float = 0.5
-"""Retained skill between "keeps most" and "loses most" (dimensionless)."""
-TRUST_LEVEL: float = 0.1
-"""Quantile level of the trusted horizon, and the false-trust target.
-
-The level is dimensionless.
-"""
 FULL_KEY: str = subset_key(cb.FULL)
 """Key of the full profile, ``"ROIN"``."""
 

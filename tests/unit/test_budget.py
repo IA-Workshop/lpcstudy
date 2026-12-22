@@ -71,17 +71,23 @@ def markdown(tmp_path: Path, mutate=None) -> list[str]:  # noqa: ANN001
 def test_constants_equal_their_sources() -> None:
     """Make sure that the level and V4 constants equal their sources.
 
-    The level literal equals ``analysis.PRIMARY_LEVEL``. The 200 of gate
-    check V4 is the literal in the source. Reference: v3, section 7 (level
-    1 - 0.05/3, the Bonferroni split of 0.05 over three primary hypotheses)
-    and the text of ``experiments.py`` (``(200, m_draws)`` in the V4
-    bootstrap). The budget module keeps copies of these numbers, so that it
-    does not import ``analysis``. This test keeps the copies correct.
+    The levels of ``budget`` and ``analysis`` are the ``criteria`` objects,
+    and they equal the pre-registered values. The 200 of gate check V4 is
+    the literal in the source. Reference: v3, section 7 (level 1 - 0.05/3,
+    the Bonferroni split of 0.05 over three primary hypotheses, and 95 % for
+    every other interval) and the text of ``experiments.py``
+    (``(200, m_draws)`` in the V4 bootstrap). The budget module keeps a
+    copy of the 200, so that it does not import ``experiments``. This test
+    keeps that copy correct.
     """
-    from lpcstudy import analysis
+    from lpcstudy import analysis, criteria
 
-    assert budget.PRIMARY_LEVEL == analysis.PRIMARY_LEVEL == 1.0 - 0.05 / 3.0
-    assert budget.SECONDARY_LEVEL == analysis.H1_LEVEL == 0.95
+    assert budget.PRIMARY_LEVEL is criteria.PRIMARY_LEVEL
+    assert analysis.PRIMARY_LEVEL is criteria.PRIMARY_LEVEL
+    assert criteria.PRIMARY_LEVEL == 1.0 - 0.05 / 3.0
+    assert budget.SECONDARY_LEVEL is criteria.SECONDARY_LEVEL
+    assert analysis.H1_LEVEL is criteria.SECONDARY_LEVEL
+    assert criteria.SECONDARY_LEVEL == 0.95
     source = (ROOT / "lpcstudy" / "experiments.py").read_text()
     assert (
         f"({budget.V4_RESAMPLES}, m_draws)" in source

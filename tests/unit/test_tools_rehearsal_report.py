@@ -1435,7 +1435,7 @@ def erfc_p(chi: float) -> float:
 
 
 def test_production_alpha_is_read_from_the_source() -> None:
-    """Read the H3a bar from ``lpcstudy/analysis.py`` as text.
+    """Read the H3a bar from ``lpcstudy/criteria.py`` as text.
 
     The value equals the imported constant.
     """

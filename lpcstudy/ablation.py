@@ -90,6 +90,13 @@ from .data import make_rng
 from .oracle import oracle_weight
 from .pipeline import Cell, FittedRules, RuleScores, SplitData, fit_regime_maps
 from .pipeline import score_rules
+from .criteria import (
+    A4_LEVEL,
+    A5_LEVEL,
+    IDENTIFIABLE_CHANGE,
+    PROFILE_LEVEL,
+    RATIO_MARGIN,
+)
 from .statistics import (
     MIN_STATES,
     bootstrap_values,
@@ -97,37 +104,17 @@ from .statistics import (
     percentile_interval,
 )
 
-A4_LEVEL: float = 1.0 - 0.05 / 3.0
-"""Interval level of ablation (a), draft section 6.1 (dimensionless)."""
-A5_LEVEL: float = 1.0 - 0.05 / 3.0
-"""Interval level of row (b3), A5 without ``X``, draft section 7.2.
-
-The level is dimensionless.
-"""
-PROFILE_LEVEL: float = 0.95
-"""Interval level of rows (b1) and (b2) (dimensionless).
-
-It must stay equal to the level of Q-N. Then the row that drops N
-reproduces Q-N bit for bit.
-"""
-RATIO_MARGIN: float = 1.05
-"""Margin of the MSE-ratio reading table (dimensionless).
-
-It is the band of H3c, and the comparisons with it are closed, as in H3c.
-"""
-IDENTIFIABLE_CHANGE: float = 1e-6
-"""Largest weight change of the boundary rule (dimensionless).
-
-*Boundary rule*: if a coefficient set to 0 in the full A4 changes no test
-weight by more than this value, the coefficient is fitted at its bound 0.
-Then both rows of the coefficient read "not identifiable".
-
-The fit is on a log scale, and ``exp(x)`` never reaches 0. Thus a
-coefficient that the data do not support is a small positive number. On
-development data, ``b`` was 1e-16 to 1e-7 with a weight change of at most
-8.4e-8. A ``b'`` that was not at the bound was 2.4e-3 to 1.3e-2. A weight
-change of 1e-6 moves ``r`` by about 1e-5 at most.
-"""
+# The reading levels and margins (A4_LEVEL, A5_LEVEL, PROFILE_LEVEL,
+# RATIO_MARGIN, IDENTIFIABLE_CHANGE) are in ``criteria``.
+#
+# Evidence for IDENTIFIABLE_CHANGE, the boundary rule: if a coefficient set
+# to 0 in the full A4 changes no test weight by more than this value, the
+# coefficient is fitted at its bound 0, and both rows of the coefficient
+# read "not identifiable". The fit is on a log scale, and exp(x) never
+# reaches 0, so a coefficient that the data do not support is a small
+# positive number. On development data, b was 1e-16 to 1e-7 with a weight
+# change of at most 8.4e-8. A b' that was not at the bound was 2.4e-3 to
+# 1.3e-2. A weight change of 1e-6 moves r by about 1e-5 at most.
 UNDEFINED_FLOOR: float = 1e-300
 """Floor of the denominator of ``closed_form_weight``.
 

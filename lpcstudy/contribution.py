@@ -137,9 +137,16 @@ from .ablation import (
     shapley_weight,
     subset_key,
 )
+from .criteria import (
+    FAMILY_ALPHA,
+    INDICATOR_SHARE,
+    MIN_EFFECTIVE,
+    MIN_STATES,  # noqa: F401  (old attribute contribution.MIN_STATES)
+    SHAPLEY_LEVEL,
+    Z_OUTLIER,
+)
 from .data import make_rng, sklearn_seed
 from .statistics import (
-    MIN_STATES,
     block_resample_indices,
     endpoint_mc_error,
     holm_adjust,
@@ -152,18 +159,9 @@ TAUS: tuple[float, float, float] = (0.1, 0.5, 0.9)
 """Quantile levels of the horizon models (dimensionless)."""
 N_FOLDS: int = 5
 """Number of inner cross-validation folds, contiguous in time order."""
-MIN_EFFECTIVE: int = MIN_STATES
-"""Smallest Kish effective size for a determined ratio reading.
-
-See the math spec, section M-2, rule 1.
-"""
 CURVATURE_FLOOR: float = 1e-300
 """Floor on the curvature, as in ``oracle.oracle_weight`` (squared error
 units). A curvature below it is counted.
-"""
-INDICATOR_SHARE: float = 0.05
-"""B fits the ``w* = 1`` part only if its share of the test states is
-above this (dimensionless).
 """
 INTERACTION_SAMPLE: int = 200
 """Number of evenly spaced test states for Friedman's H^2."""
@@ -171,11 +169,6 @@ LATENT_DIM: int = 3
 """Dimension ``m`` of the Lyapunov horizon form.
 
 The three core systems are 3-dimensional.
-"""
-SHAPLEY_LEVEL: float = 0.95
-"""Confidence level of the Shapley rows and the reference columns.
-
-These rows are estimates without a reading (dimensionless).
 """
 PAIRS: tuple[tuple[int, int], ...] = tuple(combinations(range(4), 2))
 """The six pairs of condition indices of experiment B."""
@@ -898,14 +891,6 @@ def dependence_terms(
     }
 
 
-Z_OUTLIER: float = 4.0
-"""Above this ``|z|``, a dependence-bias row is examined (dimensionless).
-
-The value ``z`` uses the half-draw standard error. The limit comes from
-the earlier V(w) substitution check (math spec, addendum R3).
-"""
-
-
 def dependence_bias(
     weight: np.ndarray,
     errors: tuple[np.ndarray, np.ndarray],
@@ -1434,7 +1419,7 @@ def difference_row(
     return row
 
 
-def add_holm(rows: dict[str, dict], alpha: float = 0.05) -> None:
+def add_holm(rows: dict[str, dict], alpha: float = FAMILY_ALPHA) -> None:
     """Add the Holm-adjusted p-values of a family to its rows, in place.
 
     Each row gets ``p_holm``, and ``detected`` if ``p_holm <= alpha``.
@@ -2049,7 +2034,7 @@ def pair_rows(
       interaction. A loss-ratio reading "lowers" gets the same words.
     * "no interaction gain detected", in all other cases.
     """
-    level = 1.0 - 0.05 / len(PAIRS)
+    level = 1.0 - FAMILY_ALPHA / len(PAIRS)
     rows = {}
     for j, k in PAIRS:
         name = CONDITIONS[j] + CONDITIONS[k]
@@ -2183,7 +2168,7 @@ def allocation_block(
             ),
         }
 
-    level_a = 1.0 - 0.05 / len(CONDITIONS)
+    level_a = 1.0 - FAMILY_ALPHA / len(CONDITIONS)
     drop = {}
     for j, name in enumerate(CONDITIONS):
         without = subset_key(tuple(c for c in FULL if c != j))
@@ -2322,7 +2307,7 @@ def _allocation_ladder(
         rungs.insert(rungs.index("ROIN"), "A5 (stored)")
     full = "ROIN"
     family = [k for k in rungs if k != full]
-    level = 1.0 - 0.05 / len(family)
+    level = 1.0 - FAMILY_ALPHA / len(family)
     vs_full = {}
     for name in family:
         row = difference_row(scores[name].mse, scores[full].mse, index, level)
@@ -2496,7 +2481,7 @@ def horizon_block(
     lyapunov_rank = c_row(t0_test)  # undefined: T0 = inf, ties count 1/2
 
     full_key = "ROIN"
-    level_a = 1.0 - 0.05 / len(CONDITIONS)
+    level_a = 1.0 - FAMILY_ALPHA / len(CONDITIONS)
     drop = {}
     for j, name in enumerate(CONDITIONS):
         without = subset_key(tuple(c for c in FULL if c != j))
@@ -2524,7 +2509,7 @@ def horizon_block(
         if k in pin
     ]
     family = [k for k in rungs if k != full_key]
-    level_d = 1.0 - 0.05 / len(family)
+    level_d = 1.0 - FAMILY_ALPHA / len(family)
     vs_full = {}
     for name in family:
         row = difference_row(pin[name], pin[full_key], index, level_d)

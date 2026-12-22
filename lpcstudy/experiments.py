@@ -32,6 +32,7 @@ from . import clip_sensitivity
 from .ablation import ablation_block
 from .allocation import deployable_profile, regime_regret
 from .config import StudyConfig
+from .criteria import V4_HALF_WIDTH
 from .data import SPLITS, SystemContext, make_rng
 from .dynamics import make_finite_growth
 from .dump import StateDump, entry_names, v4_arrays
@@ -292,7 +293,9 @@ def convergence_check(study: Study, cell: Cell) -> dict:
         )
     used = out.get(str(cfg.n_oracle_draws))
     out["used_M"] = cfg.n_oracle_draws
-    out["pass"] = bool(used is not None and used["median_half_width"] <= 0.05)
+    out["pass"] = bool(
+        used is not None and used["median_half_width"] <= V4_HALF_WIDTH
+    )
     return out
 
 

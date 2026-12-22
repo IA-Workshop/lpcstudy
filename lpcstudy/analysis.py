@@ -78,6 +78,26 @@ from .allocation import (
     state_horizon_target,
 )
 from .config import StudyConfig
+from .criteria import (
+    H1_LEVEL,
+    H1A_BAND,
+    H1B_BAND,
+    H1C_BAND,
+    H1D_BAND,
+    H2A_PARTIAL_BAND,
+    H2A_RANGE_BAND,
+    H2C_BAND,
+    H2C_CLOSED,
+    H2D_BAND,
+    H3A_ALPHA,
+    H3B_WEIGHT_BAND,
+    H3B_WEIGHT_CLOSED,
+    H3C_BOUND,
+    PRIMARY_LEVEL,
+    QN_SMALL,
+    SECONDARY_LEVEL,
+    V7_BAND,
+)
 from .data import make_rng, sklearn_seed
 from .dump import StateDump
 from .identifiers import check_keys
@@ -107,12 +127,8 @@ from .statistics import (
     spearman,
 )
 
-# Confidence level of the primary endpoints H2a, H2b and H3c
-# (dimensionless). The 5 % error rate is split over three endpoints
-# (Bonferroni).
-PRIMARY_LEVEL = 1.0 - 0.05 / 3.0
-# Confidence level of every other interval (dimensionless).
-H1_LEVEL = 0.95
+# The pre-registered levels, bands and bounds are in ``criteria``.
+
 # Names of the four columns of the deployable LPC profile, in column order:
 # recurrence, observability, instability and noise sensitivity.
 PROFILE_NAMES = (
@@ -135,34 +151,6 @@ H3B_LEAVES = 8
 
 See DEC-0008 A3 (verdict guards) in docs/agent/records/decisions.md.
 """
-H3A_ALPHA = 0.01
-"""Bound on each Holm-adjusted log-rank p of H3a (v3, section 2).
-
-Each adjusted p must be less than this value (dimensionless).
-"""
-H3C_BOUND = 1.05
-"""Bound on the upper end of the H3c MSE ratio (closed, dimensionless)."""
-
-# The pre-registered bands. Each band is (lower, upper) for the interval of
-# a statistic. If an edge is closed, an interval that touches it is inside.
-# The closed or open edges are part of the rule.
-#
-# H1a band on the ratio (1/d_fit) / (1/d_LB), closed (dimensionless).
-H1A_BAND = (0.75, 1.25)
-# H1b band on the slope, closed (dimensionless).
-H1B_BAND = (0.8, 1.2)
-# H1d band [0.7, inf) on each Spearman correlation, closed (dimensionless).
-H1D_BAND = (0.7, float("inf"))
-# H1c band on the PLP horizon ratio, closed (dimensionless).
-H1C_BAND = (0.8, 1.25)
-# H2c band: the upper bound must be less than 0. The edge 0 is open
-# (squared error units).
-H2C_BAND = (float("-inf"), 0.0)
-# Which edges of H2C_BAND are closed, (lower, upper).
-H2C_CLOSED = (True, False)
-# H2d band: the upper bound must be at most 0.10. The edge is closed
-# (dimensionless).
-H2D_BAND = (float("-inf"), 0.10)
 H1C_MIN_INTERVAL = 10
 """Fewest finite H1c ratios for which the code computes an interval.
 
@@ -190,7 +178,7 @@ def _boot(
     stat,
     n_items: int,
     rng: np.random.Generator,
-    level: float = 0.95,
+    level: float = SECONDARY_LEVEL,
 ) -> tuple[float, float, float, int]:
     """Return a block-bootstrap estimate, interval and dropped count.
 
@@ -312,7 +300,7 @@ def v7_efficiency(
         raise ValueError(
             f"V7 needs at least two distinct positive levels; got {levels}"
         )
-    low, high = 0.9, 1.1
+    low, high = V7_BAND
     bad = ~np.all(np.isfinite(deltas) & (deltas > 0), axis=1) | ~(
         np.isfinite(nu) & (nu > 0)
     )
@@ -1275,13 +1263,6 @@ def _oracle_profile(cell: Cell, split: str, config: StudyConfig) -> np.ndarray:
     )
 
 
-QN_SMALL = 0.05
-"""Q-N bound between a small and a substantial gain (v3, section 7).
-
-The gain is ``Delta R^2`` (dimensionless).
-"""
-
-
 def qn_regressor(seed: int) -> HistGradientBoostingRegressor:
     """Return the gradient-boosted regressor of Q-N (Methods v2, section M10).
 
@@ -1551,7 +1532,7 @@ def qn_profile_block(
     n_resamples: int,
     block: int,
     boot_seed: int | np.random.Generator,
-    level: float = 0.95,
+    level: float = SECONDARY_LEVEL,
     capture: dict | None = None,
 ) -> dict:
     """Return the Q-N gains ``Delta R^2`` of F4 over F3 for one profile.
@@ -1847,17 +1828,8 @@ def qn_noise_redundancy(
 
 
 # Research question 2 (RQ2, "decision", v3, section 2): does an allocation
-# from the conditions beat simple alternatives?
-H2A_RANGE_BAND = (-np.inf, 0.1)
-"""H2a part (i) band: the interval must be below 0.1, open edge.
-
-The statistic is the median range of ``w*`` (dimensionless).
-"""
-H2A_PARTIAL_BAND = (-0.1, 0.1)
-"""H2a part (ii) band: each interval must be inside this open band.
-
-The statistic is a partial correlation (dimensionless).
-"""
+# from the conditions beat simple alternatives? The H2a bands are in
+# ``criteria``.
 
 
 def quadratic_controls(seeds: np.ndarray) -> np.ndarray:
@@ -2680,17 +2652,17 @@ def h2b_knob_response(
         curve = {}
         for j, n in enumerate(sizes):
             mean_lo, mean_hi, mean_failed = percentile_interval(
-                values[:, j], 0.95
+                values[:, j], SECONDARY_LEVEL
             )
             med_lo, med_hi, med_failed = percentile_interval(
-                values[:, n_sizes + j], 0.95
+                values[:, n_sizes + j], SECONDARY_LEVEL
             )
             curve[str(n)] = {
                 "mean": float(weights[:, j].mean()),
                 "mean_ci": [mean_lo, mean_hi],
                 "median": float(np.median(weights[:, j])),
                 "median_ci": [med_lo, med_hi],
-                "level": 0.95,
+                "level": SECONDARY_LEVEL,
                 "n_states": int(len(weights)),
                 "n_failed_resamples": {
                     "mean": mean_failed,
@@ -2702,7 +2674,7 @@ def h2b_knob_response(
             pair = [(other, n) for n in H2B_LIBRARY_SIZES]
             gone = _missing_cells(library_cells, pair)
             fields, _, _ = (
-                _unavailable(0.95, gone, "mean_change")
+                _unavailable(SECONDARY_LEVEL, gone, "mean_change")
                 if gone
                 else _paired_change(
                     *(
@@ -2710,7 +2682,7 @@ def h2b_knob_response(
                         for key in pair
                     ),
                     config,
-                    0.95,
+                    SECONDARY_LEVEL,
                     (system, "h2b-library-change", f"{other:g}"),
                     "mean_change",
                 )
@@ -2826,13 +2798,13 @@ def h2e_noise_matching(
         wanted = [(rho, n) for n in H2E_LIBRARY_SIZES]
         missing = _missing_cells(library_cells, wanted)
         fields, verdict, reason = (
-            _unavailable(0.95, missing, "median_change")
+            _unavailable(SECONDARY_LEVEL, missing, "median_change")
             if missing
             else _paired_change(
                 corr[wanted[0]],
                 corr[wanted[1]],
                 config,
-                0.95,
+                SECONDARY_LEVEL,
                 (library_cells[wanted[0]].system, "h2e", f"{rho:g}"),
                 "median_change",
                 "median",
@@ -2976,12 +2948,12 @@ def h2c_state_dependence(
         config.bootstrap_resamples,
         config.bootstrap_block,
         make_rng(config.seed, system, "bootstrap", "H2c"),
-        0.95,
+        SECONDARY_LEVEL,
     )
     out["A4o_minus_A2"] = {
         "mean": boot.estimate,
         "ci": [boot.lower, boot.upper],
-        "level": 0.95,
+        "level": SECONDARY_LEVEL,
         "n_failed_resamples": boot.n_failed,
         "relative": boot.estimate / float(scores["A2"].state_mse_ref.mean()),
         "role": "reported",
@@ -3489,11 +3461,16 @@ def h3b_importances(
         axis=1
     )
     d_point = imp_t[lam] - imp_t[others].max()
-    w_lo, w_hi, w_failed = percentile_interval(values[:, lam], 0.95)
-    d_lo, d_hi, d_failed = percentile_interval(d_values, 0.95)
+    w_lo, w_hi, w_failed = percentile_interval(values[:, lam], SECONDARY_LEVEL)
+    d_lo, d_hi, d_failed = percentile_interval(d_values, SECONDARY_LEVEL)
     parts = {
         "weight_lambda": criterion_verdict(
-            imp_w[lam], w_lo, w_hi, (0.0, 0.2), (True, False), n_states=n_states
+            imp_w[lam],
+            w_lo,
+            w_hi,
+            H3B_WEIGHT_BAND,
+            H3B_WEIGHT_CLOSED,
+            n_states=n_states,
         ),
         "D": criterion_verdict(
             d_point, d_lo, d_hi, (0.0, np.inf), (False, True), n_states=n_states
@@ -3520,15 +3497,15 @@ def h3b_importances(
         "weight_lambda": {
             "importance": _finite_or_none(imp_w[lam]),
             "ci": [w_lo, w_hi],
-            "level": 0.95,
-            "band": [0.0, 0.2],
+            "level": SECONDARY_LEVEL,
+            "band": list(H3B_WEIGHT_BAND),
             "n_failed_resamples": w_failed,
             **_decision(*parts["weight_lambda"]),
         },
         "D": {
             "value": _finite_or_none(d_point),
             "ci": [d_lo, d_hi],
-            "level": 0.95,
+            "level": SECONDARY_LEVEL,
             "n_failed_resamples": d_failed,
             **_decision(*parts["D"]),
         },
