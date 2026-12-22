@@ -1,38 +1,45 @@
-"""Study pipeline: build cells, fit allocation rules, score them, count events.
+"""Run the study cells, fit the allocation rules, score them and count events.
 
-For each chaotic system the study forecasts many starting states with both the
-analog forecaster (CP) and the physics-based forecaster (PLP), then asks which
-blending weight ``w`` works best. This module is the assembly line for that
-work.
+The study blends an analog forecaster and a physics-based forecaster as
+``w e_C + (1 - w) e_P``. The *CP* forecaster (context parroting) copies the
+future of the nearest past delay vector. The *PLP* forecaster (latent-state
+propagation) estimates the hidden state, then integrates the known
+equations. ``e_C`` and ``e_P`` are their errors against the noise-free
+truth. The design is docs/study/proposal_and_methods_v3.md (v3).
 
-* ``Study`` builds (and caches) the system contexts and trained state
-  estimators, and runs a *cell*: one forecast experiment at one noise level and
-  library size. A cell holds, for every starting state, the oracle moments (the
-  mean and mean-square errors that define the best possible weight) and,
-  optionally, the evaluation draws (noisy forecasts used to judge deployable
-  rules).
-* ``fit_rules`` learns the allocation rules (how to choose ``w``) on the
-  construction and calibration splits. ``rule_weights`` and ``score_rules``
-  apply them to the test split and measure their errors and horizons.
-* Every time the code clips, replaces or falls back (PRIME.4), a counter is
-  recorded. The ``cell_handling``, ``fit_block`` and related functions gather
-  these counts into the ``handling`` block of ``results.json``, so nothing
-  happens silently.
+A *state* is a start point of a forecast on the trajectory. A *cell* is one
+combination (system, noise level, library size, variant). A cell holds, for
+each state, the *oracle moments* ``E[e_C^2]``, ``E[e_P^2]`` and
+``E[e_C e_P]`` over the noise draws. These moments fix the best weight
+``w*`` (Theorem P1, proposal_and_methods_v3.md). A cell can also hold the
+*evaluation draws*: noisy forecasts that score the deployable rules. An
+*allocation rule* is a method that chooses ``w`` for each state and horizon.
+The rules have the v3 labels A0 to A5, A4o and A* (v3, section 5).
 
-``experiments`` calls this module, and ``analysis``, ``clip_sensitivity``,
-``report`` and ``dump`` read its results. It calls ``ensemble``, ``oracle``,
-``allocation``, ``estimation`` and ``statistics``. Read ``Study.run_cell``
-first, then ``fit_rules`` and ``score_rules``.
+The main parts are these:
+
+* ``Study`` builds and caches the system contexts and the trained state
+  estimators. ``Study.run_cell`` computes one cell.
+* ``fit_rules`` fits the allocation rules on the construction and
+  calibration splits. ``rule_weights`` and ``score_rules`` apply the rules
+  to the test split, and measure their errors and horizons.
+* Each clip, replacement and fallback in the code adds to a counter.
+  ``cell_handling``, ``fit_block`` and the related functions collect these
+  counts in the ``handling`` block of ``results.json``. Thus no special case
+  is silent.
+
+``experiments`` calls this module. ``analysis``, ``clip_sensitivity``,
+``report`` and ``dump`` read its results. Read ``Study.run_cell`` first,
+then ``fit_rules`` and ``score_rules``.
 
 Vocabulary
 ----------
-cell
-    One (system, noise level, library size, variant) combination.
 core cell
-    ``rho = 1% sigma_x``, ``n_lib = 10^4``: all splits, all horizons
-    ``1..H_max``.
+    The cell with ``rho = 1% sigma_x`` and ``n_lib = 10^4``. It has all
+    splits and all horizons ``1..H_max``.
 sweep cell
-    Any other (rho, n_lib): test-sweep states only, evaluation horizons only.
+    A cell at another (rho, n_lib). It has only the test-sweep states and
+    only the evaluation horizons.
 """
 
 from __future__ import annotations
@@ -97,7 +104,15 @@ LOG = logging.getLogger("lpcstudy")
 
 @dataclass
 class SplitData:
-    """Oracle moments and evaluation draws of one split in one cell."""
+    """Hold the oracle moments and evaluation draws of one split of a cell.
+
+    Attributes
+    ----------
+    moments : EnsembleMoments
+        Oracle moments of the states of the split.
+    evals : EvaluationDraws or None
+        Evaluation draws, or None if the cell has no evaluation draws.
+    """
 
     moments: EnsembleMoments
     evals: EvaluationDraws | None
@@ -105,27 +120,29 @@ class SplitData:
 
 @dataclass
 class Cell:
-    """The results of one cell (one forecast experiment).
+    """Hold the results of one cell.
 
     Attributes
     ----------
     system : str
         System name.
     noise : float
-        Noise level.
+        Noise level rho, as a fraction of sigma_x (dimensionless).
     library_size : int
-        Library size.
+        Number of points in the analog library.
     label : str
-        Variant label (``"base"`` unless a robustness variant).
+        Variant label. It is ``"base"`` for a cell that is not a robustness
+        variant.
     setup : ForecastSetup
         The two forecasters.
     splits : dict[str, SplitData]
-        Data per split (core cells: all three; sweep cells: ``"test"`` only,
-        restricted to the test-sweep states).
+        Data for each split. A core cell has all three splits. A sweep cell
+        has only ``"test"``, with only the test-sweep states.
     oracles : dict[str, StateOracles]
-        Oracle state quantities per split (same restriction).
+        Oracle quantities of the states for each split, with the same
+        restriction.
     horizons : np.ndarray
-        Horizons at which moments and evaluations are stored.
+        Horizons of the stored moments and evaluations (steps).
     """
 
     system: str
@@ -139,13 +156,31 @@ class Cell:
 
     @property
     def ctx(self) -> SystemContext:
-        """The system context (trajectory, embedding and splits)."""
+        """Return the system context (trajectory, embedding and splits)."""
         return self.setup.ctx
 
 
 @dataclass
 class FittedRules:
-    """The allocation rules fitted on construction and calibration data."""
+    """Hold the allocation rules fitted on construction and calibration data.
+
+    Attributes
+    ----------
+    proxies : ProfileProxies
+        Fitted deployable proxies of the seeds and of the observability.
+    global_weights : np.ndarray
+        Rule A2 weight for each horizon 1..H_max, shape ``(H_max,)``
+        (dimensionless).
+    predictor : ErrorPredictor
+        Rule A3 error predictor.
+    regimes : dict[int, RegimeMap]
+        Calibrated rule A5 regime maps, by the number of regimes ``K``.
+    chosen_regimes : int
+        The chosen ``K``.
+    handled : dict[str, object]
+        Counters of the fit (``fit_counters``). Empty if the rules do not
+        come from ``fit_rules``.
+    """
 
     proxies: ProfileProxies
     global_weights: np.ndarray
@@ -156,7 +191,11 @@ class FittedRules:
 
 
 def allocator_grid(config: StudyConfig) -> np.ndarray:
-    """Return the horizons at which the error-predictor allocator is trained."""
+    """Return the horizons at which rule A3 is trained (steps).
+
+    The grid is 1, ``H_max``, the evaluation horizons, and each multiple of
+    one Lyapunov time up to ``H_max``, sorted and without duplicates.
+    """
     lt = config.steps_per_lyapunov
     grid = {
         1,
@@ -168,22 +207,23 @@ def allocator_grid(config: StudyConfig) -> np.ndarray:
 
 
 class Study:
-    """Caches contexts and forecasters, and runs cells.
+    """Cache the contexts and forecasters, and run the cells.
 
-    Building a system context or training a state estimator is slow, so each
-    is made once and reused by every cell that needs it. The study also keeps
-    the handling records (the counts of clips, replacements and fallbacks)
-    that the cells produce.
+    A system context and a trained state estimator take much time to make.
+    Thus the study makes each one once, and each cell that needs it uses
+    the same copy. The study also keeps the *handling records*: the counts
+    of clips, replacements and fallbacks that the cells make.
 
     Parameters
     ----------
     config : StudyConfig
         Study configuration.
     out_dir : Path
-        Output directory (caches live in ``out_dir / "cache"``).
+        Output directory. The caches are in ``out_dir / "cache"``.
     """
 
     def __init__(self, config: StudyConfig, out_dir: Path) -> None:
+        """Make the cache directory and the empty caches and records."""
         self.config = config
         self.out_dir = out_dir
         self.cache_dir = out_dir / "cache"
@@ -199,14 +239,23 @@ class Study:
         self.estimator_log: dict[str, dict] = {}
         self.core_cells: dict[str, Cell] = {}
         self.fitted: dict[str, FittedRules] = {}
-        # The opt-in state dump (WU-0003.7b); a read-only collector.
+        # Optional dump of the per-state data. It only collects data. It
+        # changes no result.
         self.dump: StateDump | None = None
 
-    # ------------------------------------------------------------------ setup
+    # Contexts, forecasters and shared noise.
     def context(
         self, system: str, embed_dim: int | None = None
     ) -> SystemContext:
-        """Return the system context, building it on first use."""
+        """Return the system context. Build it at the first call.
+
+        Parameters
+        ----------
+        system : str
+            System name.
+        embed_dim : int, optional
+            Embedding dimension. None selects ``config.embedding_dim``.
+        """
         key = (system, embed_dim or self.config.embedding_dim)
         if key not in self._contexts:
             start = time.time()
@@ -230,20 +279,22 @@ class Study:
     ) -> ForecastSetup:
         """Return the forecasters at one noise level.
 
-        The state estimator (a small neural network) is trained once per noise
-        level and shared by every setup at that level.
+        The state estimator is a small neural network. The study trains it
+        once for each noise level, and all setups at that level share it.
 
         Parameters
         ----------
         ctx : SystemContext
             System context.
         noise : float
-            Noise level ``rho``.
+            Noise level ``rho``, as a fraction of sigma_x (dimensionless).
         misspec : float, optional
-            Relative random perturbation of the PLP model parameters (a
-            deliberately wrong physics model, for robustness checks).
+            Relative change of each PLP model parameter (dimensionless).
+            Each parameter is multiplied by ``1 + misspec`` or
+            ``1 - misspec``, with a random sign. This gives an intentionally
+            wrong physics model for the robustness checks.
         n_analogs : int, optional
-            Number of analogs CP averages.
+            Number of analogs that CP averages.
 
         Returns
         -------
@@ -257,8 +308,7 @@ class Study:
         network = self._networks.get(base_key)
         if network is None:
             start = time.time()
-            # One fresh stream per width (WU-0002.14; seed code: needs owner
-            # review before freeze).
+            # Each candidate network width gets its own random stream.
             network, losses = train_estimator(
                 ctx.estimator_inputs,
                 ctx.estimator_targets,
@@ -321,11 +371,11 @@ class Study:
         n_draws: int,
         width: int,
     ) -> np.ndarray:
-        """Return standard-normal noise shared across noise levels and sizes.
+        """Return standard-normal noise that all noise levels and sizes share.
 
-        The same unit noise is scaled by ``rho`` at each noise level, so
-        cells that differ only in ``rho`` or library size see the same random
-        numbers (a fair comparison).
+        Each noise level multiplies the same unit noise by ``rho``. Thus two
+        cells that differ only in ``rho`` or library size use the same random
+        numbers, and their comparison is fair.
 
         Parameters
         ----------
@@ -334,17 +384,19 @@ class Study:
         split : str
             Split name.
         purpose : str
-            ``"oracle"``, ``"eval"``, ``"verify"`` or ``"convergence"``.
+            Stream label, for example ``"oracle"``, ``"eval"``, ``"verify"``,
+            ``"noise-sensitivity"`` or ``"convergence"``.
         n_draws : int
-            Draws per state.
+            Number of draws for each state.
         width : int
-            Trailing dimension (``D`` for query noise, ``H_max`` for
-            verification).
+            Last dimension: ``D`` for the noise of the query, ``H_max`` for
+            the verification noise.
 
         Returns
         -------
         np.ndarray
-            Array ``(n_split, n_draws, width)``.
+            Unit noise (dimensionless), shape ``(n_split, n_draws, width)``.
+            Here ``n_split`` is the number of states of the split.
         """
         rng = make_rng(
             self.config.seed, ctx.spec.name, ctx.embed_dim, split, purpose
@@ -353,7 +405,11 @@ class Study:
         return rng.standard_normal((n_split, n_draws, width))
 
     def state_oracles(self, ctx: SystemContext, split: str) -> StateOracles:
-        """Return the oracle state quantities (cached; no noise or library)."""
+        """Return the oracle quantities of the states of a split.
+
+        The quantities do not depend on the noise level or the library, so
+        the study computes them once and caches them.
+        """
         key = (ctx.spec.name, ctx.embed_dim, ctx.delay, split)
         if key not in self._oracles:
             self._oracles[key] = state_oracles(
@@ -361,24 +417,26 @@ class Study:
             )
         return self._oracles[key]
 
-    # ---------------------------------------------------------- handling
+    # Handling records.
     def record_cell(
         self, system: str, label: str, block_id: str, record: dict
     ) -> None:
-        """Store the handling record of a cell or check block.
+        """Store the handling record of a cell or of a validation check.
 
-        A block id is stored once; storing it again replaces the old record.
+        The study keeps one record for each block id. A second record with
+        the same id replaces the first.
 
         Parameters
         ----------
         system : str
             System name.
         label : str
-            Variant label; ``"base"`` goes to the handling of the system, any
-            other label to its robustness handling.
+            Variant label. The label ``"base"`` goes to the handling of the
+            system. Each other label goes to its robustness handling.
         block_id : str
-            Cell id (:func:`cell_id`) or check id (``V3-cp-horizon``,
-            ``V4-convergence``).
+            Cell id (:func:`cell_id`), or the id of a validation check:
+            ``V3-cp-horizon`` (CP horizon check) or ``V4-convergence``
+            (convergence of the oracle weight in the number of draws).
         record : dict
             Output of :func:`cell_handling` or :func:`check_record`.
         """
@@ -386,27 +444,28 @@ class Study:
         self._records.setdefault((system, scope), {})[block_id] = record
 
     def record_rules(self, system: str, cell: Cell, rules: FittedRules) -> None:
-        """Store the evaluation block and fit counters of fitted rules.
+        """Store the evaluation block and the fit counters of fitted rules.
 
-        The proxy-dependent counters (D3, D6 of the mathematics review) exist
-        only after ``fit_rules``, so they are added to the record of the cell
-        here. The fit of the main system goes to its ``fitting`` block; the fit
-        of a robustness variant goes inside the record of its cell.
+        Some counters use the fitted proxies (``evaluation_block``). They
+        exist only after ``fit_rules``, so this method adds them to the
+        record of the cell. The fit of the main system goes to its
+        ``fitting`` block. The fit of a robustness variant goes in the record
+        of its cell.
 
         Parameters
         ----------
         system : str
             System name.
         cell : Cell
-            Core cell (already recorded by ``run_cell``).
+            Core cell that ``run_cell`` has recorded.
         rules : FittedRules
             Rules fitted on that cell.
 
         Raises
         ------
         ValueError
-            If the cell was not recorded by ``run_cell``, or the rules carry
-            no counters.
+            If ``run_cell`` did not record the cell, or the rules have no
+            counters.
         """
         if not rules.handled:
             raise ValueError(
@@ -434,7 +493,11 @@ class Study:
             record["fitting"] = fit
 
     def record_skipped_variant(self, system: str, label: str) -> None:
-        """Count a robustness variant that was not run (DEF-0025)."""
+        """Count a robustness variant that the study did not run.
+
+        ``experiments.run_handling`` writes the count of
+        ``skipped_variants`` to the results and to the run log.
+        """
         self.skipped_variants.setdefault(system, []).append(label)
 
     def record_failed_variant(self, system: str, label: str) -> None:
@@ -445,7 +508,11 @@ class Study:
         self.failed_variants.setdefault(system, []).append(label)
 
     def _oracle_blocks(self, system: str, main: bool) -> dict[str, dict]:
-        """Return the oracle counters of a system's cached state oracles."""
+        """Return the oracle counters of the cached state oracles of a system.
+
+        ``main`` True selects the main embedding dimension. False selects
+        each other dimension, with the key ``"<split>|D=<dim>"``.
+        """
         out = {}
         for (name, embed_dim, _delay, split), oracles in self._oracles.items():
             default = embed_dim == self.config.embedding_dim
@@ -466,18 +533,18 @@ class Study:
         system : str
             System name.
         result_counts : dict[str, int]
-            Copy of the counts the hypothesis results already carry
+            Copy of the counts that the hypothesis results already hold
             (``collect_result_counts``).
 
         Returns
         -------
         dict
-            ``schema``, ``cells``, ``oracles``, ``fitting``,
-            ``result_counts`` and ``totals`` (every counter of
-            ``ALL_COUNTERS`` as an int, the sum over cells, their evaluation
-            sub-blocks, the oracles and the fit). A system with several
-            estimator starts also has ``lm_starts`` (``start_blocks``); the
-            single-start systems have no such key.
+            Keys ``schema``, ``cells``, ``oracles``, ``fitting``,
+            ``result_counts`` and ``totals``. ``totals`` has each counter of
+            ``ALL_COUNTERS`` as an int: the sum over the cells, their
+            evaluation sub-blocks, the oracles and the fit. A system with
+            more than one estimator start also has ``lm_starts``
+            (``start_blocks``). A system with one start has no such key.
         """
         cells = dict(self._records.get((system, "main"), {}))
         oracles = self._oracle_blocks(system, main=True)
@@ -497,31 +564,31 @@ class Study:
         return block
 
     def start_blocks(self, system: str, main: bool) -> dict[str, dict]:
-        """Return the start-selection tallies of a system's estimators.
+        """Return the start-selection counts of the estimators of a system.
 
-        One entry per forecast setup whose estimator has several starts
-        (WU-0039, F1 and F2), keyed by the setup key ``(system, D, delay,
-        rho, misspec, n_analogs)`` as text, with the value of
-        ``StateEstimator.start_record``. It pools every estimate the setup
-        made in the run (all cells and kinds at that noise level). The
-        counts are report-only: no verdict reads them, and they are not in
-        ``totals`` (PRIME.4: reported, never silent).
+        An *estimator start* is one initial guess of the Levenberg-Marquardt
+        state fit. The result has one entry for each forecast setup whose
+        estimator has more than one start. The key is the setup key
+        ``(system, D, delay, rho, misspec, n_analogs)`` as text. The value is
+        ``StateEstimator.start_record``, over all estimates of the setup in
+        the run (all cells and kinds at that noise level). The counts are
+        only reported. No verdict reads them, and they are not in ``totals``.
 
         Parameters
         ----------
         system : str
             System name.
         main : bool
-            ``True`` for the setups of the main analysis (the main embedding
-            dimension, no misspecification, one analog); ``False`` for the
-            robustness variants (every other setup). The robustness variants
-            never call a main setup's estimator, so each tally is complete
-            when its block is written.
+            True selects the setups of the main analysis: the main embedding
+            dimension, no misspecification and one analog. False selects the
+            robustness variants (all other setups). A robustness variant
+            never calls the estimator of a main setup. Thus each count is
+            complete when the study writes its block.
 
         Returns
         -------
         dict[str, dict]
-            Empty for a single-start system.
+            The counts. The dict is empty for a system with one start.
         """
         out: dict[str, dict] = {}
         for key, setup in self._setups.items():
@@ -543,17 +610,24 @@ class Study:
     def robustness_handling(
         self, system: str, result_counts: dict[str, int]
     ) -> dict:
-        """Return the handling of one system's robustness variants.
+        """Return the handling block of the robustness variants of a system.
 
-        This is not part of the totals of the system.
+        This block is not part of the totals of the system.
+
+        Parameters
+        ----------
+        system : str
+            System name.
+        result_counts : dict[str, int]
+            Copy of the counts that the variant results already hold.
 
         Returns
         -------
         dict
-            ``cells`` (variant cells, each with its ``evaluation`` and
-            ``fitting``), ``oracles`` (variant embedding dimensions),
-            ``result_counts`` and ``totals``; ``lm_starts`` for a system with
-            several estimator starts (``start_blocks``).
+            Keys ``cells`` (variant cells, each with its ``evaluation`` and
+            ``fitting``), ``oracles`` (the variant embedding dimensions),
+            ``result_counts`` and ``totals``. A system with more than one
+            estimator start also has ``lm_starts`` (``start_blocks``).
         """
         cells = dict(self._records.get((system, "robustness"), {}))
         oracles = self._oracle_blocks(system, main=False)
@@ -568,7 +642,7 @@ class Study:
             block["lm_starts"] = starts
         return block
 
-    # ------------------------------------------------------------------ cells
+    # Cells.
     def run_cell(
         self,
         system: str,
@@ -581,30 +655,33 @@ class Study:
         misspec: float = 0.0,
         n_analogs: int = 1,
     ) -> Cell:
-        """Compute oracle moments (and optionally evaluation draws) of a cell.
+        """Compute the oracle moments of a cell, and the evaluation draws.
+
+        The method also stores the handling record of the cell.
 
         Parameters
         ----------
         system : str
             System name.
         noise : float
-            Noise level.
+            Noise level rho, as a fraction of sigma_x (dimensionless).
         library_size : int
-            Library size.
+            Number of points in the analog library.
         core : bool
-            Core cell (all splits, horizons ``1..H_max``) or sweep cell
-            (test-sweep states, evaluation horizons).
+            True for a core cell (all splits, horizons ``1..H_max``). False
+            for a sweep cell (test-sweep states, evaluation horizons).
         with_evals : bool
-            Also compute evaluation draws (needed wherever rules are
-            evaluated).
+            If True, also compute the evaluation draws. The scores of the
+            rules need them.
         label : str, optional
             Variant label.
         embed_dim : int, optional
-            Embedding-dimension override.
+            Embedding dimension. None selects ``config.embedding_dim``.
         misspec : float, optional
-            Relative parameter perturbation of the PLP model.
+            Relative change of the PLP model parameters (``setup``)
+            (dimensionless).
         n_analogs : int, optional
-            CP analog count.
+            Number of analogs that CP averages.
 
         Returns
         -------
@@ -654,7 +731,8 @@ class Study:
                 reference_horizon=cfg.reference_horizon,
                 half_out=halves,
             )
-            if halves is not None:  # a copy of sums of the same draws
+            # The halves are a copy of sums of the same draws.
+            if halves is not None:
                 self.dump.record_halves(
                     system, noise, library_size, core, horizons, halves
                 )
@@ -730,34 +808,37 @@ class Study:
         )
 
 
-# ------------------------------------------------- handling counters
+# Handling counters.
 def moment_counters(
     moments: EnsembleMoments, reference_horizon: int
 ) -> dict[str, int]:
-    """Count special cases in the stored moment arrays (DEF-0001).
+    """Count the special cases in the stored moment arrays.
 
-    These counters come from the stored arrays, so no instrumentation is
-    needed.
+    The counts come from the stored arrays, so the moment code needs no
+    extra counters. A *sentinel* is a counter that is expected to stay 0.
 
-    * ``zero_variance_corr``: moment entries (state, horizon) whose CP **or**
-      PLP error is constant over the oracle draws, so the correlation was set
-      to 0 (the union D4 of the mathematics review); ``_cp`` and ``_plp`` are
-      its parts, so ``zero_variance_corr == _cp + _plp - both``. It counts all
-      horizons; the ``H_ref`` slice is the one H2e reports.
-    * ``curvature_floor``: entries with ``c = E[(e_C - e_P)^2] < 1e-300`` (the
-      expression of ``oracle.curvature``, so negatives from cancellation
-      count); under P1(a) ``c >= rho^2 / k``, so this is a sentinel (an alarm
-      that should never ring).
-    * ``decisive_floor``: states with ``E[e_P^2] < 1e-300`` at ``H_ref`` (the
-      floor of the decisive ratio in ``score_rules``); also a sentinel.
+    * ``zero_variance_corr``: moment entries (state, horizon) where the CP
+      error or the PLP error is constant over the oracle draws. The code
+      sets the correlation of such an entry to 0. ``_cp`` and ``_plp`` are
+      the two parts, so ``zero_variance_corr == _cp + _plp - both``. The
+      count is over all horizons. H2e, "noise matching" (v3, section 2),
+      reports the ``H_ref`` slice.
+    * ``curvature_floor``: entries with ``kappa = E[(e_C - e_P)^2] < 1e-300``,
+      by the expression of ``oracle.curvature``. Thus negative values from
+      cancellation also count. Theorem P1(a) gives ``kappa >= rho^2 / k``,
+      with ``k`` the number of analogs that CP averages. Thus this counter
+      is a sentinel.
+    * ``decisive_floor``: states with ``E[e_P^2] < 1e-300`` at ``H_ref``.
+      This is the floor of the decisive ratio in ``score_rules``. It is
+      also a sentinel.
 
     Parameters
     ----------
     moments : EnsembleMoments
-        Oracle moments of a cell split, built by ``ensemble_moments`` (they
-        carry the masks).
+        Oracle moments of a split of a cell, from ``ensemble_moments``,
+        with the constancy masks.
     reference_horizon : int
-        ``H_ref`` in steps.
+        Reference horizon ``H_ref`` (steps).
 
     Returns
     -------
@@ -767,8 +848,8 @@ def moment_counters(
     Raises
     ------
     ValueError
-        If the moments carry no ``cp_constant`` and ``plp_constant``, or
-        ``H_ref`` is not among the horizons.
+        If the moments have no ``cp_constant`` or no ``plp_constant``, or if
+        ``H_ref`` is not one of the horizons.
     """
     if moments.cp_constant is None or moments.plp_constant is None:
         raise ValueError(
@@ -790,26 +871,26 @@ def moment_counters(
     }
 
 
-# ---------------------------------------------------------------------- fitting
+# Fitting.
 def fit_rules(cells: list[Cell], config: StudyConfig) -> FittedRules:
-    """Fit A2, A3, the seed proxies and the regime maps on core cells (pooled).
+    """Fit the seed proxies and rules A2, A3 and A5 on the pooled core cells.
 
-    The rules are the ways of choosing the blending weight ``w``: a single
-    global weight (A2), a neural error predictor (A3), and a small decision
-    tree that sorts states into regimes with one weight each (A5). All are
-    fitted on the construction split and tuned on the calibration split.
+    Rule A2 is one global weight for each horizon. Rule A3 is a neural
+    network that predicts the two errors. Rule A5 is a regression tree that
+    puts the states into regimes, with one weight for each regime. The fit
+    uses the construction split. Rule A5 also uses the calibration split.
 
     Parameters
     ----------
     cells : list[Cell]
-        Core cells (one for in-system fitting).
+        Core cells. A fit in one system uses one cell.
     config : StudyConfig
         Study configuration.
 
     Returns
     -------
     FittedRules
-        Fitted rules.
+        The fitted rules, with the counters of the fit.
     """
     href_col = config.reference_horizon - 1
     noise = cells[0].noise
@@ -895,35 +976,34 @@ def fit_regime_maps(
     fallback: np.ndarray,
     config: StudyConfig,
 ) -> tuple[dict[int, RegimeMap], int]:
-    """Fit and calibrate the A5 regime maps for every ``K``, and choose ``K``.
+    """Fit and calibrate the rule A5 regime maps for each ``K``, choose ``K``.
 
-    One tree per ``K`` of ``config.regime_counts`` is fitted on the
-    construction profiles (:func:`fit_regime_tree`), its leaf weights are set
-    on calibration (:func:`calibrate_regimes`) and ``K`` is chosen by the v3
-    rule (:func:`_choose_regimes`). :func:`fit_rules` calls it with the four
-    deployable coordinates; ablation (b3) of WU-0039b calls it with three.
+    For each ``K`` of ``config.regime_counts``, the function fits one tree
+    on the construction profiles (:func:`fit_regime_tree`). It sets the leaf
+    weights on calibration (:func:`calibrate_regimes`). The v3 rule chooses
+    ``K`` (:func:`_choose_regimes`). :func:`fit_rules` gives all four
+    deployable coordinates. ``ablation.a5_ablation_block`` gives three.
 
     Parameters
     ----------
     con_profile, cal_profile : np.ndarray
         Deployable profiles of the construction and calibration splits,
-        shape ``(n, E, p)``.
+        shape ``(n, E, p)``: ``n`` states, ``E`` draws, ``p`` coordinates.
     w_target, t_target : np.ndarray
-        Tree targets per construction state: ``w*(H_ref)`` and the log
-        characteristic horizon.
-    cal_moments : EnsembleMoments
-        Calibration oracle moments.
-    cal_evals : EvaluationDraws
-        Calibration evaluation draws.
+        Tree targets of each construction state: ``w*(H_ref)``
+        (dimensionless) and the log of the characteristic horizon.
+    cal_moments, cal_evals : EnsembleMoments, EvaluationDraws
+        Oracle moments and evaluation draws of the calibration split.
     fallback : np.ndarray
-        Weights of an empty regime (A2), shape ``(nH,)``.
+        Weights of an empty regime (rule A2), shape ``(nH,)`` for ``nH``
+        horizons (dimensionless).
     config : StudyConfig
         Study configuration.
 
     Returns
     -------
     tuple[dict[int, RegimeMap], int]
-        The calibrated maps by ``K`` and the chosen ``K``.
+        The calibrated maps by ``K``, and the chosen ``K``.
     """
     regimes: dict[int, RegimeMap] = {}
     for n_reg in config.regime_counts:
@@ -950,8 +1030,8 @@ FIT_COUNTERS: tuple[str, ...] = (
 )
 """Scalar counters of one ``fit_rules`` call.
 
-``empty_regime_fallback_by_K`` (a dict keyed by the string of ``K``) comes with
-them in ``FittedRules.handled``."""
+``FittedRules.handled`` also holds ``empty_regime_fallback_by_K``, a dict
+with the string of ``K`` as key."""
 
 
 def fit_counters(
@@ -960,18 +1040,18 @@ def fit_counters(
     a2_floor: int,
     target_constant: int,
 ) -> dict[str, object]:
-    """Count the special cases of one rule fit (DEF-0001).
+    """Count the special cases of one rule fit.
 
-    Q4 of DEC-0017 renames the ROADMAP key.
-
-    * ``empty_regime_fallback``: (K, regime) pairs with no calibration (state,
-      draw), summed over all fitted ``K``, with ``empty_regime_fallback_by_K``
-      and the count at the chosen ``K`` (``empty_regime_fallback_chosen``: only
-      the chosen ``K`` reaches A5 and H3).
-    * ``pooled_curvature_floor``: the A2 pool plus every regime pool of every
-      ``K`` whose summed curvature was below ``1e-300`` at some horizon (summed
-      over horizons).
-    * ``regime_target_constant``: constant tree targets, once per fit (D7).
+    * ``empty_regime_fallback``: (K, regime) pairs with no calibration
+      (state, draw), summed over all fitted ``K``. The count for each ``K``
+      is in ``empty_regime_fallback_by_K``. The count at the chosen ``K`` is
+      ``empty_regime_fallback_chosen``. Only the chosen ``K`` goes into rule
+      A5 and the H3 hypotheses.
+    * ``pooled_curvature_floor``: (pool, horizon) pairs where the summed
+      curvature of the pool is below ``1e-300``. The pools are the A2 pool
+      and each regime pool of each ``K``.
+    * ``regime_target_constant``: constant tree targets, counted once for
+      each fit.
 
     Parameters
     ----------
@@ -980,7 +1060,7 @@ def fit_counters(
     chosen : int
         The chosen ``K``.
     a2_floor : int
-        :func:`pooled_floor_count` of the A2 pool.
+        :func:`pooled_floor_count` of the rule A2 pool.
     target_constant : int
         :func:`constant_target_count` of the tree targets.
 
@@ -1001,13 +1081,13 @@ def fit_counters(
     }
 
 
-# ------------------------------------------------- the handling block
+# The handling block.
 HANDLING_SCHEMA: str = "lpcstudy.handling/2"
 """Schema id of the handling block.
 
-``/2`` (WU-0005.4) adds the ``lm`` block of each cell and the counters
-``lm_nonfinite_cost`` and ``lm_nonfinite_jacobian``; nothing of ``/1`` is
-removed or changed."""
+Version 2 adds the ``lm`` block of each cell and the counters
+``lm_nonfinite_cost`` and ``lm_nonfinite_jacobian`` to version 1. It does not
+remove or change a part of version 1."""
 
 CELL_COUNTERS: tuple[str, ...] = (
     "invariant_mean_replacements",
@@ -1028,17 +1108,19 @@ CELL_COUNTERS: tuple[str, ...] = (
     "lm_nonfinite_cost",
     "lm_nonfinite_jacobian",
 )
-"""Counters of a cell record (per kind and in total).
+"""Counters of a cell record, for each kind and in total.
 
-They are ``DRAW_COUNTERS`` and ``ENTRY_COUNTERS`` (from ``ensemble``), their
-sum ``error_clips``, and ``moment_counters``."""
+They are ``DRAW_COUNTERS`` and ``ENTRY_COUNTERS`` (from ``ensemble``), the
+sum ``error_clips`` of the entry counters, and the ``moment_counters``."""
 
 EVALUATION_COUNTERS: tuple[str, ...] = (
     "nu_cap_clips",
     "closed_form_floor_a4",
     "closed_form_floor_a4o",
 )
-"""Proxy-dependent counters of the ``evaluation`` block of a core cell."""
+"""Counters of the ``evaluation`` block of a core cell.
+
+They depend on the fitted proxies (``evaluation_block``)."""
 
 ALL_COUNTERS: tuple[str, ...] = (
     *CELL_COUNTERS,
@@ -1046,14 +1128,16 @@ ALL_COUNTERS: tuple[str, ...] = (
     *EVALUATION_COUNTERS,
     *FIT_COUNTERS,
 )
-"""Every counter name; the ``totals`` of a block carry exactly these keys."""
+"""All counter names. The ``totals`` of a block have exactly these keys."""
 
 KINDS: tuple[str, ...] = ("oracle", "eval", "check")
-"""Where the counts of a cell record come from.
+"""Sources of the counts of a cell record.
 
-They come from oracle draws, evaluation draws, or a validation check (V3, V4)
-that draws its own forecasts."""
+The sources are the oracle draws, the evaluation draws, and a validation
+check (V3 or V4) that makes its own forecasts."""
 
+# Denominators of a cell record. Each is the number of units that a counter
+# counts over, for example states or estimates.
 CELL_DENOMINATORS: tuple[str, ...] = (
     "estimates",
     "error_entries",
@@ -1092,23 +1176,27 @@ COUNTER_DENOMINATOR: dict[str, str | None] = {
     "pooled_curvature_floor": "pools",
     "regime_target_constant": "targets",
 }
-"""The denominator of each counter (a key of ``denominators`` of the block).
+"""Denominator of each counter, as a key of ``denominators`` of the block.
 
-``None`` marks a total that mixes CP and PLP entries, so it has no
+None marks a total that mixes CP and PLP entries. Such a total has no
 denominator."""
 
 
 def cell_id(label: str, noise: float, library_size: int, core: bool) -> str:
     """Return the id of a cell in ``handling.cells``.
 
-    The form is ``<label>|rho=<g>|n_lib=<n>|core`` (or ``sweep``).
+    The form is ``<label>|rho=<g>|n_lib=<n>|core``, or ``sweep`` in place of
+    ``core``.
     """
     kind = "core" if core else "sweep"
     return f"{label}|rho={noise:g}|n_lib={library_size}|{kind}"
 
 
 def _new_kind() -> dict:
-    """Return an empty record (all counts and denominators zero) of one kind."""
+    """Return an empty record of one kind, with all counts and denominators 0.
+
+    The record has the keys ``counts`` and ``denominators``.
+    """
     return {
         "counts": dict.fromkeys(CELL_COUNTERS, 0),
         "denominators": dict.fromkeys(CELL_DENOMINATORS, 0),
@@ -1122,7 +1210,23 @@ def _add_to_kind(
     moment: dict[str, int] | None,
     denominators: dict[str, int],
 ) -> None:
-    """Add per-state columns, entry totals and moment counters to a kind."""
+    """Add the per-state columns, entry totals and moment counters to a kind.
+
+    The function changes ``kind`` in place.
+
+    Parameters
+    ----------
+    kind : dict
+        Record of one kind (``_new_kind``). The function adds to it.
+    handled : np.ndarray
+        Per-state counts, one column for each name of ``DRAW_COUNTERS``.
+    clip_entries : dict[str, int]
+        Totals of ``ENTRY_COUNTERS``.
+    moment : dict[str, int] or None
+        Output of ``moment_counters``, or None.
+    denominators : dict[str, int]
+        Values to add to the denominators.
+    """
     counts = kind["counts"]
     for name in DRAW_COUNTERS:
         counts[name] += int(handled[:, DRAW_COLUMN[name]].sum())
@@ -1136,16 +1240,16 @@ def _add_to_kind(
 
 
 LMParts = dict[str, list[tuple[np.ndarray, np.ndarray, np.ndarray]]]
-"""Per kind, the ``(residual, accepted, late_progress)`` arrays of each
+"""For each kind, the ``(residual, accepted, late_progress)`` arrays of each
 computation of the cell."""
 
 
 def _lm_arrays(
     parts: list[tuple[np.ndarray, np.ndarray, np.ndarray]],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Flatten and join the arrays of several computations.
+    """Flatten and join the arrays of a number of computations.
 
-    If there are no computations, the arrays are empty.
+    If there are no computations, the three arrays are empty.
     """
     if not parts:
         return (
@@ -1161,29 +1265,30 @@ def _lm_arrays(
 def lm_block(parts: LMParts, noise: float, dof: int) -> dict:
     """Return the ``lm`` block of a cell record.
 
-    The block summarizes the Levenberg-Marquardt fits (the iterative search
-    that estimates each starting state from noisy data); NVVUQ.10, WU-0005.4.
+    The block gives a summary of the Levenberg-Marquardt fits. Each fit is
+    the iterative search that estimates one start state from noisy data.
 
     Parameters
     ----------
     parts : dict
-        ``KINDS`` name to the list of ``(residual, accepted, late_progress)``
-        arrays of each computation of that kind (a missing kind has none).
+        Map from a ``KINDS`` name to the list of ``(residual, accepted,
+        late_progress)`` arrays of each computation of that kind. A missing
+        kind has no computations.
     noise : float
-        Noise level ``rho`` of the cell.
+        Noise level ``rho`` of the cell (dimensionless).
     dof : int
-        Degrees of freedom ``D - m`` of the goodness-of-fit reference (stored
-        as ``gof_dof``): ``embed_dim - state dimension``, 4 for the main
-        systems.
+        Degrees of freedom ``D - m`` of the goodness-of-fit reference,
+        stored as ``gof_dof``. It is the embedding dimension minus the state
+        dimension, 4 for the main systems.
 
     Returns
     -------
     dict
-        ``lm_summary`` of all estimates of the cell, plus ``by_kind``: the
-        summary of each kind of ``KINDS`` (``n_estimates`` 0 and ``None``
-        values for a kind without estimates). It is not summed into ``totals``
-        (``sum_totals`` reads ``counts`` only). Report-only: no verdict reads
-        it. Needs owner review before freeze.
+        ``lm_summary`` of all estimates of the cell, and ``by_kind``: the
+        summary of each kind of ``KINDS``. A kind without estimates has
+        ``n_estimates`` 0 and None values. ``sum_totals`` reads only
+        ``counts``, so this block is not in ``totals``. The block is only
+        reported. No verdict reads it.
     """
     by_kind = {
         kind: lm_summary(*_lm_arrays(parts.get(kind, [])), noise, dof)
@@ -1194,10 +1299,11 @@ def lm_block(parts: LMParts, noise: float, dof: int) -> dict:
 
 
 def cell_record(kinds: dict[str, dict], lm: dict | None = None) -> dict:
-    """Assemble a cell record from its kinds (missing kinds are zero).
+    """Assemble a cell record from its kinds. A missing kind counts as 0.
 
-    Counts and denominators are the sums over ``KINDS``; ``by_kind`` keeps the
-    parts. ``lm`` is the ``lm_block`` (added under the key ``lm`` when given).
+    The counts and denominators are the sums over ``KINDS``. ``by_kind``
+    keeps the parts. If ``lm`` (the ``lm_block``) is given, the record has
+    it under the key ``lm``.
     """
     full = {kind: kinds.get(kind) or _new_kind() for kind in KINDS}
     record = {
@@ -1219,7 +1325,14 @@ def cell_record(kinds: dict[str, dict], lm: dict | None = None) -> dict:
 def _lm_part(
     source: EnsembleMoments | EvaluationDraws, name: str, shape: tuple[int, int]
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return the Levenberg-Marquardt arrays of a computation, shape checked."""
+    """Return the Levenberg-Marquardt arrays of a computation.
+
+    Raises
+    ------
+    ValueError
+        If an array is missing, or an array does not have the shape
+        ``shape``.
+    """
     arrays = tuple(getattr(source, field_name) for field_name in LM_FIELDS)
     if any(a is None for a in arrays):
         raise ValueError(
@@ -1243,39 +1356,41 @@ def cell_handling(
 ) -> dict:
     """Return the handling record of one cell, from the counts it stored.
 
-    The record sums over the splits: the oracle kind from the moments
-    (per-state ``handled``, the entry totals, and the moment-derived counters),
-    and the eval kind from the evaluation draws. Nothing is recomputed and
-    nothing is drawn.
+    The record sums over the splits. The oracle kind comes from the moments:
+    the per-state ``handled``, the entry totals and the moment counters. The
+    eval kind comes from the evaluation draws. The function computes no
+    forecast again and makes no random draw.
 
     Parameters
     ----------
     splits : dict[str, SplitData]
-        The splits of the cell as made by ``Study.run_cell``.
+        The splits of the cell, from ``Study.run_cell``.
     n_oracle_draws : int
-        Oracle draws per state ``M`` (the moments do not store it).
+        Number ``M`` of oracle draws for each state. The moments do not
+        store it.
     reference_horizon : int
-        ``H_ref`` in steps.
+        Reference horizon ``H_ref`` (steps).
     noise : float
-        Noise level ``rho`` of the cell (scales the goodness-of-fit reading of
-        the ``lm`` block).
+        Noise level ``rho`` of the cell (dimensionless). It scales the
+        goodness-of-fit reading of the ``lm`` block.
     dof : int
-        ``D - m`` of the cell (embedding dimension minus state dimension), the
-        degrees of freedom of the chi-square reference of ``c / rho^2``.
+        ``D - m`` of the cell: the embedding dimension minus the state
+        dimension. It is the number of degrees of freedom of the chi-square
+        reference of ``c / rho^2``.
 
     Returns
     -------
     dict
-        ``{counts, by_kind, denominators, lm}`` with every counter of
-        ``CELL_COUNTERS`` and every denominator of ``CELL_DENOMINATORS``
-        present, and the ``lm_block`` of the cell.
+        ``{counts, by_kind, denominators, lm}``, with each counter of
+        ``CELL_COUNTERS``, each denominator of ``CELL_DENOMINATORS``, and
+        the ``lm_block`` of the cell.
 
     Raises
     ------
     ValueError
-        If the moments or draws of a split carry no counts or no
-        Levenberg-Marquardt arrays (built by hand, or after a subset), or the
-        arrays do not have the shape of the draws.
+        If the moments or draws of a split have no counts or no
+        Levenberg-Marquardt arrays (made by hand, or after a subset). Also
+        if the arrays do not have the shape of the draws.
     """
     oracle, evaluation = _new_kind(), _new_kind()
     lm_parts: LMParts = {"oracle": [], "eval": []}
@@ -1339,37 +1454,37 @@ def check_record(
     dof: int,
     lm: tuple[np.ndarray, np.ndarray, np.ndarray],
 ) -> dict:
-    """Return the handling record of a validation check (V3, V4).
+    """Return the handling record of a validation check (V3 or V4).
 
-    These checks draw their own forecasts, so they are not cells.
+    These checks make their own forecasts, so they are not cells.
 
     Parameters
     ----------
     handled : dict[str, int]
-        Column sums of ``DrawBatch.handled`` by ``DRAW_COUNTERS`` name.
+        Column sums of ``DrawBatch.handled``, by ``DRAW_COUNTERS`` name.
     clip_entries : dict[str, int]
-        ``ENTRY_COUNTERS`` totals.
+        Totals of ``ENTRY_COUNTERS``.
     n_states, n_draws, n_horizons : int
-        Size of the check: states, draws per state, horizons.
+        Size of the check: states, draws for each state, horizons.
     noise : float
-        Noise level ``rho`` of the check.
+        Noise level ``rho`` of the check (dimensionless).
     dof : int
         ``D - m`` of the system of the check (see ``cell_handling``).
     lm : tuple of np.ndarray
-        ``(residual, accepted, late_progress)`` of the estimates of the check,
-        ``n_states * n_draws`` values each. They are summarized here and not
-        stored.
+        ``(residual, accepted, late_progress)`` of the estimates of the
+        check, ``n_states * n_draws`` values each. The record keeps only
+        their summary.
 
     Returns
     -------
     dict
-        A cell record with only the ``check`` kind filled (``lm`` block
-        included).
+        A cell record with only the ``check`` kind filled, and its ``lm``
+        block.
 
     Raises
     ------
     ValueError
-        If the arrays do not hold ``n_states * n_draws`` values.
+        If an array does not have ``n_states * n_draws`` values.
     """
     if any(np.size(a) != n_states * n_draws for a in lm):
         raise ValueError(
@@ -1396,9 +1511,14 @@ def check_record(
 
 
 def oracle_block(oracles: StateOracles) -> dict:
-    """Return the counts of one split's state oracles.
+    """Return the counts of the state oracles of one split.
 
     The form is ``{counts: ORACLE_COUNTERS, denominators: {states}}``.
+
+    Raises
+    ------
+    ValueError
+        If the state oracles have no counts (made by hand, or a view).
     """
     if oracles.handled is None:
         raise ValueError(
@@ -1414,20 +1534,23 @@ def oracle_block(oracles: StateOracles) -> dict:
 
 
 def evaluation_block(cell: Cell, rules: FittedRules) -> dict:
-    """Return the proxy-dependent counters of a core cell after ``fit_rules``.
+    """Return the counters of a core cell that need the fitted proxies.
 
-    These are the counters D3 and D6.
+    Call it after ``fit_rules``. The *observability* ``nu`` is the local
+    sensitivity of the state estimate to the observations (v3, section 5).
+    ``nu_hat`` is its deployable estimate, capped at ``nu_cap``.
 
-    * ``nu_cap_clips``: estimates ``nu_hat > nu_cap`` of the fitted proxies,
-      per split and in total. On construction about 1% by construction of the
-      99th-percentile cap; on the other splits a diagnostic.
-    * ``closed_form_floor_a4``: test-split evaluation draws on which the floor
-      of the A4 weight binds (``eps_hat^2 + delta_hat^2 < 1e-300``);
-      ``closed_form_floor_a4o``: test states with oracle seeds on which it
-      binds (A4o). Both are sentinels.
+    * ``nu_cap_clips``: estimates with ``nu_hat > nu_cap``, for each split
+      and in total. The cap is the 99th percentile on construction, so about
+      1% of the construction estimates exceed it. On the other splits the
+      count is a diagnostic.
+    * ``closed_form_floor_a4``: test evaluation draws where the floor of the
+      rule A4 weight applies (``eps_hat^2 + delta_hat^2 < 1e-300``).
+    * ``closed_form_floor_a4o``: test states where the same floor applies
+      with the oracle seeds (rule A4o).
 
-    Counted from arrays; nothing inside ``ProfileProxies.features`` (it runs
-    many times).
+    The two floor counters are sentinels. The counts come from the arrays.
+    ``ProfileProxies.features`` has no counter, because it runs many times.
     """
     cap = rules.proxies.nu_cap
     by_split = {
@@ -1466,7 +1589,8 @@ def evaluation_block(cell: Cell, rules: FittedRules) -> dict:
 def fit_block(rules: FittedRules, n_horizons: int) -> dict:
     """Return the ``fitting`` block of rules fitted on a core cell.
 
-    ``n_horizons`` is the number of horizons of the cell.
+    ``n_horizons`` is the number of horizons of the cell. The ``pools``
+    denominator is ``n_horizons * (1 + total number of regimes)``.
     """
     counts = {name: int(rules.handled[name]) for name in FIT_COUNTERS}
     n_regimes = sum(rules.regimes)
@@ -1485,7 +1609,7 @@ def fit_block(rules: FittedRules, n_horizons: int) -> dict:
 
 
 def empty_fit_block() -> dict:
-    """Return a ``fitting`` block of zeros, for a system never fitted."""
+    """Return a ``fitting`` block of zeros, for a system with no rule fit."""
     return {
         "counts": dict.fromkeys(FIT_COUNTERS, 0),
         "empty_regime_fallback_by_K": {},
@@ -1499,11 +1623,11 @@ def empty_fit_block() -> dict:
 
 
 def sum_totals(blocks: list[dict]) -> dict[str, int]:
-    """Sum every counter of ``ALL_COUNTERS`` over blocks.
+    """Sum each counter of ``ALL_COUNTERS`` over the blocks.
 
-    Each block contributes its ``counts``, and, if present, those of its
-    ``evaluation`` and ``fitting`` sub-blocks. A counter no block carries is 0,
-    so every key is present.
+    Each block adds its ``counts``, and the counts of its ``evaluation`` and
+    ``fitting`` sub-blocks if it has them. A counter that no block has is 0,
+    so each key is present.
     """
     totals = dict.fromkeys(ALL_COUNTERS, 0)
     for block in blocks:
@@ -1516,27 +1640,21 @@ def sum_totals(blocks: list[dict]) -> dict[str, int]:
 def choose_regime_count(
     excess_by_count: Mapping[int, float], margin: float = 0.05
 ) -> int:
-    """Choose the smallest ``K`` that is within ``margin`` of the best (M2 §M7).
+    """Choose the smallest ``K`` within ``margin`` of the best (v3, section 5).
 
-    ``K`` is the number of regimes. A larger ``K`` always fits calibration
-    data a little better, so we take the smallest ``K`` whose calibration
-    excess mean squared error is close enough to the minimum.
-
-    The rule is ``excess_K <= (1.0 + margin) * min_K excess_K`` on the
-    unrounded float64 values, ``K`` taken in increasing order; a tie at the
-    edge counts as inside. A "tie" is defined on this expression with
-    ``min = 1.0`` (``1.0 + 0.05 == 1.05`` in float64), not on
-    ``excess - min <= margin * min``, which judges 1.05 against 1.0 as outside
-    (DEC-0008 A1, A5). The quantity is the absolute calibration excess
-    ``V(w_K) - V(w*)`` (Theorem P1(a)), not the ratio to the best single
-    forecaster.
+    ``K`` is the number of regimes. A larger ``K`` always fits the
+    calibration data a little better. Thus the rule takes the smallest ``K``
+    whose calibration excess mean squared error (MSE) is near the minimum.
+    The excess is the absolute ``V(w_K) - V(w*)`` (Theorem P1(a)), not a
+    ratio to the better single forecaster.
 
     Parameters
     ----------
     excess_by_count : Mapping[int, float]
-        Mean calibration excess MSE for each candidate ``K``.
+        Mean calibration excess MSE for each candidate ``K`` (squared error
+        units).
     margin : float, optional
-        Relative margin (0.05).
+        Relative margin (dimensionless).
 
     Returns
     -------
@@ -1547,8 +1665,7 @@ def choose_regime_count(
     ------
     ValueError
         If the mapping is empty, ``margin`` is negative, or a value is not
-        finite or is negative (the exact excess is non-negative, so a negative
-        value is a bug and would invert the margin).
+        finite or is negative.
     """
     if margin < 0.0:
         raise ValueError(f"margin must be >= 0, got {margin}")
@@ -1560,6 +1677,14 @@ def choose_regime_count(
             raise ValueError(
                 f"excess MSE for K={count} must be finite and >= 0, got {value}"
             )
+    # The rule is excess_K <= (1 + margin) * min_K excess_K, on the unrounded
+    # float64 values, with K in increasing order. A value at the edge counts
+    # as inside. The test uses this expression, because with min = 1.0 it
+    # gives 1.0 + 0.05 == 1.05 in float64. The other form,
+    # excess - min <= margin * min, puts 1.05 against 1.0 outside. See
+    # DEC-0008 A1 (boundary convention) in docs/agent/records/decisions.md.
+    # The exact excess is not negative. A negative value is a defect, and
+    # it would invert the margin, so the check above refuses it.
     minimum = min(values.values())
     return next(
         count
@@ -1574,11 +1699,12 @@ def _choose_regimes(
     moments: EnsembleMoments,
     config: StudyConfig,
 ) -> int:
-    """Choose ``K`` by the §M7 rule on the calibration excess MSE at ``H_ref``.
+    """Choose ``K`` by the v3 rule on the calibration excess MSE at ``H_ref``.
 
-    This is DEC-0008 A5. The candidates are the ``K`` of ``regimes`` up to
-    ``config.regime_max_primary``; the horizon column is located by value
-    (``horizons == reference_horizon``).
+    The candidates are the ``K`` of ``regimes`` up to
+    ``config.regime_max_primary``. The function finds the horizon column by
+    its value (``horizons == reference_horizon``). See ``choose_regime_count``
+    for the rule.
     """
     column = int(np.nonzero(moments.horizons == config.reference_horizon)[0][0])
     excess = {
@@ -1590,7 +1716,13 @@ def _choose_regimes(
 
 
 def _concat_moments(parts: list[EnsembleMoments]) -> EnsembleMoments:
-    """Stack the moments of several cells (same horizons)."""
+    """Stack the moments of a number of cells with the same horizons.
+
+    Raises
+    ------
+    ValueError
+        If only some parts have a correlation field or a ``handled`` array.
+    """
     if len(parts) == 1:
         return parts[0]
     keys = (
@@ -1605,7 +1737,8 @@ def _concat_moments(parts: list[EnsembleMoments]) -> EnsembleMoments:
     )
     kept_keys = set.intersection(*(set(p.kept) for p in parts))
     correlation = {}
-    for key in CORRELATION_FIELDS:  # all parts carry the field, or none does
+    # All parts must have the field, or no part.
+    for key in CORRELATION_FIELDS:
         present = [getattr(p, key) is not None for p in parts]
         if any(present) and not all(present):
             raise ValueError(f"cannot stack moments: only some carry {key!r}")
@@ -1629,7 +1762,13 @@ def _concat_moments(parts: list[EnsembleMoments]) -> EnsembleMoments:
 
 
 def _concat_evals(parts: list[EvaluationDraws]) -> EvaluationDraws:
-    """Stack the evaluation draws of several cells (same horizons)."""
+    """Stack the evaluation draws of a number of cells with the same horizons.
+
+    Raises
+    ------
+    ValueError
+        If only some parts have a ``handled`` array.
+    """
     if len(parts) == 1:
         return parts[0]
     stacked = {
@@ -1657,9 +1796,14 @@ def _concat_evals(parts: list[EvaluationDraws]) -> EvaluationDraws:
 
 
 def _stack_handled(parts: list) -> np.ndarray | None:
-    """Stack the per-state ``handled`` arrays of several cells.
+    """Stack the per-state ``handled`` arrays of a number of cells.
 
-    Returns ``None`` if none of them carries one.
+    Return None if no part has one.
+
+    Raises
+    ------
+    ValueError
+        If only some parts have a ``handled`` array.
     """
     present = [p.handled is not None for p in parts]
     if any(present) and not all(present):
@@ -1668,9 +1812,9 @@ def _stack_handled(parts: list) -> np.ndarray | None:
 
 
 def _sum_entries(parts: list) -> dict[str, int] | None:
-    """Add the ``clip_entries`` totals of several cells.
+    """Add the ``clip_entries`` totals of a number of cells.
 
-    Returns ``None`` if any part lacks them.
+    Return None if a part does not have them.
     """
     if any(p.clip_entries is None for p in parts):
         return None
@@ -1679,7 +1823,7 @@ def _sum_entries(parts: list) -> dict[str, int] | None:
     }
 
 
-# ------------------------------------------------------------------- evaluation
+# Evaluation.
 def rule_weights(
     rules: FittedRules,
     split: SplitData,
@@ -1687,12 +1831,12 @@ def rule_weights(
     config: StudyConfig,
     horizons: np.ndarray,
 ) -> dict[str, np.ndarray]:
-    """Return the weights of every rule on one split's evaluation draws.
+    """Return the weights of each rule on the evaluation draws of one split.
 
-    A weight of 1 means "trust CP only" and 0 means "trust PLP only". The
-    rules are A0 (always CP), A1 (always PLP), A2 (one global weight), A3
-    (error predictor), A4 (closed form from estimated seeds), A5 (regimes),
-    A4o (closed form from oracle seeds) and A* (the oracle best weight).
+    A weight of 1 uses only CP, and a weight of 0 uses only PLP. The rules
+    are A0 (always CP), A1 (always PLP), A2 (one global weight), A3 (error
+    predictor), A4 (closed form from the estimated seeds), A5 (regimes),
+    A4o (closed form from the oracle seeds) and A* (the oracle best weight).
 
     Parameters
     ----------
@@ -1701,16 +1845,17 @@ def rule_weights(
     split : SplitData
         Split with evaluation draws and oracle moments.
     noise : float
-        Noise level of the split (known at deployment).
+        Noise level of the split (dimensionless). A deployed rule knows it.
     config : StudyConfig
         Study configuration.
     horizons : np.ndarray
-        Horizons of the arrays of the split.
+        Horizons of the arrays of the split (steps).
 
     Returns
     -------
     dict[str, np.ndarray]
-        Rule label to weights ``(n, E, nH)``.
+        Map from the rule label to the weights (dimensionless), shape
+        ``(n, E, nH)``: ``n`` states, ``E`` draws, ``nH`` horizons.
     """
     ev = split.evals
     shape = ev.cp_err.shape
@@ -1738,27 +1883,31 @@ def rule_weights(
 
 @dataclass
 class RuleScores:
-    """The scores of one rule on one split.
+    """Hold the scores of one rule on one split.
+
+    Shapes use ``n`` states, ``E`` draws and ``nH`` horizons.
 
     Attributes
     ----------
     mse : np.ndarray
-        Realized mean squared error per horizon ``(nH,)`` (noise-free truth).
+        Realized mean squared error against the noise-free truth for each
+        horizon, shape ``(nH,)`` (squared error units).
     state_mse_ref : np.ndarray
-        Per-state realized squared error at ``H_ref`` averaged over draws
-        ``(n,)``.
+        Realized squared error of each state at ``H_ref``, averaged over the
+        draws, shape ``(n,)`` (squared error units).
     regret : np.ndarray
-        Mean exact excess error ``V(w) - V(w*)`` per horizon ``(nH,)``
-        (Theorem P1(a)).
+        Mean exact excess error ``V(w) - V(w*)`` for each horizon, shape
+        ``(nH,)`` (Theorem P1(a)) (squared error units).
     agreement : float
-        Fraction of decisive states at ``H_ref`` where the rule weights the
-        better forecaster more (NaN when no state is decisive: visible, not
-        replaced; DEF-0001, J).
+        Fraction of the decisive states at ``H_ref`` where the rule gives
+        more weight to the better forecaster. It is NaN if no state is
+        decisive. The NaN stays visible and is not replaced.
     km_median, rmst : float
-        Kaplan-Meier median and restricted mean of realized horizons
-        (Lyapunov times; ``nan`` if horizons are not contiguous).
+        Kaplan-Meier median and restricted mean of the realized horizons
+        (Lyapunov times). NaN if the horizons are not contiguous.
     durations, events : np.ndarray
-        Realized horizons and event flags ``(n, E)`` (empty if not contiguous).
+        Realized horizons and event flags, shape ``(n, E)``. Empty if the
+        horizons are not contiguous.
     """
 
     mse: np.ndarray
@@ -1778,30 +1927,32 @@ def score_rules(
     config: StudyConfig,
     theta: float,
 ) -> dict[str, RuleScores]:
-    """Score every rule on a split.
+    """Score each rule on a split.
 
-    For each rule the blended error is ``w * e_CP + (1 - w) * e_PLP``. The
-    scores are its mean squared error, its regret (excess over the best
-    possible weight), its agreement with the better forecaster, and the
-    Kaplan-Meier summary of its realized horizons.
+    For each rule the blended error is ``w e_C + (1 - w) e_P``. The scores
+    are its mean squared error, and its *regret*: the excess over the best
+    weight. They are also its agreement with the better forecaster, and the
+    Kaplan-Meier summary of its realized horizons. A state is *decisive* if
+    the root-mean-square (RMS) errors of CP and PLP at ``H_ref`` differ by a
+    factor of at least 1.1.
 
     Parameters
     ----------
     weights : dict[str, np.ndarray]
-        Rule weights ``(n, E, nH)``.
+        Rule weights, shape ``(n, E, nH)`` (dimensionless).
     split : SplitData
         Split data.
     horizons : np.ndarray
-        Horizons.
+        Horizons (steps).
     config : StudyConfig
         Study configuration.
     theta : float
-        Tolerance for realized horizons.
+        Error tolerance of the realized horizons (units of the errors).
 
     Returns
     -------
     dict[str, RuleScores]
-        Scores per rule.
+        Scores of each rule.
     """
     ev, moments = split.evals, split.moments
     ref = int(np.nonzero(horizons == config.reference_horizon)[0][0])

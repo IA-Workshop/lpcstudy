@@ -1,32 +1,34 @@
-"""Delay embedding: turn one measured signal into a state-like vector.
+"""Make delay vectors from one measured signal, and choose their spacing.
 
-In this study we only "see" one number per time step (the observable x of a
-chaotic system, plus noise). Takens' delay-embedding idea says that stacking
-a few past values of x, ``(x_t, x_{t-tau}, ..., x_{t-(D-1) tau})``, gives a
-vector that behaves like the hidden state of the system. The analog
-forecaster (CP) searches for neighbors among such vectors, and the
-physics-based forecaster (PLP) fits a state to them.
+The study observes one number at each time step: the observable ``x`` of a
+chaotic system, plus noise. A *delay vector* stacks past values of ``x``:
+``(x_t, x_{t-tau}, ..., x_{t-(D-1) tau})``. By the delay-embedding theorem
+of Takens, this vector can act as the hidden state of the system. The
+analog forecaster (CP) copies the future of the nearest past delay vector.
+The physics-based forecaster (PLP) fits a hidden state to a delay vector.
 
-This module has three jobs:
+The public functions are:
 
-* ``delay_vectors`` builds the stacked vectors;
-* ``select_delay`` chooses the spacing ``tau`` between stacked values (the
-  first minimum of the average mutual information, a measure of how much
-  one value tells us about a later one);
-* ``autocorrelation_time`` measures how long the signal "remembers" itself,
-  which sets how far apart sampled states must be to count as independent.
+* ``delay_vectors``: make the delay vectors.
+* ``select_delay``: choose the spacing ``tau`` at the first minimum of the
+  mutual information. The *mutual information* of two values measures how
+  much one value tells about the other.
+* ``autocorrelation_time``: find the lag at which the signal has mostly
+  lost its correlation with itself. This lag sets how far apart two sampled
+  states must be to count as independent.
 
-``data.build_context`` uses ``select_delay`` and ``autocorrelation_time``
-once per system. ``delay_vectors`` is also used by ``data``, ``ensemble``
-and ``experiments`` whenever a window of past observations is needed.
+``data.build_context`` calls ``select_delay`` and ``autocorrelation_time``
+one time for each system.
 """
+
 
 from __future__ import annotations
 
 import numpy as np
 
 MI_BINS = 32
-"""Number of equal-count bins per axis in the mutual-information histogram."""
+"""Number of equal-count bins on each axis of the mutual-information
+histogram."""
 
 
 def delay_vectors(
@@ -37,32 +39,28 @@ def delay_vectors(
 ) -> np.ndarray:
     """Stack past values into delay vectors.
 
-    For each time ``t`` in ``indices`` the vector is
-    ``X_t = (x_t, x_{t-tau}, ..., x_{t-(D-1) tau})``, where ``tau`` is the
-    delay and ``D`` is the embedding dimension.
+    The vector at time ``t`` is ``X_t = (x_t, x_{t-tau}, ...,
+    x_{t-(D-1) tau})``, newest value first.
 
     Parameters
     ----------
     series : np.ndarray
-        The signal, shape ``(T,)`` (or ``(T, ...)``; the first axis is
-        time).
+        The signal, shape ``(T,)`` or ``(T, ...)``. Axis 0 is time in steps.
     indices : np.ndarray
-        Times ``t`` at which to build a vector. Each must satisfy
-        ``t >= (D-1) tau`` so that all the past values exist.
-    delay : int
-        The delay ``tau`` in observation steps.
-    dim : int
-        The embedding dimension ``D`` (number of stacked values).
+        Times ``t`` of the vectors, each at least ``(D-1) tau`` (steps).
+    delay, dim : int
+        Delay ``tau`` between stacked values (steps), and the embedding
+        dimension ``D``: the number of stacked values.
 
     Returns
     -------
     np.ndarray
-        Array of shape ``(len(indices), D, ...)``.
+        Delay vectors, shape ``(len(indices), D, ...)``.
 
     Raises
     ------
     ValueError
-        If any index is too early to have the full history.
+        If an index is less than ``(D-1) tau``.
     """
     indices = np.asarray(indices)
     if np.any(indices < (dim - 1) * delay):
@@ -72,27 +70,27 @@ def delay_vectors(
 
 
 def mutual_information(series: np.ndarray, lag: int) -> float:
-    """Estimate how much ``x_t`` tells us about ``x_{t+lag}``, in nats.
+    """Estimate the mutual information ``I(x_t; x_{t+lag})`` (nats).
 
-    The mutual information ``I(x_t; x_{t+lag})`` is zero when the two values
-    are unrelated and grows as they become more predictable from each other.
-    We estimate it from a two-dimensional histogram. Each axis is cut into
-    ``MI_BINS`` bins that hold equally many points (quantile bins), so the
-    estimate does not depend on how the values are scaled.
+    The value is zero for independent values. It increases as one value
+    predicts the other better. The estimate comes from a two-dimensional
+    histogram with ``MI_BINS`` quantile bins on each axis. Each bin holds
+    the same number of points, so a change of scale has no effect.
 
     Parameters
     ----------
     series : np.ndarray
         The signal, shape ``(T,)``.
     lag : int
-        Time separation in steps (at least 1).
+        Time separation, at least 1 (steps).
 
     Returns
     -------
     float
-        The mutual information estimate in nats.
+        Estimate of the mutual information (nats).
     """
     edges = np.quantile(series, np.linspace(0.0, 1.0, MI_BINS + 1))
+    # Move the top edge up, so that the largest value falls in the last bin.
     edges[-1] += 1e-12
     codes = np.clip(
         np.searchsorted(edges, series, side="right") - 1,
@@ -112,26 +110,25 @@ def mutual_information(series: np.ndarray, lag: int) -> float:
 
 
 def select_delay(series: np.ndarray, max_lag: int) -> int:
-    """Pick the delay at the first minimum of the mutual information.
+    """Choose the delay at the first minimum of the mutual information.
 
-    A good delay is one where ``x_{t-tau}`` adds new information to ``x_t``,
-    so the mutual information between them has dropped. We compute it for
-    lags ``1..max_lag``, smooth it with a 3-point moving average (this
-    suppresses false minima caused by histogram noise), and return the lag of
-    the first local minimum.
+    At a good delay, ``x_{t-tau}`` adds new information to ``x_t``. Thus the
+    mutual information between them is low. The function computes it for
+    the lags ``1..max_lag`` and smooths it with a 3-point moving average.
+    The average removes false minima from histogram noise.
 
     Parameters
     ----------
     series : np.ndarray
         The signal, shape ``(T,)``.
     max_lag : int
-        The largest lag examined.
+        Largest lag to examine (steps).
 
     Returns
     -------
     int
-        The selected delay. If the curve has no local minimum, this is the
-        lag of the global minimum over ``1..max_lag``.
+        Lag of the first local minimum of the smoothed curve (steps). If the
+        curve has no local minimum, the lag of its global minimum.
     """
     raw = np.array(
         [mutual_information(series, lag) for lag in range(1, max_lag + 1)]
@@ -148,29 +145,27 @@ def select_delay(series: np.ndarray, max_lag: int) -> int:
 
 
 def autocorrelation_time(series: np.ndarray, max_lag: int) -> int:
-    """Find the lag at which the signal has mostly forgotten itself.
+    """Return the first lag at which the autocorrelation envelope is below 1/e.
 
-    The autocorrelation at lag ``k`` is the correlation between ``x_t`` and
-    ``x_{t+k}``. Oscillating signals (such as Rossler) cross zero early and
-    then come back, so we use the envelope ``max_{j >= k} |ACF(j)|``, the
-    largest size the autocorrelation still reaches at any later lag. The
-    autocorrelation time is the first lag where this envelope falls below
-    ``1/e`` (about 0.37).
+    The autocorrelation function (ACF) at lag ``k`` is the correlation of
+    ``x_t`` and ``x_{t+k}``. The ACF of an oscillating signal, such as
+    Rossler, crosses zero early and then increases again. Thus the function
+    uses the *envelope* ``max_{k <= j <= max_lag} |ACF(j)|``: the largest
+    size of the ACF at lag ``k`` or later. The limit ``1/e`` is about 0.37.
 
     Parameters
     ----------
     series : np.ndarray
         The signal, shape ``(T,)``.
     max_lag : int
-        The largest lag examined. It is returned if the envelope never
-        falls below ``1/e``.
+        Largest lag to examine (steps). The function returns it if the
+        envelope does not go below ``1/e``.
 
-    Returns
-    -------
-    int
-        The autocorrelation time in steps.
+    Returns the autocorrelation time (steps).
     """
     centered = series - series.mean()
+    # Zero-pad to a power of two of at least 2 T, so that the FFT gives the
+    # linear (not circular) autocorrelation.
     n_fft = 1 << int(np.ceil(np.log2(2 * len(centered))))
     spectrum = np.fft.rfft(centered, n_fft)
     acf = np.fft.irfft(spectrum * np.conj(spectrum), n_fft)[: max_lag + 1]
