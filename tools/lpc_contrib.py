@@ -1,46 +1,67 @@
 #!/usr/bin/env python3
-"""Phase J experiments A, B and D on one run directory (WU-0048).
+"""Run the phase J experiments A, B and D on one run folder.
 
-DEVELOPMENT, exploratory: every table carries "DEVELOPMENT (DEV-n):
-exploratory, not a hypothesis test". The tool reads one run's state dumps
-(``states/<system>.npz``, schema /3 with the ``split/`` group) and its
-``results.json``, runs ``lpcstudy.contribution.analyze_system`` per system on
-the CPU, recomputes the WU-0039b rows (b1), (b2) from the dump (test (g)), and
-writes ``contrib.json`` and ``contrib.md`` to the output directory.
+DEVELOPMENT, exploratory: every table has the label "DEVELOPMENT (DEV-n):
+exploratory, not a hypothesis test". Phase J measures what the four local
+predictability conditions (LPC) add to two decisions: the *allocation*
+(the CP weight of a state) and the *horizon*. Experiment A drops one
+condition, B measures the pairwise interactions, and D compares a ladder
+of simpler predictors with the full profile. See section 4 of
+docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
+
+The tool reads the state dumps of one run (``states/<system>.npz``, schema
+/3 with the group ``split/``) and its ``results.json``. For each system, it
+runs ``lpcstudy.contribution.analyze_system`` on the CPU. It also runs the
+*reproduction check* (output key ``g_wu0039b``). This check recomputes
+from the dump the Q-N profile-ablation rows of the oracle profile, and
+compares them with the rows that the run stored. The tool writes
+``contrib.json`` and ``contrib.md`` to the output folder.
 
 Usage::
 
     python tools/lpc_contrib.py <run-dir> --out <dir> [--jobs 4]
         [--systems lorenz63 ...] [--replication | --sealed]
 
-Refusals (exit 64, nothing written): an argument containing "confirmatory"
-(any case); a run whose ``provenance.seed_kind`` is not ``development`` or
-whose seed id is not ``DEV-n``; a held-out replication seed (DEV-5 to DEV-9)
-without ``--replication`` (phase J, DV-4: those are analyzed once, by the
-frozen script); a ``run.meta.json`` whose ``exit_code`` is not 0; a dump of
-another seed; a dump without schema /3.
+Exit codes
+    0 if the tool writes the two outputs. 64 if it refuses the input, and
+    then it writes nothing. The tool refuses:
 
-Sealed runs (``--sealed``, phase J confirmatory round, WU-0054)
-    With ``--sealed`` the tool accepts only a completed sealed run:
-    ``provenance.seed_kind`` "confirmatory", seed id ``CONF-n``, and a
-    ``cache/lyapunov.json`` whose sha256 is :data:`PINNED_LYAPUNOV_SHA256`
-    (the pre-registered cache, DC-4). Development runs are refused, and so
-    is ``--replication`` beside it. A sealed ``results.json`` holds no seed
-    value (``config.seed`` is null), while the analysis needs the master seed
-    (the bootstrap stream, the learner's seed and test (g), as on a
-    development run). The tool therefore reads it as the command line does:
-    ``LPC_CONF_SEED`` and ``LPC_CONF_SALT``, verified against the ledger
-    commitment for the run's id (``seeds.confirmatory_seed``); the value is
-    never written. Every label of the record and its tables reads
-    :data:`SEALED_LABEL` instead of the DEVELOPMENT label, and the record
-    gains a ``sealed`` block (the pinned hash and the count of DEVELOPMENT
-    words left, expected 0). Without ``--sealed`` nothing changes.
-    **Needs owner review before freeze (LPC.PC.11):** this path reads the
-    sealed seed.
+    * an argument that contains "confirmatory" (in any case),
+    * without ``--sealed``, a run whose ``provenance.seed_kind`` is not
+      ``development`` or whose seed ID is not ``DEV-n``,
+    * a held-out replication seed (DEV-5 to DEV-9) without
+      ``--replication``, because the frozen script analyzes those seeds
+      once. See DV-4 (five new development seeds) in
+      docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
+    * a run that is not complete, or a ``run.meta.json`` whose
+      ``exit_code`` is not 0,
+    * a dump of another seed, or a dump without schema /3,
+    * ``--sealed`` together with ``--replication``.
+
+Sealed runs (``--sealed``, phase J confirmatory round)
+    With ``--sealed``, the tool accepts only a completed sealed run. Its
+    ``provenance.seed_kind`` is "confirmatory", its seed ID is ``CONF-n``,
+    and the sha256 of its ``cache/lyapunov.json`` is
+    :data:`PINNED_LYAPUNOV_SHA256`, the pre-registered cache. See DC-4
+    (official device and regeneration) in
+    docs/agent/notes/2026-10-27-phase-j-confirmatory-plan.md.
+
+    A sealed ``results.json`` holds no seed value (``config.seed`` is
+    null). The analysis needs the master seed, as on a development run, for
+    the bootstrap stream, the seed of the learner and the reproduction
+    check. Thus the tool reads it as the command line does, from
+    ``LPC_CONF_SEED`` and ``LPC_CONF_SALT``. It checks them against the
+    ledger commitment for the ID of the run (``seeds.confirmatory_seed``).
+    The tool never writes the value. This path reads the sealed seed.
+
+    Every label of the record and of its tables reads :data:`SEALED_LABEL`
+    in place of the DEVELOPMENT label. The record also gets a ``sealed``
+    block: the pinned hash and the count of DEVELOPMENT words that stay
+    (expected 0). Without ``--sealed``, nothing changes.
 
 The model fits run in ``--jobs`` worker processes with one thread each
-(``OMP``, ``MKL`` and ``OPENBLAS`` threads = 1), so ``--jobs 4`` uses four
-cores, the project's limit.
+(``OMP``, ``MKL`` and ``OPENBLAS`` threads = 1). Thus ``--jobs 4`` uses
+four cores, the limit of the project.
 """
 
 from __future__ import annotations
@@ -67,29 +88,43 @@ from lpcstudy import seeds  # noqa: E402
 from lpcstudy.ablation import CONDITIONS  # noqa: E402
 
 HELD_OUT = {f"DEV-{k}" for k in range(5, 10)}
-"""The replication seeds of phase J (plan DV-4), held out until the freeze."""
+"""The replication seeds of phase J, held out until the freeze."""
+# Environment variables that set the thread count of the numerical
+# libraries.
 THREAD_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
 PINNED_LYAPUNOV_SHA256 = (
     "852ce1f67cdcc55275f388c72817348b1b83e2146b4751c8c8aedc7a85453417"
 )
-"""sha256 of ``docs/study/preregistration_phase_j/lyapunov.json`` (WU-0053),
-the Lyapunov cache every sealed phase J run starts from (DC-4)."""
+"""sha256 of ``docs/study/preregistration_phase_j/lyapunov.json``.
+
+Every sealed phase J run starts from this Lyapunov cache.
+"""
 SEALED_LABEL = (
     "PHASE J CONFIRMATORY ({seed_id}): pre-registered analysis, UNPROMOTED"
 )
 """The label of every record and table of a sealed run (``--sealed``)."""
 LEDGER_PATH = seeds.LEDGER_PATH
-"""The ledger holding the sealed commitments; Python-only, as in
-``lpcstudy.__main__`` (no flag or variable redirects it)."""
+"""The ledger that holds the sealed commitments.
+
+Only the Python code sets it, as in ``lpcstudy.__main__``. No flag or
+environment variable changes it.
+"""
 
 
 class Refusal(Exception):
-    """A reason to stop before anything is written (exit 64)."""
+    """Hold a reason to stop before the tool writes anything (exit 64)."""
 
 
-# ------------------------------------------------------------------ reading
+# Input.
 def check_pinned_cache(run: Path) -> None:
-    """Refuse unless ``<run>/cache/lyapunov.json`` is the pinned cache."""
+    """Make sure that ``<run>/cache/lyapunov.json`` is the pinned cache.
+
+    Raises
+    ------
+    Refusal
+        If the file is missing, or its sha256 is not
+        ``PINNED_LYAPUNOV_SHA256``.
+    """
     path = run / "cache" / "lyapunov.json"
     if not path.exists():
         raise Refusal(f"{path} is missing (the pinned cache, DC-4)")
@@ -102,9 +137,32 @@ def check_pinned_cache(run: Path) -> None:
 
 
 def check_run(run: Path, replication: bool, sealed: bool = False) -> dict:
-    """Read and check ``results.json`` (and ``run.meta.json`` if present).
+    """Read ``results.json`` of a run and make sure that the run is correct.
 
-    With ``sealed`` only a sealed run with the pinned cache passes.
+    The function also reads ``run.meta.json`` if it exists. With
+    ``sealed``, only a sealed run with the pinned cache passes. Without it,
+    only a development run passes.
+
+    Parameters
+    ----------
+    run : Path
+        Run folder.
+    replication : bool
+        True to accept a held-out replication seed (DEV-5 to DEV-9).
+    sealed : bool
+        True to accept only a sealed run.
+
+    Returns
+    -------
+    dict
+        Parsed ``results.json``.
+
+    Raises
+    ------
+    Refusal
+        If the exit code in ``run.meta.json`` is not 0, the seed kind or ID
+        is wrong for the mode, the cache is not the pinned cache, the seed
+        is held out without ``replication``, or the run is not complete.
     """
     meta_path = run / "run.meta.json"
     if meta_path.exists():
@@ -138,8 +196,18 @@ def check_run(run: Path, replication: bool, sealed: bool = False) -> dict:
 
 
 def master_seed(results: dict, sealed: bool) -> int:
-    """The run's master seed: ``config.seed``, or for a sealed run the
-    verified ``LPC_CONF_SEED`` (never written anywhere)."""
+    """Return the master seed of the run.
+
+    For a development run, the seed is ``config.seed``. For a sealed run,
+    it is ``LPC_CONF_SEED``, checked against the ledger. The tool never
+    writes it.
+
+    Raises
+    ------
+    Refusal
+        If a sealed ``results.json`` holds a seed value, or the seed check
+        refuses.
+    """
     config = results["config"]
     if not sealed:
         return int(config["seed"])
@@ -154,7 +222,7 @@ def master_seed(results: dict, sealed: bool) -> int:
 
 
 def relabel(value, old: str, new: str):
-    """A copy of ``value`` with every string equal to ``old`` made ``new``."""
+    """Return a copy of ``value``, with ``new`` for each string ``old``."""
     if isinstance(value, dict):
         return {k: relabel(v, old, new) for k, v in value.items()}
     if isinstance(value, list):
@@ -163,10 +231,11 @@ def relabel(value, old: str, new: str):
 
 
 def seal_record(record: dict, seed_id: str) -> dict:
-    """The sealed form of a record: labels and the ``sealed`` block.
+    """Return the sealed form of a record: its labels and a ``sealed`` block.
 
-    Every DEVELOPMENT label becomes :data:`SEALED_LABEL`; the words
-    "DEVELOPMENT" still in the record are counted and reported (expected 0).
+    Every DEVELOPMENT label becomes :data:`SEALED_LABEL`. The function
+    counts the words "DEVELOPMENT" that stay in the record (expected 0). It
+    prints a warning if the count is not 0, and stores the count.
     """
     out = relabel(
         record,
@@ -187,7 +256,13 @@ def seal_record(record: dict, seed_id: str) -> dict:
 
 
 def load_dump(path: Path, seed_id: str) -> dict[str, np.ndarray]:
-    """Load one dump and check that it belongs to the run's seed."""
+    """Load one dump and make sure that it belongs to the seed of the run.
+
+    Raises
+    ------
+    Refusal
+        If the seed ID of the dump is not ``seed_id``.
+    """
     with np.load(path, allow_pickle=False) as loaded:
         arrays = {k: loaded[k] for k in loaded.files}
     if str(arrays.get("meta/seed_id")) != seed_id:
@@ -196,9 +271,14 @@ def load_dump(path: Path, seed_id: str) -> dict[str, np.ndarray]:
 
 
 def git_state() -> dict:
-    """Commit and dirty flag of the analysis code (the freeze needs them)."""
+    """Return the commit and the dirty flag of the analysis code.
+
+    The code is dirty if ``lpcstudy/`` or ``tools/`` has uncommitted
+    changes. The freeze needs both values.
+    """
 
     def run(*args: str) -> str:
+        """Run a git command in the repository and return its output."""
         return subprocess.run(
             ["git", "-C", str(ROOT), *args], capture_output=True, text=True
         ).stdout.strip()
@@ -209,11 +289,20 @@ def git_state() -> dict:
     }
 
 
-# --------------------------------------------------------- the (g) check
+# Reproduction check.
 def compare_leaves(mine, theirs, path: str = "") -> tuple[int, int, float]:
-    """Count equal and different numeric leaves; largest absolute difference.
+    """Count the equal and different leaves, and find the largest difference.
 
-    Only the keys present in both are compared; strings must be equal.
+    The function compares only the dict keys that both trees have, and list
+    items up to the shorter length. Two numbers are equal if they are equal
+    or both NaN. Other leaves must be equal, and a difference among them
+    counts as an infinite difference. ``path`` is not used in the result.
+
+    Returns
+    -------
+    tuple[int, int, float]
+        Count of equal leaves, count of different leaves, and the largest
+        absolute difference.
     """
     if isinstance(mine, dict) and isinstance(theirs, dict):
         same = diff = 0
@@ -238,7 +327,18 @@ def compare_leaves(mine, theirs, path: str = "") -> tuple[int, int, float]:
 
 
 def cross_check(data, seed: int, config: dict, leaves: dict) -> dict:
-    """Test (g): rows (b1), (b2) from the dump against the run's leaves."""
+    """Recompute the Q-N profile-ablation rows from the dump, and compare.
+
+    The rows are the leave-one-out, Shapley and R^2-by-subset rows of the
+    oracle profile. The function compares them with the stored ``leaves``.
+
+    Returns
+    -------
+    dict
+        For each target, the counts of equal and different leaves and the
+        largest absolute difference. Also ``drop_N_reproduced`` (the
+        drop-N rows are equal) and ``all_rows_reproduced``.
+    """
     mine = cb.qn_cross_check(
         data, seed, config["bootstrap_resamples"], config["bootstrap_block"]
     )
@@ -262,9 +362,9 @@ def cross_check(data, seed: int, config: dict, leaves: dict) -> dict:
     return out
 
 
-# ---------------------------------------------------------------- writing
+# Output.
 def to_json(value):
-    """JSON-safe copy: non-finite floats become None, arrays lists."""
+    """Return a copy for JSON: arrays become lists, non-finite floats None."""
     if isinstance(value, dict):
         return {str(k): to_json(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -281,7 +381,10 @@ def to_json(value):
 
 
 def fmt(value, digits: int = 3) -> str:
-    """A number for a table (``-`` if missing)."""
+    """Format a number for a table, with ``digits`` significant digits.
+
+    None and a non-finite float give "-". An integer is written in full.
+    """
     if value is None or (isinstance(value, float) and not np.isfinite(value)):
         return "-"
     if isinstance(value, (int, np.integer)):
@@ -290,17 +393,22 @@ def fmt(value, digits: int = 3) -> str:
 
 
 def ci(row: dict) -> str:
+    """Write the interval ``row["ci"]`` as ``[lower, upper]``."""
     lo, hi = row.get("ci", [None, None])
     return f"[{fmt(lo)}, {fmt(hi)}]"
 
 
 def reading(row: dict) -> str:
+    """Return the reading of a row, with its reason in parentheses if any."""
     text = row.get("reading", "")
     return f"{text} ({row['reason']})" if row.get("reason") else text
 
 
 def markdown(record: dict) -> str:
-    """The headline tables of every system (A, B, D), all horizons."""
+    """Write the main tables of each system (A, B and D) as Markdown.
+
+    The tables cover all horizons. Each table has the label of the record.
+    """
     lines = [f"# Phase J contribution study: {record['run']['seed_id']}", ""]
     label = record["label"]
     lines += [
@@ -320,7 +428,10 @@ def markdown(record: dict) -> str:
 
 
 def label_tables(text: str, label: str) -> str:
-    """Put a label paragraph before every table that lacks one."""
+    """Put a label paragraph before each table that does not have one.
+
+    A table has a label if the paragraph before it contains ``label``.
+    """
     blocks = text.split("\n\n")
     out: list[str] = []
     for block in blocks:
@@ -331,6 +442,12 @@ def label_tables(text: str, label: str) -> str:
 
 
 def _checks_table(res: dict) -> list[str]:
+    """Write the table of the checks of one system as Markdown lines.
+
+    The checks are the state MSE from the errors of each draw, the
+    reproduction check, the separation formula, the crossing time and the
+    dependence bias.
+    """
     chk = res["checks"]
     f1 = chk["f1_state_mse"]
     g = chk.get("g_wu0039b", {})
@@ -357,7 +474,12 @@ def _checks_table(res: dict) -> list[str]:
 
 
 def _f2_summary(res: dict) -> str:
-    """Count the (f2) readings; name the rows that are not "no detectable"."""
+    """Summarize the dependence-bias readings of the deployable rows.
+
+    The summary gives the count of rows and of flagged rows. A row is
+    flagged if its reading is not "no detectable dependence bias". The
+    summary names the first 12 flagged rows.
+    """
     rows, flagged = 0, []
     for hkey, blocks in res["allocation"].items():
         for rule, d in (
@@ -377,6 +499,11 @@ def _f2_summary(res: dict) -> str:
 
 
 def _allocation_tables(res: dict, label: str) -> list[str]:
+    """Write the allocation tables of one system as Markdown lines.
+
+    The tables are A (drop-one, Shapley and the summary for each horizon),
+    B (pairwise interactions) and D (the ladder and its gaps).
+    """
     out = [
         "### A. Allocation: drop-one and Shapley",
         "",
@@ -520,6 +647,11 @@ def _allocation_tables(res: dict, label: str) -> list[str]:
 
 
 def _horizon_tables(res: dict, label: str) -> list[str]:
+    """Write the horizon tables of one system as Markdown lines.
+
+    The tables are drop-one, the ladder with Harrell's C and the coverage,
+    and the pairwise interactions.
+    """
     out = [
         "### Horizon decision (Y = ln min(T_c, H_max))",
         "",
@@ -587,8 +719,14 @@ def _horizon_tables(res: dict, label: str) -> list[str]:
     return out
 
 
-# ------------------------------------------------------------------- main
 def main(argv: list[str] | None = None) -> int:
+    """Run the tool on the command-line arguments.
+
+    Returns
+    -------
+    int
+        0 if the tool writes the outputs. 64 if it refuses the input.
+    """
     argv = sys.argv[1:] if argv is None else argv
     if any("confirmatory" in a.lower() for a in argv):
         print("lpc_contrib: refused: confirmatory", file=sys.stderr)
@@ -634,6 +772,7 @@ def main(argv: list[str] | None = None) -> int:
     with ProcessPoolExecutor(args.jobs, mp_context=context) as pool:
 
         def mapper(func, items):
+            """Map ``func`` over ``items`` in the worker pool."""
             return pool.map(func, items, chunksize=2)
 
         for system, data in datas.items():

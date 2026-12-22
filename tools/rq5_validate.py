@@ -1,10 +1,32 @@
 #!/usr/bin/env python3
-"""RQ5-11 intervention validation V1 to V7 on DEV-1 (AM-23 to AM-25).
+"""Compute the validation checks of the T5b interventions on seed DEV-1.
 
-DEVELOPMENT tool, development seed DEV-1 only. ``cpu`` reruns the PLP
-interventions of the failed origins and the costs on the CPU; ``analyze`` reads
-the driver store and the CPU file, evaluates the checks and the fixed selection
-rule, and prints one JSON document.
+Test T5b of RQ5 sorts the *failed origins* by their response to two
+interventions. An *origin* is a pair (test state, noise draw). It *fails*
+if the blend error first exceeds the tolerance theta within the window.
+The blend is the deployable hybrid A5, which weights CP and PLP from the
+four local predictability conditions (LPC). The plan numbers the
+interventions as *intervention conditions*, which are not the LPC.
+Intervention condition 0 is the baseline. Intervention condition 1 gives
+the analog forecaster CP a library ten times larger. Intervention
+condition 2 gives the physics-based forecaster PLP a stronger state
+estimator: the multi-start F2 with 30 or 60 Levenberg-Marquardt (LM)
+iterations (the candidates "f2_30" and "f2_60"). The *gain* ``g`` is the
+relative reduction of the window loss. See section 3 (intervention
+validation) of docs/agent/notes/rq5/plan-t5bde.md for the checks V1 to V6.
+See AM-24 (new check V7) in docs/agent/notes/rq5/plan-master.md for V7.
+
+This is a development tool for the development seed DEV-1 only. It has
+three modes:
+
+* ``dump``: on the GPU, save the system contexts and the trained networks
+  that the driver used.
+* ``cpu``: on the CPU, run again the PLP interventions of the failed
+  origins, and measure the costs.
+* ``analyze``: read the driver store and the CPU files, compute the data
+  of the checks V2 to V7 and the V4 and V5 pass flags, and print one JSON
+  document. V1 is a code check, which this tool does not do. The tool does
+  not apply the selection rule of the PLP candidate.
 
 Usage::
 
@@ -45,24 +67,38 @@ from lpcstudy.rq5.origins import build_origins  # noqa: E402
 from lpcstudy.rq5.spec import CellSpec  # noqa: E402
 from lpcstudy.systems import F2_STARTS  # noqa: E402
 
+# The only seed of this tool.
 SEED_ID = "DEV-1"
+# Systems of the validation.
 SYSTEMS = ("lorenz63", "rossler", "chua")
+# Failure tolerance theta of each system (fraction of sigma_x). Rossler has
+# too few failed origins at 0.2.
 THETA = {"lorenz63": 0.2, "rossler": 0.1, "chua": 0.2}
+# Noise level (fraction of sigma_x) and library size (points) of the cell.
 NOISE, SIZE = 0.01, 10_000
+# Forecast steps that the tool reads (30 steps = 1 Lyapunov time).
 STEPS = 36
+# LM iteration counts of the F2 estimator in the CPU run.
 ITERATIONS = (15, 30, 60)
+# Failed origins of the same-device repeat of V6.
 REPEAT = 500
+# Origins in each cost batch, and the number of cost batches.
 COST_BATCH, COST_BATCHES = 2000, 5
+# Bootstrap block length (consecutive states) and number of resamples.
 BLOCK, RESAMPLES = 5, 2000
+# V7 limit on q99 of the gain change above which the margin band widens
+# (dimensionless).
 V7_WIDEN = 0.002
 
 
 def _cell(root: Path, system: str) -> Path:
+    """Return the store directory of the cell of one system."""
     spec = CellSpec(system, NOISE, SIZE)
     return store.cell_directory(root, SEED_ID, system, spec.label)
 
 
 def _failed(data: dict[str, np.ndarray], system: str) -> np.ndarray:
+    """Return True for each failed origin of the baseline A5 blend."""
     return failed_origins(
         data["weight_a5"][..., :STEPS],
         data["cp_err"][..., :STEPS],
@@ -73,6 +109,11 @@ def _failed(data: dict[str, np.ndarray], system: str) -> np.ndarray:
 
 
 def _inputs(history: np.ndarray, ctx: SystemContext) -> np.ndarray:
+    """Return the delay vector at the last time of each history.
+
+    The components are the last value and the values ``k * delay`` steps
+    earlier, for ``k = 0, ..., embed_dim - 1``.
+    """
     last = history.shape[-1] - 1
     return history[..., last - np.arange(ctx.embed_dim) * ctx.delay]
 
@@ -81,12 +122,25 @@ def _gain(
     weight: np.ndarray, cp0: np.ndarray, plp0: np.ndarray, plp_new: np.ndarray,
     window: int = WINDOW,
 ) -> np.ndarray:
+    """Return the gain of a new PLP error against the baseline (dimensionless).
+
+    The CP error and the weight stay the same.
+    """
     base = window_loss(weight, cp0, plp0, window)
     return relative_gain(base, window_loss(weight, cp0, plp_new, window))
 
 
 def run_dump(root: Path) -> None:
-    """Pickle the GPU contexts and trained networks the driver used."""
+    """Pickle the GPU contexts and the trained networks that the driver used.
+
+    Raises
+    ------
+    SystemExit
+        If the JAX backend is the CPU.
+    ValueError
+        If the main digest of a rebuilt context differs from the store.
+    """
+    # Import here: only the dump and cpu modes use pickle and jax.
     import pickle
 
     import jax
@@ -112,7 +166,20 @@ def run_dump(root: Path) -> None:
 
 
 def run_cpu(root: Path) -> None:
-    """Rerun the failed-origin interventions and the costs on the CPU."""
+    """Run the PLP interventions of the failed origins again on the CPU.
+
+    The run uses the GPU-trained networks from the dump. It writes the
+    errors and LM residuals at each iteration count, the V6 same-device
+    repeat, and the costs per origin (s) of PLP and CP.
+
+    Raises
+    ------
+    SystemExit
+        If the JAX backend is not the CPU.
+    ValueError
+        If the rebuilt histories differ from the store.
+    """
+    # Import here: only the dump and cpu modes use pickle and jax.
     import pickle
 
     import jax
@@ -144,6 +211,7 @@ def run_cpu(root: Path) -> None:
         states, draws = np.nonzero(failed)
 
         def forecast(estimator, rows, cols):
+            """Return the PLP error and LM residual of the chosen origins."""
             noisy = inputs[rows, cols][:, None, :]
             pred, est, lm, _ = plp_forecast(setup, estimator, noisy, steps)
             err, _ = driver._arm_errors(pred, truth[rows], "plp")
@@ -225,7 +293,24 @@ def run_cpu(root: Path) -> None:
 def _block_ci(
     stat_rows: np.ndarray, valid: np.ndarray, seed: int, system: str
 ) -> dict[str, float]:
-    """Moving-block bootstrap (states in time order) of the mean over valid rows."""
+    """Return the mean over the valid entries and its bootstrap quantiles.
+
+    The moving-block bootstrap keeps the states in time order. It
+    resamples blocks of ``BLOCK`` states, with all draws of a state
+    together.
+
+    Parameters
+    ----------
+    stat_rows : np.ndarray
+        Statistic of each origin, shape ``(n, E)`` for ``n`` states and
+        ``E`` draws.
+    valid : np.ndarray
+        True for each entry that the mean uses, shape ``(n, E)``.
+    seed : int
+        Master seed.
+    system : str
+        Label of the random stream.
+    """
     n = stat_rows.shape[0]
     rng = make_rng(seed, system, "rq5-11-v5")
     sums = np.where(valid, stat_rows, 0.0).sum(axis=1)
@@ -247,11 +332,18 @@ def _block_ci(
 
 
 def _share(mask: np.ndarray) -> float:
+    """Return the fraction of True entries, or NaN for an empty mask."""
     return float(mask.mean()) if mask.size else float("nan")
 
 
 def analyze(root: Path) -> dict[str, object]:
-    """Evaluate V1 to V7 and the selection rule from the stored arrays."""
+    """Compute the data of the checks V2 to V7 from the stored arrays.
+
+    For each system, the record has the V4 and V5 pass flags of CP and of
+    each PLP candidate. The CPU rows (V6, V7 on the CPU, and the V2 CPU
+    recheck) are present only if the CPU file of the system exists. The
+    key ``q99_candidates`` lists the q99 values of V6 and V7 on the CPU.
+    """
     seed = resolve_seed(SEED_ID)
     report: dict[str, object] = {"seed": SEED_ID, "systems": {}}
     q99_all: list[float] = []
@@ -375,7 +467,7 @@ def analyze(root: Path) -> dict[str, object]:
 
 
 def main(argv: list[str]) -> int:
-    """Run one mode."""
+    """Parse the arguments, run one mode, and return 0."""
     parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("mode", choices=("dump", "cpu", "analyze"))
     parser.add_argument("--root", type=Path, default=REPO / "runs/dev/rq5")

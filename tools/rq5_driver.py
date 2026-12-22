@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Run the shared RQ5 driver for one development seed (AM-3).
+"""Run the shared RQ5 driver for one development seed.
 
-DEVELOPMENT tool. One process and one ``Study`` per seed. It runs every cell of
-the manifest and writes the store under ``<out>/<seed-id>/``.
+RQ5 is the fifth research question of the study. One driver process for
+each seed feeds all its tests T5a to T5f. See AM-3 (one shared driver) in
+docs/agent/notes/rq5/plan-master.md. The process builds one ``Study`` for
+the seed, runs every cell of the *manifest* (the list of cells to run), and
+writes the store under ``<out>/<seed-id>/``. This is a development tool.
 
 Usage (GPU, under the lock, in the background)::
 
@@ -10,15 +13,22 @@ Usage (GPU, under the lock, in the background)::
         XLA_PYTHON_CLIENT_PREALLOCATE=false \\
         python tools/rq5_driver.py --seed-id DEV-1 --manifest FILE
 
-For a held-out seed (DEV-10 to DEV-14) the tool takes the manifest from
-``rq5-frozen.json``, refuses ``--manifest``, ``--preset`` and ``--out``, runs
-the freeze checks first, refuses to start if ``<out>/<seed>/`` exists and is
-not empty (a crash is restarted from scratch after the outputs move to
-``aborted/``, AM-2), and writes ``RQ5_DRIVER_START`` and ``RQ5_DRIVER_EXIT``
-markers to ``<out>/driver-<seed>.log``. The D = 10 variant cells run in a
-second study at preset ``rq5hd`` (AM-43).
+A *held-out* seed is one of DEV-10 to DEV-14. For a held-out seed, the
+tool does these steps:
 
-Exit codes: 0 done; 1 a check or refusal; 64 a refused seed or argument.
+* It takes the manifest from ``rq5-frozen.json``, and refuses
+  ``--manifest``, ``--preset`` and ``--out``.
+* It runs the freeze checks of ``tools/rq5_freeze_check.py`` first.
+* It refuses to start if ``<out>/<seed>/`` exists and is not empty. After
+  a crash, the outputs move to ``aborted/`` and the run starts again from
+  the beginning. See AM-2 (joint freeze) in plan-master.md.
+* It writes the markers ``RQ5_DRIVER_START`` and ``RQ5_DRIVER_EXIT`` to
+  ``<out>/driver-<seed>.log``.
+* It runs the cells of the variant D10 (embedding dimension D = 10) in a
+  second study at preset ``rq5hd``.
+
+Exit codes: 0 when done, 1 if a check fails or the output folder is not
+empty, 64 if the tool refuses the seed or an argument.
 """
 
 from __future__ import annotations
@@ -41,12 +51,31 @@ from lpcstudy.rq5.spec import manifest_from_dict  # noqa: E402
 from lpcstudy.seeds import SeedRefusal  # noqa: E402
 
 
+# The held-out seeds.
 HELD_OUT = tuple(f"DEV-{n}" for n in range(10, 15))
+# Default root folder of the stores.
 DEFAULT_OUT = REPO / "runs/dev/rq5"
 
 
 def run_heldout(seed_id: str, out: Path = DEFAULT_OUT, repo: Path = REPO) -> int:
-    """Run the frozen manifest of one held-out seed once; return the exit code."""
+    """Run the frozen manifest of one held-out seed once.
+
+    Parameters
+    ----------
+    seed_id : str
+        Held-out seed ID.
+    out, repo : Path
+        Root folder of the stores, and root folder of the repository.
+
+    Returns
+    -------
+    int
+        Exit code: 0 when done, 1 if a freeze check fails or the output
+        folder of the seed is not empty. The log gets the code also when
+        the run raises.
+    """
+    # Import here: the freeze check is a script in tools/, not a package.
+    # The import works only after the path change on the next line.
     sys.path.insert(0, str(repo / "tools"))
     import rq5_freeze_check as checks
 
@@ -84,7 +113,18 @@ def run_heldout(seed_id: str, out: Path = DEFAULT_OUT, repo: Path = REPO) -> int
 
 
 def main(argv: list[str]) -> int:
-    """Parse the arguments and run the manifest."""
+    """Parse the arguments and run the manifest.
+
+    Parameters
+    ----------
+    argv : list[str]
+        Command-line arguments, without the program name.
+
+    Returns
+    -------
+    int
+        Exit code, as in the module docstring.
+    """
     try:
         refuse_arguments(argv)
     except RQ5Refusal as err:

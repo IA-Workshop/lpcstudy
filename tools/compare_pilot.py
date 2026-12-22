@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""Regression of a DEV-0 pilot run against the v1 pilot (WU-0002.12, step 1: the
-comparison tool).
+"""Compare a DEV-0 pilot run with the v1 pilot, and judge each difference.
 
-The v1 pilot (``docs/study/pilot_results_v1.json``) is the first full run of the
-study. Since then the code has been corrected and extended many times (new
-names, removed experiments, new checks). Before trusting the new code we must
-know which numbers moved, which stayed bit-for-bit the same, and whether every
-change was intended. This tool reads the old and the new ``results.json``,
-matches every leaf (one value of the results tree) against a table of rules that
-says what is expected of it, and writes a Markdown report and a per-leaf JSON
-file. It reads statistics and computes none of the study's own. It imports
-nothing but the standard library, and no ``lpcstudy`` module.
-``tools/compare_runs.py`` imports this file for its flattening and for the chain
-tags of the rule table, and ``tests/unit/test_tools_compare_pilot.py`` tests it.
+The v1 pilot (``docs/study/pilot_results_v1.json``) is the first full run of
+the study. Later changes to the code renamed results, removed experiments and
+added checks. This tool shows which numbers moved, which stayed the same bit
+for bit, and if each change was intended. It reads statistics and computes
+none of the statistics of the study. It imports only the standard library,
+and no ``lpcstudy`` module. ``tools/compare_runs.py`` imports this file for
+its flattening and for the chain tags of the rule table.
+``tests/unit/test_tools_compare_pilot.py`` tests it. The study design is
+docs/study/proposal_and_methods_v3.md (v3).
 
 Usage::
 
@@ -25,136 +22,185 @@ Usage::
         [--redrawn-states [--d3-arms away|half-width|delta-side]]
         [--cache-file PATH] [--cache-preexisted yes|no]
 
-What it does. It reads two ``results.json`` files and flattens each to leaves
-addressed by tuples of keys (written ``a/b/c``; list items are ``[0]``, ``[1]``;
-a ``/`` inside a key is written ``%2F``, as in the v1 key ``delay/2``). The v1
-paths are transformed to the v3 names (``V1_TO_V3``, the correction table of the
-decision log; ``H3b/{realized_K, regret_ratio_by_K}`` move to ``regime_curve``;
-``*_by_N`` becomes ``*_by_n_lib``; robustness ``H1c`` becomes ``H1b``; the H1d
-``spearman/<x>`` leaves move to ``rows/<x>/spearman``; two H3a keys are
-renamed). The new side's ``provenance`` is excluded. Every remaining leaf of
-either side is classified by exactly one rule of the table ``TABLE`` (built by
-``_build_rules``) into one of five groups:
+Leaves and rules. The tool reads two ``results.json`` files and flattens each
+to *leaves*. A leaf is one value of the results tree, with a tuple of keys as
+its path. The text form of a path is ``a/b/c``. List items are ``[0]``,
+``[1]``. A ``/`` in a key is written ``%2F``, as in the v1 key ``delay/2``.
+``V1_TO_V3``, the correction table of the decision log, changes the v1 paths
+to the v3 names. These renames also apply:
 
-* ``unchanged``: must be bitwise equal (IEEE bytes for floats; ``0.0`` and
-  ``-0.0`` differ; NaN equals NaN and is counted), or within the rule's
-  ``rel_tol`` (0 by default; a positive value needs a cited, logged change of
-  summation order);
-* ``changed``: changed by design; listed with the old and the new value, the
-  sub-task and the reason;
-* ``new``: only in the new run; ``removed``: only in the v1 pilot;
-* ``timing``: wall-clock, not compared (both values are reported).
+* ``H3b/{realized_K, regret_ratio_by_K}`` move to ``regime_curve``.
+* ``*_by_N`` becomes ``*_by_n_lib``.
+* The robustness key ``H1c`` becomes ``H1b``.
+* The H1d leaves ``spearman/<x>`` move to ``rows/<x>/spearman``.
+* Two H3a keys get new names.
 
-A leaf that matches no rule or two rules is an error (exit 2) and is never
-classified silently.
+The tool removes the ``provenance`` block of the new side. Each other leaf of
+either side matches exactly one rule of the *rule table* ``TABLE`` (built by
+``_build_rules``). The rule puts the leaf in one of five groups:
 
-The branch (the approved criterion, DEC-0019; the text is in the WU-0002.12 unit
-file, "final text for the owner"). The branch says how much the new run may
-differ from the pilot. **D** if any ``context`` leaf differs, except that
-``obs_scale`` may differ within 1e-12 relative (``lambda_max`` and ``interval``
-bitwise, every integer leaf identical). Else **B** if every ``unchanged`` leaf
-is bitwise equal (R3: regret(v3) >= regret(v1) (1 - 1e-12), A* exactly 0.0).
-Else **N**, which has these checks:
+* ``unchanged``: the value is bitwise equal, or within the ``rel_tol`` of the
+  rule. Floats compare by IEEE bytes, so ``0.0`` and ``-0.0`` differ. NaN
+  equals NaN, and the tool counts these pairs. The default ``rel_tol`` is 0.
+  A positive value needs a cited, logged change of summation order.
+* ``changed``: the value changed by design. The report gives the old and the
+  new value, the sub-task and the reason.
+* ``new``: the leaf is only in the new run.
+* ``removed``: the leaf is only in the v1 pilot.
+* ``timing``: wall-clock time, not compared. The report gives both values.
 
-* N1: the network-independent chains (tagged ``dynamics``, ``cp``, ``oracle``,
-  ``fixture`` in the rule table) are bitwise equal.
-* N2: every other continuous ``unchanged`` leaf is within 1e-6 relative, or
-  meets N3.
-* N3: a chain-head event (a differing discrete quantity or integer count, or a
-  ``fitted`` coefficient beyond 1e-6) lies upstream in its system and chain, and
-  a leaf with a pilot interval moves by at most 0.2 SE_arm (z = 1.960 at 95%,
-  2.394 at 1 - 0.05/3).
-* N4: the gate and the V7 rule hold (n_nonfinite 0, median slope and median
-  efficiency at every rho in [0.9, 1.1], closed).
-* N5: regret(v3) >= regret(v1) (1 - 1e-6) and A* regret 0.0 (a violation under a
-  non-zero ``curvature_floor`` is attributed to that sentinel).
+A leaf that matches no rule or two rules is an error (exit 2). The tool never
+puts such a leaf in a group silently. Each ``unchanged`` rule can name the
+*chain*: the part of the computation that makes the leaf. The chains are
+``dynamics``, ``fixture``, ``cp``, ``oracle`` and ``network``. The first four
+use no trained network, so they are the *network-independent* chains.
 
-A divergence-locus table is always written. In branch D there are two modes.
-With ``--reference`` (the v1 code run locally), D1 compares the new run against
-the reference by B then N, and D2 requires |lambda_ref - lambda_pilot| <= 5 SE
-(closed, per system). With ``--no-reference``, D3 applies D2 to the new run, N4,
-and the interval band with z_B = Phi^-1(1 - 0.05 / (2 m)). Every branch checks
-the gate and P2(c) (R4, R5), and the cache: a ``lyapunov.json`` that pre-exists
-is a finding.
+Branches. The approved criterion selects one of three *branches*, which set
+how much the new run can differ from the pilot. See DEC-0019 (fallback
+criterion for the pilot regression) in docs/agent/records/decisions.md. The
+*context* of a system is its block of constants, ``systems/<s>/context``.
 
-Platform (WU-0001.6, DEF-0024; information only). The report has a "Platform"
-section: one row per side (the new run, the old run and, with ``--reference``,
-the reference run) with the CPU model, the OpenBLAS corenames and
-``OPENBLAS_CORETYPE`` of that side's ``provenance`` block, or "not recorded".
-When both sides of a pair are recorded and the model or a corename differs, an
-information line says that cross-host differences in the cp, oracle and fixture
-chains are expected. No status, branch or exit code depends on it. The four
-``context`` digests of the new run (``state_mean_digest``, ``cov_digest``,
-``whiten_digest``, ``unwhiten_digest``) are ``new`` leaves; the branch rule does
-not read them (a v3-against-v3 comparison needs an owner ruling first, follow-up
-F1 of WU-0001.6). The four orbit-guard leaves of each system
-(``context/lyapunov_orbit_max_abs`` and
-``context/trajectory_max_abs/{statistics,main,estimator}``, WU-0002.11c,
-DEF-0015) are ``new`` leaves too, and the branch rule does not read them. So are
-the eight start leaves of each system (``context/start_index/{main,estimator}``
-and ``context/start_state/{main,estimator}/[0..2]``, WU-0002.14, DEF-0017; chain
-``dynamics``).
+* **D**: a ``context`` leaf differs. ``lambda_max`` and ``interval`` must be
+  bitwise equal, and each integer leaf identical. ``obs_scale`` can differ
+  by at most 1e-12 relative.
+* **B**: not D, and each ``unchanged`` leaf is bitwise equal. Check R3 also
+  applies: regret(v3) >= regret(v1) (1 - 1e-12), and the A* regret is
+  exactly 0.0. The *regret* of an allocation rule is its mean excess squared
+  error over the best weight w*. A* is the rule that uses w* (v3, section 5).
+* **N**: not D, and an ``unchanged`` leaf differs. These checks apply:
 
-``--redrawn-states`` (WU-0002.14; needs owner review before freeze). The code
-under test draws the data trajectories from seed-dependent start states, so
-every statistic is a new realization and the comparison with an old run is a
-regression screen only. The mode needs ``--no-reference`` (with ``--reference``
-the tool exits 2: the v1 code cannot draw the new states, so D1 cannot apply)
-and **forces branch D** with the reason "state sample redrawn by design
-(WU-0002.14)". It applies D2, N4 and D3 as implemented, and in addition two
-checks. **I1**: every ``context`` leaf of the old run is present in the new run
-and bitwise equal (the units, sigma_x, C and the digests are system constants
-that do not depend on the states). **R-f**: the exact invariants that hold by
-construction for any state sample (``rf_rows``: A* regret 0.0 and agreement 1.0;
-the V4 deviation of the largest M 0.0 and ``used_M`` = ``n_oracle_draws``; V5
-``km_max_abs_dev`` the fixed fixture value; V7 ``n_states`` = ``n_test_sweep``).
-The D3 standard errors of the two runs are taken from the arms given by
-``--d3-arms`` (default ``REDRAWN_D3_ARMS``):
+  * N1: the network-independent chains are bitwise equal.
+  * N2: each other continuous ``unchanged`` leaf is within 1e-6 relative,
+    or meets N3.
+  * N3: a *chain-head event* is upstream of the leaf in its system and
+    chain. A chain-head event is a discrete quantity or an integer count
+    that differs, or a ``fitted`` coefficient that differs by more than 1e-6
+    relative. If the leaf has a pilot interval, it moves by at most 0.2
+    SE_arm. *SE_arm* is the arm of the pilot interval on the side of the
+    difference, divided by z. The value z is 1.960 at 95 % and 2.394 at
+    1 - 0.05/3.
+  * N4: the gate and the V7 rule hold: ``n_nonfinite`` is 0, and the median
+    slope and the median efficiency at each rho are in [0.9, 1.1] (closed).
+    The *gate* is the validation checks V1 to V7 (v3, section 6).
+  * N5: regret(v3) >= regret(v1) (1 - 1e-6), and the A* regret is 0.0. If
+    the ``curvature_floor`` counter is not 0, the tool attributes a
+    violation to that sentinel.
 
-* ``away``: both arms facing away from the other estimate, symmetric under
-  swapping the runs. This is the mathematician's recommendation, adopted by the
-  owner's ruling O4 (DEC-0027).
-* ``half-width``: ``(hi - lo) / (2 z)`` for both.
-* ``delta-side``: the rule of DEC-0019 as implemented for D3 without this flag.
+The report always has a divergence-locus table. Branch D has two modes:
 
-DEC-0027 (the owner's ruling O4) rules on BOTH arms: ``away`` keeps SE_new as
-implemented (the arm facing away from the older run, which closes the open item
-of DEC-0020) and CHANGES SE_old, from the arm on the side of the difference
-(facing the new run) to the arm facing away. Triage order of DEC-0027
-(mathematics check M5(a)): a D3 excess with |delta| / sqrt(SE_old^2 + SE_new^2)
-above 2 z_B is a defect candidate that needs a root cause before the reference
-is accepted. Between z_B and 2 z_B it is listed as consistent with the variance
-that the bootstraps do not capture, unless several fall in one chain. A V4
-failure at P1 is referred to the owner, never retuned.
+* With ``--reference`` (the v1 code, run on this machine), D1 compares the
+  new run with the reference by branch B, then N. D2 requires
+  |lambda_ref - lambda_pilot| <= 5 SE for each system (closed). Here lambda
+  is the largest Lyapunov exponent.
+* With ``--no-reference``, D3 applies D2 to the new run, N4, and the
+  interval band with z_B = Phi^-1(1 - 0.05 / (2 m)). Here m is the number of
+  statistics with an interval in both runs.
 
-What the tool does NOT check (the report says so in a fixed section; use
-``tools/leafdiff.py`` on the P1 and P0 ``results.json`` files):
+Each branch checks the gate (R4) and the verification counters of Theorem
+P2(c) (R5). It also checks the cache: a ``lyapunov.json`` that existed
+before the run is a finding.
 
-* R-a against P0 (no exit 2 and no structure finding; the leaf set equals P0's
-  plus exactly the 24 start leaves, except (i) the K-shaped ``H3a`` lists, whose
-  lengths must be those implied by P1's ``H3a.chosen_K``: K for ``iqr_lt`` and
-  ``n_per_regime``, K-1 for ``pairs``, ``logrank_p_raw`` and ``logrank_p_holm``,
-  and (ii) ``H2c`` ``A4_minus_<best_single>`` given P1's ``H2c.best_single``;
-  every other added or removed leaf is a finding, and each exception is listed
-  with its cause);
-* the P0 half of R-b (the digests, ``lyapunov_orbit_max_abs`` and
-  ``trajectory_max_abs.statistics`` bitwise equal to P0's);
-* R-c (``trajectory_max_abs.{main,estimator}`` at most B);
-* R-g (verdict flips against the baseline);
-* R-h (sentinels nonzero in P1 and zero in P0).
+Platform. The "Platform" section of the report gives information only. It
+has one row for each side: the new run, the old run and, with
+``--reference``, the reference run. A row gives the CPU model, the OpenBLAS
+core names and ``OPENBLAS_CORETYPE`` from the ``provenance`` block of that
+side, or "not recorded". If both sides of a pair are recorded and the model
+or a core name differs, an information line says that differences between
+hosts in the cp, oracle and fixture chains are expected. No status, branch
+or exit code depends on it. See DEF-0024 (whitening matrices depend on the
+BLAS kernel) in docs/agent/records/defects.md.
 
-An exit code of 0 is therefore not "P1 passes". A D3 excess is a statistic to
-triage, not an error of the code: with the state sample redrawn and the networks
-refitted, the true spread of a difference exceeds what the two bootstraps report
-(mathematics check M5).
+Some leaves of each system are ``new`` leaves, and the branch rule does not
+read them:
 
-Outputs. ``--report`` (default ``docs/study/dev_regression_dev0.md``), whose
-first line is ``DEVELOPMENT (DEV-0): not a hypothesis test``, and a per-leaf
-JSON file (default ``runs/dev/wu0002-12/compare_leaves.json``, untracked).
+* the four ``context`` digests of the new run (``state_mean_digest``,
+  ``cov_digest``, ``whiten_digest``, ``unwhiten_digest``). A comparison of
+  two v3 runs by these digests needs an owner ruling first.
+* the four orbit-guard leaves (``context/lyapunov_orbit_max_abs`` and
+  ``context/trajectory_max_abs/{statistics,main,estimator}``).
+* the eight start leaves (``context/start_index/{main,estimator}`` and
+  ``context/start_state/{main,estimator}/[0..2]``, chain ``dynamics``).
 
-Exit codes: 0 no failure; 1 failures (the report lists them); 2 a leaf without
-exactly one rule, or unreadable input, or a usage error; 3 branch D without
-``--reference`` or ``--no-reference``.
+Redrawn states. The option ``--redrawn-states`` is for a run whose code
+draws the data trajectories from start states that depend on the seed. Each
+statistic is then a new realization, and the comparison with an old run is
+only a regression screen. The mode needs ``--no-reference``. With
+``--reference`` the tool exits 2: the v1 code cannot draw the new states,
+so D1 cannot apply. The mode forces branch D with the reason "state sample
+redrawn by design (WU-0002.14)". It applies D2, N4 and D3, and two more
+checks:
+
+* I1: each ``context`` leaf of the old run is in the new run and bitwise
+  equal. The units, sigma_x, C and the digests are system constants that do
+  not depend on the states.
+* R-f: the exact invariants that hold by construction for any state sample
+  (``rf_rows``). The A* regret is 0.0 and its agreement is 1.0. For check V4,
+  the deviation at the largest M is 0.0 and ``used_M`` is
+  ``n_oracle_draws``. For check V5, ``km_max_abs_dev`` is the fixed value of
+  the fixture. For check V7, ``n_states`` is ``n_test_sweep``.
+
+``--d3-arms`` selects the interval arms of the two D3 standard errors. The
+default is ``REDRAWN_D3_ARMS``:
+
+* ``away``: each run uses the arm that faces away from the other estimate.
+  The rule does not change if the two runs change places. The owner adopted
+  it. See DEC-0027 (D3 criterion for a redrawn-state run) in
+  docs/agent/records/decisions.md.
+* ``half-width``: ``(hi - lo) / (2 z)`` for both runs.
+* ``delta-side``: the rule of the approved criterion, as D3 uses it
+  without ``--redrawn-states``.
+
+The ``away`` rule keeps SE_new: the arm that faces away from the older run.
+It changes SE_old, from the arm that faces the new run to the arm that faces
+away. DEC-0027 also sets the triage order. A D3 excess with
+|delta| / sqrt(SE_old^2 + SE_new^2) above 2 z_B is a defect candidate. It
+needs a root cause before the reference is accepted. Between z_B and 2 z_B,
+the excess is listed as consistent with the variance that the bootstraps do
+not capture, unless several fall in one chain. A V4 failure at P1 goes to
+the owner, and nobody retunes it.
+
+What the tool does not check. A fixed section of the report lists these
+criteria for P1. P1 is the pilot run with redrawn states, and P0 is the
+pilot run at the base commit before that change. The criteria are in
+docs/agent/records/work/WU-0002.14-seeded-states.md. To check them, use
+``tools/leafdiff.py`` on the ``results.json`` files of P1 and P0.
+
+* R-a against P0: no exit 2 and no structure finding. The leaf set equals
+  that of P0 plus exactly the 24 start leaves, with two exceptions:
+
+  * the H3a lists with a length set by K. Their lengths must follow from
+    ``H3a.chosen_K`` of P1: K for ``iqr_lt`` and ``n_per_regime``, and K-1
+    for ``pairs``, ``logrank_p_raw`` and ``logrank_p_holm``.
+  * the H2c leaf ``A4_minus_<best_single>``, given ``H2c.best_single`` of P1.
+
+  Each other added or removed leaf is a finding. The check lists each
+  exception with its cause.
+* R-b, the P0 half: the digests, ``lyapunov_orbit_max_abs`` and
+  ``trajectory_max_abs.statistics`` are bitwise equal to those of P0.
+* R-c: ``trajectory_max_abs.{main,estimator}`` is at most the orbit-guard
+  bound B.
+* R-g: the verdict flips against the baseline.
+* R-h: the sentinels that are not 0 in P1 and 0 in P0.
+
+Thus an exit code of 0 does not mean "P1 passes". A D3 excess is a
+statistic to triage, not an error of the code. The state sample is redrawn
+and the networks are fitted again, so the true spread of a difference is
+larger than the two bootstraps report.
+
+Outputs:
+
+* ``--report`` (default ``docs/study/dev_regression_dev0.md``). Its first
+  line is ``DEVELOPMENT (DEV-0): not a hypothesis test``.
+* a JSON file with one entry for each leaf (default
+  ``runs/dev/wu0002-12/compare_leaves.json``, not tracked by git).
+
+Exit codes:
+
+* 0: no failure.
+* 1: failures. The report lists them.
+* 2: a leaf without exactly one rule, an input that cannot be read, or a
+  usage error.
+* 3: branch D without ``--reference`` or ``--no-reference``.
 """
 
 from __future__ import annotations
@@ -173,18 +219,29 @@ from datetime import datetime
 from pathlib import Path
 from statistics import NormalDist
 
+# First line of the report: the development label.
 LABEL = "DEVELOPMENT (DEV-0): not a hypothesis test"
+# Exit codes for findings, for an error, and for a missing branch-D input.
 EXIT_FINDINGS, EXIT_ERROR, EXIT_NEEDS_INPUT = 1, 2, 3
-SWITCH_REL_TOL = 1e-12  # obs_scale in the branch selection (DEC-0019)
-R3_REL_TOL = 1e-12  # branch B: regret(v3) >= regret(v1) * (1 - 1e-12)
-N5_REL_TOL = 1e-6  # branch N: regret(v3) >= regret(v1) * (1 - 1e-6)
+# Largest relative difference of obs_scale that does not select branch D
+# (dimensionless).
+SWITCH_REL_TOL = 1e-12
+# Allowance of check R3 in branch B: regret(v3) >= regret(v1) * (1 - 1e-12)
+# (dimensionless).
+R3_REL_TOL = 1e-12
+# Allowance of check N5 in branch N: regret(v3) >= regret(v1) * (1 - 1e-6)
+# (dimensionless).
+N5_REL_TOL = 1e-6
+# Level of the primary intervals, 1 - 0.05/3 (dimensionless).
 PRIMARY_LEVEL = 1.0 - 0.05 / 3.0
+# Level of the other confidence intervals (dimensionless).
 CI_LEVEL = 0.95
+# The five groups of a leaf, in report order.
 CLASSES = ("unchanged", "changed", "new", "removed", "timing")
 
-# The correction table of docs/study/decision_log_lpc.md ("v1 / code" -> "v3"),
-# typed by hand. None marks a dropped result; its leaves keep their path under
-# the prefix ``v1:``.
+# Map from a v1 result key to its v3 key: the correction table of
+# docs/study/decision_log_lpc.md ("v1 / code" -> "v3"), copied by hand. None
+# marks a dropped result. Its leaves keep their path under the prefix "v1:".
 V1_TO_V3: dict[str, str | None] = {
     "H1a": "V7",
     "H1b": "H1a",
@@ -203,12 +260,19 @@ V1_TO_V3: dict[str, str | None] = {
     "H3d": "H3c",
     "T1": None,
 }
+# Key prefix of the leaves of a dropped v1 result.
 DROPPED_PREFIX = "v1:"
 
-# The approved criterion (DEC-0019; text in the WU-0002.12 unit file, 'final
-# text for the owner'): N2 relative bound, N3 fraction of SE_arm, z of the two
-# interval levels (1.960 at 95%, 2.394 at 1 - 0.05/3), D2 with k = 5 and the
-# WU-0007 Benettin standard errors per system.
+# Constants of the approved criterion, DEC-0019 (fallback criterion for the
+# pilot regression) in docs/agent/records/decisions.md. All are
+# dimensionless, except "se":
+# - "n2_rel": the relative bound of check N2.
+# - "n3_fraction": the fraction of SE_arm in check N3.
+# - "z": the z value of each interval level (1.960 at 95 %, 2.394 at
+#   1 - 0.05/3).
+# - "k": the number of standard errors in check D2.
+# - "se": the standard error of the largest Lyapunov exponent of each system,
+#   from the Benettin method (1 / natural time unit).
 FALLBACK_CONSTANTS: dict = {
     "dec": "DEC-0019",
     "n2_rel": 1e-6,
@@ -218,10 +282,11 @@ FALLBACK_CONSTANTS: dict = {
     "se": {"lorenz63": 0.0012, "rossler": 0.00055, "chua": 0.0048},
 }
 
+# Reason for branch D that ``--redrawn-states`` gives.
 REDRAWN_REASON = "state sample redrawn by design (WU-0002.14)"
-# The P1 criteria that ``--redrawn-states`` does not evaluate (review R4/R6).
-# The report prints them in a fixed section. ``tools/leafdiff.py`` compares two
-# ``results.json`` files leaf by leaf.
+# The criteria for the redrawn-state run P1 that ``--redrawn-states`` does not
+# check. The report prints them in a fixed section. ``tools/leafdiff.py``
+# compares two ``results.json`` files leaf by leaf.
 REDRAWN_NOT_CHECKED = (
     "R-a against P0: no exit 2 and no structure finding; the leaf set equals "
     "P0's plus exactly the "
@@ -242,48 +307,46 @@ REDRAWN_NOT_CHECKED = (
     "triaged",
 )
 
+# The rules for the arms of the two D3 standard errors (see ``se_pair``).
 D3_ARMS = ("delta-side", "away", "half-width")
-# The D3 standard-error arms of ``--redrawn-states`` (WU-0002.14, M5(b)): both
-# arms facing away from the other estimate. Adopted by the owner's ruling O4
-# (DEC-0027), which rules on BOTH arms: SE_new is as implemented (the arm
-# facing away from the older run; this closes the open item of DEC-0020) and
-# SE_old CHANGES, from the arm on the side of the difference (facing the new
-# run, the reading of the DEC-0019 text) to the arm facing away. The
-# alternatives are ``half-width`` and ``delta-side``.
+# Default D3 arms of ``--redrawn-states``: each run uses the arm that faces
+# away from the other estimate. This keeps SE_new and changes SE_old, from
+# the arm that faces the new run to the arm that faces away. See DEC-0027
+# (D3 criterion for a redrawn-state run) in docs/agent/records/decisions.md.
 REDRAWN_D3_ARMS = "away"
 
+# Path of a leaf: its tuple of keys.
 Path_ = tuple[str, ...]
 
 
 class ToolError(Exception):
-    """An input or table error; ``main`` reports it and exits with code 2."""
+    """Report an input error or a rule-table error. ``main`` exits with 2."""
 
 
 class Unclassified(ToolError):
-    """Leaves that match no rule, or more than one rule."""
+    """Report the leaves that match no rule, or more than one rule."""
 
 
 class _Missing:
-    """Marks a leaf that is absent on one side (its single instance is
-    ``MISSING``).
-    """
+    """Mark a leaf that is absent on one side. The one instance is MISSING."""
 
     def __repr__(self) -> str:
+        """Return the text "MISSING"."""
         return "MISSING"
 
 
+# The marker of a leaf that is absent on one side.
 MISSING = _Missing()
 
 
-# --- leaves -------------------------------------------------------------------
 def flatten(tree: object, prefix: Path_ = ()) -> dict[Path_, object]:
     """Flatten a JSON tree to its leaves.
 
-    Dictionary keys become path segments (a ``/`` is written ``%2F``) and list
-    items become ``[i]``. An empty list is one leaf ``<path>/[]`` (value ``[]``)
-    and an empty dictionary is one leaf ``<path>/<empty>``, so that nothing
-    vanishes silently and a rule for the items of a list also covers the list
-    when it is empty. An empty root has no leaves.
+    A dictionary key becomes a path segment, with ``/`` written as ``%2F``.
+    A list item becomes ``[i]``. An empty list is one leaf ``<path>/[]``
+    with the value ``[]``. An empty dictionary is one leaf ``<path>/<empty>``.
+    Thus no value is lost silently, and a rule for the items of a list also
+    covers the empty list. An empty root has no leaves.
 
     Parameters
     ----------
@@ -295,7 +358,7 @@ def flatten(tree: object, prefix: Path_ = ()) -> dict[Path_, object]:
     Returns
     -------
     dict
-        Leaf path to value.
+        The value of each leaf, keyed by its path.
     """
     if isinstance(tree, dict):
         if not tree:
@@ -315,7 +378,7 @@ def flatten(tree: object, prefix: Path_ = ()) -> dict[Path_, object]:
 
 
 def show(path: Path_) -> str:
-    """Return the ``/``-joined text of a path."""
+    """Return the text form of a path, with ``/`` between the segments."""
     return "/".join(path)
 
 
@@ -330,11 +393,11 @@ def transform_v1(path: Path_) -> Path_:
     Returns
     -------
     tuple of str
-        The path under the v3 names. A leaf of a dropped result (v1 ``H3b``
-        except its two moved curves, ``T1``) keeps its path under the key
-        ``v1:<key>``. Leaves of removed features (shift, A4f, transfer,
-        ``delay/2``, Lorenz-96) keep their path and are classified ``removed``
-        by the rule table.
+        The path under the v3 names. A leaf of a dropped result keeps its
+        path under the key ``v1:<key>``. The dropped results are ``T1`` and
+        v1 ``H3b``, except its two curves that move. A leaf of a removed
+        feature (shift, A4f, transfer, ``delay/2``, Lorenz-96) keeps its
+        path. The rule table puts it in the group ``removed``.
     """
     p = [k[:-5] + "_by_n_lib" if k.endswith("_by_N") else k for k in path]
     p = [
@@ -375,20 +438,20 @@ def transform_v1(path: Path_) -> Path_:
     return tuple(p)
 
 
-# --- comparison ---------------------------------------------------------------
 def values_equal(old: object, new: object, rel_tol: float = 0.0) -> str:
-    """Compare two leaf values exactly.
+    """Compare two leaf values exactly, or within a relative tolerance.
 
     Floats compare by IEEE bytes: ``0.0`` and ``-0.0`` differ, and NaN equals
-    NaN. Types must match exactly: ``1`` and ``1.0`` differ, and so do ``True``
-    and ``1``.
+    NaN. The types must be identical: ``1`` and ``1.0`` differ, and so do
+    True and ``1``.
 
     Parameters
     ----------
     old, new : object
         Leaf values.
     rel_tol : float
-        Relative tolerance for finite floats (0 means bitwise).
+        Relative tolerance for finite floats. The value 0 means bitwise
+        (dimensionless).
 
     Returns
     -------
@@ -413,43 +476,45 @@ def values_equal(old: object, new: object, rel_tol: float = 0.0) -> str:
     return "equal" if old == new else "differs"
 
 
-# --- rule table ---------------------------------------------------------------
 @dataclass(frozen=True)
 class Rule:
-    """One row of the rule table.
+    """Hold one row of the rule table.
 
     Attributes
     ----------
     pattern : str
-        ``/``-joined segments in the v3 namespace. A segment is literal, or a
-        glob with ``*`` (``\\*`` is a literal star), or ``[]`` (any list index),
-        or ``re:<regex>`` (full match). A last segment ``**`` matches one or
-        more segments. The first segment is literal.
+        Path segments in the v3 names, joined by ``/``. A segment is literal,
+        a glob with ``*`` (``\\*`` is a literal star), ``[]`` (any list
+        index), or ``re:<regex>`` (a full match). A last segment ``**``
+        matches one or more segments. The first segment is literal.
     cls : str
-        ``unchanged``, ``changed``, ``new``, ``removed`` or ``timing``.
+        The group: ``unchanged``, ``changed``, ``new``, ``removed`` or
+        ``timing``.
     sub, item, reason : str
-        Sub-task (``WU-0002.k``), concordance or decision item, and the reason.
+        The sub-task (``WU-0002.k``), the concordance or decision item, and
+        the reason.
     direction : str
-        For ``changed``: ``new>=old`` (up to 1e-12 relative) or ``zero`` (new is
-        exactly 0.0).
+        For ``changed``: ``new>=old`` (with a relative allowance) or ``zero``
+        (the new value is exactly 0.0).
     rel_tol, rel_tol_ref : float, str
-        Relative tolerance of an ``unchanged`` rule and the logged change of
-        summation order that justifies it (required when ``rel_tol`` > 0).
+        Relative tolerance of an ``unchanged`` rule (dimensionless), and the
+        logged change of summation order that justifies it. ``rel_tol_ref``
+        is necessary if ``rel_tol`` > 0.
     interval, level : str, float or None
-        ``interval``: key of the sibling ``[lo, hi]`` of a statistic. ``level``:
-        the nominal level of an interval leaf.
+        ``interval``: the key of the sibling ``[lo, hi]`` of a statistic.
+        ``level``: the nominal level of an interval leaf (dimensionless).
     discrete, bulk : bool
-        ``discrete``: an integer or label that can flip (F5). ``bulk``: curves
-        or arrays, reported in summary rows.
+        ``discrete``: an integer or a label that can flip. ``bulk``: curves
+        or arrays, which the report gives in summary rows.
     chain : str
-        Computation chain (``dynamics``, ``fixture``, ``cp``, ``oracle``,
-        ``network``) where the plan names it.
+        The chain (``dynamics``, ``fixture``, ``cp``, ``oracle``,
+        ``network``), or empty for a leaf with no chain tag.
     when : tuple
-        ``(relative path under the system, value)``: an ``unchanged`` leaf is
-        expected only if the new run has that value there (the H2c best single
-        forecaster).
+        ``(path relative to the system, value)``. The tool compares an
+        ``unchanged`` leaf only if the new run has that value at that path.
+        The one use is the H2c best single forecaster.
     alert : bool
-        A leaf present on the new side is a finding (a failed robustness
+        If True, a leaf on the new side is a finding (a failed robustness
         variant).
     """
 
@@ -471,9 +536,7 @@ class Rule:
 
 
 def _segment_matcher(seg: str):
-    """Return a function that tells whether one path segment matches a pattern
-    segment.
-    """
+    """Return a function that tells if a path segment matches ``seg``."""
     if seg == "[]":
         regex = re.compile(r"\[\d*\]")
         return regex.fullmatch
@@ -491,11 +554,18 @@ def _segment_matcher(seg: str):
 
 
 class Table:
-    """An indexed rule table: ``matches`` returns every rule that matches a
-    path.
+    """Hold the rule table, indexed by the first segment of each pattern.
+
+    ``matches`` returns each rule that matches a path.
+
+    Raises
+    ------
+    ToolError
+        At construction, if a rule is malformed or listed twice.
     """
 
     def __init__(self, rules: list[Rule]) -> None:
+        """Check each rule, and index it by its first segment and length."""
         self.rules = list(rules)
         self._fixed: dict[tuple[str, int], list[tuple[Rule, list]]] = (
             defaultdict(list)
@@ -516,7 +586,17 @@ class Table:
 
     @staticmethod
     def _check(rule: Rule, seen: set[str]) -> None:
-        """Raise ``ToolError`` if a rule is malformed or listed twice."""
+        """Make sure that a rule is well formed and not listed twice.
+
+        Raises
+        ------
+        ToolError
+            If the group is unknown, the first segment is not literal, the
+            pattern is in ``seen``, ``rel_tol`` has no reference or is not on
+            an ``unchanged`` rule, a ``changed`` rule has no sub-task or
+            reason, the direction is bad, or ``when`` is not on an
+            ``unchanged`` rule.
+        """
         first = rule.pattern.split("/")[0]
         if rule.cls not in CLASSES:
             raise ToolError(
@@ -560,7 +640,7 @@ class Table:
             )
 
     def matches(self, path: Path_) -> list[Rule]:
-        """Return all rules that match ``path``."""
+        """Return each rule that matches ``path``."""
         found = []
         for rule, matchers in self._fixed.get((path[0], len(path)), ()):
             if all(m(seg) for m, seg in zip(matchers, path)):
@@ -587,7 +667,7 @@ class Table:
 
     @staticmethod
     def explain(path: Path_, found: list[Rule]) -> str:
-        """Return one line naming the path and, for an ambiguity, the rules."""
+        """Return one line that names the path, and the rules that match."""
         if not found:
             return f"no rule matches {show(path)}"
         return f"{len(found)} rules match {show(path)}: " + "; ".join(
@@ -596,9 +676,7 @@ class Table:
 
 
 def _expand(pattern: str) -> list[str]:
-    """Expand brace groups in a pattern: ``a/{b,c}`` becomes ``a/b`` and
-    ``a/c``.
-    """
+    """Expand brace groups: ``a/{b,c}`` gives ``a/b`` and ``a/c``."""
     match = re.search(r"\{([^{}]*)\}", pattern)
     if not match:
         return [pattern]
@@ -635,11 +713,12 @@ def _rules(
     reason: str = "",
     **kw: object,
 ) -> list[Rule]:
-    """Expand braces and build the rules for one or more patterns.
+    """Expand the braces and make the rules for one or more patterns.
 
-    A pattern for the items of an interval (``.../ci/[]``) also covers the key
-    itself, because an interval that was not computed is ``None``, not a list
-    (``analysis.py``: "a number that was not computed is not shown").
+    ``patterns`` has one or more patterns, separated by white space. A
+    pattern for the items of an interval (``.../ci/[]``) also covers the key
+    itself. The reason: an interval that was not computed is None, not a
+    list (``analysis.py``: "a number that was not computed is not shown").
     """
     out = []
     for text in patterns.split():
@@ -654,18 +733,18 @@ def _rules(
 
 
 def _build_rules() -> list[Rule]:
-    """Build the rule table: one row per kind of leaf of the v1 and v3 schemas.
+    """Make the rule table: one row for each kind of leaf of v1 and v3.
 
-    The rows are grouped by result block, in the order of ``results.json``. Each
-    row says what is expected of a leaf: unchanged (with the computation chain
-    that decides how strictly), changed (with the sub-task and reason), new,
-    removed or timing.
+    The rows are in groups by result block, in the order of
+    ``results.json``. Each row gives the expected group of a leaf. An
+    ``unchanged`` row can give the chain, which sets how strict the
+    comparison is. A ``changed`` row gives the sub-task and the reason.
     """
     R: list[Rule] = []
     add = R.extend
     S = "systems/*"
     smoke = "smoke-equal (v1 baseline smoke against develop, session scratch)"
-    # ---- config --------------------------------------------------------------
+    # Rules for the configuration.
     add(
         _rules(
             "unchanged",
@@ -712,13 +791,13 @@ def _build_rules() -> list[Rule]:
         )
     )
     add(_rules("new", "config/seed_id", "WU-0001", "", "seed id recorded"))
-    # ---- estimators (top level and per system) -------------------------------
-    # Keys of ``estimators`` are tuples (system, embedding dim, delay, noise);
-    # no literal spaces (the rule strings are split on white space). The delay/2
-    # variant of v1 has a key whose delay differs from the system's own
-    # ``delay``; those keys are renamed with the prefix ``delay2-variant:`` by
-    # ``mark_delay_variants`` (a system whose own delay is 2 keeps its core
-    # estimators).
+    # Rules for the estimators, at the top level and for each system.
+    # A key of ``estimators`` is a tuple (system, embedding dimension, delay,
+    # noise). The patterns have no literal spaces, because ``_rules`` splits
+    # its pattern text at white space. In v1, the delay/2 variant has a key
+    # whose delay differs from the own ``delay`` of the system.
+    # ``mark_delay_variants`` adds the prefix ``delay2-variant:`` to these
+    # keys. A system whose own delay is 2 keeps its core estimators.
     kept = (
         r"re:\('(lorenz63|rossler|chua)',"
         r"\s(?:\d+|core),\s(?:\d+|core),\s[\d.]+\)"
@@ -780,7 +859,7 @@ def _build_rules() -> list[Rule]:
             reason="wall-clock",
         )
     )
-    # ---- context and validation ----------------------------------------------
+    # Rules for the context and the validation checks.
     add(
         _rules(
             "unchanged",
@@ -837,9 +916,8 @@ def _build_rules() -> list[Rule]:
             chain="dynamics",
         )
     )
-    # WU-0003.7a (needs owner review before freeze): two trajectory digests in
-    # ``context``. They are new, bitwise-neutral leaves: no old value exists,
-    # and no existing leaf changes.
+    # Two trajectory digests in ``context``. They are new leaves with no
+    # effect on other values: no old value exists, and no other leaf changes.
     add(
         _rules(
             "new",
@@ -917,7 +995,7 @@ def _build_rules() -> list[Rule]:
             "V7 is a gate flag",
         )
     )
-    # ---- verification, handling (new) ----------------------------------------
+    # Rules for the verification and handling blocks (new in v3).
     add(
         _rules(
             "new",
@@ -936,10 +1014,11 @@ def _build_rules() -> list[Rule]:
             "counted handling of clips, replacements and fallbacks",
         )
     )
-    # WU-0002.11e: one subtree per system, outside every hypothesis key and
-    # outside ``handling`` (the table's ``**`` is a tail wildcard, and the
-    # blanket rules of H2e, H2b/library_change, H2a/part_ii and
-    # H2c/A4_minus_<single> would otherwise match a leaf below them twice).
+    # The clip sensitivity is one subtree for each system, outside each
+    # hypothesis key and outside ``handling``. The reason: ``**`` matches all
+    # segments that follow. Under a hypothesis key, the general rules of H2e,
+    # H2b/library_change, H2a/part_ii and H2c/A4_minus_<single> would match
+    # a leaf twice.
     add(
         _rules(
             "new",
@@ -950,7 +1029,7 @@ def _build_rules() -> list[Rule]:
             "reported only",
         )
     )
-    # ---- fitted --------------------------------------------------------------
+    # Rules for the fitted coefficients.
     add(
         _rules(
             "unchanged",
@@ -966,10 +1045,11 @@ def _build_rules() -> list[Rule]:
             ),
         )
     )
-    # WU-0003.7a (needs owner review before freeze): the integer outcome of the
-    # two tolerance-stopped proxy fits, the digest of the A5 leaf index
-    # (calibration, then test) and of the A3 allocator weights, and the weight
-    # digest of every trained estimator. New, bitwise-neutral leaves.
+    # New leaves with no effect on other values:
+    # - the integer outcome of the two proxy fits, which stop at a tolerance.
+    # - the digest of the A5 leaf index (calibration, then test).
+    # - the digest of the A3 allocator weights.
+    # - the weight digest of each trained estimator.
     add(
         _rules(
             "new",
@@ -1044,7 +1124,7 @@ def _build_rules() -> list[Rule]:
             bulk=True,
         )
     )
-    # ---- scores --------------------------------------------------------------
+    # Rules for the scores of the allocation rules.
     plain = "A0,A1,A2,A3,A4,A4o,A\\*"
     later = "A1,A2,A3,A4,A4o,A\\*"
     add(
@@ -1206,7 +1286,7 @@ def _build_rules() -> list[Rule]:
             "A4f removed",
         )
     )
-    # ---- V7 (v1 H1a) ---------------------------------------------------------
+    # Rules for V7 (v1 H1a).
     add(
         _rules(
             "unchanged",
@@ -1265,7 +1345,7 @@ def _build_rules() -> list[Rule]:
             "V7 slope part, per-level flags and counts",
         )
     )
-    # ---- H1a (v1 H1b) --------------------------------------------------------
+    # Rules for H1a (v1 H1b).
     h1a = f"{S}/H1a"
     add(
         _rules(
@@ -1340,7 +1420,7 @@ def _build_rules() -> list[Rule]:
             "median fit, ratio and verdict",
         )
     )
-    # ---- H1b (v1 H1c) --------------------------------------------------------
+    # Rules for H1b (v1 H1c).
     h1b = f"{S}/H1b"
     add(
         _rules(
@@ -1421,7 +1501,7 @@ def _build_rules() -> list[Rule]:
             "counts and verdict",
         )
     )
-    # ---- H1c (v1 H1d) --------------------------------------------------------
+    # Rules for H1c (v1 H1d).
     h1c = f"{S}/H1c"
     add(
         _rules(
@@ -1519,7 +1599,7 @@ def _build_rules() -> list[Rule]:
             "counts and verdict",
         )
     )
-    # ---- H1d (v1 H1e) --------------------------------------------------------
+    # Rules for H1d (v1 H1e).
     h1d = f"{S}/H1d"
     add(
         _rules(
@@ -1557,7 +1637,7 @@ def _build_rules() -> list[Rule]:
             "intervals and verdicts are new",
         )
     )
-    # ---- Q-N (v1 H1f) --------------------------------------------------------
+    # Rules for Q-N (v1 H1f).
     qn = f"{S}/Q-N"
     add(
         _rules(
@@ -1629,7 +1709,7 @@ def _build_rules() -> list[Rule]:
             "two-part target and counts",
         )
     )
-    # ---- H2a -----------------------------------------------------------------
+    # Rules for H2a.
     h2a = f"{S}/H2a"
     add(
         _rules(
@@ -1712,7 +1792,7 @@ def _build_rules() -> list[Rule]:
             "Monte Carlo error of the interval endpoints (reported only)",
         )
     )
-    # ---- H2b -----------------------------------------------------------------
+    # Rules for H2b.
     h2b = f"{S}/H2b"
     add(
         _rules(
@@ -1795,7 +1875,7 @@ def _build_rules() -> list[Rule]:
             "Monte Carlo error of the interval endpoints (reported only)",
         )
     )
-    # ---- H2c -----------------------------------------------------------------
+    # Rules for H2c.
     h2c = f"{S}/H2c"
     add(
         _rules(
@@ -1883,10 +1963,10 @@ def _build_rules() -> list[Rule]:
             chain="network",
         )
     )
-    # The best single forecaster is chosen on the calibration split: the pilot's
-    # A1 keeps the v1 statistics above; the verdict keys of its part are new in
-    # v3, like every key of any other single (A0 and, generically, any name
-    # other than A1 and A2).
+    # The calibration split selects the best single forecaster. For the pilot
+    # this is A1, which keeps the v1 statistics above. The verdict keys of its
+    # part are new in v3. So is each key of any other single forecaster: A0,
+    # and any name other than A1 and A2.
     add(
         _rules(
             "new",
@@ -1908,7 +1988,7 @@ def _build_rules() -> list[Rule]:
             "calibration choice, A4o - A2 and verdicts",
         )
     )
-    # ---- H2d -----------------------------------------------------------------
+    # Rules for H2d.
     h2d = f"{S}/H2d"
     add(
         _rules(
@@ -1958,7 +2038,7 @@ def _build_rules() -> list[Rule]:
             "counts and verdict",
         )
     )
-    # ---- H2e (v3 noise matching; v1 H2e is the gain bound) -------------------
+    # Rules for H2e (the v3 noise matching. The v1 H2e is the gain bound).
     add(
         _rules(
             "new",
@@ -1968,7 +2048,7 @@ def _build_rules() -> list[Rule]:
             "noise-matching check (first time computable)",
         )
     )
-    # ---- gain bound (v1 H2e) -------------------------------------------------
+    # Rules for the gain bound (v1 H2e).
     gb = f"{S}/gain_bound"
     add(
         _rules(
@@ -1999,7 +2079,7 @@ def _build_rules() -> list[Rule]:
             "screen counts",
         )
     )
-    # ---- H3a -----------------------------------------------------------------
+    # Rules for H3a.
     h3a = f"{S}/H3a"
     add(
         _rules(
@@ -2052,9 +2132,10 @@ def _build_rules() -> list[Rule]:
             "log-rank detail, counts, verdict",
         )
     )
-    # WU-0004d (needs owner review before freeze): the events and the censored
-    # states of each regime, additive integer lists beside ``n_per_regime``
-    # (DEF-0018, owner ruling B6b). Integers: no chain tag.
+    # The events and the censored states of each regime: added integer lists
+    # beside ``n_per_regime``. They are integers, so they have no chain tag.
+    # See DEF-0018 (extreme log-rank p-values for tiny regimes) in
+    # docs/agent/records/defects.md.
     add(
         _rules(
             "new",
@@ -2065,7 +2146,7 @@ def _build_rules() -> list[Rule]:
             "p-values",
         )
     )
-    # ---- H3b (v1 H3c) --------------------------------------------------------
+    # Rules for H3b (v1 H3c).
     h3b = f"{S}/H3b"
     add(
         _rules(
@@ -2097,7 +2178,7 @@ def _build_rules() -> list[Rule]:
             "bootstrap of the tree importances, counts, verdict",
         )
     )
-    # ---- H3c (v1 H3d) --------------------------------------------------------
+    # Rules for H3c (v1 H3d).
     h3c = f"{S}/H3c"
     add(
         _rules(
@@ -2139,7 +2220,7 @@ def _build_rules() -> list[Rule]:
             "Monte Carlo error of the interval endpoints (reported only)",
         )
     )
-    # ---- regime curve (moved from v1 H3b) ------------------------------------
+    # Rules for the regime curve (moved from v1 H3b).
     add(
         _rules(
             "unchanged",
@@ -2160,7 +2241,7 @@ def _build_rules() -> list[Rule]:
             chain="network",
         )
     )
-    # ---- dropped v1 results --------------------------------------------------
+    # Rules for the dropped v1 results.
     add(
         _rules(
             "removed",
@@ -2199,7 +2280,7 @@ def _build_rules() -> list[Rule]:
             ),
         )
     )
-    # ---- verdicts ------------------------------------------------------------
+    # Rules for the verdicts.
     hyp = "H1a,H1b,H1c,H1d,H2a,H2b,H2c,H2d,H3a,H3b,H3c,Q-N,gain_bound"
     add(
         _rules(
@@ -2229,7 +2310,7 @@ def _build_rules() -> list[Rule]:
             "V7 is a validation check, v1 H3b and T1 are dropped",
         )
     )
-    # ---- robustness ----------------------------------------------------------
+    # Rules for the robustness variants.
     var = r"re:(base|D=\d+|k=\d+|misspec=[\d.]+)"
     fin = r"re:Lambda_fin\(.*\)"
     rb = f"robustness/*/{var}"
@@ -2448,10 +2529,9 @@ def _build_rules() -> list[Rule]:
 TABLE = Table(_build_rules())
 
 
-# --- comparison ---------------------------------------------------------------
 @dataclass
 class LeafResult:
-    """The outcome for one leaf path.
+    """Hold the outcome for one leaf path.
 
     Attributes
     ----------
@@ -2471,12 +2551,12 @@ class LeafResult:
         ``FAIL-new-rule-old-present``, ``FAIL-removed-rule-new-present``,
         ``ALERT``.
     same : bool or None
-        For ``changed`` leaves present on both sides: the values are equal (the
-        rule allows a change).
+        For a ``changed`` leaf on both sides: True if the values are equal.
+        The rule permits a change, so this is not a finding.
     direction_ok, direction_ok_n : bool or None
-        For rules with a ``direction``: the expected direction holds with the
-        allowance of branch B (R3, 1e-12 relative) and of branch N (N5, 1e-6
-        relative).
+        For a rule with a ``direction``: True if the expected direction holds
+        with the allowance of branch B (check R3, 1e-12 relative) and of
+        branch N (check N5, 1e-6 relative).
     """
 
     path: Path_
@@ -2490,23 +2570,25 @@ class LeafResult:
 
     @property
     def is_finding(self) -> bool:
-        """Whether this is a finding in every branch.
+        """Return True if the leaf is a finding in each branch.
 
-        That means a structure that contradicts the class (a presence or a
-        type), or an alert.
+        Such a finding is a structure that contradicts the group (a presence
+        or a type), or an alert.
         """
         return self.status in STRUCTURE_FINDINGS
 
     @property
     def is_value_finding(self) -> bool:
-        """Whether this is a value finding, which counts in branch B only.
+        """Return True if the leaf is a value finding (branch B only).
 
-        That means an ``unchanged`` leaf that differs, or a violated R3
-        direction. The other branches judge values by N1 to N5 and D1 to D3.
+        A value finding is an ``unchanged`` leaf that differs, or a direction
+        that violates check R3. The other branches judge the values by the
+        checks N1 to N5 and D1 to D3.
         """
         return self.status == "FAIL-differs" or self.direction_ok is False
 
 
+# The statuses that are a finding in each branch.
 STRUCTURE_FINDINGS = (
     "FAIL-type",
     "FAIL-missing-new",
@@ -2519,7 +2601,7 @@ STRUCTURE_FINDINGS = (
 
 
 def _condition_holds(rule: Rule, path: Path_, new: dict[Path_, object]) -> bool:
-    """Return whether the ``when`` condition of a rule holds in the new run."""
+    """Return True if the ``when`` condition of a rule holds in the new run."""
     rel, expected = rule.when
     return new.get((*path[:2], *rel), MISSING) == expected
 
@@ -2529,9 +2611,10 @@ def _direction_ok(
 ) -> bool | None:
     """Check the direction rule of a ``changed`` leaf.
 
-    For ``new>=old`` the test is ``new >= old * (1 - rel)``; for ``zero`` the
-    new value must be 0.0 in IEEE bytes. Returns None if the rule has no
-    direction, and False if a value is not a float.
+    For ``new>=old`` the test is ``new >= old * (1 - rel)``. For ``zero``,
+    the new value must be 0.0 in IEEE bytes. The result is None if the rule
+    has no direction, and False if a value is not a float. ``rel`` is the
+    relative allowance (dimensionless).
     """
     if not direction:
         return None
@@ -2550,15 +2633,17 @@ def judge(
     new: object,
     new_leaves: dict[Path_, object],
 ) -> LeafResult:
-    """Decide the outcome of one leaf under its rule (see
-    ``LeafResult.status``).
+    """Decide the outcome of one leaf under its rule.
+
+    ``new_leaves`` is the whole new side, for the ``when`` condition. The
+    statuses are those of ``LeafResult.status``.
     """
     both = old is not MISSING and new is not MISSING
     if rule.cls == "timing":
         return LeafResult(path, rule, old, new, "timing")
     if rule.cls == "unchanged":
         if rule.when and not _condition_holds(rule, path, new_leaves):
-            # Present or not, the leaf is not comparable.
+            # The leaf is not comparable, if it is present or not.
             return LeafResult(path, rule, old, new, "skipped")
         if new is MISSING:
             return LeafResult(path, rule, old, new, "FAIL-missing-new")
@@ -2575,7 +2660,7 @@ def judge(
         if not both:
             if (
                 rule.direction
-            ):  # a regret or A* leaf missing on one side escapes R3 and N5
+            ):  # so that an absent regret or A* leaf cannot escape R3 and N5
                 return LeafResult(
                     path, rule, old, new, "FAIL-direction-missing"
                 )
@@ -2611,14 +2696,13 @@ def judge(
 def compare_leaves(
     old: dict[Path_, object], new: dict[Path_, object], table: Table = TABLE
 ) -> list[LeafResult]:
-    """Classify and judge every leaf of the two sides.
+    """Find the rule of each leaf of the two sides, and judge the leaf.
 
     Parameters
     ----------
-    old : dict
-        v1 leaves already under the v3 names (``transform_v1`` applied).
-    new : dict
-        Leaves of the new run, without ``provenance``.
+    old, new : dict
+        The v1 leaves under the v3 names (after ``transform_v1``), and the
+        leaves of the new run without ``provenance``.
     table : Table
         The rule table.
 
@@ -2630,7 +2714,7 @@ def compare_leaves(
     Raises
     ------
     Unclassified
-        Naming every leaf with no rule or with several rules.
+        If a leaf has no rule or several rules. The message names them.
     """
     paths = sorted(set(old) | set(new))
     rules: dict[Path_, Rule] = {}
@@ -2655,19 +2739,19 @@ def compare_leaves(
 
 
 def mark_delay_variants(leaves: dict[Path_, object]) -> dict[Path_, object]:
-    """Rename the ``estimators`` keys ``(system, D, delay, noise)`` of one side
-    so rules can match them.
+    """Rename the ``estimators`` keys of one side, so that rules match them.
 
-    * A key whose ``(D, delay)`` equals the system's own ``(context/embed_dim,
-      context/delay)`` on this side is a core estimator: it becomes ``(system,
-      core, core, noise)``. Then a change of the delay or of the embedding
-      dimension between two runs does not read as a missing and a new estimator
-      (R10).
-    * Any other key with delay 2 is the removed ``delay/2`` variant (WU-0002.1,
-      D-17), unless the system's own delay is 2. It gets the prefix
-      ``delay2-variant:`` so that the rule table can remove it (a new run that
-      still has one fails ``FAIL-removed-rule-new-present``).
-    * Without the system's context nothing is renamed.
+    A key is ``(system, D, delay, noise)``, with D the embedding dimension.
+
+    * If ``(D, delay)`` equals ``(context/embed_dim, context/delay)`` of the
+      system on this side, the key is a core estimator. It becomes
+      ``(system, core, core, noise)``. Thus a change of the delay or of D
+      between two runs does not look like a missing and a new estimator.
+    * Each other key with delay 2 is the removed ``delay/2`` variant, unless
+      the own delay of the system is 2. It gets the prefix
+      ``delay2-variant:``, so that the rule table can remove it. A new run
+      that still has one fails with ``FAIL-removed-rule-new-present``.
+    * If the context of the system is absent, no key changes.
     """
     own = {
         p[1]: {}
@@ -2708,8 +2792,7 @@ def mark_delay_variants(leaves: dict[Path_, object]) -> dict[Path_, object]:
 
 
 def load_sides(old_tree: object, new_tree: object) -> tuple[dict, dict, int]:
-    """Flatten both trees, transform the v1 paths and drop the new side's
-    provenance.
+    """Flatten both trees, rename the v1 paths, and drop the new provenance.
 
     Returns
     -------
@@ -2719,8 +2802,8 @@ def load_sides(old_tree: object, new_tree: object) -> tuple[dict, dict, int]:
     Raises
     ------
     ToolError
-        If two v1 paths map to one v3 path, or the old side has a
-        ``provenance``.
+        If two v1 paths map to one v3 path, or if the old side has a
+        ``provenance`` block.
     """
     old: dict[Path_, object] = {}
     for path, value in flatten(old_tree).items():
@@ -2739,14 +2822,16 @@ def load_sides(old_tree: object, new_tree: object) -> tuple[dict, dict, int]:
     )
 
 
-# --- branches B, N, D ---------------------------------------------------------
+# The chains that use no trained network. Check N1 compares them bitwise.
 NETWORK_INDEPENDENT = frozenset({"fixture", "dynamics", "cp", "oracle"})
+# Order of the chains in the divergence-locus table.
 CHAIN_ORDER = ("fixture", "dynamics", "cp", "oracle", "network")
+# Closed band of the V7 medians (dimensionless).
 V7_BAND = (0.9, 1.1)
 
 
 def system_of(path: Path_) -> str | None:
-    """Return the system a leaf belongs to (None for run-level leaves)."""
+    """Return the system of a leaf, or None for a leaf of the whole run."""
     if path[0] in ("systems", "robustness") and len(path) > 1:
         return path[1]
     if path[0] == "estimators" and len(path) > 1:
@@ -2760,21 +2845,22 @@ def select_branch(
     old: dict[Path_, object],
     new: dict[Path_, object],
 ) -> tuple[str, list[str], bool]:
-    """Select the branch of the approved criterion (DEC-0019).
+    """Select the branch of the approved criterion.
 
-    * **D**: any ``context`` difference other than the ones allowed for N.
-      ``lambda_max`` and ``interval`` must be bitwise equal, every integer leaf
-      identical, and ``obs_scale`` within 1e-12 relative. A context leaf missing
-      from the new run is a difference.
-    * **B**: not D, and every ``unchanged`` leaf is bitwise equal (or within its
-      rule's cited ``rel_tol``).
-    * **N**: not D, and some ``unchanged`` leaf differs.
+    * **D**: a ``context`` difference other than those that N permits.
+      ``lambda_max`` and ``interval`` must be bitwise equal, each integer
+      leaf identical, and ``obs_scale`` within 1e-12 relative. A context
+      leaf that is absent from the new run is a difference.
+    * **B**: not D, and each ``unchanged`` leaf is bitwise equal, or within
+      the cited ``rel_tol`` of its rule.
+    * **N**: not D, and an ``unchanged`` leaf differs.
 
     Returns
     -------
     tuple
-        ``(branch, reasons, obs_scale_differs)``. ``reasons`` lists the context
-        differences for D and a count of differing unchanged leaves for N.
+        ``(branch, reasons, obs_scale_differs)``. For D, ``reasons`` lists
+        the context differences. For N, it gives the count of the
+        ``unchanged`` leaves that differ.
     """
     reasons: list[str] = []
     obs_differs = False
@@ -2813,8 +2899,14 @@ def select_branch(
 
 
 def z_of(constants: dict, level: float | None) -> float:
-    """Return the z value of a nominal level (1.960 at 95%, 2.394 at 1 - 0.05/3;
-    DEC-0019).
+    """Return the z value of a nominal interval level (dimensionless).
+
+    The values are 1.960 at 95 % and 2.394 at 1 - 0.05/3.
+
+    Raises
+    ------
+    ToolError
+        If ``constants`` has no z value for ``level``.
     """
     if level is None or level not in constants["z"]:
         raise ToolError(f"no z value for the interval level {level!r}")
@@ -2824,8 +2916,10 @@ def z_of(constants: dict, level: float | None) -> float:
 def interval_of(
     leaves: dict[Path_, object], table: Table, path: Path_, rule: Rule
 ) -> tuple[float, float, float | None] | None:
-    """Return ``(lo, hi, level)`` of the interval sibling of a statistic, or
-    None.
+    """Return ``(lo, hi, level)`` of the interval beside a statistic, or None.
+
+    The result is None if the rule has no interval, or if a bound is absent
+    or not a finite float.
     """
     if not rule.interval:
         return None
@@ -2839,10 +2933,10 @@ def interval_of(
 
 
 def se_arm(est: float, lo: float, hi: float, delta: float, z: float) -> float:
-    """Return the pilot arm on the side of ``delta`` over z.
+    """Return SE_arm: the interval arm on the side of ``delta``, divided by z.
 
-    The arm is ``hi - est`` if ``delta`` is positive, else ``est - lo``.
-    Dividing by z turns it into a standard error.
+    The arm is ``hi - est`` if ``delta`` is positive, else ``est - lo``. The
+    division by ``z`` makes it a standard error, in the units of ``est``.
     """
     return ((hi - est) if delta > 0 else (est - lo)) / z
 
@@ -2850,19 +2944,23 @@ def se_arm(est: float, lo: float, hi: float, delta: float, z: float) -> float:
 def se_pair(
     old: tuple, new: tuple, delta: float, arms: str
 ) -> tuple[float, float]:
-    """Return the standard errors of the older and the newer run in D3, from
-    their intervals.
+    """Return the D3 standard errors of the older and the newer run.
 
-    ``old`` and ``new`` are ``(estimate, lo, hi, z)``; ``delta`` is ``new -
-    old``.
+    ``old`` and ``new`` are ``(estimate, lo, hi, z)``, and ``delta`` is
+    ``new - old``. ``arms`` selects the rule:
 
-    * ``delta-side`` (DEC-0019 as implemented): both runs use the arm on the
-      side of ``delta``.
-    * ``away`` (WU-0002.14, M5(b)): each run uses its arm facing away from the
-      other estimate. For ``delta > 0`` that is the old lower arm and the new
-      upper arm; for ``delta <= 0``, the old upper arm and the new lower arm.
-      This is symmetric under swapping the two runs.
+    * ``delta-side`` (the rule of the approved criterion): both runs use
+      the arm on the side of ``delta``.
+    * ``away``: each run uses its arm that faces away from the other
+      estimate. For ``delta > 0`` that is the old lower arm and the new
+      upper arm. For ``delta <= 0``, it is the old upper arm and the new
+      lower arm. The rule does not change if the two runs change places.
     * ``half-width``: ``(hi - lo) / (2 z)`` for both.
+
+    Raises
+    ------
+    ToolError
+        If ``arms`` is not one of ``D3_ARMS``.
     """
     if arms == "half-width":
         # type: ignore[return-value]
@@ -2882,7 +2980,19 @@ def se_pair(
 
 @dataclass
 class NReport:
-    """Result of the checks N1 to N5 (branch N) of the approved criterion."""
+    """Hold the result of the branch-N checks N1 to N5.
+
+    Attributes
+    ----------
+    n1, n2, n3, n5 : list of tuple
+        The rows of each check.
+    events : list of tuple
+        The chain-head events.
+    locus : list of tuple
+        The divergence-locus table.
+    findings : list of str
+        One sentence for each finding.
+    """
 
     n1: list[tuple]
     n2: list[tuple]
@@ -2894,25 +3004,23 @@ class NReport:
 
     @property
     def passed(self) -> bool:
-        """Whether there is no finding (N4, the gate, is judged with the gate
-        rows).
-        """
+        """Return True if there is no finding. The gate rows judge check N4."""
         return not self.findings
 
 
 def locus_table(results: list[LeafResult]) -> list[tuple]:
-    """Build the divergence-locus table.
+    """Make the divergence-locus table.
 
-    For each system and chain (in ``CHAIN_ORDER``) it counts the unchanged
-    leaves compared, how many differ, and the largest relative difference, and
-    it marks the first differing chain.
+    For each system and chain, in ``CHAIN_ORDER``, the table gives the count
+    of the ``unchanged`` leaves compared, the count that differ, and the
+    largest relative difference. It marks the first chain that differs.
 
     Returns
     -------
     list of tuple
-        ``(system, chain, n_compared, n_differ, max_rel, first)`` with ``first``
-        true on the first chain of the system that differs. The chains before it
-        are all equal by construction.
+        ``(system, chain, n_compared, n_differ, max_rel, first)``. ``first``
+        is True on the first chain of the system that differs. By
+        construction, the chains before it are equal.
     """
     stats: dict[tuple[str, str], list] = {}
     for r in results:
@@ -2944,10 +3052,10 @@ def locus_table(results: list[LeafResult]) -> list[tuple]:
 
 
 def _rel_diff(old: object, new: object) -> float:
-    """Return ``|new - old| / |old|`` for floats.
+    """Return ``|new - old| / |old|`` for floats (dimensionless).
 
-    The result is ``inf`` if old is 0, if either value is not finite, or if the
-    values are not floats.
+    The result is 0.0 if the values are equal. It is ``inf`` if ``old`` is 0,
+    if the difference is not finite, or if a value is not a float.
     """
     if not (isinstance(old, float) and isinstance(new, float)):
         return math.inf
@@ -2967,36 +3075,36 @@ def evaluate_n(
     constants: dict,
     obs_scale_differs: bool = False,
 ) -> NReport:
-    """Evaluate N1 to N3 and N5 (N4 is the gate: see ``gate_rows``).
+    """Evaluate the checks N1 to N3 and N5. ``gate_rows`` checks N4, the gate.
 
-    * N1: an ``unchanged`` leaf of a network-independent chain (dynamics, cp,
-      oracle, fixture, as tagged in the rule table) that differs at all. If
-      ``obs_scale`` differs, these leaves fall under N2 instead.
-    * N2: every other continuous ``unchanged`` leaf has ``|new - old| <= n2_rel
-      * |old|`` (closed), or meets N3.
-    * N3: a leaf beyond that has a chain-head event upstream and, if it has a
-      pilot interval, ``|delta| <= n3_fraction * SE_arm``. Every N3 leaf (with
-      the events that license it) and every event is listed; any other excess is
-      a finding. An event has a scope. A per-system head (``chosen_width``,
-      ``val_loss_by_width`` or a ``fitted`` coefficient beyond ``n2_rel``)
-      licenses every leaf of its system and chain. A local event (an integer
-      count, ``realized_K``, any other discrete flip) licenses only the leaves
-      of its own result block (``path[:3]``).
-    * N5: regret(v3) >= regret(v1) * (1 - 1e-6) for the rules with direction
-      ``new>=old``, and A* exactly 0.0. A violation is attributed to the
-      sentinel (listed, not a finding) if the ``curvature_floor`` counter of the
-      core cell (``systems/<s>/handling/cells/base|...|core``) is not 0 (AM3 H3
-      concerns the scored entries; the cell record sums the three splits).
+    * N1: an ``unchanged`` leaf of a network-independent chain differs. If
+      ``obs_scale`` differs, these leaves go to N2.
+    * N2: each other continuous ``unchanged`` leaf has
+      ``|new - old| <= n2_rel * |old|`` (closed), or meets N3.
+    * N3: a leaf beyond that bound has a chain-head event upstream. If it
+      has a pilot interval, also ``|delta| <= n3_fraction * SE_arm``. Each
+      other excess is a finding. The *scope* of an event is the set of
+      leaves that it licenses. A head of a system (``chosen_width``,
+      ``val_loss_by_width``, or a ``fitted`` coefficient beyond ``n2_rel``)
+      licenses each leaf of its system and chain. A local event (an integer
+      count, ``realized_K``, another discrete flip) licenses only its own
+      result block (``path[:3]``).
+    * N5: regret(v3) >= regret(v1) * (1 - 1e-6) for the rules with
+      direction ``new>=old``, and the A* regret is exactly 0.0. If the
+      ``curvature_floor`` counter of the core cell is not 0, a violation goes
+      to that sentinel: it is listed, not a finding. The counter is the sum
+      over the three splits, but the sentinel concerns the scored entries.
 
     Returns
     -------
     NReport
-        Rows per check, the events, the locus table and the findings.
+        The rows of each check, the events, the locus table and the findings.
     """
     n2_rel, fraction = constants["n2_rel"], constants["n3_fraction"]
     n1, n2, events, candidates, findings = [], [], [], [], []
 
     def head(r: LeafResult, kind: str, scope: str) -> None:
+        """Record leaf ``r`` as a chain-head event of a kind and a scope."""
         events.append(
             (
                 show(r.path),
@@ -3150,11 +3258,11 @@ def evaluate_n(
 def core_curvature_floor(
     new: dict[Path_, object], system: str | None
 ) -> tuple[Path_ | None, object]:
-    """Return the ``curvature_floor`` counter of the core cell of a system, or
-    ``(None, None)``.
+    """Return the path and value of the core ``curvature_floor`` counter.
 
-    The counter is the sum of the splits. The core cell of ``handling.cells`` is
-    the key ``base|...|core``.
+    The core cell of ``handling.cells`` has the key ``base|...|core``. The
+    counter is the sum over the splits. The result is ``(None, None)`` if
+    the counter is absent.
     """
     for path in sorted(new):
         if (
@@ -3170,18 +3278,19 @@ def core_curvature_floor(
 
 
 def gate_rows(new: dict[Path_, object]) -> list[tuple[str, str, object, bool]]:
-    """Check R4 (the gate flags and the V7 rule) and R5 (P2(c) counters) for
-    every system of the new run.
+    """Check R4 and R5 for each system of the new run.
 
-    The V7 rule is recomputed from the numbers: ``n_nonfinite`` is 0, and the
-    median slope and the median efficiency at every noise level are in [0.9,
-    1.1] (closed).
+    R4 is the gate: the flags V1, V2, V4 to V7 and ``gate_pass`` are True,
+    and the V7 rule holds again from the numbers. That is, ``n_nonfinite``
+    is 0, and the median slope and the median efficiency at each noise level
+    are in [0.9, 1.1] (closed). R5 is the verification of Theorem P2(c): its
+    violation counters are 0.
 
     Returns
     -------
     list of tuple
-        ``(check, path, value, ok)``. A missing leaf is ``ok = False`` with
-        value ``MISSING``.
+        ``(check, path, value, ok)``. An absent leaf has ``ok`` False and the
+        value MISSING.
     """
     systems = sorted({p[1] for p in new if p[0] == "systems" and len(p) > 2})
     lo, hi = V7_BAND
@@ -3243,11 +3352,13 @@ def gate_rows(new: dict[Path_, object]) -> list[tuple[str, str, object, bool]]:
 
 @dataclass
 class DReport:
-    """Result of branch D (D1 with a local v1 reference run, or D3 with
-    ``--no-reference``).
+    """Hold the result of branch D.
 
-    The ``mode`` is "D1", "D3", or "missing" (neither a reference nor the flag).
-    The run fails branch D if ``findings`` is not empty.
+    The ``mode`` is "D1" (with a v1 reference run on this machine), "D3"
+    (with ``--no-reference``), or "missing" (neither). The run fails branch
+    D if ``findings`` is not empty. ``d2_subject`` names the run that D2
+    compares with the pilot. ``i1`` and ``rf`` are None unless the states
+    are redrawn.
     """
 
     mode: str
@@ -3267,8 +3378,9 @@ class DReport:
 def context_ints_differ(
     old: dict[Path_, object], other: dict[Path_, object]
 ) -> list[tuple]:
-    """Return the integer ``context`` leaves of ``old`` that differ in ``other``
-    (listed by D2).
+    """Return the integer context leaves of ``old`` that differ in ``other``.
+
+    The D2 section of the report lists them.
     """
     return [
         (show(p), v, other.get(p, MISSING))
@@ -3284,12 +3396,16 @@ def context_ints_differ(
 def d2_rows(
     old: dict[Path_, object], subject: dict[Path_, object], constants: dict
 ) -> list[tuple]:
-    """Check D2: ``|lambda_subject - lambda_pilot| <= k SE`` per system
-    (closed).
+    """Check D2: ``|lambda_subject - lambda_pilot| <= k SE`` for each system.
 
-    Here lambda is the largest Lyapunov exponent, a measure of how fast nearby
-    orbits separate; SE is its standard error from the Benettin method
-    (WU-0007).
+    The bound is closed. Here lambda is the largest Lyapunov exponent: the
+    rate at which nearby orbits separate. SE is its standard error from the
+    Benettin method. An absent value gives an infinite difference.
+
+    Raises
+    ------
+    ToolError
+        If ``constants`` has no SE for a system of ``old``.
     """
     rows = []
     for path, value in sorted(old.items()):
@@ -3318,19 +3434,19 @@ def d3_rows(
     constants: dict,
     arms: str = "delta-side",
 ) -> tuple[list[tuple], list[tuple], float | None]:
-    """Check D3: for each ``unchanged`` statistic with an interval in both runs,
-    ``|delta| <= z_B sqrt(SE_old^2 + SE_new^2)``.
+    """Check D3 on each ``unchanged`` statistic with an interval in both runs.
 
-    Here ``z_B = Phi^-1(1 - 0.05 / (2 m))`` over the ``m`` such statistics.
-    Statistics without intervals, and discrete flips, are reported only.
-    ``arms`` selects the arms of the two standard errors (``se_pair``;
-    ``delta-side`` is the rule that D3 has always had).
+    The test is ``|delta| <= z_B sqrt(SE_old^2 + SE_new^2)``, with
+    ``z_B = Phi^-1(1 - 0.05 / (2 m))`` over the ``m`` such statistics. The
+    tool only reports the statistics without intervals, and the discrete
+    flips. ``arms`` selects the arms of the two standard errors (see
+    ``se_pair``). ``delta-side`` is the D3 rule without redrawn states.
 
     Returns
     -------
     tuple
-        ``(rows, reported, z_B)``; a row is ``(path, old, new, delta, se_old,
-        se_new, bound, ok)``.
+        ``(rows, reported, z_B)``. A row is ``(path, old, new, delta, se_old,
+        se_new, bound, ok)``. ``z_B`` is None if ``m`` is 0.
     """
     pairs = []
     for r in results:
@@ -3387,10 +3503,10 @@ def d3_rows(
 
 
 def i1_rows(old: dict[Path_, object], new: dict[Path_, object]) -> list[tuple]:
-    """Check I1 (``--redrawn-states``): every ``context`` leaf of the old run is
-    present in the new run and bitwise equal.
+    """Check I1: each old ``context`` leaf is bitwise equal in the new run.
 
-    Floats are compared by IEEE bytes, other values with ``==``. A row is
+    ``--redrawn-states`` adds this check. Floats compare by IEEE bytes, and
+    other values with ``==``. A leaf absent from the new run fails. A row is
     ``(path, old, new, ok)``.
     """
     rows = []
@@ -3408,35 +3524,32 @@ def i1_rows(old: dict[Path_, object], new: dict[Path_, object]) -> list[tuple]:
     return rows
 
 
-# ``validation/km_max_abs_dev`` of every system: V5 is ``check_kaplan_meier()``
-# with its fixed seed and no context input, so the value is the same in every
-# run (WU-0002.14, M5(c) item 3).
+# The value of ``validation/km_max_abs_dev`` for each system
+# (dimensionless). Check V5 is ``check_kaplan_meier()`` with its fixed seed
+# and no input from the context, so each run gives this value.
 V5_FIXTURE_DEVIATION = 0.005830472656782881
 
 
 def rf_rows(new: dict[Path_, object]) -> list[tuple]:
-    """Check R-f (``--redrawn-states``): the exact invariants that hold by
-    construction for any state sample (WU-0002.14, M5(c)).
+    """Check R-f: the invariants that hold exactly for any state sample.
 
-    A row is ``(check, path, value, expected, ok)``, with floats compared by
-    IEEE bytes.
+    ``--redrawn-states`` adds this check. A row is
+    ``(check, path, value, expected, ok)``. Floats compare by IEEE bytes.
 
-    1. ``scores/A*/regret/<h>`` is ``0.0`` and ``scores/A*/agreement_href`` is
-       ``1.0`` (A* is the oracle rule itself).
-    2. ``validation/convergence/<largest M>/mean_abs_dev_from_max`` is ``0.0``
-       (the reference is the largest-M weight itself), and
-       ``validation/convergence/used_M`` equals ``config/n_oracle_draws``.
-    3. ``validation/km_max_abs_dev`` is ``V5_FIXTURE_DEVIATION`` (a fixture with
-       a fixed seed).
-    4. ``V7/n_states`` equals ``config/n_test_sweep``.
+    * ``scores/A*/regret/<h>`` is 0.0 and ``scores/A*/agreement_href`` is
+      1.0, because A* is the oracle rule.
+    * ``validation/convergence/<largest M>/mean_abs_dev_from_max`` is 0.0,
+      because the reference is the weight at the largest M. Also
+      ``validation/convergence/used_M`` equals ``config/n_oracle_draws``.
+    * ``validation/km_max_abs_dev`` is ``V5_FIXTURE_DEVIATION``, from a
+      fixture with a fixed seed.
+    * ``V7/n_states`` equals ``config/n_test_sweep``.
 
-    A leaf that is absent gives a row with value ``MISSING`` and ``ok`` false.
+    An absent leaf gives a row with the value MISSING and ``ok`` False.
     """
 
     def same(value: object, expected: object) -> bool:
-        """Return whether a value equals the expected one (floats by IEEE
-        bytes).
-        """
+        """Return True if ``value`` equals ``expected`` (floats by bytes)."""
         if value is MISSING or expected is MISSING:
             return False
         if isinstance(expected, float):
@@ -3516,16 +3629,16 @@ def evaluate_d(
 ) -> DReport:
     """Evaluate branch D.
 
-    * D1 (a ``reference`` run of the v1 code, same machine and threads):
-      branches B then N must hold for (new run, reference), and D2 holds for the
-      reference against the pilot.
-    * D3 (``no_reference``): D2 holds for the new run, N4 (the gate) holds, and
-      the interval band holds.
-    * With neither, the mode is ``missing`` (the tool exits 3).
+    * D1 (``reference``, a run of the v1 code with the same machine and
+      threads): branch B or N holds for the new run against the reference.
+      D2 holds for the reference against the pilot.
+    * D3 (``no_reference``): D2 holds for the new run, N4 (the gate) holds,
+      and the interval band holds. ``arms`` selects the D3 arms.
+    * With neither, the mode is ``missing``, and the tool exits 3.
 
-    With ``redrawn`` (``--redrawn-states``, which requires ``no_reference``) the
-    D3 arms are ``arms`` and I1 and R-f are added: a ``context`` leaf of the old
-    run that is missing or not bitwise equal in the new run is a finding.
+    ``redrawn`` (``--redrawn-states``, which needs ``no_reference``) adds
+    checks I1 and R-f. A ``context`` leaf of the old run that is absent or
+    not bitwise equal in the new run is then a finding.
     """
     findings: list[str] = []
     if reference is not None:
@@ -3614,34 +3727,33 @@ def evaluate_d(
 
 
 def cache_status(info: dict) -> tuple[str, bool]:
-    """Decide whether ``lyapunov.json`` pre-existed in the run's cache directory
-    (DEC-0019 condition).
+    """Decide if ``lyapunov.json`` was in the cache directory before the run.
 
-    A cache file that existed before the run would be read instead of
-    recomputed, so the run would not be a fresh one.
+    The criterion requires an empty cache at the start. The run reads a
+    cache file that existed before it, and does not compute the value again.
+    Thus the run is not a fresh run.
 
     Parameters
     ----------
     info : dict
         ``flag`` (``yes``, ``no`` or None, from the launch record),
-        ``cache_mtime`` (a timestamp or None) and ``start`` (the run's start as
-        a timestamp, or None).
+        ``cache_mtime`` (a timestamp or None) and ``start`` (the start of
+        the run as a timestamp, or None). Timestamps are in seconds.
 
     Returns
     -------
     tuple
-        The sentence for the report, and whether it is a finding (the run must
-        then be repeated with an empty cache). A file last written before the
-        run started cannot have been made by it.
+        The sentence for the report, and True if it is a finding. The run
+        must then run again with an empty cache. A file that was last
+        written before the run started cannot come from the run.
 
     Notes
     -----
-    Since WU-0002.11c, ``lyapunov_record`` rewrites ``lyapunov.json`` during a
-    run when it migrates a legacy entry. The modification-time test then no
-    longer distinguishes a pre-existing cache: a mixed file (a new-form entry
-    read without recomputation next to a migrated legacy one) has a modification
-    time inside the run and reports "cannot tell". The ``--cache-preexisted``
-    launch-record flag is then the only authority for the DEC-0019 condition.
+    ``lyapunov_record`` writes ``lyapunov.json`` again when it converts a
+    legacy entry. A mixed file (a new-form entry that the run read, next to
+    a converted legacy entry) then has a modification time in the run. The
+    time cannot show if the cache existed before, so only the
+    ``--cache-preexisted`` flag from the launch record can decide.
     """
     if info.get("flag") == "yes":
         return (
@@ -3676,12 +3788,13 @@ def cache_status(info: dict) -> tuple[str, bool]:
     ), False
 
 
-# --- platform (WU-0001.6) -----------------------------------------------------
+# The key and the table label of each side of the Platform section.
 PLATFORM_SIDES = (
     ("new", "new run"),
     ("old", "old (v1 pilot)"),
     ("reference", "reference (local v1 run)"),
 )
+# Information line for two sides on different platforms.
 PLATFORM_LINE = (
     "platform differs (DEF-0024): cross-host differences in the cp, oracle and "
     "fixture "
@@ -3690,21 +3803,25 @@ PLATFORM_LINE = (
 
 
 def platform_record(tree: object) -> dict:
-    """Return the platform of one ``results.json`` tree, from its ``provenance``
-    block.
+    """Return the platform of one ``results.json`` tree, from its provenance.
 
     Returns
     -------
     dict
-        For a tree with platform keys: ``recorded`` (True), ``model`` (CPU
-        model), ``corenames`` (the runtime OpenBLAS kernel of each library, in
-        the block's order, used to compare), ``coretype`` (the value of
-        ``OPENBLAS_CORETYPE`` or None), ``determinate`` (False when a probe
-        failed or found nothing, so two such records must not be compared as
-        values), ``why`` (the reasons, as text), and ``model_text`` and
-        ``blas_text`` (the table cells, which show a failure with its error and
-        never as a value). For a tree without a provenance block or without the
-        platform keys (a ``/1`` block): ``{"recorded": False, "why": <text>}``.
+        For a tree with platform keys:
+
+        * ``recorded``: True.
+        * ``model``: the CPU model.
+        * ``corenames``: the OpenBLAS kernel of each library at run time, in
+          the order of the block. The comparison uses them.
+        * ``coretype``: the value of ``OPENBLAS_CORETYPE``, or None.
+        * ``determinate``: False if a probe failed or found nothing. Two
+          such records must not be compared as values. ``why`` gives why.
+        * ``model_text``, ``blas_text``: the table cells. They show a
+          failure with its error, and never as a value.
+
+        For a tree without a provenance block or without the platform keys
+        (a ``/1`` block): ``{"recorded": False, "why": <text>}``.
     """
     block = tree.get("provenance") if isinstance(tree, dict) else None
     if not isinstance(block, dict):
@@ -3769,17 +3886,18 @@ def platform_record(tree: object) -> dict:
 def platform_mismatch(
     first: dict, second: dict, labels: tuple[str, str] = ("first", "second")
 ) -> str | None:
-    """Return the information line about two platforms (never a status, branch
-    or exit code).
+    """Return the information line about two platforms, or None.
 
-    * A side that is recorded but not determinate (a failed probe, an unknown
-      model or corename): ``platform not determinable (<side>: <why>)``, because
-      two unknowns are not the same platform and the comparison below would call
-      them equal.
-    * Both recorded and determinate, with a different CPU model or a different
-      corename: ``PLATFORM_LINE``. ``OPENBLAS_CORETYPE`` alone does not count
-      (the corename is what ran).
-    * Otherwise None (a side not recorded, or the two agree).
+    The line never sets a status, a branch or an exit code.
+
+    * A side is recorded but not determinate (a failed probe, an unknown
+      model or core name): ``platform not determinable (<side>: <why>)``.
+      Two unknowns are not the same platform, but the comparison below
+      would call them equal.
+    * Both sides are recorded and determinate, with a different CPU model
+      or core name: ``PLATFORM_LINE``. ``OPENBLAS_CORETYPE`` alone does not
+      count, because the core name is the kernel that ran.
+    * Otherwise None: a side is not recorded, or the two agree.
     """
     bad = [
         f"{label}: {rec['why']}"
@@ -3798,8 +3916,9 @@ def platform_mismatch(
 
 
 def platform_rows(records: dict[str, dict]) -> tuple[list[tuple], list[str]]:
-    """Return the rows of the Platform table and the information lines, for the
-    sides present.
+    """Return the rows of the Platform table and the information lines.
+
+    The table has a row for each side that is present.
 
     Parameters
     ----------
@@ -3834,11 +3953,8 @@ def platform_rows(records: dict[str, dict]) -> tuple[list[tuple], list[str]]:
     return rows, notes
 
 
-# --- report -------------------------------------------------------------------
 def fmt(value: object) -> str:
-    """Return the text of a leaf value in a report cell (floats and ints by
-    ``repr``).
-    """
+    """Return the text of a leaf value for a report cell, by ``repr``."""
     if value is MISSING:
         return "(absent)"
     return repr(value)
@@ -3855,7 +3971,7 @@ def row(*cells: object) -> str:
 
 
 def table_lines(header: tuple[str, ...], rows: list[tuple]) -> list[str]:
-    """Return a Markdown table, or the line ``none`` when there are no rows."""
+    """Return the lines of a Markdown table, or the line ``none`` if no rows."""
     if not rows:
         return ["none", ""]
     return [
@@ -3867,9 +3983,9 @@ def table_lines(header: tuple[str, ...], rows: list[tuple]) -> list[str]:
 
 
 def _max_abs_diff(group: list[LeafResult]) -> str:
-    """Return the largest ``|new - old|`` over the finite float pairs, as text.
+    """Return the largest ``|new - old|`` of the finite float pairs, as text.
 
-    The pairs left out (not finite) are counted in the text.
+    The text also gives the count of the pairs that are not finite.
     """
     pairs = [
         (r.old, r.new)
@@ -3886,8 +4002,8 @@ def _max_abs_diff(group: list[LeafResult]) -> str:
     )
 
 
-# Things to look at: read, with no criterion (plan "Things to look at").
-# Predicates over the path.
+# The "Things to look at" section: leaves for a human to read, with no
+# criterion. Each entry is a heading and a predicate on the leaf path.
 LOOK_AT: list[tuple[str, object]] = [
     (
         "H2e and zero variance (per cell and rho)",
@@ -3975,21 +4091,33 @@ LOOK_AT: list[tuple[str, object]] = [
 
 @dataclass
 class Comparison:
-    """Everything the report and the exit code need.
+    """Hold all that the report and the exit code need.
 
     Attributes
     ----------
+    results : list of LeafResult
+        The outcome of each leaf.
+    old, new : dict
+        The leaves of the two sides.
+    n_provenance : int
+        The count of the provenance leaves removed from the new side.
     branch : str
-        ``B``, ``N`` or ``D`` (DEC-0019).
-    nreport : NReport or None
-        The N1 to N5 evaluation (branch N only).
-    dreport : DReport or None
-        The D1 to D3 evaluation (branch D only).
+        ``B``, ``N`` or ``D``.
+    reasons : list of str
+        The reasons for the branch.
+    gates : list of tuple
+        The rows of ``gate_rows``.
+    nreport, dreport : NReport, DReport or None
+        The branch-N checks (branch N only) and the branch-D checks (branch
+        D only).
     cache : tuple
-        The lyapunov.json statement and whether it is a finding.
+        The ``lyapunov.json`` statement, and True if it is a finding.
+    info : dict
+        The provenance fields and the platform records.
+    obs_scale_differs : bool
+        True if ``obs_scale`` differs within the switch tolerance.
     redrawn : bool
-        ``--redrawn-states`` (WU-0002.14): branch D was forced, with D3 arms and
-        I1.
+        True for ``--redrawn-states``: branch D was forced.
     """
 
     results: list[LeafResult]
@@ -4009,9 +4137,9 @@ class Comparison:
     def findings(self) -> list[LeafResult]:
         """Return the leaf findings that fail the run.
 
-        These are the structure findings in every branch, plus the value
-        findings (a differing unchanged leaf, a violated R3 direction) in branch
-        B.
+        These are the structure findings in each branch. In branch B, they
+        also include the value findings: an ``unchanged`` leaf that differs,
+        or a direction that violates check R3.
         """
         out = [r for r in self.results if r.is_finding]
         if self.branch == "B":
@@ -4019,8 +4147,9 @@ class Comparison:
         return out
 
     def failures(self) -> list[str]:
-        """Return one sentence per reason the run fails (an empty list means
-        exit 0).
+        """Return one sentence for each reason that the run fails.
+
+        An empty list means exit code 0.
         """
         out = [f"{r.status}: {show(r.path)}" for r in self.findings()]
         out += [f"{c}: {p} = {fmt(v)}" for c, p, v, ok in self.gates if not ok]
@@ -4033,8 +4162,10 @@ class Comparison:
         return out
 
     def exit_code(self) -> int:
-        """Return 0 for a pass, 1 for findings, and 3 for branch D without a
-        reference run and without ``--no-reference``.
+        """Return the exit code: 0 (pass), 1 (findings), or 3.
+
+        Code 3 is for branch D without a reference run and without
+        ``--no-reference``.
         """
         if self.dreport is not None and self.dreport.mode == "missing":
             return EXIT_NEEDS_INPUT
@@ -4042,8 +4173,10 @@ class Comparison:
 
 
 def _pack(rows_in: list[LeafResult], label) -> list[tuple]:
-    """Return table rows for findings: one row per leaf, and one row per rule
-    for bulk arrays.
+    """Return the table rows of findings, with ``label`` for the status cell.
+
+    A leaf gets one row. The bulk leaves get one row for each status and
+    rule.
     """
     rows = [
         (
@@ -4076,7 +4209,7 @@ def _pack(rows_in: list[LeafResult], label) -> list[tuple]:
 
 
 def _n_lines(rep: NReport, heading: str) -> list[str]:
-    """Return the report lines of the N1 to N5 checks."""
+    """Return the report lines of the branch-N checks, under ``heading``."""
     out = [heading, ""]
     out += [
         "N1 (network-independent chains bitwise equal): leaves that differ",
@@ -4193,7 +4326,7 @@ def _locus_lines(rows: list[tuple]) -> list[str]:
 
 
 def _d_lines(rep: DReport, branch_note: str) -> list[str]:
-    """Return the report lines of branch D."""
+    """Return the report lines of branch D, with ``branch_note`` first."""
     out = ["## Branch D", "", branch_note, "", f"mode: {rep.mode}"]
     if rep.mode == "missing":
         return out + ["", *rep.findings, ""]
@@ -4369,8 +4502,9 @@ def _d_lines(rep: DReport, branch_note: str) -> list[str]:
 
 
 def render_report(cmp: Comparison) -> str:
-    """Return the Markdown report of a comparison (first line: the DEVELOPMENT
-    label).
+    """Return the Markdown report of a comparison.
+
+    The first line is the development label ``LABEL``.
     """
     info = cmp.info
     note = (
@@ -4681,15 +4815,12 @@ def leaves_json(cmp: Comparison) -> list[dict]:
 
 
 def _json(value: object) -> object:
-    """Return None for ``MISSING``, otherwise the value (so it can go into
-    JSON).
-    """
+    """Return a JSON value: None for MISSING, else the value."""
     return None if value is MISSING else value
 
 
-# --- command line -------------------------------------------------------------
 def sha256_of(path: Path) -> str:
-    """Return the SHA-256 of a file."""
+    """Return the SHA-256 digest of a file, as hexadecimal text."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -4700,8 +4831,11 @@ def provenance_info(
     run_dir: str,
     manifest_row: str,
 ) -> dict:
-    """Return the provenance fields of the report (from the new run's own
-    ``provenance`` block).
+    """Return the provenance fields of the report.
+
+    The commit, the dirty flag and the thread count come from the
+    ``provenance`` block of the new run. The CPU count and the affinity are
+    those of this process.
     """
     prov = new_tree.get("provenance", {}) if isinstance(new_tree, dict) else {}
     env = prov.get("env", {}) if isinstance(prov, dict) else {}
@@ -4729,8 +4863,10 @@ def provenance_info(
 def cache_info(
     new_tree: object, cache_file: Path | None, flag: str | None
 ) -> dict:
-    """Return the inputs of ``cache_status``: the launch-record flag, the
-    modification time of the file, and the run's start.
+    """Return the inputs of ``cache_status``.
+
+    They are the flag from the launch record, the modification time of the
+    cache file, and the start of the run (timestamps in seconds, or None).
     """
     prov = new_tree.get("provenance", {}) if isinstance(new_tree, dict) else {}
     start = None
@@ -4760,31 +4896,47 @@ def compare_files(
     redrawn_states: bool = False,
     d3_arms: str | None = None,
 ) -> Comparison:
-    """Run the whole comparison for two files (and the reference run in branch
-    D).
+    """Run the whole comparison of two files, and of the reference in branch D.
 
     Parameters
     ----------
+    new_path, old_path : Path
+        The ``results.json`` files of the new run and of the old run.
+    run_dir, manifest_row : str
+        The run directory and the manifest row, for the report.
     constants : dict or None
-        The approved criterion constants (default ``FALLBACK_CONSTANTS``).
+        The constants of the approved criterion (default
+        ``FALLBACK_CONSTANTS``).
+    table : Table
+        The rule table.
     reference_path : Path or None
-        ``results.json`` of the v1 code run locally (D1); compared with the new
-        run by branch B then N, and with the pilot by D2.
+        ``results.json`` of the v1 code, run on this machine (D1). The tool
+        compares it with the new run by branch B then N, and with the pilot
+        by D2.
     no_reference : bool
         Branch D without a reference run: D3.
+    cache_file, cache_flag : Path or None, str or None
+        The ``lyapunov.json`` of the new run, and the ``--cache-preexisted``
+        flag.
     redrawn_states : bool
-        The new run draws its data from seed-dependent start states
-        (WU-0002.14): branch D is forced with the reason ``REDRAWN_REASON``, and
-        D2, N4, D3 (with ``d3_arms``) and I1 are applied. Requires
+        The new run draws its data from start states that depend on the
+        seed. Branch D is forced with the reason ``REDRAWN_REASON``. D2, N4,
+        D3 (with ``d3_arms``), I1 and R-f apply. This needs
         ``no_reference`` and no ``reference_path``.
     d3_arms : str or None
         The D3 arms of the redrawn mode (default ``REDRAWN_D3_ARMS``).
 
+    Returns
+    -------
+    Comparison
+        All that the report and the exit code need.
+
     Raises
     ------
     ToolError
-        On unreadable input or a bad combination of options. ``Unclassified`` (a
-        ``ToolError``) is raised on a leaf without exactly one rule.
+        If an input cannot be read, or the options do not agree.
+        ``Unclassified`` (a ``ToolError``) if a leaf does not have exactly
+        one rule.
     """
     constants = FALLBACK_CONSTANTS if constants is None else constants
     if redrawn_states and reference_path is not None:
@@ -4857,7 +5009,7 @@ def compare_files(
         except (
             OSError,
             ValueError,
-        ):  # branch D raised above; elsewhere the row says so
+        ):  # branch D raised above. In the other branches, the row says so.
             info["platform"]["reference"] = {
                 "recorded": False,
                 "why": "reference unreadable",
@@ -4880,7 +5032,10 @@ def compare_files(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the command line and return the exit code."""
+    """Run the command line and return the exit code.
+
+    The exit codes are those of the module docstring: 0, 1, 2 or 3.
+    """
     root = Path(__file__).resolve().parent.parent
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument(
