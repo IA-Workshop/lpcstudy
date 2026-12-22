@@ -1,11 +1,27 @@
-"""T5b secondary analyses on the training pool and the out-of-fold reading.
+"""Run the secondary analyses of the failure diagnosis test on training seeds.
 
-Development only. The primary out-of-fold reading re-reads the leave-one-seed-out
-predictions of the training seeds with the paired F1 bootstrap of
-``diagnosis``. The secondaries of plan-t5bde 2.3 step 6 are: (a) every failed
-origin with its point label, (b) no residual block, (c) two binary tasks,
-(d) the spread of the out-of-fold difference over the training seeds, and
-(e) Rössler at theta 0.1. Every record carries the development label.
+The study design is docs/study/proposal_and_methods_v3.md (v3). The
+*failure diagnosis test* compares two classifiers of the cause of a
+forecast failure. The *LPC model* reads the deployable profile of the four
+local predictability conditions (LPC). The *empirical model* reads the raw
+noisy history. An *origin* is a pair (test state, noise draw). The
+*response category* of a failed origin is A if only the analog forecaster
+(CP) responds to its intervention, B if only the physics-based forecaster
+(PLP) responds, C if both respond, and D if neither responds. See test T5b
+in docs/agent/notes/rq5/plan-t5bde.md, section 2.3.
+
+The module is for development seeds only. The primary *out-of-fold*
+reading takes the leave-one-seed-out predictions on the training seeds.
+It reads them with the paired F1 bootstrap of ``diagnosis``. The
+secondary analyses are:
+
+* (a) all failed origins, with their point labels;
+* (b) no residual block;
+* (c) two binary tasks: CP responds, and PLP responds;
+* (d) the spread of the out-of-fold difference over the training seeds;
+* (e) Rössler at the tolerance theta = 0.1.
+
+Each record has the development label.
 """
 
 from __future__ import annotations
@@ -36,27 +52,31 @@ from lpcstudy.rq5.t5b_train import (
 )
 
 RESPONSIVE, NOT_RESPONSIVE = "A", "D"
-"""Names the two classes of a binary task reuse."""
+"""Category names that the two classes of a binary task use again."""
 BINARY = {"cp": ("A", "C"), "plp": ("B", "C")}
-"""Binary task to the categories counted as responsive."""
+"""Categories that count as responsive in each binary task."""
 N_STATES = 4000
+"""Number of test states of each seed."""
 
 
 def without_residual(table: OriginTable) -> OriginTable:
-    """Return the table with the four residual columns dropped.
+    """Return the table without the four columns of the residual block.
 
-    The two condition columns stay (secondary b).
+    The two columns of noise level and library size stay. This is
+    secondary analysis (b).
     """
     return replace(table, shared=table.shared[..., 4:])
 
 
 def binary_table(table: OriginTable, task: str) -> OriginTable:
-    """Return the table relabeled into responsive (``A``) and not (``D``).
+    """Return the table with two classes: responsive (``A``) and not (``D``).
+
+    An origin that is not counted keeps its negative code.
 
     Parameters
     ----------
     table : OriginTable
-        A four-category table.
+        A table with four categories.
     task : str
         A key of ``BINARY``.
     """
@@ -68,7 +88,13 @@ def binary_table(table: OriginTable, task: str) -> OriginTable:
 
 
 def ord_of(name: str) -> int:
-    """Return the code of a category name."""
+    """Return the code of a category name.
+
+    Raises
+    ------
+    ValueError
+        If ``name`` is not one of A, B, C and D.
+    """
     return "ABCD".index(name)
 
 
@@ -81,8 +107,8 @@ def oof_reading(
 ) -> PairedF1:
     """Return the paired bootstrap of the out-of-fold predictions of a system.
 
-    Rows follow ``train_system``: the kept categories of each table in
-    row-major order.
+    The rows are in the order of ``train_system``: the origins of the kept
+    categories of each table, in row-major order.
     """
     lpc, emp, y, seeds, states, order = _stack(tables)
     categories = tuple(report["categories"])  # type: ignore[arg-type]
@@ -106,7 +132,15 @@ def system_record(
     learner: Learner,
     n_resamples: int,
 ) -> tuple[dict[str, object], object]:
-    """Train a system and read it out of fold; return the record and the bootstrap."""
+    """Train the models of a system and read them out of fold.
+
+    Returns
+    -------
+    tuple[dict, PairedF1 or None]
+        The record of the system and its paired bootstrap. If the system
+        is not estimable, the record has only its counts and categories,
+        and the bootstrap is None.
+    """
     report = train_system(tables, learner)
     record = {
         k: report[k]
@@ -136,7 +170,13 @@ def system_record(
 def average_reading(
     boots: Mapping[str, object], seed_id: str, ranges: Mapping[str, Sequence[float]]
 ) -> dict[str, object]:
-    """Return the system-averaged reading over the estimable systems."""
+    """Return the reading of the average over the estimable systems.
+
+    The refit range goes from the smallest to the largest out-of-fold
+    difference of one training seed, over all systems. With no estimable
+    system, the reading is "no estimable system".
+    """
+    # Import here: only this function uses asdict.
     from dataclasses import asdict
 
     if not boots:
@@ -161,10 +201,18 @@ def secondaries(
     n_resamples: int = 2000,
     seeds: Sequence[str] = TRAIN_SEEDS,
 ) -> dict[str, object]:
-    """Run the primary out-of-fold reading and the secondaries a to e."""
+    """Run the primary out-of-fold reading and secondary analyses a to e.
+
+    Returns
+    -------
+    dict
+        The label, the key ``primary``, and one key for each secondary
+        analysis. The binary task (c) has one key for each task.
+    """
     out: dict[str, object] = {"label": label_text(seed_id) + "; DEVELOPMENT, provisional thresholds"}
 
     def tables(system: str, **kwargs) -> dict[str, OriginTable]:
+        """Return the table of each training seed for one system."""
         cell = CellSpec(system, NOISE, SIZE).label
         return {
             s: build_table(store.cell_directory(root, s, system, cell), **kwargs)
@@ -172,6 +220,7 @@ def secondaries(
         }
 
     def block(make: Callable[[str], dict[str, OriginTable]]) -> dict[str, object]:
+        """Return the records of all systems and their average reading."""
         records, boots, ranges = {}, {}, {}
         for system in systems:
             records[system], boot = system_record(make(system), system, learner, n_resamples)

@@ -1,15 +1,26 @@
-"""Per-cell records of the RQ5 experiments (AM-34).
+"""Write and read the records of each cell of the RQ5 experiments.
 
-A cell lives under ``<root>/<DEV-n>/<system>/<cell>/`` in three files.
-``deployable.npz`` holds what a deployed forecaster could compute.
-``oracle.npz`` holds clean-truth quantities and is read only through
-``read_oracle``, so analysis code touches it only when it names it. ``meta.json``
-holds the commit, device, timings, digests and the count of non-finite values
-of each array. A cell is written once: a second write raises. The T5b analysis
-stage writes its labels and predictions beside them in ``t5b_predictions.npz``
-(``write_predictions``, once), because the driver does not compute them (AM-32).
-The T5a NGRC stage writes its errors and its record beside them in
-``ngrc_errors.npz`` and ``ngrc_meta.json`` (``write_ngrc``, once).
+A *cell* is one run of the driver: a system at one noise level and library
+size. *Oracle* values use the true state. *Deployable* values use only the
+observations. A cell is in ``<root>/<DEV-n>/<system>/<cell>/``, in three
+files:
+
+* ``deployable.npz``: the values that a deployed forecaster can compute.
+* ``oracle.npz``: the values from the noise-free truth. Only
+  ``read_oracle`` reads it, so analysis code uses it only where the code
+  names it.
+* ``meta.json``: the commit, device, timings, digests and the count of
+  non-finite values of each array.
+
+Each file is written once. A second write raises. Two later stages write
+more files beside them, also once:
+
+* The analysis stage of the failure diagnosis test (T5b) writes its labels
+  and predictions in ``t5b_predictions.npz`` (``write_predictions``). The
+  driver does not compute them.
+* The NGRC stage of the hybrid comparison test (T5a) writes its errors and
+  record in ``ngrc_errors.npz`` and ``ngrc_meta.json`` (``write_ngrc``).
+  NGRC is the next-generation reservoir computing forecaster.
 """
 
 from __future__ import annotations
@@ -21,13 +32,16 @@ from pathlib import Path
 
 import numpy as np
 
+# File names of the records of a cell.
 DEPLOYABLE_FILE = "deployable.npz"
 ORACLE_FILE = "oracle.npz"
 META_FILE = "meta.json"
 PREDICTIONS_FILE = "t5b_predictions.npz"
 NGRC_FILE = "ngrc_errors.npz"
 NGRC_META_FILE = "ngrc_meta.json"
+# Keys that the metadata of each cell must have.
 REQUIRED_META = ("commit", "device", "timings", "digests")
+# Key prefixes of oracle arrays. A deployable key must not start with one.
 ORACLE_PREFIXES = ("oracle", "w_star", "a_star", "a4o", "profile_oracle")
 
 
@@ -39,9 +53,10 @@ def cell_directory(
     Parameters
     ----------
     root : Path
-        Store root, ``runs/dev/rq5``.
+        Store root, such as ``runs/dev/rq5``.
     seed_id, system, cell : str
-        Path components. None may be empty, ``.``, ``..`` or hold a separator.
+        Path components. A component must not be empty, ``.`` or ``..``,
+        and must not contain a separator.
 
     Returns
     -------
@@ -62,7 +77,16 @@ def cell_directory(
 def _arrays(
     payload: Mapping[str, np.ndarray], label: str
 ) -> dict[str, np.ndarray]:
-    """Return float64-or-integer copies of ``payload`` without object arrays."""
+    """Return the arrays of ``payload``, with float arrays as float64.
+
+    Integer, unsigned and boolean arrays stay as they are. ``label`` names
+    the payload in the error message.
+
+    Raises
+    ------
+    ValueError
+        For an array of any other type, such as an object array.
+    """
     out = {}
     for key, value in payload.items():
         array = np.asarray(value)
@@ -95,21 +119,21 @@ def write_cell(
     directory : Path
         From ``cell_directory``.
     deployable : mapping
-        Arrays a deployed forecaster could compute. A key that starts with an
-        oracle prefix is refused.
+        Arrays that a deployed forecaster can compute. A key that starts
+        with a prefix of ``ORACLE_PREFIXES`` is refused.
     oracle : mapping
-        Clean-truth arrays.
+        Arrays from the noise-free truth.
     meta : mapping
-        Must hold the keys of ``REQUIRED_META``. The non-finite counts of both
-        files are added under ``"nonfinite"``.
+        Metadata with the keys of ``REQUIRED_META``. The function adds the
+        non-finite counts of both array files under ``"nonfinite"``.
 
     Raises
     ------
     ValueError
-        For an oracle-named key in ``deployable``, a missing meta key, or an
-        object-typed array.
+        For an oracle key in ``deployable``, a missing metadata key, or an
+        array that is not float, integer or boolean.
     FileExistsError
-        If the cell already has a file.
+        If the cell already has one of the three files.
     """
     leaked = [k for k in deployable if k.startswith(ORACLE_PREFIXES)]
     if leaked:
@@ -136,7 +160,7 @@ def write_cell(
 
 
 def _load(path: Path) -> dict[str, np.ndarray]:
-    """Load every array of an ``.npz`` file without pickles."""
+    """Load each array of an ``.npz`` file, with pickles not allowed."""
     with np.load(path, allow_pickle=False) as handle:
         return {key: handle[key] for key in handle.files}
 
@@ -147,7 +171,10 @@ def read_deployable(directory: Path) -> dict[str, np.ndarray]:
 
 
 def read_oracle(directory: Path) -> dict[str, np.ndarray]:
-    """Read ``oracle.npz`` of a cell. Call this only to name the oracle."""
+    """Read ``oracle.npz`` of a cell.
+
+    Call this function only where the code uses the oracle on purpose.
+    """
     return _load(directory / ORACLE_FILE)
 
 
@@ -157,14 +184,14 @@ def read_meta(directory: Path) -> dict[str, object]:
 
 
 def write_predictions(directory: Path, arrays: Mapping[str, np.ndarray]) -> None:
-    """Write the T5b labels and predictions of one cell, once.
+    """Write the labels and predictions of the failure diagnosis test, once.
 
     Raises
     ------
     FileExistsError
         If the cell already has a predictions file.
     ValueError
-        For an object-typed array.
+        For an array that is not float, integer or boolean.
     """
     target = directory / PREDICTIONS_FILE
     if target.exists():
@@ -175,7 +202,7 @@ def write_predictions(directory: Path, arrays: Mapping[str, np.ndarray]) -> None
 
 
 def read_predictions(directory: Path) -> dict[str, np.ndarray]:
-    """Read the T5b labels and predictions of one cell."""
+    """Read the labels and predictions of the failure diagnosis test."""
     return _load(directory / PREDICTIONS_FILE)
 
 
@@ -189,7 +216,8 @@ def write_ngrc(
     directory : Path
         The cell directory.
     errors : np.ndarray
-        Errors against the noise-free truth after the clip, ``(n, E, H)``.
+        Errors against the noise-free truth after the clip, ``(n, E, H)``:
+        ``n`` states, ``E`` draws and ``H`` steps (sigma_x).
     record : mapping
         JSON-ready selection and count record.
 

@@ -1,11 +1,33 @@
-"""T5d: explanation fidelity of the A5 allocator and links to failure gains.
+"""Explain the weights of the regime allocator, and link the profile to gains.
 
-Interventional Shapley values describe the allocator's behavior only. The
-fidelity reading uses the conditional response: one feature is replaced by the
-value of a near neighbor in the other features, so correlated features are
-never moved alone off the data manifold. Rank statistics use average ranks.
-Origins with constant ``|phi|`` or constant response carry no ranking, and
-they are excluded and counted (AM-30).
+The study design is docs/study/proposal_and_methods_v3.md (v3). The study
+blends an analog forecaster (CP) and a physics-based forecaster (PLP). The
+*allocator* is allocation rule A5 of ``lpcstudy.allocation``: a regression
+tree sorts each deployable *LPC profile* into a regime, and each regime has
+one CP weight for each horizon. The four profile features are, in order,
+recurrence (R), observability (O), instability (I) and noise sensitivity
+(N). An *origin* is a pair (test state, noise draw). See test T5d in
+docs/agent/notes/rq5/plan-t5bde.md, section 2.4.
+
+Part A asks if the explanations of the allocator are true to it:
+
+* The *Shapley value* ``phi_j`` of feature ``j`` is interventional. It
+  describes the behavior of the allocator only, not a physical cause.
+* The *conditional response* of feature ``j`` replaces it with the value of
+  a near neighbor in the other features. Thus a correlated feature never
+  moves alone off the data manifold. Only this response is read as fidelity.
+* *Fidelity* compares the ranks of ``|phi|`` with the ranks of the
+  responses. *Stability* compares the explanations of allocators that were
+  fitted on different training seeds.
+
+Part B links the profile to the measured gains of the failed origins. A
+*gain* is the relative reduction of the window loss when an intervention
+improves CP or PLP (``lpcstudy.rq5.interventions``). The links have the
+output keys "b1" to "b5".
+
+Rank statistics use average ranks. An origin with a constant ``|phi|`` or a
+constant response has no ranking. Such origins are left out and counted.
+Every number is a development estimate with unadjusted intervals.
 """
 
 from __future__ import annotations
@@ -45,21 +67,38 @@ from lpcstudy.statistics import (
 )
 
 SPEC = RQ5Spec("t5d", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
+"""Stages and systems of this test."""
 SAMPLE = 2000
-"""Origins per system whose explanations are computed (PDF 7A)."""
+"""Number of origins of each system that get an explanation.
+
+The value is from section 7A of the design document of the owner,
+"Central Fair Experiments.pdf".
+"""
 DRAWS = 20
+"""Number of conditional resamples for each feature and origin."""
 NEIGHBORS = 20
+"""Number of nearest profiles from which a conditional resample comes."""
 BLOCK = 5
+"""Length of a bootstrap block, in consecutive test states."""
 MODELS_FILE = "t5d_models.joblib"
+"""File name of the gain regressors that the training stage fits."""
 SUPPORTING_THETA: dict[str, float] = {"rossler": 0.1}
-"""Supporting part B rows: never enter any average (AM-22)."""
+"""Failure threshold of each supporting part B row (dimensionless).
+
+A supporting row never enters an average. Rossler has too few failed
+origins at the primary threshold.
+"""
 FAITHFUL_SPEARMAN = 0.5
+"""Smallest mean Spearman correlation for the reading "faithful"."""
 FAITHFUL_DELETION = 0.5
+"""Lower bound of the deletion rate must exceed this for "faithful"."""
 STABLE_SPEARMAN = 0.8
+"""Smallest pairwise Spearman correlation for the reading "stable"."""
 MEANINGFUL = 0.1
+"""Smallest Spearman correlation of a link that counts as meaningful."""
 
 HORIZON_REFERENCE = 30
-"""Horizon in steps at which the allocator weight is also read."""
+"""Last horizon of the window over which the weight is averaged (steps)."""
 
 Allocator = Callable[[np.ndarray], np.ndarray]
 
@@ -69,27 +108,36 @@ def allocator_function(
     columns: Sequence[int] | None = None,
     horizon: int = HORIZON_REFERENCE,
 ) -> Allocator:
-    """Return the map from profiles to the mean A5 weight over 1..horizon.
+    """Return the map from profiles to the mean allocator weight.
+
+    The mean is over the horizons 1 to ``horizon``.
 
     Parameters
     ----------
     regime_map : RegimeMap
-        Fitted A5 regime map.
+        Fitted regime map of the allocator.
     columns : sequence of int, optional
-        Profile columns the tree reads. All columns when omitted.
+        Profile columns that the tree reads. If None, all columns.
     horizon : int
-        Last horizon in steps of the averaging window.
+        Last horizon of the averaging window (steps).
 
     Returns
     -------
     Callable
-        ``f(x)`` for ``x`` of shape ``(m, p)``, returning ``(m,)`` weights.
+        ``f(x)`` for ``x`` of shape ``(m, p)``, ``m`` profiles of ``p``
+        features. It returns ``m`` weights (dimensionless).
+
+    Raises
+    ------
+    ValueError
+        If ``horizon`` is outside the weight grid of the map.
     """
     if horizon < 1 or horizon > regime_map.weights.shape[1]:
         raise ValueError("horizon outside the weight grid")
     used = None if columns is None else list(columns)
 
     def weight(profile: np.ndarray) -> np.ndarray:
+        """Return the mean weight of the regime of each profile."""
         x = np.asarray(profile, dtype=np.float64)
         x = x if used is None else x[:, used]
         regime = regime_map.assign(x)
@@ -101,26 +149,31 @@ def allocator_function(
 def exact_shapley(
     f: Allocator, x: np.ndarray, background: np.ndarray
 ) -> np.ndarray:
-    """Return interventional Shapley values of one profile over 4 features.
+    """Return the interventional Shapley values of one profile.
 
-    The value of a subset S is the mean of ``f`` over the background profiles
-    with the features in S set to those of ``x``. All 16 subsets are used,
-    with the weights of :func:`lpcstudy.ablation.shapley_weight`.
+    The value of a subset S of the 4 features is the mean of ``f`` over the
+    background profiles, with the features in S set to those of ``x``. The
+    sum uses all 16 subsets and the weights of ``ablation.shapley_weight``.
 
     Parameters
     ----------
     f : Callable
-        Allocator, ``(m, 4) -> (m,)``.
+        Allocator, from shape ``(m, 4)`` to shape ``(m,)``.
     x : np.ndarray
-        One profile, ``(4,)``.
+        One profile, shape ``(4,)``.
     background : np.ndarray
-        Background profiles, ``(B, 4)``.
+        Background profiles, shape ``(B, 4)`` for ``B`` profiles.
 
     Returns
     -------
     np.ndarray
-        ``phi``, ``(4,)``. Its sum is ``f(x)`` minus the background mean of
-        ``f``.
+        ``phi``, shape ``(4,)`` (weight units, dimensionless). Its sum is
+        ``f(x)`` minus the background mean of ``f``.
+
+    Raises
+    ------
+    ValueError
+        If ``x`` is not ``(4,)`` or ``background`` is not ``(B, 4)``.
     """
     point = np.asarray(x, dtype=np.float64)
     base = np.asarray(background, dtype=np.float64)
@@ -149,27 +202,33 @@ def conditional_resample(
     rng: np.random.Generator,
     neighbors: int = 20,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Replace one feature by that of a near neighbor in the other features.
+    """Replace one feature with that of a near neighbor in the other features.
 
-    The neighbor of each row is drawn uniformly from its ``neighbors`` nearest
-    rows (itself excluded) in the space of the other features, each
-    standardized by its standard deviation.
+    The neighbor of each row is a uniform draw from its ``neighbors`` nearest
+    rows, the row itself excluded. The distance is in the space of the other
+    features, each divided by its standard deviation.
 
     Parameters
     ----------
     profile : np.ndarray
-        Profiles, ``(n, p)``.
+        Profiles, shape ``(n, p)``: ``n`` rows of ``p`` features.
     feature : int
         Column to replace.
     rng : np.random.Generator
         Source of the neighbor draw.
     neighbors : int
-        Neighborhood size ``k``, at most ``n - 1``.
+        Neighborhood size ``k``, from 1 to ``n - 1``.
 
     Returns
     -------
     tuple[np.ndarray, np.ndarray]
-        The resampled profiles ``(n, p)`` and the neighbor row index ``(n,)``.
+        The resampled profiles ``(n, p)`` and the neighbor row indices
+        ``(n,)``.
+
+    Raises
+    ------
+    ValueError
+        If ``neighbors`` is outside [1, n - 1].
     """
     x = np.asarray(profile, dtype=np.float64)
     count = x.shape[0]
@@ -177,10 +236,13 @@ def conditional_resample(
         raise ValueError("neighbors must lie in [1, n - 1]")
     others = np.delete(x, feature, axis=1)
     scale = others.std(axis=0)
+    # A constant feature keeps its scale, so the division stays finite.
     scale[scale == 0.0] = 1.0
     scaled = others / scale
     _, found = cKDTree(scaled).query(scaled, k=neighbors + 1)
     own = found == np.arange(count)[:, None]
+    # A row with exact duplicates can be absent from its own query result.
+    # Then drop the farthest found row, so that each row keeps k neighbors.
     own[~own.any(axis=1), -1] = True
     near = found[~own].reshape(count, neighbors)
     pick = near[np.arange(count), rng.integers(0, neighbors, size=count)]
@@ -190,22 +252,32 @@ def conditional_resample(
 
 
 def _row_ranks(values: np.ndarray) -> np.ndarray:
+    """Return the average ranks of the values in each row."""
     return rankdata(values, axis=1, method="average")
 
 
 def rank_agreement(phi: np.ndarray, response: np.ndarray) -> dict:
-    """Per-origin Spearman between ``|phi|`` and the response.
+    """Return the Spearman correlation of ``|phi|`` and the response.
+
+    The correlation is over the features of each origin.
 
     Parameters
     ----------
     phi, response : np.ndarray
-        Shapley values and conditional responses, both ``(n, p)``.
+        Shapley values and conditional responses, both ``(n, p)`` for ``n``
+        origins and ``p`` features.
 
     Returns
     -------
     dict
-        ``values`` (``(n,)``, NaN where undefined), ``mean`` over the origins
-        where both rows are non-constant, ``n_used`` and ``n_excluded``.
+        ``values``, shape ``(n,)``, NaN where it is not defined. ``mean``
+        over the origins where neither row is constant. ``n_used`` and
+        ``n_excluded``.
+
+    Raises
+    ------
+    ValueError
+        If the two arrays differ in shape or are not 2-D.
     """
     magnitude = np.abs(np.asarray(phi, dtype=np.float64))
     change = np.asarray(response, dtype=np.float64)
@@ -231,11 +303,17 @@ def rank_agreement(phi: np.ndarray, response: np.ndarray) -> dict:
 
 
 def deletion_scores(phi: np.ndarray, response: np.ndarray) -> np.ndarray:
-    """Return each origin's deletion score: 1, 0.5 (tie) or 0 (AM-30).
+    """Return the deletion score of each origin: 1, 0.5 for a tie, or 0.
 
-    The score is 1 if the response of the top-``|phi|`` feature exceeds that
-    of the bottom one (first argmax and argmin). NaN where ``|phi|`` is
-    constant, so no top or bottom feature exists.
+    The *top* feature has the largest ``|phi|`` and the *bottom* feature
+    the smallest (the first argmax and argmin). The score is 1 if the
+    response of the top feature is more than that of the bottom feature.
+    It is NaN where ``|phi|`` is constant, because then neither exists.
+
+    Raises
+    ------
+    ValueError
+        If the two arrays differ in shape or are not 2-D.
     """
     magnitude = np.abs(np.asarray(phi, dtype=np.float64))
     change = np.asarray(response, dtype=np.float64)
@@ -250,12 +328,12 @@ def deletion_scores(phi: np.ndarray, response: np.ndarray) -> np.ndarray:
 
 
 def deletion_agreement(phi: np.ndarray, response: np.ndarray) -> dict:
-    """Share of origins where the top-``|phi|`` feature moves ``f`` more than
-    the bottom one.
+    """Return the deletion rate: the mean deletion score of the origins.
 
-    The comparison is strict and a tie scores 0.5 (AM-30). An origin whose
-    ``|phi|`` is constant has no top or bottom feature, so it is excluded and
-    counted.
+    The rate is the fraction of origins where the top feature changes ``f``
+    more than the bottom feature. The comparison is strict, and a tie
+    scores 0.5. An origin with a constant ``|phi|`` has no top or bottom
+    feature. It is left out and counted.
 
     Parameters
     ----------
@@ -265,7 +343,7 @@ def deletion_agreement(phi: np.ndarray, response: np.ndarray) -> dict:
     Returns
     -------
     dict
-        ``rate``, ``n_used``, ``n_excluded``, ``n_ties``.
+        ``rate``, ``n_used``, ``n_excluded`` and ``n_ties``.
     """
     score = deletion_scores(phi, response)
     ok = ~np.isnan(score)
@@ -278,21 +356,26 @@ def deletion_agreement(phi: np.ndarray, response: np.ndarray) -> dict:
 
 
 def seed_stability(phi_by_seed: Sequence[np.ndarray]) -> dict:
-    """Agreement of Shapley explanations of allocators fitted per seed.
+    """Return the agreement of the explanations of allocators of each seed.
 
     Parameters
     ----------
     phi_by_seed : sequence of np.ndarray
-        One ``(n, p)`` array per training seed, on the same origins.
+        One ``(n, p)`` array for each training seed, on the same origins.
 
     Returns
     -------
     dict
-        ``min_pairwise`` and ``mean_pairwise``: Spearman between the global
-        mean-``|phi|`` vectors of every seed pair (the reading uses the
-        minimum, AM-30); ``kendall_w``: per-origin coefficient of concordance
-        of the feature ranks across seeds, with the tie correction, NaN where
-        every seed ranks all features equal.
+        ``min_pairwise`` and ``mean_pairwise``: the Spearman correlation of
+        the mean ``|phi|`` vectors of each pair of seeds. The reading uses
+        the minimum. ``kendall_w``: Kendall's W (coefficient of concordance)
+        of the feature ranks across seeds for each origin, with the tie
+        correction, NaN where each seed gives all features one rank.
+
+    Raises
+    ------
+    ValueError
+        If there are fewer than two arrays, or the shapes differ.
     """
     arrays = [np.abs(np.asarray(a, dtype=np.float64)) for a in phi_by_seed]
     if len(arrays) < 2 or any(a.shape != arrays[0].shape for a in arrays):
@@ -330,26 +413,32 @@ def failure_links(
     gain_plp: np.ndarray,
     category: np.ndarray,
 ) -> dict:
-    """Links of the profile to the measured responses (B1 to B4 point values).
+    """Return the point values of the links "b1" to "b4" of the profile.
 
     Parameters
     ----------
     profile : np.ndarray
-        Profiles ``(n, 4)`` ordered (R, O, I, N), of stable failed origins.
+        Profiles ``(n, 4)`` of stable failed origins, in the order R, O, I, N.
     gain_cp, gain_plp : np.ndarray
-        Relative gains of the CP and PLP interventions, ``(n,)``.
+        Gains ``g_CP`` and ``g_PLP`` of the CP and PLP interventions,
+        shape ``(n,)`` (dimensionless).
     category : np.ndarray
-        Categories ``"A"`` to ``"D"``, ``(n,)``.
+        Response categories "A" to "D", shape ``(n,)``. A responds to the
+        CP intervention, B to the PLP intervention.
 
     Returns
     -------
     dict
         ``b1`` and ``b2``: Spearman(R, g_CP) and Spearman(O, g_PLP).
-        ``b3``: top minus bottom tercile Spearman of B1 and B2 within the
-        terciles of I and of N, keyed ``"b1_by_I"`` and so on. ``b4``: the
-        agreement of the rule "analog-limited if z(R) > z(O)" with category
-        A versus B on the A and B origins, ``majority`` the majority-class
-        rate there, and ``n``.
+        ``b3``: ``b1`` and ``b2`` in the top tercile of I or N minus that in
+        the bottom tercile, keys "b1_by_I" and so on. ``b4``: the agreement
+        of the rule "analog-limited if z(R) > z(O)" with category A, on the
+        A and B origins. It also has the ``majority`` class rate and ``n``.
+
+    Raises
+    ------
+    ValueError
+        If ``profile`` is not ``(n, 4)``.
     """
     x = np.asarray(profile, dtype=np.float64)
     if x.ndim != 2 or x.shape[1] != 4:
@@ -368,6 +457,7 @@ def failure_links(
             out["b3"][f"{label}_by_{name}"] = spearman(
                 x[high, feature], gain[high]
             ) - spearman(x[low, feature], gain[low])
+    # A constant feature keeps its scale, so the z-score stays finite.
     spread = x.std(axis=0)
     z = (x - x.mean(axis=0)) / np.where(spread > 0, spread, 1.0)
     label_a = np.asarray(category) == "A"
@@ -390,22 +480,28 @@ def failure_links(
 def stored_allocator(
     data: Mapping[str, np.ndarray], horizon: int = HORIZON_REFERENCE
 ) -> Allocator:
-    """Return the A5 allocator rebuilt from the driver's tree arrays.
+    """Return the allocator, rebuilt from the tree arrays of the driver.
 
-    The tree is walked in float64 over float32-cast profiles, as sklearn does,
-    so every profile reaches the leaf it reached in the run.
+    The walk casts each profile to float32 and back, then compares it in
+    float64, as sklearn does. Thus each profile reaches the same leaf as in
+    the run.
 
     Parameters
     ----------
     data : mapping
-        A cell's ``deployable.npz`` arrays (``a5_*`` keys).
+        The ``deployable.npz`` arrays of a cell, keys ``a5_*``.
     horizon : int
-        Last step of the averaging window.
+        Last horizon of the averaging window (steps).
 
     Returns
     -------
     Callable
-        ``f(x)`` for ``x`` of shape ``(m, p)``, returning ``(m,)`` weights.
+        ``f(x)`` for ``x`` of shape ``(m, p)``. It returns ``m`` weights.
+
+    Raises
+    ------
+    ValueError
+        If ``horizon`` is outside the weight grid.
     """
     feature, threshold = data["a5_feature"], data["a5_threshold"]
     left, right = data["a5_left"], data["a5_right"]
@@ -415,11 +511,14 @@ def stored_allocator(
     value = weights[:, :horizon].mean(axis=1)
 
     def weight(profile: np.ndarray) -> np.ndarray:
+        """Return the mean weight of the leaf of each profile."""
         x = np.asarray(profile, dtype=np.float64)
         x = x.astype(np.float32).astype(np.float64)
         rows = np.arange(len(x))
         node = np.zeros(len(x), dtype=np.int64)
+        # The depth of the tree is less than its node count.
         for _ in range(len(feature)):
+            # A leaf has the child index -1.
             inner = left[node] != -1
             if not inner.any():
                 break
@@ -440,16 +539,17 @@ def attribution(
     draws: int = DRAWS,
     neighbors: int = NEIGHBORS,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return Shapley values and conditional responses of each profile.
+    """Return the Shapley values and conditional responses of each profile.
 
-    The response of feature ``j`` is the mean over ``draws`` conditional
-    resamples of ``|f(moved) - f(x)|``, the resample drawn among the
+    The response of feature ``j`` is the mean of ``|f(moved) - f(x)|`` over
+    ``draws`` conditional resamples. Each resample comes from the
     ``neighbors`` nearest profiles in the other features.
 
     Returns
     -------
     tuple[np.ndarray, np.ndarray]
-        ``phi`` and ``response``, both ``(n, 4)``.
+        ``phi`` and ``response``, both ``(n, 4)`` for ``n`` profiles
+        (dimensionless).
     """
     x = np.asarray(profile, dtype=np.float64)
     base = f(x)
@@ -472,14 +572,15 @@ def state_resamples(
     labels: Sequence[str],
     stream: Sequence[str] = ("t5d", "boot"),
 ) -> Iterator[np.ndarray]:
-    """Yield row indices of moving-block resamples of test states.
+    """Yield the row indices of each moving-block resample of test states.
 
-    ``stream`` names the RNG labels after ``"rq5"`` (T5d: ``("t5d", "boot")``;
-    T5e passes its own, AM-43).
+    The *moving-block bootstrap* resamples blocks of consecutive states with
+    replacement, so their serial dependence stays. Each seed is one stratum.
+    The blocks of ``BLOCK`` states are in time order over all ``n_states``
+    test states of the seed. Each origin gets the multiplicity of its state.
 
-    Blocks of ``BLOCK`` consecutive states are drawn per seed (the strata) in
-    time order over all ``n_states``, and every origin keeps the multiplicity
-    of its state (AM-28).
+    ``stream`` gives the random-number labels after "rq5". This test uses
+    ("t5d", "boot"). The decision-utility test (``policy``) gives its own.
     """
     state = np.asarray(state)
     seed_index = np.asarray(seed_index)
@@ -500,7 +601,11 @@ def state_resamples(
 
 
 def interval_summary(values: np.ndarray) -> dict:
-    """One-sided 95 % bounds and the two-sided 95 % interval, unadjusted."""
+    """Return the one-sided 95 % bounds and the two-sided 95 % interval.
+
+    The endpoints of the two-sided 90 % interval are the one-sided 95 %
+    bounds. No interval has an adjustment for multiple tests.
+    """
     lower, upper, failed = percentile_interval(values, 0.90)
     low, high, _ = percentile_interval(values, 0.95)
     return {
@@ -512,11 +617,15 @@ def interval_summary(values: np.ndarray) -> dict:
 
 
 def direction_reading(point: float, interval: Mapping[str, object]) -> str:
-    """Read a link predicted positive (PDF 7B, plan 4.5).
+    """Return the reading of a link that the design predicts to be positive.
 
-    "consistent" if the one-sided 95 % lower bound exceeds 0 and the point
-    value is at least ``MEANINGFUL``; "contradicted" if the upper bound is
-    below 0; otherwise "inconclusive".
+    The rule is from section 7B of "Central Fair Experiments.pdf" and
+    section 4.5 of plan-t5bde.md. The reading is:
+
+    * "consistent" if the one-sided 95 % lower bound is more than 0 and the
+      point value is at least ``MEANINGFUL``.
+    * "contradicted" if the upper bound is less than 0.
+    * "inconclusive" otherwise.
     """
     if interval["lower_95"] > 0.0 and point >= MEANINGFUL:  # type: ignore[operator]
         return "consistent"
@@ -533,18 +642,24 @@ def explain_allocation(
     n_resamples: int,
     sample: int = SAMPLE,
 ) -> dict:
-    """T5d part A of one system: fidelity, deletion, stability, correlation.
+    """Return part A of one system: fidelity, deletion, stability, correlation.
 
-    ``sample // len(seeds)`` origins are drawn per seed with
-    ``make_rng(rng_seed, system, seed, "t5d-sample")``. Each seed's own
-    allocator and background explain its own origins. Stability compares the
-    allocators of all seeds on the first seed's sample.
+    Each seed gives ``sample // len(seeds)`` origins, drawn with
+    ``make_rng(rng_seed, system, seed, "t5d-sample")``. The allocator and
+    background of each seed explain the origins of that seed. Stability
+    compares the allocators of all seeds on the sample of the first seed.
 
     Returns
     -------
     dict
-        ``fidelity``, ``deletion`` (point, counts, unadjusted intervals),
-        ``stability``, ``correlation`` (profile Spearman matrix), readings.
+        ``fidelity`` and ``deletion`` (point value, counts and unadjusted
+        intervals), ``stability``, ``correlation`` (Spearman matrix of the
+        profile), ``n_origins`` and the readings.
+
+    Raises
+    ------
+    ValueError
+        If the seeds differ in their number of test states.
     """
     cell = CellSpec(system, NOISE, SIZE).label
     each = sample // len(seeds)
@@ -622,13 +737,22 @@ def explain_allocation(
 def failure_data(
     root: Path, seeds: Sequence[str], system: str, theta: float = THETA
 ) -> dict:
-    """Stable failed origins pooled over seeds at ``theta``, with their responses.
+    """Return the stable failed origins of all seeds, with their gains.
+
+    ``theta`` is the failure threshold of the blend error (dimensionless).
+    The gains use the loss window ``WINDOW`` of ``interventions``.
 
     Returns
     -------
     dict
-        ``profile`` ``(m, 4)``, ``gain_cp``, ``gain_plp``, ``category``,
-        ``state`` and ``seed_index`` ``(m,)``, and ``n_states``.
+        ``profile`` ``(m, 4)`` for ``m`` origins. ``gain_cp``,
+        ``gain_plp``, ``category``, ``state`` and ``seed_index`` ``(m,)``.
+        ``n_states``, the number of test states of each seed.
+
+    Raises
+    ------
+    ValueError
+        If the seeds differ in their number of test states.
     """
     cell = CellSpec(system, NOISE, SIZE).label
     parts: dict[str, list[np.ndarray]] = {
@@ -640,6 +764,7 @@ def failure_data(
         table = build_table(directory, theta=theta)
         data = store.read_deployable(directory)
         rows = table.primary
+        # Keep steps 1 to 36, as t5b_train.STEPS: the longest stability window.
         weight = data["weight_a5"][..., :36]
         cp0, plp0 = data["cp_err"][..., :36], data["plp_err"][..., :36]
         base = window_loss(weight, cp0, plp0, WINDOW)
@@ -669,17 +794,23 @@ def fit_effect_models(
     seeds: np.ndarray,
     learner: Learner,
 ) -> dict:
-    """Fit LPC-only regressors of the two gains, tuned leave-one-seed-out.
+    """Fit regressors of the two gains on the profile alone.
 
-    The score of a setting is the sum over the two gains of the held-out MSE
-    divided by the variance of that gain, averaged over the folds.
+    Each fold of the tuning leaves one seed out. The score of a setting is
+    the mean over the folds of the sum, over the two gains, of the
+    held-out MSE divided by the variance of that gain.
 
     Returns
     -------
     dict
-        ``models`` ``(cp, plp)`` refit on all rows, ``setting`` (name),
-        ``scores`` and ``oof`` ``(m, 2)`` out-of-fold predictions at the
-        selected setting.
+        ``models`` (cp, plp), refit on all rows. ``setting`` (the name of
+        the selected setting) and ``scores``. ``oof``: the out-of-fold
+        predictions ``(m, 2)`` at the selected setting.
+
+    Raises
+    ------
+    ValueError
+        If there are fewer than two seeds.
     """
     x = np.asarray(profile, dtype=np.float64)
     targets = (np.asarray(gain_cp, dtype=np.float64), np.asarray(gain_plp, dtype=np.float64))
@@ -689,11 +820,13 @@ def fit_effect_models(
         raise ValueError("need at least two seeds")
 
     def fit(setting: Setting, mask: np.ndarray) -> tuple:
+        """Return the two regressors fitted on the ``mask`` rows."""
         return tuple(
             make_estimator("regression", setting, learner.seed, 1).fit(x[mask], g[mask])
             for g in targets
         )
 
+    # A gain with zero variance keeps the scale 1.
     scales = [float(np.var(g)) or 1.0 for g in targets]
     scores = {}
     for setting in learner.grid:
@@ -722,6 +855,11 @@ def fit_effect_models(
 
 
 def _link_values(rows: np.ndarray, data: Mapping[str, np.ndarray], pred: np.ndarray) -> dict:
+    """Return the links "b1" to "b5" on the selected rows.
+
+    "b5_cp" and "b5_plp" are the Spearman correlations of each measured
+    gain with its prediction.
+    """
     links = failure_links(
         data["profile"][rows], data["gain_cp"][rows], data["gain_plp"][rows],
         data["category"][rows],
@@ -737,16 +875,18 @@ def _link_values(rows: np.ndarray, data: Mapping[str, np.ndarray], pred: np.ndar
 
 
 def response_gates(data: Mapping[str, np.ndarray]) -> dict:
-    """Gate each intervention's binary response label by the AM-27 count rule.
+    """Apply the class-count rule to the response label of each intervention.
 
-    A gain of at least ``GAIN_THRESHOLD`` is a response. An intervention is
-    estimable if each class of its label (``"on"``, ``"off"``) has at least
-    ``MIN_STATES`` distinct (seed, state) pairs (AM-42).
+    A gain of at least ``GAIN_THRESHOLD`` is a response. Each intervention
+    has a binary label, "on" or "off". An intervention is estimable if each
+    class has at least ``MIN_STATES`` distinct (seed, state) pairs. Each
+    intervention gets its own gate.
 
     Returns
     -------
     dict
-        ``"cp"`` and ``"plp"`` to ``{"estimable", "distinct_states"}``.
+        Keys "cp" and "plp", each to a dict with the keys "estimable" and
+        "distinct_states".
     """
     out = {}
     for side in ("cp", "plp"):
@@ -769,15 +909,21 @@ def explain_failures(
     rng_seed: int,
     n_resamples: int,
 ) -> dict:
-    """T5d part B of one system: B1 to B5 with unadjusted bootstrap intervals.
+    """Return part B of one system: the links with unadjusted intervals.
+
+    If neither intervention passes its gate, part B is not estimable. A
+    link of an intervention that fails its gate reads "not estimable".
+    The link "b4" needs ``MIN_STATES`` distinct states in both categories
+    A and B. A modification "b3" is "present" if its two-sided 95 %
+    interval excludes 0.
 
     Parameters
     ----------
     data : mapping
-        From :func:`failure_data`.
+        The output of ``failure_data``.
     pred : np.ndarray
-        Predicted ``(g_CP, g_PLP)`` of each origin, ``(m, 2)``, from models
-        that did not see the origin's seed's outcomes (B5).
+        Predicted (g_CP, g_PLP) of each origin, shape ``(m, 2)``. The
+        models did not see the outcomes of the seed of the origin.
     """
     gates = response_gates(data)
     if not any(g["estimable"] for g in gates.values()):
@@ -843,7 +989,12 @@ def _failures_at(
     rng_seed: int,
     n_resamples: int,
 ) -> tuple[dict, tuple | None]:
-    """Return the part B record at ``theta`` and the models fitted in training."""
+    """Return the part B record at ``theta``, and the models of the training.
+
+    The training stage fits the models if an intervention passes its gate.
+    The held-out stage uses ``saved``. With no model, part B reads "not
+    estimable", and the second value is None.
+    """
     data = failure_data(root, seeds, system, theta)
     models, pred = None, None
     if stage == "train":
@@ -869,27 +1020,28 @@ def run(
     learner: Learner | None = None,
     sample: int = SAMPLE,
 ) -> Mapping[str, object]:
-    """Run a T5d stage (the ``RQ5Run`` protocol).
+    """Run one stage of this test (the ``RQ5Run`` protocol).
 
-    Stage ``train`` explains the allocators of ``TRAIN_SEEDS`` (part A) and the
-    stable failed origins there (part B), fits the LPC-only effect regressors
-    of B5 per estimable system (leave-one-seed-out tuning; B5 on the training
-    seeds uses their out-of-fold predictions) and writes ``t5d_models.joblib``
-    and ``t5d_train.json``. A second call raises ``FileExistsError``.
-    Stage ``heldout`` repeats both parts on ``HELD_OUT_SEEDS`` with the saved
-    models and writes ``t5d_analysis.json``. A system without a model has part
-    B "not estimable"; each intervention is gated on its own (AM-42). Every interval is unadjusted and every reading is a
-    development reading; ``seed_id`` keys the streams. Rössler also gets part
-    B at ``SUPPORTING_THETA`` under ``supporting`` (never in an average).
+    Stage "train" runs parts A and B on ``TRAIN_SEEDS``. For each estimable
+    system it fits the gain regressors, which part B uses on these seeds
+    as out-of-fold predictions. It writes ``t5d_models.joblib`` and
+    ``t5d_train.json``. Stage "heldout" runs both parts on
+    ``HELD_OUT_SEEDS`` with the saved models, and writes
+    ``t5d_analysis.json``. Part B of a system with no model reads "not
+    estimable". Each interval is unadjusted. ``seed_id`` sets the random
+    streams. Rossler also gets part B at ``SUPPORTING_THETA`` ("supporting").
 
     Raises
     ------
     ValueError
-        For an unknown stage.
+        If the stage is not known.
     lpcstudy.rq5.guard.RQ5Refusal
-        For a refused seed id.
+        If the seed ID is refused.
+    FileExistsError
+        If the output file of the stage exists.
     """
     rng_seed = spec.check(seed_id, stage)
+    # The cells are beside the "t5d" output directory, or in it.
     root = out_dir.parent if out_dir.name == "t5d" else out_dir
     learner = learner or Learner(seed=rng_seed)
     seeds = TRAIN_SEEDS if stage == "train" else HELD_OUT_SEEDS

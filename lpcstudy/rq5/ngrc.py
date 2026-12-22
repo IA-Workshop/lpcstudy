@@ -1,21 +1,27 @@
-"""Next-generation reservoir computing forecaster (RQ5-03; AM-15, AM-16).
+"""Fit and run a next-generation reservoir computing (NGRC) forecaster.
 
-Features, target and loop follow ``docs/agent/notes/rq5/ngrc-spec.md``. Taps
-``R_t, R_{t-s}, ..., R_{t-(k-1)s}`` of a scalar or vector series are rescaled
-and expanded into unique monomials or Chebyshev products of total degree at
-most ``degree``. The target is the rescaled increment ``R_{t+1} - R_t``.
+An NGRC is a model-free forecaster. It regresses the next step of a series
+on polynomial features of delayed samples. The features, target and loop
+follow docs/agent/notes/rq5/ngrc-spec.md, which cites Gauthier et al.,
+Nat. Commun. 12, 5564 (2021) ([G]). The *taps* ``R_t, R_{t-s}, ...,
+R_{t-(k-1)s}`` of a scalar or vector series ``R`` are rescaled. They expand
+into the unique monomials, or Chebyshev products, of total degree at most
+``degree``. The target is the rescaled *increment* ``R_{t+1} - R_t``.
 
-Two modes exist. ``"pipeline"`` rescales the taps, centers features and
-target, and leaves the intercept unpenalized. With ``odd_only`` (AM-15) it
-instead uses no centering and no intercept, keeps odd degrees only, and
-rescales symmetrically about a given center ``c`` with half-width
-``max|R - c|`` on the training series. ``"reference"`` is the [G] mode of
-AM-16: no rescaling, a penalized constant feature, no centering, and the
-penalty ``alpha`` applied to the summed (not averaged) squared residual.
+There are two modes:
 
-The rollout never clamps the state. Excursions outside the training range and
-non-finite values are counted by :func:`count_excursions` and
-:func:`count_nonfinite`.
+* ``"pipeline"`` rescales the taps to [-1, 1], centers the features and the
+  target, and does not penalize the intercept. With ``odd_only``, it keeps
+  odd degrees only, with no centering and no intercept. It then rescales
+  symmetrically about a given center ``c``, with the half-width
+  ``max|R - c|`` on the training series.
+* ``"reference"`` is the mode of [G]: no rescaling, a penalized constant
+  feature, no centering, and the penalty ``alpha`` on the sum (not the
+  mean) of the squared residuals.
+
+The rollout never clamps the state. ``count_excursions`` and
+``count_nonfinite`` count the excursions out of the training range and the
+non-finite values.
 """
 
 from __future__ import annotations
@@ -29,33 +35,37 @@ import numpy as np
 
 from lpcstudy.rq5.origins import EvalOrigins
 
+# Polynomial bases of the features.
 BASES = ("monomial", "chebyshev")
+# Fit modes: the mode of this study, and the mode of [G].
 MODES = ("pipeline", "reference")
 
 
 @dataclass(frozen=True)
 class NgrcConfig:
-    """Structure and regularization of one NGRC.
+    """Hold the structure and the ridge penalty of one NGRC.
 
     Attributes
     ----------
     k : int
         Number of taps.
     s : int
-        Spacing of the taps in steps.
+        Spacing of the taps (steps).
     degree : int
-        Maximum total degree ``m``.
+        Maximum total degree ``m`` of the features.
     basis : str
         ``"monomial"`` or ``"chebyshev"``.
     odd_only : bool
-        Keep odd degrees only, with no centering and no intercept (AM-15).
+        True to keep odd degrees only, with no centering and no intercept.
     alpha : float
-        Ridge penalty. Multiplied by the sample count in ``"pipeline"`` mode.
+        Ridge penalty (dimensionless). In ``"pipeline"`` mode, the fit
+        multiplies it by the sample count.
     mode : str
-        ``"pipeline"`` or ``"reference"`` ([G] mode, AM-16).
+        ``"pipeline"`` or ``"reference"`` (the mode of [G]).
     unit_scale : float
-        Fixed divisor of the series in reference mode (1.0 is AM-16 as
-        written: no rescaling). It is not data dependent.
+        Fixed divisor of the series in reference mode, in series units. The
+        value 1.0 is the mode of [G] as written: no rescaling. It does not
+        depend on the data.
     """
 
     k: int
@@ -68,6 +78,16 @@ class NgrcConfig:
     unit_scale: float = 1.0
 
     def __post_init__(self) -> None:
+        """Make sure that the fields are valid.
+
+        Raises
+        ------
+        ValueError
+            If ``k``, ``s`` or ``degree`` is below 1, ``basis`` or ``mode``
+            is unknown, ``alpha`` is negative, or ``unit_scale`` is not
+            positive. Also if ``unit_scale`` is not 1.0 outside reference
+            mode, or if ``odd_only`` is True in reference mode.
+        """
         if self.k < 1 or self.s < 1 or self.degree < 1:
             raise ValueError("k, s and degree must be at least 1")
         if self.basis not in BASES:
@@ -85,28 +105,33 @@ class NgrcConfig:
 
     @property
     def lookback(self) -> int:
-        """Window length ``(k - 1) s + 1`` the model reads."""
+        """Return the window length ``(k - 1) s + 1`` that the model reads.
+
+        The length is in steps.
+        """
         return (self.k - 1) * self.s + 1
 
 
 @dataclass(frozen=True)
 class NgrcModel:
-    """A fitted NGRC.
+    """Hold a fitted NGRC.
+
+    In the shapes, ``d`` is the number of series components and ``F`` the
+    number of features.
 
     Attributes
     ----------
     config : NgrcConfig
-        Structure and the ``alpha`` used.
-    center : np.ndarray
-        Rescaling center per component, ``(d,)``.
-    halfwidth : np.ndarray
-        Rescaling half-width per component, ``(d,)``.
+        Structure and the ``alpha`` of the fit.
+    center, halfwidth : np.ndarray
+        Rescaling center and half-width of each component, ``(d,)``, in
+        series units.
     weights : np.ndarray
-        Feature weights in rescaled increment units, ``(F, d)``.
+        Feature weights, ``(F, d)``, in rescaled increment units.
     intercept : np.ndarray
-        Intercept in rescaled increment units, ``(d,)``.
+        Intercept, ``(d,)``, in rescaled increment units.
     vector : bool
-        Whether the series had a component axis.
+        True if the series had a component axis.
     """
 
     config: NgrcConfig
@@ -118,12 +143,18 @@ class NgrcModel:
 
     @property
     def dim(self) -> int:
-        """Number of series components."""
+        """Return the number of series components ``d``."""
         return int(self.center.shape[0])
 
 
 @lru_cache(maxsize=64)
 def _exponents(inputs: int, degree: int, odd_only: bool, constant: bool) -> np.ndarray:
+    """Return the exponent table of the features, one row for each feature.
+
+    Column ``j`` is the exponent of input ``j``. The rows are the optional
+    constant, then the unique monomials by increasing total degree. With
+    ``odd_only``, only odd total degrees occur. The table is read-only.
+    """
     degrees = range(1, degree + 1)
     if odd_only:
         degrees = range(1, degree + 1, 2)
@@ -139,15 +170,17 @@ def _exponents(inputs: int, degree: int, odd_only: bool, constant: bool) -> np.n
 
 
 def _uses_constant(config: NgrcConfig) -> bool:
+    """Return True if the features include a constant (reference mode)."""
     return config.mode == "reference"
 
 
 def _centers_fit(config: NgrcConfig) -> bool:
+    """Return True if the fit centers the features and the target."""
     return config.mode == "pipeline" and not config.odd_only
 
 
 def feature_count(config: NgrcConfig, components: int = 1) -> int:
-    """Return the number of features.
+    """Return the number of features ``F``.
 
     Parameters
     ----------
@@ -175,14 +208,20 @@ def feature_map(config: NgrcConfig, taps: np.ndarray) -> np.ndarray:
     config : NgrcConfig
         Structure.
     taps : np.ndarray
-        Rescaled taps, ``(..., k d)``, tap-major.
+        Rescaled taps, ``(..., k d)``, with all components of one tap
+        together (dimensionless).
 
     Returns
     -------
     np.ndarray
-        Features ``(..., F)``. Columns are the optional constant, then the
-        unique monomials (or Chebyshev products with the same exponent
-        multiset) by increasing degree.
+        Features ``(..., F)``. The columns are the optional constant, then
+        the unique monomials by increasing degree. A Chebyshev product has
+        the same exponents as its monomial.
+
+    Raises
+    ------
+    ValueError
+        If the length of the last axis is not a multiple of ``k``.
     """
     taps = np.asarray(taps, dtype=np.float64)
     inputs = taps.shape[-1]
@@ -197,6 +236,7 @@ def feature_map(config: NgrcConfig, taps: np.ndarray) -> np.ndarray:
     else:
         if config.degree >= 1:
             power[..., 1] = taps
+        # Chebyshev recurrence: T_n(x) = 2 x T_(n-1)(x) - T_(n-2)(x).
         for order in range(2, config.degree + 1):
             power[..., order] = (
                 2.0 * taps * power[..., order - 1] - power[..., order - 2]
@@ -208,6 +248,13 @@ def feature_map(config: NgrcConfig, taps: np.ndarray) -> np.ndarray:
 
 
 def _as_matrix(series: np.ndarray) -> tuple[np.ndarray, bool]:
+    """Return the series as a ``(T, d)`` matrix, and True if it was 2-D.
+
+    Raises
+    ------
+    ValueError
+        If the series is not 1-D or 2-D.
+    """
     array = np.asarray(series, dtype=np.float64)
     if array.ndim == 1:
         return array[:, None], False
@@ -219,6 +266,18 @@ def _as_matrix(series: np.ndarray) -> tuple[np.ndarray, bool]:
 def _scaler(
     config: NgrcConfig, matrix: np.ndarray, center: np.ndarray | float | None
 ) -> tuple[np.ndarray, np.ndarray]:
+    """Return the rescaling center and half-width of each component.
+
+    Reference mode uses center 0 and half-width ``unit_scale``. With
+    ``odd_only``, the half-width is ``max|R - c|`` about the given center.
+    Otherwise the range [min, max] of the series maps to [-1, 1].
+
+    Raises
+    ------
+    ValueError
+        If ``odd_only`` is True and ``center`` is None, or if a half-width
+        is zero (a constant series).
+    """
     width = matrix.shape[1]
     if config.mode == "reference":
         return np.zeros(width), np.full(width, config.unit_scale)
@@ -236,6 +295,7 @@ def _scaler(
 
 
 def _tap_index(config: NgrcConfig) -> np.ndarray:
+    """Return the window positions of the taps, the newest sample first."""
     return config.lookback - 1 - config.s * np.arange(config.k)
 
 
@@ -245,27 +305,36 @@ def fit_ridge(
     alphas: Sequence[float] | None = None,
     center: np.ndarray | float | None = None,
 ) -> list[NgrcModel]:
-    """Fit the ridge regression for every ``alpha`` from one SVD.
+    """Fit the ridge regression for each ``alpha`` from one SVD.
 
-    Minimizes ``mean ||y - F W||^2 + alpha ||W||^2`` in ``"pipeline"`` mode
-    and ``||y - F W||^2 + alpha ||W||^2`` in ``"reference"`` mode.
+    The fit minimizes ``mean ||y - F W||^2 + alpha ||W||^2`` in
+    ``"pipeline"`` mode and ``||y - F W||^2 + alpha ||W||^2`` in
+    ``"reference"`` mode. Here ``y`` is the target, ``F`` the feature
+    matrix and ``W`` the weights.
 
     Parameters
     ----------
     config : NgrcConfig
         Structure. Its ``alpha`` is used when ``alphas`` is omitted.
     series : np.ndarray
-        Training series, ``(T,)`` or ``(T, d)``.
+        Training series, ``(T,)`` or ``(T, d)``, for ``T`` samples.
     alphas : sequence of float, optional
-        Penalties to fit.
+        Penalties to fit (dimensionless).
     center : float or np.ndarray, optional
-        Symmetry center ``c = -obs_mean / obs_scale``, required with
+        Symmetry center ``c = -obs_mean / obs_scale``, necessary with
         ``odd_only``.
 
     Returns
     -------
     list of NgrcModel
-        One model per ``alpha``, in order.
+        One model for each ``alpha``, in order.
+
+    Raises
+    ------
+    ValueError
+        If the series has non-finite values, gives fewer than 2 samples
+        after the lookback, or has a zero rescaling half-width. Also if a
+        penalty is negative, or if ``odd_only`` is True with no ``center``.
     """
     matrix, vector = _as_matrix(series)
     if not np.all(np.isfinite(matrix)):
@@ -291,6 +360,9 @@ def fit_ridge(
         target_mean = np.zeros(target.shape[1])
     left, singular, right = np.linalg.svd(features - feature_mean, full_matrices=False)
     projected = left.T @ (target - target_mean)
+    # Ridge solution from the SVD F = U diag(sv) V^T, for each penalty:
+    # W = V diag(sv / (sv^2 + scale alpha)) U^T y. A zero denominator
+    # gives a zero factor.
     scale = count if config.mode == "pipeline" else 1
     models = []
     for value in penalties:
@@ -314,7 +386,7 @@ def fit_ridge(
 
 
 def rollout(model: NgrcModel, windows: np.ndarray, n_steps: int) -> np.ndarray:
-    """Roll the model forward from observed windows with no clamping.
+    """Run the model forward from observed windows, with no clamping.
 
     Parameters
     ----------
@@ -325,14 +397,20 @@ def rollout(model: NgrcModel, windows: np.ndarray, n_steps: int) -> np.ndarray:
         ``(..., W, d)``, with ``W`` at least the lookback. Only the last
         ``lookback`` samples are read.
     n_steps : int
-        Steps to predict.
+        Number of steps to predict.
 
     Returns
     -------
     np.ndarray
         Predictions at steps 1 to ``n_steps``, ``(..., n_steps)`` or
-        ``(..., n_steps, d)``, in the units of ``windows``. Values may be
-        non-finite when the rollout diverges.
+        ``(..., n_steps, d)``, in the units of ``windows``. Values can be
+        non-finite if the rollout diverges.
+
+    Raises
+    ------
+    ValueError
+        If the component count differs from that of the model, or if the
+        window is shorter than the lookback.
     """
     config = model.config
     look = config.lookback
@@ -347,6 +425,7 @@ def rollout(model: NgrcModel, windows: np.ndarray, n_steps: int) -> np.ndarray:
     state = ((array[..., -look:, :] - model.center) / model.halfwidth).reshape(-1, look, model.dim)
     index = _tap_index(config)
     out = np.empty((state.shape[0], n_steps, model.dim))
+    # A divergent rollout gives inf or NaN. count_nonfinite counts them.
     with np.errstate(all="ignore"):
         for step in range(n_steps):
             taps = state[:, index, :].reshape(state.shape[0], -1)
@@ -359,30 +438,33 @@ def rollout(model: NgrcModel, windows: np.ndarray, n_steps: int) -> np.ndarray:
 
 
 def predict_origins(model: NgrcModel, origins: EvalOrigins, n_steps: int) -> np.ndarray:
-    """Roll out from the noisy windows of a set of origins (O3).
+    """Run the model from the noisy windows of a set of origins.
 
-    Only ``origins.windows`` is read. The clean future and the verification
-    noise never enter the prediction.
+    An *origin* is a pair (test state, noise draw). The function reads only
+    ``origins.windows``. The clean future and the verification noise never
+    enter the prediction.
 
     Parameters
     ----------
-    model : NgrcModel
-        Fitted model.
-    origins : EvalOrigins
-        Evaluation origins.
+    model, origins : NgrcModel, EvalOrigins
+        Fitted model and evaluation origins.
     n_steps : int
-        Steps to predict.
+        Number of steps to predict.
 
     Returns
     -------
     np.ndarray
-        Predictions ``(n, E, n_steps)`` (or with a trailing component axis).
+        Predictions ``(n, E, n_steps)`` for ``n`` states and ``E`` draws,
+        with a last component axis for a vector model.
     """
     return rollout(model, origins.windows, n_steps)
 
 
 def count_excursions(model: NgrcModel, predictions: np.ndarray) -> np.ndarray:
-    """Count rollout values outside the rescaled training range.
+    """Count the rollout steps out of the rescaling range of the model.
+
+    The range is ``center +- halfwidth``. In pipeline mode it is the
+    training range. In reference mode it is ``+- unit_scale``.
 
     Parameters
     ----------
@@ -394,8 +476,8 @@ def count_excursions(model: NgrcModel, predictions: np.ndarray) -> np.ndarray:
     Returns
     -------
     np.ndarray
-        Per rollout, the number of steps with any component beyond
-        ``center +- halfwidth``. Non-finite values are not counted here.
+        For each rollout, the number of steps with a component out of the
+        range. This count does not include non-finite values.
     """
     values = np.asarray(predictions, dtype=np.float64)
     if not model.vector:
@@ -406,7 +488,7 @@ def count_excursions(model: NgrcModel, predictions: np.ndarray) -> np.ndarray:
 
 
 def count_nonfinite(predictions: np.ndarray) -> int:
-    """Count non-finite entries of a rollout.
+    """Return the number of non-finite entries of a rollout.
 
     Parameters
     ----------

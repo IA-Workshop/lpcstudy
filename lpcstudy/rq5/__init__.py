@@ -1,7 +1,14 @@
-"""Shared infrastructure of the RQ5 Central Fair experiments.
+"""Hold the shared modules of the RQ5 Central Fair experiments.
 
-* ``guard``: the one seed-refusal helper (development seeds only).
-* ``origins``: evaluation origins with noisy histories that both methods share.
-* ``store``: per-cell records, with the oracle quantities in their own file.
-* ``spec``: the experiment spec, the ``run()`` protocol and the manifest schema.
+RQ5 is the fifth research question of the Central Fair protocol, "Central
+Fair Experiments.pdf". The plan of the experiments is
+docs/agent/notes/rq5/plan-master.md. The shared modules are:
+
+* ``guard``: refuse every seed that is not a readable development seed.
+* ``origins``: build the forecast start points and their noisy histories.
+  The CP and PLP forecasters use the same histories.
+* ``store``: write and read the records of each cell. The oracle values
+  are in a separate file.
+* ``spec``: define the experiment specification, the ``run()`` protocol
+  and the manifest schema.
 """
