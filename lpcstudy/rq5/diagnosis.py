@@ -55,9 +55,13 @@ NOT_MEETS = "does not meet"
 INCONCLUSIVE = "inconclusive"
 
 
-def label_text(seed_id: str) -> str:
-    """Return the label of every T5b record (AM-5)."""
-    return f"{LABEL.format(seed_id=seed_id)}; provisional thresholds"
+def label_text(seed_id: str | Sequence[str]) -> str:
+    """Return the label of every T5b record (AM-5).
+
+    A pooled record passes the sequence of its seeds; the label names them all.
+    """
+    seeds = seed_id if isinstance(seed_id, str) else "/".join(seed_id)
+    return f"{LABEL.format(seed_id=seeds)}; provisional thresholds"
 
 
 def _codes(values: np.ndarray, labels: Sequence[str]) -> np.ndarray:
@@ -462,7 +466,7 @@ class H5bReading:
 def h5b_reading(
     delta_by_system: Mapping[str, np.ndarray],
     delta_hat: Mapping[str, float],
-    seed_id: str,
+    seed_id: str | Sequence[str],
     practical: float = PRACTICAL_MARGIN,
     level: float = 0.95,
     empty_share: Mapping[str, float] | None = None,
@@ -484,7 +488,7 @@ def h5b_reading(
         System to its ``(B,)`` resampled differences, drawn independently.
     delta_hat : mapping
         System to its difference on the original data.
-    seed_id : str
+    seed_id : str or sequence of str
         Id for the label.
     practical : float
         Smallest average difference read as meaningful.
@@ -748,7 +752,7 @@ def run(
     )
     refit_range = (min(averages), max(averages)) if averages else None
     reading = h5b_reading(
-        deltas, hats, seed_id, empty_share=empties, refit_range=refit_range
+        deltas, hats, HELD_OUT_SEEDS, empty_share=empties, refit_range=refit_range
     )
     sensitivity = {}
     for width, per_system in blocks.items():
@@ -763,7 +767,7 @@ def run(
                 "failed_resamples": int(failed),
             }
     summary = {
-        "systems": results, "h5b": asdict(reading), "label": label_text(seed_id),
+        "systems": results, "h5b": asdict(reading), "label": label_text(HELD_OUT_SEEDS),
         "refit_delta_avg": averages, "block_sensitivity": sensitivity,
     }
     out_dir.mkdir(parents=True, exist_ok=True)

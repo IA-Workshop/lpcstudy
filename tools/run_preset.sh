@@ -56,6 +56,10 @@
 # Exit codes: 64 refusal, 65 weekly GPU hours (or tally failure), 75 lock busy, else the study
 # command's.
 # LPC_PYTHON selects the interpreter (else <root>/.venv/bin/python, else python3).
+# Shared machine: when `jobpool` is on PATH (and LPC_JOBPOOL is not 0), the study command runs
+# under `jobpool run --cpus LPC_THREADS --`, so it holds as many CPU slots of the machine's pool
+# as it uses threads, for as long as it runs. The GPU lock stays as above; the meta file records
+# the study command without the prefix.
 
 set -u
 
@@ -309,12 +313,16 @@ if [ "${#systems[@]}" -ge 1 ]; then command+=(--systems "${systems[@]}"); fi
 command+=("${passthrough[@]}")
 
 export JAX_PLATFORMS="$platform"
+runner=()
+if [ "${LPC_JOBPOOL:-1}" != 0 ] && command -v jobpool >/dev/null 2>&1; then
+    runner=(jobpool run --cpus "$threads" --)
+fi
 mkdir -p "$out/$preset" || refuse "cannot create $out/$preset"
 meta_call start "$meta" "$preset" "$seed" "$device" "$(date -u +%s)" "$seed_flag" "$threads" "$$" "${command[@]}" \
     || refuse "cannot write $meta"
 
 if [ "$preset" = smoke ]; then
-    run_recorded "$meta" "${command[@]}"
+    run_recorded "$meta" "${runner[@]}" "${command[@]}"
     exit "$?"
 fi
 
@@ -323,7 +331,7 @@ fi
 (
     ignore_hup=1
     trap '' HUP
-    run_recorded "$meta" "${command[@]}"
+    run_recorded "$meta" "${runner[@]}" "${command[@]}"
 ) >"$out/$preset/console.log" 2>&1 </dev/null &
 disown
 echo "started pid=$! console=$out/$preset/console.log run_log=$out/$preset/run.log meta=$meta"

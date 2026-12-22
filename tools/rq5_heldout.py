@@ -327,7 +327,8 @@ def supporting(root: Path, rng_seed: int) -> dict[str, object]:
 # --- Holm step ----------------------------------------------------------------------
 
 def family_record(
-    t5a_record: Mapping[str, object], t5b_record: Mapping[str, object], seed_id: str
+    t5a_record: Mapping[str, object], t5b_record: Mapping[str, object],
+    seed_id: str | Sequence[str],
 ) -> dict[str, object]:
     """Apply the Holm step once and read each hypothesis at the level it used (AM-8, AM-43)."""
     p_a = float(t5a_record["p_intersection_union"])  # type: ignore[arg-type]
@@ -517,7 +518,7 @@ def _run(
     if stage == "family":
         a = json.loads((root / "t5a" / "t5a_analysis.json").read_text())
         b = json.loads((root / "t5b" / "t5b_analysis.json").read_text())
-        record = family_record(a, b, seed)
+        record = family_record(a, b, HELD_OUT)
         _write_once(root / "family" / "family_analysis.json", record)
         return record["holm"]  # type: ignore[return-value]
     if stage == "t5c":

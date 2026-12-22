@@ -170,7 +170,8 @@ def show_status() -> None:
     "Governed file" means a file named in an ``adoption``, ``amendment`` or
     ``proposal`` entry. For an adopted file, the current SHA-256 is compared
     with the hash stored in its latest adoption or amendment. A mismatch means
-    the file changed after the owner last approved it.
+    the file changed after the owner last approved it. A ``revocation`` entry
+    that names a file ends its tracking; git history then records its changes.
     """
     latest: dict[str, tuple[int, str]] = {}
     proposed: dict[str, int] = {}
@@ -181,6 +182,9 @@ def show_status() -> None:
                 latest[name] = (entry["seq"], digest)
             elif entry["type"] == "proposal":
                 proposed[name] = entry["seq"]
+            elif entry["type"] == "revocation":
+                latest.pop(name, None)
+                proposed.pop(name, None)
     for name in sorted(set(latest) | set(proposed)):
         path = ROOT / name
         current = sha256_file(path) if path.is_file() else "missing"

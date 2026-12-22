@@ -44,3 +44,11 @@ def test_invalid_p_raises() -> None:
         holm_family(0.0, 0.5, 0.1, 2, "DEV-10")
     with pytest.raises(ValueError):
         holm_family(0.5, 1.5, 0.1, 2, "DEV-10")
+
+
+def test_pooled_label_names_every_seed() -> None:
+    """A pooled reading names all five held-out seeds; one seed keeps its id (B2)."""
+    seeds = tuple(f"DEV-{n}" for n in range(10, 15))
+    pooled = holm_family(0.03, 0.04, 0.08, 2, seeds)
+    assert pooled.label.startswith("DEVELOPMENT (DEV-10/DEV-11/DEV-12/DEV-13/DEV-14)")
+    assert holm_family(0.03, 0.04, 0.08, 2, "DEV-10").label.startswith("DEVELOPMENT (DEV-10)")

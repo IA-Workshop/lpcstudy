@@ -23,6 +23,8 @@
 # PJRT_NPROC=NPROC=$LPC_THREADS (the XLA CPU thread pools). XLA_FLAGS is never set or altered.
 # LPC_PYTHON selects the interpreter (else <root>/.venv/bin/python, else python3).
 # LPC_GPU_LOCK is the lock file (default /tmp/lpcstudy-gpu.lock); LPC_GPU_WAIT shortens the wait.
+# Shared machine: when `jobpool` is on PATH (and LPC_JOBPOOL is not 0), pytest runs under
+# `jobpool run --cpus LPC_THREADS --`, so it holds one CPU slot of the pool per thread.
 #
 # Time limits (section 4.5): unit 300 s, integration 900 s, slow 3600 s, gpu 1800 s, then
 # SIGKILL (a forced stop) after 30 s more.
@@ -135,8 +137,12 @@ else
     export JAX_PLATFORMS=cpu
 fi
 
+runner=()
+if [ "${LPC_JOBPOOL:-1}" != 0 ] && command -v jobpool >/dev/null 2>&1; then
+    runner=(jobpool run --cpus "$threads" --)
+fi
 started="$SECONDS"
-timeout --kill-after=30 "$limit" "$py" -m pytest -q --tb=short -rfE "${extras[@]}" "${paths[@]}"
+"${runner[@]}" timeout --kill-after=30 "$limit" "$py" -m pytest -q --tb=short -rfE "${extras[@]}" "${paths[@]}"
 code=$?
 if [ "$code" -eq 124 ]; then
     echo "TIMEOUT after $limit s (4.5): investigate, do not raise" >&2

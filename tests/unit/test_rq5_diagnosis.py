@@ -350,3 +350,14 @@ def test_distinct_states_empty_input_is_zero_and_not_estimable() -> None:
     assert report["estimable"] is False
     assert report["categories"] == []
     assert report["distinct_states"] == {name: 0 for name in LABELS}
+
+
+def test_label_text_pooled_seeds() -> None:
+    """The T5b and T5a labels name every pooled seed; one seed is unchanged (B2)."""
+    from lpcstudy.rq5 import diagnosis, t5a
+
+    seeds = ["DEV-10", "DEV-11", "DEV-12", "DEV-13", "DEV-14"]
+    for module in (diagnosis, t5a):
+        assert module.label_text(seeds) == module.label_text("DEV-10/DEV-11/DEV-12/DEV-13/DEV-14")
+        assert module.label_text("DEV-1").startswith("DEVELOPMENT (DEV-1)")
+        assert "DEV-14" in module.label_text(seeds)

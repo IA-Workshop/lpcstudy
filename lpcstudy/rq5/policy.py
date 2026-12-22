@@ -913,6 +913,6 @@ def run(
     summary = {"stage": stage, "seeds": list(seeds), "systems": systems,
                "average": average, "plp_action": PLP_INTERVENTION,
                "cost_weighted_binding": binding_counts(systems),
-               "label": label_text(seed_id)}
+               "label": label_text(seeds)}
     target.write_text(json.dumps(summary, indent=2, sort_keys=True, default=float))
     return summary

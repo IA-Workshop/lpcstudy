@@ -926,6 +926,6 @@ def run(
     if stage == "train":
         joblib.dump(fitted, out_dir / MODELS_FILE)
     summary = {"stage": stage, "seeds": list(seeds), "systems": systems,
-               "plp_action": PLP_INTERVENTION, "label": label_text(seed_id)}
+               "plp_action": PLP_INTERVENTION, "label": label_text(seeds)}
     target.write_text(json.dumps(summary, indent=2, sort_keys=True, default=float))
     return summary

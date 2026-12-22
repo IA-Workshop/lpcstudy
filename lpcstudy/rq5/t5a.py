@@ -57,9 +57,13 @@ ERRORS_B_KEY = "errors_ngrc"
 SEED_LABELS = ("rq5", "t5a")
 
 
-def label_text(seed_id: str) -> str:
-    """Return the label of every T5a record (AM-5)."""
-    return f"{LABEL.format(seed_id=seed_id)}; provisional thresholds"
+def label_text(seed_id: str | Sequence[str]) -> str:
+    """Return the label of every T5a record (AM-5).
+
+    A pooled record passes the sequence of its seeds; the label names them all.
+    """
+    seeds = seed_id if isinstance(seed_id, str) else "/".join(seed_id)
+    return f"{LABEL.format(seed_id=seeds)}; provisional thresholds"
 
 
 def theta_primary(noise: float) -> float:
@@ -737,7 +741,7 @@ def analyze_cells(
         }
         p_values[system] = record.p_value
     out["p_intersection_union"] = intersection_p(p_values)
-    out["label"] = label_text(rng_seed_id)
+    out["label"] = label_text(seed_ids)
     return out
 
 

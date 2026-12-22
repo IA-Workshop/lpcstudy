@@ -9,6 +9,7 @@ The unadjusted readings are returned beside the adjusted ones.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from lpcstudy.contribution import LABEL
@@ -79,12 +80,17 @@ def holm_levels(
     return (first, second) if p_a <= p_b else (second, first)
 
 
+def _seed_text(seed_id: str | Sequence[str]) -> str:
+    """Return one seed id, or the pooled seeds joined by ``/``."""
+    return seed_id if isinstance(seed_id, str) else "/".join(seed_id)
+
+
 def holm_family(
     p_a: float,
     p_b: float,
     delta_avg: float,
     n_estimable: int,
-    seed_id: str,
+    seed_id: str | Sequence[str],
     alpha: float = ALPHA,
     practical: float = PRACTICAL_MARGIN,
 ) -> FamilyResult:
@@ -106,8 +112,8 @@ def holm_family(
         System-averaged macro-F1 difference.
     n_estimable : int
         Number of estimable systems.
-    seed_id : str
-        Id for the label.
+    seed_id : str or sequence of str
+        Id for the label; a pooled reading passes all its seeds.
     alpha : float
         Family-wise level.
     practical : float
@@ -138,7 +144,7 @@ def holm_family(
         h5a_unadjusted=p_a <= alpha,
         h5b_unadjusted=used_b <= alpha and practical_met,
         h5b_inconclusive=inconclusive,
-        label=f"{LABEL.format(seed_id=seed_id)}; provisional thresholds",
+        label=f"{LABEL.format(seed_id=_seed_text(seed_id))}; provisional thresholds",
     )
 
 
