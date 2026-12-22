@@ -157,14 +157,14 @@ Code that only tests use (`sweep.adapt_run`, `ngrc.predict_origins`, `explain.al
 
 ### Decision 8: RQ5 held-out reproducibility (owner)
 
-This decision is the owner's. The choices are:
+This decision is the owner's. The choices were:
 
 | Option | Effect |
 |---|---|
 | (a) Accept that the held-out stages refuse at `main` | The RQ5 release stays reproducible from the tag `rq5-freeze-2`, with that commit checked out. No new tag |
 | (b) A new reference tag after the refactor | The owner tags a commit whose RQ5 development outputs equal the `rq5-freeze-2` outputs bit for bit, and records the tag in the ledger |
 
-Recommendation: (a) now. (b) only if a later RQ5 round needs held-out runs on new code. A held-out run is an owner act, so the refactor shall not run DEV-10 to DEV-14 under any option.
+**Decided 2026-12-22: option (a).** The owner accepted it in chat ("I accept"; ledger seq 75). Option (b) stays open if a later RQ5 round needs held-out runs on new code. A held-out run is an owner act, so the refactor shall not run DEV-10 to DEV-14 under any option.
 
 ## Consequences
 
