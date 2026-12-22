@@ -560,8 +560,6 @@ def endpoint_mc_error(
 ) -> tuple[float | None, float | None]:
     """Return the Monte Carlo error of the two ends of a percentile interval.
 
-    This is statistics code that needs the owner's review before a freeze.
-
     With ``B`` resamples, not infinitely many, each endpoint has some noise
     for fixed data. This is not sampling error, and it decreases as ``B``
     increases. The rank of the ``q`` quantile among ``B`` resamples is
