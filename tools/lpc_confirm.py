@@ -121,16 +121,14 @@ Exit codes
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
 from collections import Counter
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ROOT, sha256_file  # noqa: E402  (puts the root on sys.path)
 
 import lpc_contrib as base  # noqa: E402
 import lpc_replicate as rep  # noqa: E402
@@ -176,9 +174,7 @@ SEALED_LABEL = (
 )
 
 
-def sha256(path: Path) -> str:
-    """Return the SHA-256 hex digest of the bytes of a file."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+sha256 = sha256_file
 
 
 # Claim table.

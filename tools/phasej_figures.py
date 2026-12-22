@@ -50,11 +50,11 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _common  # noqa: E402  (puts the root on sys.path)
 import lpc_confirm as lc  # noqa: E402
 import lpc_replicate as rep  # noqa: E402
 
-# Repository root.
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = _common.ROOT
 # The pre-registered claim table.
 CLAIMS = ROOT / "docs/study/preregistration_phase_j/claims.json"
 # The five sealed seeds of the round, in plot order.
@@ -576,8 +576,7 @@ def save(fig, out: Path, name: str) -> Path:
     The PNG metadata has no software tag.
     """
     path = out / f"{name}.png"
-    fig.savefig(path, dpi=160, metadata={"Software": None})
-    plt.close(fig)
+    _common.save_figure(fig, path, dpi=160)
     return path
 
 

@@ -111,9 +111,9 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _common  # noqa: E402  (puts the root on sys.path)
+from _common import ROOT  # noqa: E402
 
 import lpc_contrib as base  # noqa: E402
 from lpcstudy.ablation import RATIO_MARGIN  # noqa: E402
@@ -1454,8 +1454,7 @@ def markdown(record: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     """Run the command line and return the exit code: 0, or 64 on refusal."""
     argv = sys.argv[1:] if argv is None else argv
-    if any(FORBIDDEN.search(a) for a in argv):
-        print("lpc_replicate: refused: confirmatory", file=sys.stderr)
+    if _common.refused(argv, "lpc_replicate", names=FORBIDDEN.search):
         return 64
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("dirs", type=Path, nargs="+")

@@ -67,12 +67,10 @@ four cores, the limit of the project.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import multiprocessing
 import os
 import re
-import subprocess
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -80,8 +78,9 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _common  # noqa: E402  (puts the root on sys.path)
+from _common import ROOT  # noqa: E402
 
 from lpcstudy import contribution as cb  # noqa: E402
 from lpcstudy import seeds  # noqa: E402
@@ -128,7 +127,7 @@ def check_pinned_cache(run: Path) -> None:
     path = run / "cache" / "lyapunov.json"
     if not path.exists():
         raise Refusal(f"{path} is missing (the pinned cache, DC-4)")
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = _common.sha256_file(path)
     if digest != PINNED_LYAPUNOV_SHA256:
         raise Refusal(
             f"{path} has sha256 {digest}, not the pinned "
@@ -276,16 +275,11 @@ def git_state() -> dict:
     The code is dirty if ``lpcstudy/`` or ``tools/`` has uncommitted
     changes. The freeze needs both values.
     """
-
-    def run(*args: str) -> str:
-        """Run a git command in the repository and return its output."""
-        return subprocess.run(
-            ["git", "-C", str(ROOT), *args], capture_output=True, text=True
-        ).stdout.strip()
-
     return {
-        "commit": run("rev-parse", "HEAD"),
-        "dirty": bool(run("status", "--porcelain", "--", "lpcstudy", "tools")),
+        "commit": _common.git("rev-parse", "HEAD"),
+        "dirty": bool(
+            _common.git("status", "--porcelain", "--", "lpcstudy", "tools")
+        ),
     }
 
 
@@ -728,8 +722,7 @@ def main(argv: list[str] | None = None) -> int:
         0 if the tool writes the outputs. 64 if it refuses the input.
     """
     argv = sys.argv[1:] if argv is None else argv
-    if any("confirmatory" in a.lower() for a in argv):
-        print("lpc_contrib: refused: confirmatory", file=sys.stderr)
+    if _common.refused(argv, "lpc_contrib"):
         return 64
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("run", type=Path)

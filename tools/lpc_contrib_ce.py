@@ -46,7 +46,6 @@ whose label is the sealed one. This path reads the sealed seed.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import multiprocessing
 import os
@@ -57,9 +56,9 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _common  # noqa: E402  (puts the root on sys.path)
+from _common import ROOT  # noqa: E402
 
 import matplotlib  # noqa: E402
 
@@ -230,8 +229,7 @@ def save_figure(fig, path: Path) -> None:
 
     With no metadata, a rerun gives the same bytes.
     """
-    fig.savefig(path, dpi=FIGURE_DPI, metadata={"Software": None})
-    plt.close(fig)
+    _common.save_figure(fig, path, FIGURE_DPI)
 
 
 def _series(values: list) -> np.ndarray:
@@ -383,7 +381,7 @@ def write_figures(record: dict, out: Path) -> dict[str, str]:
     save_figure(figure_c3(record, label), folder / "c3_chain.png")
     made["c3_chain.png"] = None
     return {
-        name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
+        name: _common.sha256_file(folder / name)
         for name in sorted(made)
     }
 
@@ -999,8 +997,7 @@ def crossseed(records: list[dict]) -> str:
 def main(argv: list[str] | None = None) -> int:
     """Run the command line and return the exit code: 0, or 64 on refusal."""
     argv = sys.argv[1:] if argv is None else argv
-    if any("confirmatory" in a.lower() for a in argv):
-        print("lpc_contrib_ce: refused: confirmatory", file=sys.stderr)
+    if _common.refused(argv, "lpc_contrib_ce"):
         return 64
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("run", type=Path, nargs="?")

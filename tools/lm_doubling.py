@@ -113,9 +113,9 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _common  # noqa: E402  (puts the root on sys.path)
+from _common import ROOT  # noqa: E402
 
 from lpcstudy import budget, leaves  # noqa: E402  (after sys.path, and no jax)
 from lpcstudy.config import PRESETS  # noqa: E402
@@ -2336,7 +2336,7 @@ def refuse_reason(
     * a preset other than smoke and pilot.
     * ``--steps`` that are not 15 and its doublings, with 30 among them.
     """
-    if any("confirmatory" in a.lower() for a in argv):
+    if any(map(_common.names_confirmatory, argv)):
         return (
             "an argument names the confirmatory path, "
             "which is owner-only (LPC.PC.7)"
