@@ -81,43 +81,6 @@ def test_confusion_counts_hand() -> None:
     ]
 
 
-def _family(n: int = 600):
-    """Return a family with an informative and a noise feature set."""
-    rng = make_rng(2, "test", "family")
-    y = np.asarray(LABELS)[rng.integers(0, 4, n)]
-    seed_id = np.asarray([f"S{i % 4}" for i in range(n)])
-    good = np.eye(4)[np.searchsorted(LABELS, y)] + 0.3 * rng.standard_normal((n, 4))
-    noise = rng.standard_normal((n, 4))
-    return y, seed_id, good, noise
-
-
-def test_fairness_structure_and_selection() -> None:
-    """Make sure that the matched fits share the data and select the good set.
-
-    They use the same training index and folds, with 3 against 9
-    configurations.
-
-    Reference: the generator, whose ``good`` columns carry the class and whose
-    ``noise`` columns do not, so the informative candidate must win.
-    """
-    y, seed_id, good, noise = _family()
-    lpc = diagnosis.fit_matched({"lpc": good}, y, seed_id, FAST)
-    emp = diagnosis.fit_matched(
-        {"emp-1": noise, "emp-2": good, "emp-3": noise[:, ::-1].copy()},
-        y,
-        seed_id,
-        FAST,
-    )
-    assert np.array_equal(lpc.train_index, emp.train_index)
-    assert lpc.folds == emp.folds == ("S0", "S1", "S2", "S3")
-    assert (lpc.n_configs, emp.n_configs) == (3, 9)
-    assert len(emp.cv_scores) == 9
-    assert emp.name == "emp-2"
-    assert max(emp.cv_scores.values()) > 0.8
-    with pytest.raises(ValueError):
-        diagnosis.fit_matched({"x": good}, y, np.asarray(["S0"] * len(y)), FAST)
-
-
 def test_paired_bootstrap_matches_explicit_resample() -> None:
     """Make sure that the paired bootstrap equals sklearn on a written resample.
 

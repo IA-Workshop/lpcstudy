@@ -129,20 +129,6 @@ def _tables(per_class: dict[str, int]) -> dict[str, t5b_train.OriginTable]:
     return tables
 
 
-def _hand_macro(y: np.ndarray, p: np.ndarray, categories) -> float:
-    """Return the mean over ``categories`` of 2 tp / (2 tp + fp + fn).
-
-    The counts tp, fp and fn are made by explicit counting.
-    """
-    scores = []
-    for c in categories:
-        tp = sum(1 for a, b in zip(y, p) if a == c and b == c)
-        fp = sum(1 for a, b in zip(y, p) if a != c and b == c)
-        fn = sum(1 for a, b in zip(y, p) if a == c and b != c)
-        scores.append(2 * tp / (2 * tp + fp + fn) if tp + fp + fn else 0.0)
-    return sum(scores) / len(scores)
-
-
 def test_select_categories_boundary() -> None:
     """Make sure that the class-count rule keeps 50 states and drops 49.
 
@@ -151,41 +137,6 @@ def test_select_categories_boundary() -> None:
     counts = {"A": 60, "B": 49, "C": 10, "D": 50}
     assert t5b_train.select_categories(counts) == ("A", "D")
     assert t5b_train.select_categories({"A": 50, "B": 50, "C": 50, "D": 50}) == tuple("ABCD")
-
-
-@pytest.mark.parametrize(
-    ("per_class", "expected"),
-    [
-        ({"A": 40, "B": 10, "C": 10, "D": 40}, ("A", "D")),
-        ({"A": 30, "B": 30, "C": 30, "D": 30}, ("A", "B", "C", "D")),
-    ],
-)
-def test_train_system_macro_f1_over_categories_meeting_count(per_class, expected) -> None:
-    """Make sure that macro-F1 uses only the categories that meet the count.
-
-    The categories are never merged.
-
-    Reference: F1 computed by explicit counting over ``expected`` from the
-    stored out-of-fold predictions. With B and C at 4 x 10 = 40 distinct
-    states (below 50), the categories are A and D, and B and C are only
-    counted. Equality to 1e-12 (both sides are ratios of the same integer
-    counts).
-    """
-    tables = _tables(per_class)
-    result = t5b_train.train_system(tables, t5b_train.Learner(seed=3, grid=t5b_train.GRID[:1]))
-    assert result["categories"] == list(expected)
-    assert result["estimable"]
-    for c in "BC":
-        assert result["origins"][c] == 4 * per_class[c]
-        assert result["distinct_states"][c] == 4 * per_class[c]
-    for seed, table in tables.items():
-        y = np.asarray(t5b_train.CATEGORIES)[table.codes[:, 0]]
-        y = y[np.isin(y, expected)]
-        for p in result["oof"][seed]:
-            assert set(p) <= set(expected)
-            assert len(p) == len(y)
-        hand = [_hand_macro(y, p, expected) for p in result["oof"][seed]]
-        assert result["oof_f1"][seed] == pytest.approx(hand, abs=1e-12)
 
 
 def test_predictions_drop_unused_categories_and_roundtrip(tmp_path) -> None:

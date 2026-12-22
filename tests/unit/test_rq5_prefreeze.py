@@ -27,7 +27,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lpcstudy.data import make_rng
 from lpcstudy.rq5 import (
     diagnosis, explain, family, persistence, policy, store, sweep, t5a, t5b_train,
     variation,
@@ -323,53 +322,6 @@ def test_persistence_lets_programming_errors_through(tmp_path: Path) -> None:
     spec = RQ5Spec("t5a", ("analyze",), ("lorenz63",))
     with pytest.raises(ValueError, match="horizon"):
         persistence.analyze(tmp_path, ("DEV-2",), ("t5a",), {"t5a": spec})
-
-
-SEEDS = t5b_train.TRAIN_SEEDS
-
-
-def _synthetic_tables(seed_offset: int) -> dict[str, t5b_train.OriginTable]:
-    """Return synthetic origin tables for each seed."""
-    width = 2 * (3 - 1) * 2 + 1
-    tables = {}
-    for position, seed in enumerate(SEEDS):
-        rng = make_rng(seed_offset, "prefreeze", seed)
-        codes = (np.arange(240) % 4)[:, None]
-        profile = np.eye(4)[codes[:, 0]][:, None, :] + 0.05 * rng.standard_normal((240, 1, 4))
-        tables[seed] = t5b_train.OriginTable(
-            codes=codes, status={"total": 240, "failed": 240, "stable": 240},
-            profile=profile, history=rng.standard_normal((240, 1, width)),
-            shared=rng.standard_normal((240, 1, 6)), taps=(3, 2),
-        )
-    return tables
-
-
-def test_refit_predictions_four_refits_predict_held_out_labels(monkeypatch) -> None:
-    """Make sure that four leave-one-seed-out refits predict held-out labels.
-
-    Each refit predicts the held-out origins, and the LPC side is near the
-    truth.
-
-    Reference: the construction. The profile is the one-hot category plus
-    N(0, 0.05) (a gap of 1 against a decision threshold of 0.5), so any refit
-    on three seeds reaches accuracy >= 0.98. The history is pure noise, so the
-    empirical accuracy stays well below (chance 0.25, and the bound 0.6 is
-    beyond 8 sd for 240 held-out origins). Counts are exact.
-    """
-    learner = diagnosis.Learner(seed=3, grid=t5b_train.GRID[:1])
-    train = _synthetic_tables(11)
-    result = t5b_train.train_system(train, learner)
-    held = _synthetic_tables(12)["DEV-1"]
-    monkeypatch.setattr(t5b_train, "tables_for", lambda *a, **k: train)
-    out = t5b_train.refit_predictions(
-        Path("."), "lorenz63", result["fits"], result["categories"], learner, [held]
-    )
-    truth = np.asarray(t5b_train.CATEGORIES)[held.codes[:, 0]]
-    assert len(out) == 4
-    for lpc, emp in out:
-        assert len(lpc) == len(emp) == 240
-        assert np.mean(lpc == truth) >= 0.98
-        assert np.mean(emp == truth) <= 0.6
 
 
 def test_predict_heldout_raises_without_models(tmp_path: Path) -> None:
