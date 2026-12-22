@@ -194,6 +194,7 @@ Each step is one commit, or a few, on `wu/refactor`. Each step runs the blast-ra
 | 5 | Data records, one record for each commit | after step 4 for that module |
 | 6 | The RQ5 stage skeleton, the runner dispatch and the renames, with pickle aliases | 4 and 5 for the core |
 | 7 | `budget`, `joint_decisions`, and the remaining functions with four or more main arguments | after step 5 |
+| 7a | Share the smoke runs of the integration tier through session fixtures in `tests/conftest.py` (one run with the states dump on, one with it off). The tier takes about 790 s of its 900 s limit on an idle machine (2026-12-22). The owner chose this step over a higher limit | any step |
 | 8 | Merge gate. Then the owner reviews the branch and decides on its merge | none |
 
 ## Glossary of terms
