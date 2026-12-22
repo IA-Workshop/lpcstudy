@@ -1,18 +1,49 @@
-"""Unit tests for :mod:`lpcstudy.analysis`, the statistics behind each
-hypothesis.
+"""Test the hypothesis statistics of ``lpcstudy.analysis``.
 
-``lpcstudy.analysis`` turns forecast errors into a point estimate, a
-block-bootstrap interval and a verdict (pass, fail or inconclusive) for each
-pre-registered hypothesis. These tests cover the per-state Spearman trend, the
-quadratic-control partial correlations of H2a, the Q-N regressions, H1a to H1d,
-H2a to H2e, H3a to H3c, the gain bound, V7, the counters added for silent cases
-(DEF-0001) and the dump hooks.
+The module ``lpcstudy.analysis`` turns forecast errors into a point
+estimate, a block-bootstrap interval and a *verdict* for each hypothesis of
+docs/study/proposal_and_methods_v3.md (v3), section 2. A verdict is "pass",
+"fail" or "inconclusive", from an interval and a target band. The tests
+cover the per-state Spearman trend, H2a with quadratic seed controls, the
+Q-N regressions, H1a to H1d, H2a to H2e, H3a to H3c, the gain bound, the
+validation check V7, the counters of cases that the code once handled
+without a report, and the dump hooks. Q-N is the estimate "how much does N
+add to the other three" (v3 section 2).
 
-How the tests are built: each one names an independent reference (a hand
-calculation, a closed form, scipy or scikit-learn, or a plain Python loop) and
-explains its tolerance. Tests called ``test_regression_*`` only guard against a
-change in behavior; they are not evidence of correctness. Cells and scores are
-small stubs, so the whole file runs in seconds on the CPU.
+*CP* is the analog forecaster (context parroting). It copies the future of
+the nearest past delay vector. *PLP* is the physics-based forecaster
+(latent-state propagation). It estimates the hidden state, then integrates
+the known equations. The allocation rules of v3, section 5 are A0 (CP
+alone), A1 (PLP alone), A2 (one global weight), A3 (the learned allocator),
+A4 (the closed form), A5 (the regime lookup) and A4o (A4 with exact seeds).
+
+Three verdict rules recur in the tests:
+
+- The *boundary convention*: pass if and only if the interval lies inside
+  the band, fail if and only if it misses the band entirely, else
+  inconclusive. See DEC-0008 A1 (boundary convention) in
+  docs/agent/records/decisions.md.
+- The *verdict guards*: a statistic that cannot be computed, or a
+  statistic on fewer than 50 states, is inconclusive with a reason. The
+  failure rule applies to the resamples. See DEC-0008 A3 (verdict guards)
+  in docs/agent/records/decisions.md.
+- The *failure rule*: a resample *fails* if its value is not finite. Each
+  failure goes to the unfavorable tail: ``-inf`` for the lower bound,
+  ``+inf`` for the upper bound.
+
+The *two-part treatment* of H2a(ii) and Q-N reads the indicator of
+``w* = 0`` over all states and the logit of ``w*`` over the states with
+``0 < w* < 1``. See DEC-0008 A4 (definitions) in
+docs/agent/records/decisions.md.
+
+Each test names an independent reference (a hand calculation, a closed
+form, scipy or scikit-learn, or a plain Python loop) and explains its
+tolerance. A test named ``test_regression_*`` only guards against a change
+in behavior. It is not evidence of correctness. Some measured margins come
+from simulation studies: docs/agent/records/work/WU-0002.4-5-h1.md, Job 1
+(H1a and H1d, "the H1 simulation study") and
+docs/agent/notes/2026-10-11-math-wu0002-6.md (H2a, "the mathematics note").
+Cells and scores are small stubs, so the file runs in seconds on the CPU.
 """
 
 from __future__ import annotations
@@ -224,16 +255,17 @@ def test_per_state_spearman_partial_ties_and_non_monotone() -> None:
 
 
 def test_h2d_is_the_in_distribution_part_only() -> None:
-    """H2d has no shift part and no point-estimate flag: its keys are the six
-    below.
+    """Make sure that H2d has only its in-distribution part, with six keys.
+
+    H2d has no shift part and no point-estimate flag.
 
     Reference: hand calculation. With A4's per-state squared error exactly 1.05
     (1.2) times A3's, the excess ``mean(A4)/mean(A3) - 1`` is 0.05 (0.2), so
     the 10% criterion passes (fails). The whole 95% interval is that single
-    value to a few ulp (units in the last place). The key set is the six below:
-    WU-0002.1 removed part (ii) and its three ``shift_*`` keys; WU-0002.9
-    removed ``in_distribution_pass`` (which lifts DEC-0011 O4) and added
-    ``n_failed_resamples``, ``verdict`` and ``reason``.
+    value to a few ulp (units in the last place). The key set is the six
+    below. The result has no part (ii), no ``shift_*`` keys and no
+    ``in_distribution_pass``. It has ``n_failed_resamples``, ``verdict`` and
+    ``reason``.
 
     Tolerance: ``abs=1e-12`` on the excess (two means and a quotient of numbers
     of order 1, about 6 operations at a few 1e-16 each, so three orders of
@@ -243,6 +275,7 @@ def test_h2d_is_the_in_distribution_part_only() -> None:
     base = np.random.default_rng(7).uniform(1.0, 2.0, 60)
 
     def scores(factor: float) -> dict[str, RuleScores]:
+        """Return A3 and A4 scores whose per-state ratio is ``factor``."""
         make = lambda e: RuleScores(
             mse=np.zeros(1),
             state_mse_ref=e,
@@ -270,20 +303,20 @@ def test_h2d_is_the_in_distribution_part_only() -> None:
         assert out["reason"] is None and out["n_failed_resamples"] == 0
 
 
-# --------------------------------------------------------- H2a (WU-0002.6(b))
-# Tests for H2a(i) initial segments and H2a(ii) with quadratic seed controls
-# (DEC-0008 A1, A3, A4(a), A4(a2), A4(b)). Plan checks T4 to T9 of WU-0002.6,
-# with the applied-mathematician's tightenings of
-# docs/agent/notes/2026-10-11-math-wu0002-6.md (T9 at n = 2000, exact targets).
+# H2a, "once the seeds are fixed, w* does not depend on horizon or
+# instability" (v3 section 2). Part (i) uses initial segments of the
+# horizons. Part (ii) uses quadratic seed controls and the two-part
+# treatment. The recovery tests use n = 2000 and the exact population values
+# of the mathematics note.
 
 PRIMARY = 1.0 - 0.05 / 3.0
 
 
 def _hand_controls(x: np.ndarray) -> np.ndarray:
-    """The controls ``Q = [x1, x2, x1^2, x2^2, x1 x2]`` of a centered ``(n,
-    2)`` array.
+    """Return the controls ``Q = [x1, x2, x1^2, x2^2, x1 x2]`` of ``x``.
 
-    Written out by hand, so the test does not reuse the code under test.
+    The input ``x`` is a centered ``(n, 2)`` array. The columns are written out
+    by hand, so the test does not reuse the code under test.
     """
     c = x - x.mean(axis=0)
     return np.column_stack(
@@ -319,7 +352,7 @@ def test_quadratic_controls_columns_and_contract() -> None:
 
     Reference: the five columns written out by hand from the centered input.
     Tolerance: exact (``==``), since both sides do the same float operations.
-    Input of the wrong shape or with non-finite entries raises (PRIME.4).
+    Input of the wrong shape or with non-finite entries raises.
     """
 
     x = np.random.default_rng(3).normal(size=(40, 2)) + 5.0
@@ -333,7 +366,7 @@ def test_quadratic_controls_columns_and_contract() -> None:
 
 
 def test_partial_correlation_with_quadratic_controls_constructed_case() -> None:
-    """T4(a): a constructed target and variable give exactly ``1/sqrt(2)``.
+    """Make sure that a constructed case gives exactly ``1/sqrt(2)``.
 
     Reference: closed form. The vectors ``q`` and ``p`` lie in the span of
     ``[1, Q]``, while ``u`` and ``v`` are orthonormal and orthogonal to every
@@ -365,14 +398,13 @@ def test_partial_correlation_with_quadratic_controls_constructed_case() -> None:
 def test_partial_correlation_with_quadratic_controls_matches_qr_reference() -> (
     None
 ):
-    """T4(b): on random data (n = 200) the code equals QR residuals plus a hand
-    Pearson.
+    """Make sure that random data give the value of QR residuals and Pearson.
 
     Reference: ``np.linalg.qr`` projection and a hand-written Pearson formula
-    (independent of ``lstsq`` and ``np.corrcoef``). The same agreement holds
-    for the centering chosen on a resample (T4(c)): re-centered controls give
-    the same value, because the span of ``[1, Q]`` does not change under
-    translation.
+    (independent of ``lstsq`` and ``np.corrcoef``), on n = 200 random states.
+    The same agreement holds for the centering chosen on a resample:
+    re-centered controls give the same value, because the span of ``[1, Q]``
+    does not change under translation.
 
     Tolerance: 1e-12 (round-off about cond * eps = 1e-14).
     """
@@ -400,17 +432,17 @@ def test_partial_correlation_with_quadratic_controls_matches_qr_reference() -> (
 def _synthetic(
     model: str, n: int, rng: np.random.Generator, tail: float = 0.02
 ) -> dict:
-    """Synthetic H2a models S0, S1, S2 and S0n; returns the arrays.
+    """Build the synthetic H2a models S0, S1, S2 and S0n, and return the arrays.
 
-    The seeds ``x`` are normal with covariance ``[[1, .5], [.5, 1]]``; ``z, e,
-    eta, g`` are independent standard normals. With ``bump = a (x1^2 - 1)``:
-    ``Lam = .5 x1 - .3 x2 + z + bump``, ``L = 2 (x2 - x1) + bI z + 1.2 e +
-    bump`` and ``h = .8 x1 - .4 x2 + bZ z + eta + bump``. The weight is ``w* =
-    0`` iff ``h > c0 = Phi^-1(.7) sqrt(Var h)``, where ``Var h = .48 + bZ^2 + 1
-    + 2 a^2`` (population); otherwise ``w* = 1`` iff ``g > Phi^-1(1 - tail)``;
-    otherwise ``sigmoid(L)``. The models are S0 (bI = bZ = a = 0), S1 (bI =
-    .447), S2 (bZ = .5) and S0n (a = .6). See the mathematics note, question
-    Q-A8.
+    The seeds ``x`` are normal with covariance ``[[1, .5], [.5, 1]]``. The
+    variables ``z, e, eta, g`` are independent standard normals. With ``bump =
+    a (x1^2 - 1)``: ``Lam = .5 x1 - .3 x2 + z + bump``, ``L = 2 (x2 - x1) + bI
+    z + 1.2 e + bump`` and ``h = .8 x1 - .4 x2 + bZ z + eta + bump``. The
+    weight is ``w* = 0`` if and only if ``h > c0 = Phi^-1(.7) sqrt(Var h)``,
+    with the population variance ``Var h = .48 + bZ^2 + 1 + 2 a^2``. Else
+    ``w* = 1`` if and only if ``g > Phi^-1(1 - tail)``, else ``w* =
+    sigmoid(L)``. The models are S0 (bI = bZ = a = 0), S1 (bI = .447), S2 (bZ
+    = .5) and S0n (a = .6). See question Q-A8 of the mathematics note.
     """
 
     b_i, b_z, a = {
@@ -446,8 +478,9 @@ def _run_part_ii(data: dict, seed: int = 2) -> dict:
 
 
 def _assert_recovery(result: dict, targets: dict[str, float]) -> None:
-    """Check the point estimates are within ``4/sqrt(n_part)`` of the true
-    values.
+    """Make sure that each point estimate is near its true value.
+
+    The bound is ``4/sqrt(n_part)``, with ``n_part`` the states of the part.
     """
     for name, truth in targets.items():
         part = result["part_ii"][name]
@@ -457,20 +490,22 @@ def _assert_recovery(result: dict, targets: dict[str, float]) -> None:
 
 
 def test_recovery_under_the_null_models_no_part_fails() -> None:
-    """T9, S0 and S0n: every population value is exactly 0, so no part may
-    fail.
+    """Make sure that no part fails under the null models S0 and S0n.
 
-    Reference: exact population values (math note Q-A8). With quadratic
-    controls the residual of Lambda_tilde is ``z`` (for S0n too, since the bump
-    lies in the span of ``[1, Q]``), independent of every target and filter, so
-    each part has population value 0.
+    Every population value is exactly 0.
+
+    Reference: exact population values (question Q-A8 of the mathematics
+    note). With quadratic controls the residual of Lambda_tilde is ``z`` (for
+    S0n too, since the bump lies in the span of ``[1, Q]``). That residual is
+    independent of every target and filter, so each part has population value
+    0.
 
     Tolerance: 4/sqrt(n_part) on the point estimate. The standard deviation of
     the estimate is at most 1.02/sqrt(n_part), so 4 SD gives a false-failure
-    probability of about 1e-4 per check. For the verdict, the reviewer measured
-    the no-fail margins of (ii-b) at n = 2000, R = 2000 (40 replicates, S0) as
-    5.3 SD on the upper bound and 5.8 SD on the lower bound. Seeds are fixed in
-    the test.
+    probability of about 1e-4 per check. For the verdict, a separate
+    measurement of the no-fail margins of (ii-b) at n = 2000, R = 2000 (40
+    replicates, S0) gave 5.3 SD on the upper bound and 5.8 SD on the lower
+    bound. Seeds are fixed in the test.
     """
     for model, seed in (("S0", 101), ("S0n", 102)):
         data = _synthetic(model, 2000, np.random.default_rng(seed))
@@ -486,8 +521,9 @@ def test_recovery_under_the_null_models_no_part_fails() -> None:
 
 
 def test_recovery_with_three_parts_under_the_null() -> None:
-    """T9, S0 with about 8% of states at ``w* = 1``: part (ii-c) is added; none
-    fails.
+    """Make sure that the third part appears under S0 and that no part fails.
+
+    About 8% of the states have ``w* = 1``, so part (ii-c) is added.
 
     Reference: the exact value 0 for each part (the indicator ``1{w* = 1}``
     depends on ``g`` only, which is independent of Lambda_tilde given the
@@ -506,17 +542,17 @@ def test_recovery_with_three_parts_under_the_null() -> None:
 
 
 def test_recovery_s1_interior_part_fails_and_zero_part_does_not() -> None:
-    """T9, S1: part (ii-b) has population value 0.3490686853 and must fail.
+    """Make sure that part (ii-b) fails under S1, at value 0.3490686853.
 
     Reference: closed form. The residual of the logit given the controls is
-    ``bI z + 1.2 e``, so ``r = bI / sqrt(bI^2 + 1.44)``; part (ii-a) is 0
+    ``bI z + 1.2 e``, so ``r = bI / sqrt(bI^2 + 1.44)``. Part (ii-a) is 0
     because the hurdle does not depend on ``z``.
 
-    Tolerance: 4/sqrt(n_part). The fail margin at n = 2000, R = 2000, blocks of
-    5 (reviewer's measurement, 40 replicates) is 6.9 SD of the lower bound:
-    (E[lo] - 0.1)/SD(lo) with E[lo] = 0.291 and SD(lo) = 0.0275. The no-fail
-    margin on (ii-a) is the math note's 7.0 SD (15 bootstraps; not
-    re-measured).
+    Tolerance: 4/sqrt(n_part). A separate measurement at n = 2000, R = 2000,
+    blocks of 5 (40 replicates) gave a fail margin of 6.9 SD of the lower
+    bound: (E[lo] - 0.1)/SD(lo) with E[lo] = 0.291 and SD(lo) = 0.0275. The
+    no-fail margin on (ii-a) is 7.0 SD in the mathematics note (15 bootstraps,
+    not measured again).
     """
     result = _run_part_ii(_synthetic("S1", 2000, np.random.default_rng(104)))
     _assert_recovery(result, {"zero": 0.0, "interior": 0.3490686853})
@@ -526,13 +562,13 @@ def test_recovery_s1_interior_part_fails_and_zero_part_does_not() -> None:
 
 
 def test_recovery_s2_zero_part_fails_and_interior_part_does_not() -> None:
-    """T9, S2: part (ii-a) has population value 0.3157925466 and must fail.
+    """Make sure that part (ii-a) fails under S2, at value 0.3157925466.
 
     Reference: part (ii-a) by 2-D Gauss-Hermite quadrature of ``Cov(1{h > c0},
-    z)`` (stable to 10 digits from 40 to 160 nodes; math note Q-A8). Part
-    (ii-b) is 0 because the logit residual ``1.2 e`` is independent of the
-    selection. Part (ii-c) is not triggered at 1.4% of states and is not
-    asserted.
+    z)`` (stable to 10 digits from 40 to 160 nodes, question Q-A8 of the
+    mathematics note). Part (ii-b) is 0 because the logit residual ``1.2 e`` is
+    independent of the selection. Part (ii-c) is not triggered at 1.4% of
+    states and is not asserted.
 
     Tolerance: 4/sqrt(n_part). The fail margin is at least 9.1 SD and the
     no-fail margin on (ii-b) at least 5.75 SD.
@@ -547,18 +583,17 @@ def test_recovery_s2_zero_part_fails_and_interior_part_does_not() -> None:
 def test_quadratic_controls_remove_the_nonlinear_confound_that_linear_ones_miss() -> (
     None
 ):
-    """T9, S0n: linear controls leave a false correlation; quadratic ones
-    remove it.
+    """Make sure that quadratic controls remove a confound that linear miss.
 
-    With linear controls part (ii-a) is about 0.306 (at least 0.05); with
-    quadratic controls it is at most 0.0065.
+    The model is S0n. With linear controls part (ii-a) is about 0.306 (at
+    least 0.05). With quadratic controls it is at most 0.0065.
 
     Reference: an independent QR partial correlation (not the code under test)
     on n = 4e5 states. The population values are 0.306 (Monte Carlo SE 0.002)
     with linear controls and 0 with quadratic ones.
 
     Tolerance: the quadratic value must be below 0.0065, which is 4 SE of
-    ``sqrt(1/n) = 0.0016``; the linear value must be at least 0.05, about 150
+    ``sqrt(1/n) = 0.0016``. The linear value must be at least 0.05, about 150
     SE below its true value.
     """
     data = _synthetic("S0n", 400_000, np.random.default_rng(106))
@@ -622,8 +657,9 @@ def test_parts_share_the_resamples_and_refit_inside_each_one() -> None:
 
 
 def test_constant_indicator_resamples_are_counted_as_failed() -> None:
-    """A resample with a constant indicator is a counted failure, not dropped
-    (A3).
+    """Make sure that a resample with a constant indicator counts as failed.
+
+    The verdict guards count it. They do not drop it.
 
     Reference: the number of resamples (from ``block_resample_indices``, same
     integer seed) in which the ``1{w* = 0}`` indicator is constant, counted
@@ -658,7 +694,7 @@ def test_constant_indicator_resamples_are_counted_as_failed() -> None:
 
 
 def test_third_part_triggers_at_six_of_one_hundred_and_not_at_five() -> None:
-    """T5: the third part needs more than 5% of states at ``w* = 1``.
+    """Make sure that the third part needs over 5% of states at ``w* = 1``.
 
     Reference: hand counts on constructed weights (n = 100). With 6 states at
     ``w* = 1``, ``20 * 6 > 100`` so the third part exists; with 5, ``20 * 5 =
@@ -685,14 +721,16 @@ def test_third_part_triggers_at_six_of_one_hundred_and_not_at_five() -> None:
 def test_part_ii_verdicts_use_the_open_band_and_the_multi_part_rule(
     monkeypatch,
 ) -> None:
-    """T7: band (-0.1, 0.1) is open; (ii) fails iff any part fails; n = 49 vs
-    50.
+    """Make sure that part (ii) uses the open band and the multi-part rule.
+
+    The band (-0.1, 0.1) is open. Part (ii) fails if and only if a part fails.
+    The guard needs 50 states: 49 is inconclusive.
 
     Reference: hand-enumerated cases on crafted bootstrap values. The patched
     ``bootstrap_values`` returns columns that are half ``lo`` and half ``hi``,
     so the percentile interval is exactly ``(lo, hi)`` (quantiles at 0.0083 and
-    0.9917 of a two-valued column). Cases: (-0.0999, 0.0999) passes; (-0.1,
-    0.05) is inconclusive (open edge); (0.1, 0.3) fails; (-0.3, -0.1) fails.
+    0.9917 of a two-valued column). Cases: (-0.0999, 0.0999) passes. (-0.1,
+    0.05) is inconclusive (open edge). (0.1, 0.3) fails. (-0.3, -0.1) fails.
     The combination is enumerated over all 3^2 and 3^3 triples of verdicts.
     Tolerance: exact.
     """
@@ -708,6 +746,7 @@ def test_part_ii_verdicts_use_the_open_band_and_the_multi_part_rule(
     rng = np.random.default_rng(110)
 
     def run(bounds: list[tuple[float, float]], n: int, n_one: int) -> dict:
+        """Run part (ii) with patched bootstrap bounds on ``n`` states."""
         weight = rng.uniform(0.2, 0.8, n)
         weight[: n // 3] = 0.0
         weight[n // 3 : n // 3 + n_one] = 1.0
@@ -746,8 +785,8 @@ def test_part_ii_verdicts_use_the_open_band_and_the_multi_part_rule(
             else "pass" if set(triple) == {"pass"} else "inconclusive"
         )
         assert out["part_ii_verdict"] == want
-    # (-0.3, -0.1) fails at the other edge; n = 49 is inconclusive, n = 50 is
-    # computed (A3).
+    # (-0.3, -0.1) fails at the other edge. By the verdict guards, n = 49 is
+    # inconclusive and n = 50 is computed.
     assert (
         run([(-0.3, -0.1), (0.0, 0.05)], 100, 0)["part_ii"]["zero"]["verdict"]
         == "fail"
@@ -764,7 +803,7 @@ def test_part_ii_verdicts_use_the_open_band_and_the_multi_part_rule(
 
 
 def test_part_ii_rejects_bad_input() -> None:
-    """Bad input raises (PRIME.4).
+    """Make sure that bad input raises.
 
     The cases are a length mismatch, weights outside [0, 1] and non-finite
     weights. Reference: the documented contract of ``h2a_part_ii``. Tolerance:
@@ -786,7 +825,7 @@ def test_part_ii_rejects_bad_input() -> None:
         h2a_part_ii(np.where(np.arange(60) == 3, np.nan, w), lam, x, **kwargs)
 
 
-# H2a(i) on the hand-built table of T8: horizons 1, 2, 4 LT.
+# H2a(i) on a hand-built table: horizons 1, 2 and 4 Lyapunov times (LT).
 T8_SMALL = np.array(
     [[1, 1, 1], [1, 1, 0], [1, 0, 0], [1, 0, 1], [0, 1, 1], [0, 0, 0]], bool
 )
@@ -806,7 +845,7 @@ T8_RANGE_0, T8_RANGE_1 = 0.50 - 0.10, 0.60 - 0.20
 
 
 def _t8(**kw):
-    """Run ``h2a_initial_segments`` on the hand-built table T8."""
+    """Run ``h2a_initial_segments`` on the hand-built table."""
     return h2a_initial_segments(
         T8_WEIGHT,
         T8_SMALL,
@@ -820,19 +859,21 @@ def _t8(**kw):
 
 
 def test_initial_segments_on_a_hand_built_table() -> None:
-    """T8: L = 3, 2, 1, 1, 0, 0; ranges by hand; non-contiguous states;
-    complete case.
+    """Make sure that H2a(i) gives the hand values on a hand-built table.
+
+    The table has L = 3, 2, 1, 1, 0, 0, non-contiguous states and a complete
+    case.
 
     Reference: hand enumeration. The small sets {1,2,4}, {1,2}, {1}, {1,4},
     {2,4}, {} give L = 3, 2, 1, 1, 0, 0, so states 0 and 1 are eligible. Their
     ranges are 0.50 - 0.10 over three horizons and 0.60 - 0.20 over the first
     two (state 1's third horizon is ignored although ``w* = 0.90`` would widen
     the range). The v1 rule (at least two small horizons) admitted states 0, 1,
-    3 and 4; of these, 3 ({1,4}) and 4 ({2,4}) are not initial segments, so 2
+    3 and 4. Of these, 3 ({1,4}) and 4 ({2,4}) are not initial segments, so 2
     are non-contiguous. The complete-case median equals the median of the
     {1,2,4} span.
 
-    Tolerance: exact (``==``); the reference uses the same float subtraction.
+    Tolerance: exact (``==``). The reference uses the same float subtraction.
     """
     out = _t8()
     assert out["n_eligible_states"] == 2 and out["n_excluded_states"] == 4
@@ -857,8 +898,7 @@ def test_initial_segments_on_a_hand_built_table() -> None:
 def test_initial_segments_resampled_statistic_on_an_index_array_with_repeats(
     monkeypatch,
 ) -> None:
-    """T8: the resampled statistic on an index array with repeats gives the
-    hand median.
+    """Make sure that an index array with repeats gives the hand median.
 
     Reference: hand medians. The index array [0, 0, 1, 2, 5, 1] holds eligible
     states 0, 0, 1, 1 (median of [r0, r0, r1, r1] = (r0 + r1) / 2) and complete
@@ -872,6 +912,7 @@ def test_initial_segments_resampled_statistic_on_an_index_array_with_repeats(
     real = an.bootstrap_values
 
     def spy(statistic, *args, **kwargs):
+        """Record the statistic, then call the real function."""
         captured["stat"] = statistic
         return real(statistic, *args, **kwargs)
 
@@ -922,8 +963,10 @@ def test_initial_segments_pass_when_every_range_is_small() -> None:
 
 
 def test_initial_segments_band_is_open_at_the_upper_edge() -> None:
-    """H2a(i): pass iff the upper bound is below 0.1; fail iff the lower bound
-    is >= 0.1.
+    """Make sure that the H2a(i) band is open at its upper edge 0.1.
+
+    H2a(i) passes if and only if the upper bound is below 0.1. It fails if and
+    only if the lower bound is at least 0.1.
 
     Reference: hand cases on 60 states. All weights equal give range 0 (upper
     bound 0 < 0.1: pass). Weights (0.125, 0.25, 0.125) give range 0.25 - 0.125
@@ -951,13 +994,14 @@ def test_initial_segments_band_is_open_at_the_upper_edge() -> None:
     )
 
 
-# --------------------------------------------------------- Q-N (WU-0002.6(c))
-# Plan checks T1 to T3 of WU-0002.6 (DEC-0008 A4(a), A4(c); v3 section 7 table).
+# Q-N: the reading table of v3 section 7, the regressor parameters and the
+# two-part treatment.
 
 
 def test_qn_reading_returns_each_reading_at_the_table_boundaries() -> None:
-    """T1: ``qn_reading`` follows the v3 section 7 table exactly, on unrounded
-    bounds.
+    """Make sure that ``qn_reading`` follows the v3 section 7 table exactly.
+
+    The bounds are not rounded.
 
     Reference: the table, enumerated by hand. Upper < 0.05 and lower <= 0:
     "reduces". Lower > 0 and upper < 0.05: "distinct but small". Lower > 0 and
@@ -985,15 +1029,16 @@ def test_qn_reading_returns_each_reading_at_the_table_boundaries() -> None:
 
 
 def test_qn_regressor_parameters_and_seed() -> None:
-    """T2: the regressor has the Methods v2 E3 / DEC-0008 A4(c) parameters and
-    seed.
+    """Make sure that the Q-N regressor has the stated parameters and seed.
 
     Reference: the literal parameter values of Methods v2 section M10 E3
     (max_iter 300, learning_rate 0.05, max_leaf_nodes 15, min_samples_leaf 20)
-    and A4(c) (l2_regularization 1.0), with early_stopping False. The seed is
+    and of DEC-0008 A4 (definitions) in docs/agent/records/decisions.md
+    (l2_regularization 1.0), with early_stopping False. The seed is
     ``sklearn_seed(seed, "qn-regressor")``: the raw seed for DEV-0 and a 32-bit
-    value for a 62-bit seed, so a fit does not raise (DEF-0010). The DEV-1
-    value is read from the seed registry with ``json.load``. Tolerance: exact.
+    value for a 62-bit seed. A raw seed of 2^32 or more makes scikit-learn
+    raise, so the fit must not get it. The DEV-1 value is read from the seed
+    registry with ``json.load``. Tolerance: exact.
     """
 
     params = qn_regressor(20261005).get_params()
@@ -1024,8 +1069,10 @@ def test_qn_regressor_parameters_and_seed() -> None:
 
 
 def test_delta_r2_equals_sklearn_r2_score_difference() -> None:
-    """T3: ``delta_r2`` equals ``r2_score(y, p4) - r2_score(y, p3)`` and
-    handles resamples.
+    """Make sure that ``delta_r2`` is a difference of ``r2_score`` values.
+
+    The difference is ``r2_score(y, p4) - r2_score(y, p3)``, also on
+    resamples.
 
     Reference: ``sklearn.metrics.r2_score`` on a fixed synthetic case (n = 200,
     ``make_rng``), for a continuous target and a 0/1 target, on all rows and on
@@ -1057,12 +1104,14 @@ def test_delta_r2_equals_sklearn_r2_score_difference() -> None:
 
 
 def _qn_synthetic(n_train: int, n_test: int, seed: int) -> dict:
-    """Profiles with a known dependence: ``w*`` depends on the first
-    coordinates and a little on N.
+    """Build profiles with a known dependence of ``w*``.
+
+    The weight ``w*`` depends on the first coordinates and a little on N.
     """
     rng = np.random.default_rng(seed)
 
     def draw(n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Draw ``n`` profiles, weights and log horizons."""
         x = rng.normal(size=(n, 4))
         score = (
             1.2 * x[:, 0]
@@ -1093,11 +1142,11 @@ def _reference_fit_predict(
     y: np.ndarray,
     x_test: np.ndarray,
 ) -> np.ndarray:
-    """Fit a gradient-boosted regressor with literal parameters; predict
-    ``x_test``.
+    """Fit a gradient-boosted regressor with literal parameters, then predict.
 
-    The parameter values are written out here on purpose, so the tests do not
-    reuse ``qn_regressor``, the function under test.
+    The prediction is on ``x_test``. The parameter values are written out here
+    on purpose, so the tests do not reuse ``qn_regressor``, the function under
+    test.
     """
     model = HistGradientBoostingRegressor(
         max_iter=300,
@@ -1114,21 +1163,22 @@ def _reference_fit_predict(
 
 
 def test_qn_profile_block_matches_an_independent_fit_and_scores() -> None:
-    """The Q-N block: targets, training sets, point values, counts and
-    readings.
+    """Make sure that the Q-N block matches an independent fit and scores.
 
-    Reference: built independently in the test from the definition (DEC-0008
-    A4(a)). The logit is fitted on the interior (0 < w* < 1) training states
-    only and scored on the interior test states; the indicator ``1{w* = 0}`` is
-    fitted on all states; the log horizon on all. All use
-    ``HistGradientBoostingRegressor`` built from the literal parameters of T2
-    (not ``qn_regressor``) and ``sklearn.metrics.r2_score``. The out-of-[0, 1]
-    predictions of the indicator are counted, not clipped. The test also checks
-    ``reading == qn_reading(*ci)`` for the interior and indicator targets (T1),
-    and that the log horizon has no reading (D-04).
+    The block holds targets, training sets, point values, counts and readings.
 
-    Tolerance: 1e-12 on R^2 and Delta R^2 (same data, same deterministic fits;
-    only the summation order of the R^2 differs, about n eps). Counts are
+    Reference: built independently in the test from the two-part treatment.
+    The logit is fitted on the interior (0 < w* < 1) training states only and
+    scored on the interior test states. The indicator ``1{w* = 0}`` is fitted
+    on all states, and so is the log horizon. All use
+    ``HistGradientBoostingRegressor`` built from the literal parameters of the
+    regressor test (not ``qn_regressor``) and ``sklearn.metrics.r2_score``. The
+    out-of-[0, 1] predictions of the indicator are counted, not clipped. The
+    test also checks ``reading == qn_reading(*ci)`` for the interior and
+    indicator targets, and that the log horizon has no reading.
+
+    Tolerance: 1e-12 on R^2 and Delta R^2 (same data, same deterministic fits.
+    Only the summation order of the R^2 differs, about n eps). Counts are
     exact.
     """
 
@@ -1219,22 +1269,22 @@ def test_qn_profile_block_matches_an_independent_fit_and_scores() -> None:
 def test_qn_block_intervals_share_resamples_across_targets_and_profiles() -> (
     None
 ):
-    """The intervals of one block come from the same index sets as an
-    independent loop.
+    """Make sure that the intervals of one block use one set of resamples.
 
     Reference: an independent loop over ``block_resample_indices`` (same
     integer seed) that evaluates ``sklearn.metrics.r2_score`` differences on
     the resampled rows, with the interior filter applied inside each resample,
-    using predictions refitted in the test. The intervals must equal
+    on predictions refitted in the test. The intervals must equal
     ``percentile_interval`` of those values.
 
-    Tolerance: 1e-10 (r2_score against the code's sums; quantile interpolation
-    of two values, each about 1e-14 apart).
+    Tolerance: 1e-10 (r2_score against the code's sums. The quantile
+    interpolates two values, each about 1e-14 apart).
     """
 
     d = _qn_synthetic(400, 150, 32)
 
     def predict(cols, rows, y):
+        """Fit the reference regressor on ``cols`` and predict ``x_test``."""
         return _reference_fit_predict(d, cols, rows, y, d["x_test"])
 
     int_tr = (d["w_train"] > 0) & (d["w_train"] < 1)
@@ -1282,13 +1332,12 @@ def test_qn_block_intervals_share_resamples_across_targets_and_profiles() -> (
 def test_qn_block_reading_needs_fifty_test_states_and_rejects_bad_input() -> (
     None
 ):
-    """With fewer than 50 test states the reading is "undetermined" with a
-    reason (A3).
+    """Make sure that under 50 test states give "undetermined" with a reason.
 
-    Reference: DEC-0008 A3 (a subset statistic needs at least 50 states)
-    applied to the Q-N reading, and the documented contract of the function.
-    Tolerance: exact strings. Bad input (wrong column count, weights outside
-    [0, 1], length mismatch) raises.
+    Reference: the verdict guards (a subset statistic needs at least 50
+    states) applied to the Q-N reading, and the documented contract of the
+    function. Tolerance: exact strings. Bad input (wrong column count, weights
+    outside [0, 1], length mismatch) raises.
     """
 
     d = _qn_synthetic(300, 40, 33)
@@ -1353,14 +1402,13 @@ def _seed_sq(
     floor_index: int,
     sigma: float = 0.05,
 ) -> np.ndarray:
-    """Squared analog seed errors ``(b^2 n^(-2/d) + f^2) LN(0, sigma)`` with a
-    heavy tail.
+    """Return squared analog seed errors with a heavy tail.
 
-    Here ``b^2 = 1``, ``d = 2.2`` and ``f^2 = SIZES[floor_index]^(-2/d)`` (the
-    floor equals the power term at that library size). The log-normal noise and
-    the inflation by 100 of 5% of the entries are drawn independently per
-    (state, n_lib), so the inflation does not cancel as a common factor of a
-    state.
+    The law is ``(b^2 n^(-2/d) + f^2) LN(0, sigma)``, with ``b^2 = 1``, ``d =
+    2.2`` and ``f^2 = SIZES[floor_index]^(-2/d)`` (the floor equals the power
+    term at that library size). The log-normal noise and the inflation by 100
+    of 5% of the entries are drawn independently per (state, n_lib), so the
+    inflation does not cancel as a common factor of a state.
     """
     mean = SIZES ** (-2.0 / D_TRUE) + SIZES[floor_index] ** (-2.0 / D_TRUE)
     noise = rng.lognormal(0.0, sigma, size=(n_states, len(SIZES)))
@@ -1371,12 +1419,11 @@ def _seed_sq(
 def _gamma_local_dim(
     rng: np.random.Generator, n_states: int, dim: float
 ) -> np.ndarray:
-    """Levina-Bickel local dimensions ``(k - 2) / S`` under the exact Gamma
-    law, k = 20.
+    """Return Levina-Bickel local dimensions under the exact Gamma law.
 
-    ``S dim ~ Gamma(k - 1, 1)`` (applied-mathematician, WU-0002.4-5 log, Job 1,
-    item 2), so ``S / (k - 1)`` has mean ``1 / dim`` exactly and relative
-    standard deviation ``1 / sqrt(19) = 0.229``.
+    The estimate is ``(k - 2) / S`` with k = 20 and ``S dim ~ Gamma(k - 1,
+    1)`` (the H1 simulation study, item 2). So ``S / (k - 1)`` has mean ``1 /
+    dim`` exactly and relative standard deviation ``1 / sqrt(19) = 0.229``.
     """
     return 18.0 * dim / rng.gamma(19.0, size=n_states)
 
@@ -1386,8 +1433,9 @@ def _fake_cells(
     local_dim: np.ndarray,
     system: str = "lorenz63",
 ) -> dict:
-    """Library cells keyed ``(rho, n_lib)`` with only what
-    ``h1a_library_scaling`` reads.
+    """Build library cells keyed ``(rho, n_lib)``.
+
+    The cells hold only what ``h1a_library_scaling`` reads.
     """
     cells = {}
     for rho, sq in sq_by_rho.items():
@@ -1407,8 +1455,9 @@ def _fake_cells(
 
 
 def _config(resamples: int = 200) -> StudyConfig:
-    """Full-study settings (block 5, seed) with fewer resamples so the tests
-    are fast.
+    """Return full-study settings (block 5, seed) with fewer resamples.
+
+    Fewer resamples make the tests fast.
     """
     return dataclasses.replace(StudyConfig(), bootstrap_resamples=resamples)
 
@@ -1419,15 +1468,16 @@ def _h1a_ratio(
     sizes: np.ndarray,
     rows: np.ndarray,
 ) -> float:
-    """The H1a ratio on ``rows``: the first entry of ``_median_fit_stats``."""
+    """Return the H1a ratio on ``rows``: entry 0 of ``_median_fit_stats``."""
     return float(_median_fit_stats(seed_sq, inverse_dim, sizes, rows)[0])
 
 
 def _hand_ratio(
     seed_sq: np.ndarray, inverse_dim: np.ndarray, rows: np.ndarray
 ) -> float:
-    """Median fit over mean reference on ``rows``, with the medians formed by
-    hand.
+    """Return the median fit over the mean reference on ``rows``.
+
+    The medians are formed by hand.
     """
 
     medians = []
@@ -1445,26 +1495,27 @@ def _hand_ratio(
 
 
 def test_h1a_median_fit_recovers_inverse_dimension_with_heavy_tail() -> None:
-    """The median fit recovers ``1/d = 1/2.2`` within 5% on heavy-tailed data
-    (T1).
+    """Make sure that the median fit recovers ``1/d = 1/2.2`` within 5%.
+
+    The data have a heavy tail.
 
     Reference: the known ``d`` of the synthetic law. There are 300 states at
-    the five ``library_sizes`` of ``StudyConfig``; ``eps^2 = (b^2 n^(-2/d) +
-    f^2) LN(0, 0.05)`` with ``b^2 = 1``, ``d = 2.2``, ``f^2 = 3162^(-2/2.2)``
-    (the floor equals the power term at the second size), and 5% of the entries
-    inflated by 100, noise and inflation independent per (state, n_lib). The
-    generator is ``default_rng(11002)``, chosen before any output was seen.
+    the five ``library_sizes`` of ``StudyConfig``, with ``eps^2 = (b^2
+    n^(-2/d) + f^2) LN(0, 0.05)``, ``b^2 = 1``, ``d = 2.2`` and ``f^2 =
+    3162^(-2/2.2)`` (the floor equals the power term at the second size). 5% of
+    the entries are inflated by 100, with noise and inflation independent per
+    (state, n_lib). The generator is ``default_rng(11002)``, chosen before any
+    output was seen.
 
     Tolerance: ``abs(fitted * d - 1) <= 0.05`` (the ROADMAP). Over 2000 seeds
-    of this design the median fit has relative error with bias +0.0001 and SD
-    0.0088 (applied-mathematician, WU-0002.4-5 log, Job 1, item 3), so 5% is
-    5.7 SD and no seed in 2000 left the bound. (The free floor triples the
-    standard error of the plain median-of-log estimate, which is why sigma is
-    0.05, not 0.5.) A mean fit would miss +-5% with probability 0.92 on this
-    design (a mutation probe, not asserted: one seed would be flaky at power
-    0.92). The fitted value also equals ``0.5 * _fit_seed_law(sizes,
-    np.median(sq, 0))[0]`` bitwise, which pins the statistic as the fit of the
-    column medians.
+    of this design, the median fit has relative error with bias +0.0001 and SD
+    0.0088 (the H1 simulation study, item 3). So 5% is 5.7 SD, and no seed in
+    2000 left the bound. The free floor triples the standard error of the plain
+    median-of-log estimate, so sigma is 0.05, not 0.5. A mean fit would miss
+    +-5% with probability 0.92 on this design (a mutation probe, not asserted:
+    one seed would be flaky at power 0.92). The fitted value also equals ``0.5
+    * _fit_seed_law(sizes, np.median(sq, 0))[0]`` bitwise, which pins the
+    statistic as the fit of the column medians.
     """
 
     rng = np.random.default_rng(11002)
@@ -1554,16 +1605,17 @@ def test_h1a_ratio_is_the_hand_value_and_the_interval_is_the_joint_bootstrap() -
 def test_h1a_ratio_is_nan_when_a_median_is_not_positive_or_the_fit_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A resample that cannot be fitted gives NaN (a counted failure), never an
-    exception (A3).
+    """Make sure that a resample that cannot be fitted gives NaN.
 
-    Reference: the contract from the applied-mathematician (WU-0002.4-5 log,
-    Job 1, item 5 (iv)). A column median that is zero, negative or non-finite
-    gives NaN before the fit is tried (the fit is replaced by one that fails
-    the test if it is called). A fit that raises ``ValueError`` (``curve_fit``
-    does for non-finite residuals; ``_fit_seed_law`` catches only
-    ``RuntimeError``) also gives NaN, and so does a fit that returns NaN. A
-    reference of 0 gives no ratio. All exact.
+    NaN is a counted failure by the verdict guards, never an exception.
+
+    Reference: the contract from the H1 simulation study, item 5 (iv). A column
+    median that is zero, negative or non-finite gives NaN before the fit is
+    tried (the fit is replaced by one that fails the test if it is called). A
+    fit that raises ``ValueError`` (``curve_fit`` does for non-finite
+    residuals, and ``_fit_seed_law`` catches only ``RuntimeError``) also gives
+    NaN, and so does a fit that returns NaN. A reference of 0 gives no ratio.
+    All exact.
     """
     from lpcstudy import analysis
 
@@ -1575,6 +1627,7 @@ def test_h1a_ratio_is_nan_when_a_median_is_not_positive_or_the_fit_raises(
     def must_not_run(
         sizes: np.ndarray, medians: np.ndarray
     ) -> tuple[float, float]:
+        """Fail the test if the fit is called."""
         raise AssertionError(
             "the fit must not be tried on a non-positive median"
         )
@@ -1586,6 +1639,7 @@ def test_h1a_ratio_is_nan_when_a_median_is_not_positive_or_the_fit_raises(
         assert np.isnan(_h1a_ratio(broken, inv, SIZES, rows))
 
     def raises(sizes: np.ndarray, medians: np.ndarray) -> tuple[float, float]:
+        """Raise as ``curve_fit`` does for non-finite residuals."""
         raise ValueError("Residuals are not finite in the initial point.")
 
     monkeypatch.setattr(analysis, "_fit_seed_law", raises)
@@ -1602,25 +1656,24 @@ def test_h1a_ratio_is_nan_when_a_median_is_not_positive_or_the_fit_raises(
 
 
 def test_h1a_verdicts_on_known_truth_at_both_noise_levels() -> None:
-    """Pass when the ratio is about 1, fail when the reference is wrong, at
-    both rho (T6, D-19).
+    """Make sure that H1a passes at a true ratio 1 and fails at a wrong one.
 
-    Reference: known truth. Fake cells follow the T1 design (d = 2.2, 300
-    states) at rho = 0.01 and 0.02. The reference ``S / (k - 1)`` is drawn from
-    the exact Gamma law with dimension 2.2 (true ratio 1) or 1.2 (true ratio
-    0.545). The generator is ``default_rng(11005)``.
+    Both noise levels rho are checked.
 
-    * Ratio 1: both rho pass and so does the whole. In the
-      applied-mathematician's simulation (B = 500, 40 replications) the
-      interval is 0.971 +- 0.016 to 1.031 +- 0.018, i.e. 12 SD inside [0.75,
-      1.25] on both sides; B = 200 here widens the endpoint noise slightly, not
-      the margin.
+    Reference: known truth. Fake cells follow the design of the heavy-tail
+    recovery test (d = 2.2, 300 states) at rho = 0.01 and 0.02. The reference
+    ``S / (k - 1)`` is drawn from the exact Gamma law with dimension 2.2 (true
+    ratio 1) or 1.2 (true ratio 0.545). The generator is ``default_rng(11005)``.
+
+    * Ratio 1: both rho pass and so does the whole. In the H1 simulation study
+      (B = 500, 40 replications), the interval is 0.971 +- 0.016 to 1.031 +-
+      0.018, so 12 SD inside [0.75, 1.25] on both sides. B = 200 here widens
+      the endpoint noise slightly, not the margin.
     * Reference at d = 1.2: the upper bound is 0.562 +- 0.010, 19 SD below
       0.75, so both fail and the whole fails.
     * Floors that *decrease* with rho (power term at the third size for rho =
-      0.02, at the second for 0.01), ratio 1: still pass. The v1 criterion
-      "floor increasing in rho" is removed (D-19); the floors are reported
-      only.
+      0.02, at the second for 0.01), ratio 1: still pass. v3 removed the v1
+      criterion "floor increasing in rho". The floors are reported only.
 
     Verdicts are compared exactly, with band [0.75, 1.25] and level 0.95.
     """
@@ -1671,17 +1724,16 @@ def test_h1a_verdicts_on_known_truth_at_both_noise_levels() -> None:
 def test_h1a_minimum_states_and_uncomputable_fit_are_inconclusive_with_reasons(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Fewer than 50 states, or a fit that cannot be computed, give
-    inconclusive (A3, T6).
+    """Make sure that few states or a failed fit give an inconclusive H1a.
 
-    Reference: DEC-0008 A3 and the guard order of ``criterion_verdict``. (i)
-    With 49 states, both rho and the whole are inconclusive with the exact
-    reason "n_states < 50"; with 50 states the reason is not that (the verdict
-    itself is not asserted: 50 states give a wide interval). (ii) With
-    ``_fit_seed_law`` replaced by a function returning NaN, the point estimate
-    is not computable, every one of the B resamples fails and is counted in
-    ``n_failed_resamples``, and the reason is "not computable" (the guard that
-    comes before the interval). All exact.
+    Reference: the verdict guards and the guard order of
+    ``criterion_verdict``. (i) With 49 states, both rho and the whole are
+    inconclusive with the exact reason "n_states < 50". With 50 states the
+    reason is not that (the verdict itself is not asserted: 50 states give a
+    wide interval). (ii) With ``_fit_seed_law`` replaced by a function that
+    returns NaN, the point estimate is not computable. Every one of the B
+    resamples fails and is counted in ``n_failed_resamples``, and the reason is
+    "not computable" (the guard that comes before the interval). All exact.
     """
     from lpcstudy import analysis
 
@@ -1730,18 +1782,19 @@ def test_h1a_minimum_states_and_uncomputable_fit_are_inconclusive_with_reasons(
 def test_h1a_excludes_and_counts_states_with_nonfinite_inputs_once_for_both_rho() -> (
     None
 ):
-    """A state with a non-finite seed or reference is excluded at every rho and
-    counted (A3).
+    """Make sure that a state with a non-finite input is excluded and counted.
 
-    Reference: the applied-mathematician's conditions (WU-0002.4-5 log, Job 1,
-    item 5 (i)). State 7 has a NaN seed error at rho = 0.02 only; state 11 has
-    a NaN local dimension in every cell. Both are removed from the numerator
-    and the denominator at both rho (one state set), in time order, so
-    ``n_states`` is 298 and ``n_excluded_nonfinite`` is 2. The ``ratio_ci`` at
-    rho = 0.01 (where state 7 is finite) equals bitwise the interval of the
-    ratio closure over the arrays with those two rows deleted, which fails if
-    state 7 is kept at rho = 0.01. The ``inverse_dim_reference`` equals the
-    mean of the kept ``S / (k - 1)``. All exact.
+    The exclusion applies at every rho.
+
+    Reference: the conditions of the H1 simulation study, item 5 (i). State 7
+    has a NaN seed error at rho = 0.02 only. State 11 has a NaN local dimension
+    in every cell. Both are removed from the numerator and the denominator at
+    both rho (one state set), in time order, so ``n_states`` is 298 and
+    ``n_excluded_nonfinite`` is 2. The ``ratio_ci`` at rho = 0.01 (where state
+    7 is finite) equals bitwise the interval of the ratio closure over the
+    arrays with those two rows deleted. It fails if state 7 is kept at rho =
+    0.01. The ``inverse_dim_reference`` equals the mean of the kept ``S / (k -
+    1)``. All exact.
     """
 
     rng = np.random.default_rng(11007)
@@ -1772,15 +1825,14 @@ def test_h1a_excludes_and_counts_states_with_nonfinite_inputs_once_for_both_rho(
 def test_h1a_rejects_cells_that_do_not_share_the_states_and_has_the_documented_keys() -> (
     None
 ):
-    """Misaligned ``local_dim`` raises; the result has exactly the documented
-    keys (T6).
+    """Make sure that misaligned ``local_dim`` raises, and check the keys.
 
-    Reference: the plan's result-key list (WU-0002.4-5). One cell with a
-    different local dimension (a different state set) raises ``ValueError``
-    rather than pairing the numerator and the denominator of the ratio across
-    states. The key sets of the whole result and of one rho are compared
-    exactly with the plan's; ``reference_estimator`` is text; ``pass`` equals
-    ``verdict == "pass"``.
+    Reference: the result-key list of the H1a plan. One cell with a different
+    local dimension (a different state set) raises ``ValueError``. It must not
+    pair the numerator and the denominator of the ratio across states. The key
+    sets of the whole result and of one rho are compared exactly with the
+    plan's. ``reference_estimator`` is text, and ``pass`` equals ``verdict ==
+    "pass"``.
     """
 
     rng = np.random.default_rng(11008)
@@ -1811,7 +1863,7 @@ def test_h1a_rejects_cells_that_do_not_share_the_states_and_has_the_documented_k
         "median_seed_by_n_lib",
         "n_exponent_at_bound",
         "n_covariance_warnings",
-    }  # the last two: WU-0002.11b counters
+    }  # the last two: counters of the fit at a bound and of warnings
     assert isinstance(out["reference_estimator"], str) and out["pass"] == (
         out["verdict"] == "pass"
     )
@@ -1831,14 +1883,14 @@ def _fake_h1b_cell(
     slope_plp: float,
     log_noise: float = 0.0,
 ) -> SimpleNamespace:
-    """A core cell whose H1b regressions have the stated slopes (power laws).
+    """Build a core cell whose H1b regressions have the stated slopes.
 
     The CP regression is ``0.5 ln(sq_cp - noise^2/n_analogs)`` on ``ln(g
-    seed_cp / sqrt(m))`` and the PLP one is ``0.5 ln(sq_plp)`` on ``ln(g
-    seed_plp / sqrt(m))``, exactly the construction of ``h1b_seed_amplifier``.
-    The squared errors are built from the stated slope and intercept 0.3 with
-    additive Gaussian noise ``log_noise`` on the log scale (0 gives exact power
-    laws, hence exact slopes).
+    seed_cp / sqrt(m))``. The PLP one is ``0.5 ln(sq_plp)`` on ``ln(g seed_plp
+    / sqrt(m))``, exactly the construction of ``h1b_seed_amplifier``. The
+    squared errors follow power laws with the stated slope and intercept 0.3,
+    with additive Gaussian noise ``log_noise`` on the log scale. A zero noise
+    gives exact power laws, so exact slopes.
     """
     dim, noise, n_analogs, horizon = 3, 0.01, 20, 30
     gain = np.exp(rng.normal(0.0, 0.5, n_states))
@@ -1847,6 +1899,7 @@ def _fake_h1b_cell(
     copied = noise**2 / n_analogs
 
     def squared(slope: float, seed: np.ndarray) -> np.ndarray:
+        """Return squared errors with the given slope on the log scale."""
         x = np.log(gain * seed / np.sqrt(dim))
         return np.exp(
             2.0 * (slope * x + 0.3 + rng.normal(0.0, log_noise, n_states))
@@ -1871,22 +1924,24 @@ def _fake_h1b_cell(
 
 
 def test_h1b_verdict_uses_the_plp_slope_only() -> None:
-    """CP slope 1.6 with PLP slope 1.0 passes; swapped fails; CP has no verdict
-    (T8).
+    """Make sure that the H1b verdict uses the PLP slope only.
 
-    Reference: the ROADMAP row of WU-0002.4 and DEC-0008 A1. The cells are
-    noise-free power laws, so every resample of the regression has the exact
-    slope (the 100 distinct x values never make a block resample constant), the
-    interval is a point, and the PLP interval lies inside [0.8, 1.2] (pass) or
-    entirely above it (fail).
+    CP slope 1.6 with PLP slope 1.0 passes, the swap fails, and CP has no
+    verdict.
 
-    Tolerance: the CP and PLP slopes agree with 1.6 and 1.0 to 1e-12 (least
-    squares on 100 values of order 10 after a ``log(sq - floor)`` round trip:
-    relative error a few 1e-16 times the condition number of the design, below
-    1e-14; 1e-12 leaves two orders). The CP entry has only ``slope``, ``ci``
-    and the counters; the PLP entry adds ``n_failed_resamples``; the top-level
-    keys are the plan's plus the exclusion count (fix R2). Verdicts are
-    compared exactly.
+    Reference: the ROADMAP row of H1b and the boundary convention. The cells
+    are noise-free power laws, so every resample of the regression has the
+    exact slope (the 100 distinct x values never make a block resample
+    constant). The interval is a point, and the PLP interval lies inside [0.8,
+    1.2] (pass) or entirely above it (fail).
+
+    Tolerance: the CP and PLP slopes agree with 1.6 and 1.0 to 1e-12. Least
+    squares on 100 values of order 10 after a ``log(sq - floor)`` round trip
+    has a relative error of a few 1e-16 times the condition number of the
+    design, below 1e-14, so 1e-12 leaves two orders. The CP entry has only
+    ``slope``, ``ci`` and the counters. The PLP entry adds
+    ``n_failed_resamples``. The top-level keys are the plan's plus the
+    exclusion count. Verdicts are compared exactly.
     """
 
     config = _config(100)
@@ -1898,8 +1953,8 @@ def test_h1b_verdict_uses_the_plp_slope_only() -> None:
     assert (
         ok["verdict"] == "pass" and ok["pass"] is True and ok["reason"] is None
     )
-    # n_floored and CP.n_dropped_resamples are the WU-0002.11b counters
-    # (DEF-0001).
+    # n_floored and CP.n_dropped_resamples count cases that the code once
+    # handled without a report.
     assert set(ok["CP"]) == {
         "slope",
         "ci",
@@ -1941,21 +1996,20 @@ def test_h1b_verdict_uses_the_plp_slope_only() -> None:
 def test_regression_h1b_intervals_equal_the_old_block_bootstrap_and_edge_cases() -> (
     None
 ):
-    """Regression guard: both slopes and intervals are those of
-    ``block_bootstrap``.
+    """Make sure that the H1b slopes and intervals match ``block_bootstrap``.
 
-    This compares with the old function at ``make_rng(config.seed, system,
-    "bootstrap", "H1b")`` (WU-0002.14: the label shared by the CP and the PLP;
-    this test used the integer seed ``config.seed`` before). It guards against
-    moving the bootstrap; it is not evidence of correctness (the test of the
-    verdict above is). On noisy data (log-scale noise 0.1), the CP interval
-    equals ``block_bootstrap`` and the PLP interval equals it too, because no
-    resample fails and ``block_bootstrap_counted`` is then bitwise equal.
+    This is a regression guard. It compares with the old function at
+    ``make_rng(config.seed, system, "bootstrap", "H1b")``, the label that CP
+    and PLP share. It guards against a move of the bootstrap. It is not
+    evidence of correctness (the test of the verdict above is). On noisy data
+    (log-scale noise 0.1), the CP interval and the PLP interval equal
+    ``block_bootstrap``, because no resample fails and
+    ``block_bootstrap_counted`` is then bitwise equal.
 
-    Edge cases (all exact): a NaN gain state is excluded and counted (fix R2),
-    and the PLP slope and interval equal ``block_bootstrap`` on the arrays with
-    that state deleted. Fifty remaining states are enough and 49 give "n_states
-    < 50". A constant regressor gives a 0/0 slope, "not computable", and every
+    Edge cases (all exact): a NaN gain state is excluded and counted, and the
+    PLP slope and interval equal ``block_bootstrap`` on the arrays with that
+    state deleted. Fifty remaining states are enough and 49 give "n_states <
+    50". A constant regressor gives a 0/0 slope, "not computable", and every
     resample counted failed. Forty states give "n_states < 50".
     """
 
@@ -1982,8 +2036,8 @@ def test_regression_h1b_intervals_equal_the_old_block_bootstrap_and_edge_cases()
         assert (out[name]["slope"], *out[name]["ci"]) == old
     assert out["PLP"]["n_failed_resamples"] == 0
 
-    # A non-finite gain removes that state from both regressions and counts it
-    # (R2, plan (g)).
+    # A non-finite gain removes that state from both regressions and counts
+    # it.
     broken = _fake_h1b_cell(
         np.random.default_rng(21004), 100, 1.0, 1.0, log_noise=0.1
     )
@@ -2059,12 +2113,12 @@ TESTED_ROWS = ("analog_seed", "estimation_seed", "growth")
 def _pair(
     rng: np.random.Generator, n: int, spearman_target: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Bivariate normal pair with Spearman correlation about
-    ``spearman_target``.
+    """Return a bivariate normal pair with Spearman correlation near a target.
 
-    For a bivariate normal with Pearson correlation ``r``, ``rho_s = (6 / pi)
-    arcsin(r / 2)``, so ``r = 2 sin(pi rho_s / 6)`` (0.9545 for 0.95, 0.2091
-    for 0.2, and 0.8 for ``rho_s = 0.7861``).
+    The target is ``spearman_target``. For a bivariate normal with Pearson
+    correlation ``r``, ``rho_s = (6 / pi) arcsin(r / 2)``, so ``r = 2 sin(pi
+    rho_s / 6)`` (0.9545 for 0.95, 0.2091 for 0.2, and 0.8 for ``rho_s =
+    0.7861``).
     """
     r = 2.0 * np.sin(np.pi * spearman_target / 6.0)
     z = rng.standard_normal((n, 2))
@@ -2074,8 +2128,9 @@ def _pair(
 def _pairs(
     rng: np.random.Generator, n: int, targets: tuple[float, float, float, float]
 ) -> dict:
-    """The four H1d pairs (three tested rows and ``nhat``) with given Spearman
-    targets.
+    """Return the four H1d pairs with the given Spearman targets.
+
+    The pairs are the three tested rows and ``nhat``.
     """
     return {
         name: _pair(rng, n, t)
@@ -2084,24 +2139,23 @@ def _pairs(
 
 
 def test_h1d_spearman_equals_scipy_and_the_closed_form_on_500_points() -> None:
-    """Each row's Spearman is ``scipy.stats.spearmanr`` and the rank-difference
-    formula (T9).
+    """Make sure that each H1d Spearman matches scipy and the closed form.
 
-    The formula is ``1 - 6 sum d^2 / (n (n^2 - 1))``, with ``d`` the rank
+    The closed form is ``1 - 6 sum d^2 / (n (n^2 - 1))``, with ``d`` the rank
     differences.
 
     Reference: scipy for the point estimate (ROADMAP: 10^-12 on 500
-    bivariate-normal points, rho = 0.8, fixed seed), plus the closed form on
+    bivariate-normal points, rho = 0.8, fixed seed), and the closed form on
     the integer ranks of tie-free data. The code's ``spearman`` *is* scipy's,
-    so the closed form is the independent check (applied-mathematician,
-    WU-0002.4-5 log, Job 1, item 6). There are 500 draws from
-    ``default_rng(21011)``, four independent pairs.
+    so the closed form is the independent check (the H1 simulation study,
+    item 6). There are 500 draws from ``default_rng(21011)``, four independent
+    pairs.
 
     Tolerance: absolute 1e-12. The closed form is an exact integer sum (sum of
     d^2 below 5e7, exact in float64) and three operations. Scipy's value is the
     Pearson correlation of the ranks, a few hundred operations on numbers of
-    order 10^2 to 10^5 with relative error a few 1e-16 times 500; 1e-12 leaves
-    about three orders.
+    order 10^2 to 10^5 with relative error a few 1e-16 times 500. So 1e-12
+    leaves about three orders.
     """
 
     pairs = _pairs(np.random.default_rng(21011), 500, (0.7861,) * 4)
@@ -2117,8 +2171,9 @@ def test_h1d_spearman_equals_scipy_and_the_closed_form_on_500_points() -> None:
 def test_h1d_interval_is_the_seeded_block_bootstrap_at_the_study_settings() -> (
     None
 ):
-    """The interval contains the point and equals ``block_bootstrap_counted``
-    (T10).
+    """Make sure that the H1d interval is the seeded block bootstrap.
+
+    The interval contains the point and equals ``block_bootstrap_counted``.
 
     Reference: ``StudyConfig()`` has 2000 resamples and blocks of 5 (v3 section
     7). The interval of each row equals bitwise the percentile interval of
@@ -2157,18 +2212,20 @@ def test_h1d_interval_is_the_seeded_block_bootstrap_at_the_study_settings() -> (
 def test_h1d_nhat_has_no_verdict_and_does_not_move_the_overall_verdict() -> (
     None
 ):
-    """``nhat`` is reported without a verdict; the three tested rows decide
-    (T11).
+    """Make sure that ``nhat`` has no verdict and does not move the verdict.
 
-    Reference: v3 sections 2 and 8 and M2 H1e: N-hat is reported, not tested.
-    Synthetic pairs with n = 500 and Spearman targets 0.95 (three tested rows)
-    or 0.2. On the Fisher-z scale (SE = sqrt((1 + rho^2/2) / (n - 3)),
-    applied-mathematician), the lower bound for 0.95 is 16 SD above 0.7 and the
-    upper bound for 0.2 is 15 SD below it, so the verdicts are pass and fail
-    with a margin that no bootstrap noise at 200 resamples can cross.
+    The three tested rows decide.
 
-    Flipping the N-hat pair's correlation from +0.9 to -0.9 leaves the verdict,
-    ``pass`` and the three tested rows unchanged (identical dicts), while
+    Reference: v3 sections 2 and 8, and the H1e entry of Methods v2 section
+    M2: N-hat is reported, not tested. The synthetic pairs have n = 500 and
+    Spearman targets 0.95 (three tested rows) or 0.2. On the Fisher-z scale
+    (SE = sqrt((1 + rho^2/2) / (n - 3))), the lower bound for 0.95 is 16 SD
+    above 0.7 and the upper bound for 0.2 is 15 SD below it. So the verdicts
+    are pass and fail with a margin that no bootstrap noise at 200 resamples
+    can cross.
+
+    A change of the N-hat pair's correlation from +0.9 to -0.9 leaves the
+    verdict, ``pass`` and the three tested rows unchanged (identical dicts).
     ``nhat`` has ``spearman`` and ``interval`` and neither ``pass`` nor
     ``verdict``. One tested row at 0.2 gives fail overall.
     """
@@ -2204,23 +2261,24 @@ def test_h1d_nhat_has_no_verdict_and_does_not_move_the_overall_verdict() -> (
 
 
 def test_h1d_exclusions_minimum_states_and_uncomputable_rows() -> None:
-    """Non-finite pairs are excluded per row and counted; short or constant
-    rows are inconclusive.
+    """Make sure that H1d excludes non-finite pairs and flags short rows.
 
-    Reference: DEC-0008 A3 and the applied-mathematician's condition (ii)
-    (WU-0002.4-5 log, Job 1, item 5). Exclusion is per row, so a reported-only
-    ``nhat`` with NaNs does not shrink the tested rows. Exact counts and
-    reasons:
+    Non-finite pairs are excluded per row and counted. Short or constant rows
+    are inconclusive.
+
+    Reference: the verdict guards and condition (ii) of the H1 simulation
+    study, item 5. Exclusion is per row, so a reported-only ``nhat`` with NaNs
+    does not shrink the tested rows. Exact counts and reasons:
 
     * (i) two NaN in ``nhat`` only: the tested rows keep all 120 states,
       ``nhat`` has 118 and 2 excluded, top-level ``n_states`` is 120 and
-      ``n_excluded_nonfinite`` is 0;
+      ``n_excluded_nonfinite`` is 0.
     * (ii) one non-finite value in a tested row: that row has 119 states, and
-      the top level reports the smallest (119) and the largest exclusion (1);
-    * (iii) 49 states give "n_states < 50" for every tested row and the whole;
+      the top level reports the smallest (119) and the largest exclusion (1).
+    * (iii) 49 states give "n_states < 50" for every tested row and the whole.
     * (iv) a constant proxy makes the correlation undefined: the row is
       "inconclusive" with reason "not computable" and every resample is counted
-      failed. (The scipy constant-input warning is expected.)
+      failed. The scipy constant-input warning is expected.
     """
 
     config = _config(100)
@@ -2270,17 +2328,18 @@ def test_h1d_exclusions_minimum_states_and_uncomputable_rows() -> None:
 def test_h1d_proxies_pairs_each_proxy_with_its_oracle_on_the_first_draw() -> (
     None
 ):
-    """``h1d_proxies`` maps the cell onto the four pairs and keeps the
-    Cramer-Rao comparison.
+    """Make sure that ``h1d_proxies`` pairs each proxy with its exact value.
 
-    Reference: the definitions of v3 H1d (and the pre-existing code): (eps-hat,
+    It also keeps the Cramer-Rao comparison.
+
+    Reference: the definitions of v3 H1d (and the earlier code): (eps-hat,
     eps_s), (delta-hat, delta), (Lambda-hat, Lambda-bar) and (N-hat, N), all on
-    the first evaluation draw (column 0; column 1 is deliberately different
-    noise), plus the reported Spearman correlation of the estimation seed with
-    ``rho nu``. Each value is compared with ``scipy.stats.spearmanr`` of the
-    pair built in the test, at 1e-12 absolute (ranks of 80 distinct values;
-    round-off below 1e-14). Different Spearman targets per pair (0.9, 0.7, 0.5,
-    0.3, 0.1) make a swapped pair visible. The result carries
+    the first evaluation draw (column 0. Column 1 is different noise on
+    purpose). The result also has the Spearman correlation of the estimation
+    seed with ``rho nu``. Each value is compared with ``scipy.stats.spearmanr``
+    of the pair built in the test, at 1e-12 absolute (ranks of 80 distinct
+    values, round-off below 1e-14). Different Spearman targets per pair (0.9,
+    0.7, 0.5, 0.3, 0.1) make a swapped pair visible. The result has
     ``estimation_seed_vs_cramer_rao`` with no interval.
     """
 
@@ -2354,22 +2413,25 @@ def test_h1d_proxies_pairs_each_proxy_with_its_oracle_on_the_first_draw() -> (
     }
 
 
-# ----------------------------------------------------- WU-0002.7: H2b and H2e
+# H2b, "w* rises with noise level, and with library size below saturation",
+# and H2e, "CP and PLP errors become correlated as the library grows" (v3
+# section 2).
 def test_h2b_library_change_is_the_paired_mean_with_the_primary_interval() -> (
     None
 ):
-    """H2b(ii) is the mean of ``w*(10^4) - w*(10^3)`` at rho = 1%, level 1 -
-    0.05/3.
+    """Make sure that H2b(ii) is the paired mean change at the primary level.
+
+    The change is ``w*(10^4) - w*(10^3)`` at rho = 1%, at level 1 - 0.05/3.
 
     Reference: the six-state table ``TABLE`` (values in [0, 1], multiples of
     1/8). Hand differences (column 10^4 minus column 10^3) are 0.25, 0.25, 0,
     0.125, 0.25, 0.25, with sum 1.125 and mean 0.1875. The interval is compared
-    with ``statistics.block_bootstrap`` (the pre-existing, separately tested
+    with ``statistics.block_bootstrap`` (the earlier, separately tested
     function) at the same generator ``make_rng(seed, system,
     "h2b-library-change", "0.01")``, 200 resamples, block 5, level 1 - 0.05/3,
     by exact equality (the counted helper is bitwise equal without failed
-    resamples). Six states are below the 50-state minimum of DEC-0008 A3, so
-    the verdict is inconclusive with that reason (pass False).
+    resamples). Six states are below the 50-state minimum of the verdict
+    guards, so the verdict is inconclusive with that reason (pass False).
 
     Tolerance: mean ``abs=1e-12`` (the stub weights are exact, and the mean is
     one division).
@@ -2412,17 +2474,16 @@ def test_h2b_library_change_is_the_paired_mean_with_the_primary_interval() -> (
 
 
 def test_regression_h2b_noise_part_uses_its_own_generator() -> None:
-    """Regression guard: H2b(i) uses its own generator, at level 1 - 0.05/3.
+    """Make sure that H2b(i) uses its own generator, at level 1 - 0.05/3.
 
-    The generator is ``make_rng(seed, system, "bootstrap", "H2b-noise")``
-    (WU-0002.14: the integer seed ``config.seed + 3`` of this test became the
-    generator).
+    This is a regression guard. The generator is ``make_rng(seed, system,
+    "bootstrap", "H2b-noise")``.
 
     Reference: ``statistics.block_bootstrap`` of the mean of the per-state
-    Spearman correlation (hand values: states whose weight rises with rho have
-    +1, a flat state 0) at that generator. This guards the pre-existing
-    statistic and is not new correctness evidence. Tolerance: exact equality
-    (same function, same generator).
+    Spearman correlation at that generator (hand values: states whose weight
+    rises with rho have +1, a flat state 0). This guards the earlier statistic
+    and is not new correctness evidence. Tolerance: exact equality (same
+    function, same generator).
     """
 
     low = np.array([0.0, 0.125, 0.25, 0.5, 0.5, 0.75])
@@ -2450,7 +2511,9 @@ def test_regression_h2b_noise_part_uses_its_own_generator() -> None:
 def test_h2b_library_change_passes_on_a_clear_rise_and_not_on_zero_or_missing() -> (
     None
 ):
-    """With 60 states the strict lower bound > 0 decides; zero change and
+    """Make sure that only a clear rise passes H2b(ii).
+
+    With 60 states the strict lower bound > 0 decides. A zero change and
     missing cells do not pass.
 
     Reference: hand-built outcomes.
@@ -2458,12 +2521,13 @@ def test_h2b_library_change_passes_on_a_clear_rise_and_not_on_zero_or_missing() 
     * (a) The six-state table tiled ten times (60 states): every difference is
       >= 0, and any 5 consecutive differences of the period-6 pattern sum to at
       least 1.125 - 0.25 = 0.875 (the total less the largest). Every block mean
-      and hence every resample mean is at least 0.175, so the lower bound is
+      and so every resample mean is at least 0.175, and the lower bound is
       above 0: pass True, reason None.
     * (b) Identical columns for 10^3 and 10^4: every resample mean is exactly
-      0.0, the interval is [0, 0], which is not above 0 (strict; DEC-0008 A1)
-      and lies entirely below the open band. So pass is False and, since this
-      is a fail and not an inconclusive result, ``reason`` is None.
+      0.0, and the interval is [0, 0]. It is not above 0 (strict, by the
+      boundary convention) and lies entirely below the open band. So pass is
+      False and, because this is a fail and not an inconclusive result,
+      ``reason`` is None.
     * (c) The 10^3 cell missing at rho = 1%: ``mean_change`` is None, ``ci`` is
       None, pass is False, the reason names the cell, and the result has no
       NaN.
@@ -2506,8 +2570,10 @@ def test_h2b_library_change_passes_on_a_clear_rise_and_not_on_zero_or_missing() 
 
 
 def test_h2b_curves_and_the_reported_change_at_two_percent() -> None:
-    """The M2 curves hold the mean and median of ``w*`` per library size; the
-    2% change is reported.
+    """Make sure that the H2b curves and the 2% change have the hand values.
+
+    The curves of Methods v2 section M2 hold the mean and median of ``w*`` per
+    library size. The change at rho = 2% is reported.
 
     Reference: ``np.mean`` and ``np.median`` of each table column (independent
     of the code, which takes them inside the bootstrap statistic),
@@ -2568,8 +2634,9 @@ def test_h2b_curves_and_the_reported_change_at_two_percent() -> None:
 def _h2e_cells(
     low: np.ndarray, high: np.ndarray, rhos=(0.01, 0.02), cp_low=None
 ) -> dict:
-    """Library cells for H2e: correlation ``low`` at 10^3, ``high`` at 10^5,
-    0.5 at 10^4.
+    """Build library cells for H2e with set error correlations.
+
+    The correlation is ``low`` at 10^3, 0.5 at 10^4 and ``high`` at 10^5.
     """
     n = len(low)
     none = np.zeros(n, dtype=bool)
@@ -2703,12 +2770,13 @@ def test_h2e_no_change_is_not_a_pass_and_missing_cells_are_named() -> None:
         h2e_noise_matching({(0.01, 1_000): _stub_cell(np.full(50, 0.5))}, SMOKE)
 
 
-# ------------------------------------------------------------- WU-0002.8: H3a
+# H3a: the log-rank tests between regimes (v3 section 2).
 def _regime_data(
     hazards: tuple[float, ...], n_each: int, seed: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """First-draw regime labels, geometric durations (all events) and a linear
-    target.
+    """Return first-draw regime labels, durations and a linear target.
+
+    The durations are geometric and all are events.
     """
     rng = np.random.default_rng(seed)
     regime = np.repeat(np.arange(len(hazards)), n_each)
@@ -2720,30 +2788,31 @@ def _regime_data(
 
 
 def test_h3a_holm_and_raw_p_match_independent_references() -> None:
-    """H3a on three separated regimes: scipy raw p, hand Holm, pass, stable
-    order, IQR.
+    """Make sure that the H3a raw and Holm p-values match references.
+
+    The case has three separated regimes. The test also checks the pass, the
+    stable order and the interquartile range (IQR).
 
     Reference: three regimes of 60 states with geometric hazards 0.05, 0.45 and
-    0.15 (labels 0, 1, 2; no censoring), from ``np.random.default_rng(3)``. The
+    0.15 (labels 0, 1, 2, no censoring), from ``np.random.default_rng(3)``. The
     Kaplan-Meier medians given to the function are 14, 2 and 5 steps, so the
     test order is regime 1, 2, 0 and the pairs are (1, 2) and (2, 0).
 
     * Raw p: ``scipy.stats.logrank`` on each pair, ``rel=1e-10`` (the tolerance
       of ``test_logrank_matches_scipy``: the two codes sum per-time terms in a
-      different order; p is about 1e-4 to 1e-15 here).
+      different order. p is about 1e-4 to 1e-15 here).
     * Holm for two p-values by hand: adjusted ``min(1, 2 p_small)`` and
       ``max(that, p_large)``, ``atol=1e-15`` (one multiplication and a
-      comparison); and equal to ``holm_adjust`` exactly.
+      comparison), and equal to ``holm_adjust`` exactly.
     * ``pass`` is True because both adjusted p are below 0.01 (asserted from
       the scipy p as a premise).
-    * The horizon target of regime ``k`` is ``arange(60) (k+1)`` steps, whose
-      interquartile range is 29.5 (k+1) steps (linear interpolation: 44.25 -
-      14.75), so ``iqr_lt`` is 29.5 (k+1)/30 (``abs=1e-12``, a few operations
-      on numbers of order 1) and ``iqr_lt_mean`` is their size-weighted mean
-      (equal sizes: the plain mean).
+    * The horizon target of regime ``k`` is ``arange(60) (k+1)`` steps. Its IQR
+      is 29.5 (k+1) steps (linear interpolation: 44.25 - 14.75), so ``iqr_lt``
+      is 29.5 (k+1)/30 (``abs=1e-12``, a few operations on numbers of order 1)
+      and ``iqr_lt_mean`` is their size-weighted mean (equal sizes: the plain
+      mean).
 
-    There is no key with "regret" or "fail" in it, and no ``iqr_pass`` (D-08,
-    DEC-0008 A3).
+    No key contains "regret" or "fail", and there is no ``iqr_pass``.
     """
 
     regime, durations, target = _regime_data((0.05, 0.45, 0.15), 60, 3)
@@ -2781,25 +2850,26 @@ def test_h3a_holm_and_raw_p_match_independent_references() -> None:
 
 
 def test_h3a_inconclusive_paths_and_small_regimes() -> None:
-    """H3a is inconclusive, never a fail, when a pair is not separated, empty
-    or degenerate.
+    """Make sure that H3a is inconclusive, never a fail, for weak pairs.
+
+    A pair is weak when it is not separated, empty or degenerate.
 
     Reference: hand-built situations. All comparisons are exact.
 
-    * (a) Two regimes with the same hazard (0.1; 60 states each, seed 5): the
-      raw p is the scipy p (large; premise p > 0.01), the Holm p equals it, and
-      the result is pass False with a reason naming the largest Holm p.
-    * (b) Regime 1 has no state (labels 0 and 2 only, K = 3): the pair
-      containing it has raw p None, enters Holm at 1, and gives pass False with
-      reason "empty regime".
-    * (c) Two regimes in which no event occurs (all censored): the log-rank
-      variance is 0, the raw p is None (not 1.0), and the reason is "zero
-      log-rank variance".
-    * (d) DEC-0011 O1: three regimes of 20 states each (60 in all), with
-      hazards 0.5, 0.15 and 0.04, are not rejected for the size of a regime:
-      pass when scipy's p of both pairs is below 0.005 (premise). Review R3:
-      the full-sample minimum of 50 states (DEC-0008 A3) still applies: 20 + 20
-      states with p < 0.01 are inconclusive with reason "n_states < 50".
+    * (a) Two regimes with the same hazard (0.1, 60 states each, seed 5): the
+      raw p is the scipy p (large, premise p > 0.01), the Holm p equals it, and
+      the result is pass False with a reason that names the largest Holm p.
+    * (b) Regime 1 has no state (labels 0 and 2 only, K = 3): the pair with it
+      has raw p None, enters Holm at 1, and gives pass False with reason "empty
+      regime".
+    * (c) Two regimes with no event (all censored): the log-rank variance is 0,
+      the raw p is None (not 1.0), and the reason is "zero log-rank variance".
+    * (d) The 50-state minimum does not apply to each regime. See DEC-0011 O1
+      (no minimum per H3a regime) in docs/agent/records/decisions.md. Three
+      regimes of 20 states each (60 in all), with hazards 0.5, 0.15 and 0.04,
+      pass when scipy's p of both pairs is below 0.005 (premise). The minimum
+      still applies to the full sample: 20 + 20 states with p < 0.01 are
+      inconclusive with reason "n_states < 50".
     * (e) One regime (60 states): no pair, inconclusive.
 
     All results have ``verdict`` (only pass or inconclusive: no equivalence
@@ -2880,11 +2950,10 @@ def test_h3a_inconclusive_paths_and_small_regimes() -> None:
         assert result["verdict"] in (
             "pass",
             "inconclusive",
-        )  # H3a has no fail side (A3)
+        )  # H3a has no fail side
 
-    # Review R3: the 50-state minimum of the full sample (DEC-0008 A3,
-    # DEC-0011 O1) applies even when the p-values are tiny: 20 + 20 states,
-    # hazards 0.5 and 0.05, p < 0.01 (premise).
+    # The 50-state minimum of the full sample applies even when the p-values
+    # are tiny: 20 + 20 states, hazards 0.5 and 0.05, p < 0.01 (premise).
     forty_regime, forty_dur, forty_target = _regime_data((0.5, 0.05), 20, 8)
     assert sps.logrank(forty_dur[:20], forty_dur[20:]).pvalue < 0.01
     forty = h3a_logrank(
@@ -2903,16 +2972,18 @@ def test_h3a_inconclusive_paths_and_small_regimes() -> None:
 
 
 def test_h3a_orders_tied_and_missing_horizons_by_regime_index() -> None:
-    """Regimes with equal or missing Kaplan-Meier medians are ordered by index
-    (DEF-0013).
+    """Make sure that tied or missing medians are ordered by regime index.
+
+    The medians are Kaplan-Meier medians.
 
     Reference: the documented rule (``np.argsort(kind="stable")`` with NaN
     mapped to infinity, ties by index), written out by hand. The medians [7, 7,
-    3, 7, nan, 7, nan] give the order 2, 0, 1, 3, 5, 4, 6, hence the
-    consecutive pairs below. NumPy's default sort is not stable on tied arrays
-    on some CPUs (the defect), so the expected pairs are fixed by hand, not
-    computed. The data are 7 regimes of 5 states with identical durations (the
-    p-values are irrelevant; only the pairs are checked). Tolerance: exact.
+    3, 7, nan, 7, nan] give the order 2, 0, 1, 3, 5, 4, 6, and so the
+    consecutive pairs below. The default NumPy sort is not stable on tied
+    arrays on some CPUs, which made the order depend on the CPU. So the
+    expected pairs are fixed by hand, not computed. The data are 7 regimes of 5
+    states with identical durations (the p-values are irrelevant, and only the
+    pairs are checked). Tolerance: exact.
     """
 
     regime = np.repeat(np.arange(7), 5)
@@ -2947,32 +3018,34 @@ PRE_EXISTING_H3A_KEYS = {
     "reason",
     "pass",
 }
-"""The 14 keys of the H3a result before WU-0004d.
+"""The 14 keys of the H3a result without the event counts.
 
-Typed from the docstring of ``h3a_logrank`` at develop ``dfd656f``; the unit
-added two keys and changed none of these.
+Typed from the docstring of ``h3a_logrank`` at develop ``dfd656f``. The
+event and censored counts were added later. They changed none of these
+keys.
 """
 
 
 def test_h3a_one_event_among_a_hundred_states_is_visible_in_the_counts() -> (
     None
 ):
-    """DEF-0018 / ruling B6b: a regime of 100 states with ONE event shows 1
-    event, 99 censored.
+    """Make sure that one event among 100 states shows in the counts.
+
+    A regime of 100 states with one event shows 1 event and 99 censored. The
+    H3a log-rank can give an extreme p-value for such a regime, so the counts
+    tell the reader what the p-value rests on.
 
     Reference: a hand-built case. Regime 0 has 100 states with durations
     1..100, all censored except the state of duration 37 (one event). Regime 1
-    has 100 states with durations 1..100, all events. By hand, ``n_per_regime``
-    is [100, 100], the events are [1, 100] and the censored counts [99, 0]. The
-    counts are integers, so the comparison is exact.
+    has 100 states with durations 1..100, all events. By hand,
+    ``n_per_regime`` is [100, 100], the events are [1, 100] and the censored
+    counts [99, 0]. The counts are integers, so the comparison is exact.
 
     The raw p of the only pair is checked against ``scipy.stats.logrank`` on
-    the same arrays (an independent code; ``rel=1e-10``, the tolerance of
-    ``test_h3a_holm_and_raw_p_match_independent_references``: the two codes sum
-    the per-time terms in a different order). It is extreme (below 1e-10, a
-    premise from the defect record DEF-0018), so the counts are what tells the
-    reader that the p rests on one event. The keys other than the two new ones
-    are exactly the 14 of the previous output.
+    the same arrays (an independent code, ``rel=1e-10``, the tolerance of
+    ``test_h3a_holm_and_raw_p_match_independent_references``). It is below
+    1e-10 (a premise). The keys other than the two new ones are exactly the 14
+    of the previous output.
     """
 
     regime = np.repeat([0, 1], 100)
@@ -2995,7 +3068,7 @@ def test_h3a_one_event_among_a_hundred_states_is_visible_in_the_counts() -> (
     assert out["logrank_p_raw"] == pytest.approx([ref], rel=1e-10)
     assert (
         out["logrank_p_raw"][0] < 1e-10
-    )  # premise: an extreme p from one event (DEF-0018)
+    )  # premise: an extreme p from one event
     assert set(out) == PRE_EXISTING_H3A_KEYS | {
         "n_events_per_regime",
         "n_censored_per_regime",
@@ -3066,17 +3139,16 @@ def test_h3a_event_counts_match_a_python_loop_and_add_up() -> None:
 
 
 def test_regression_h3a_new_keys_change_no_pre_existing_number() -> None:
-    """Regression guard (not correctness evidence): verdict, p-values and
-    counts are unchanged.
+    """Make sure that the new H3a keys change no earlier number.
 
-    The input is that of
-    ``test_h3a_holm_and_raw_p_match_independent_references``. This test pins
-    the structure: the pre-existing keys are exactly the 14 of the previous
-    output, and the verdict-bearing values are the ones the earlier test
-    asserts (pass, the pairs, ``n_per_regime``). The numerical independence of
-    the p-values is in the scipy comparisons of the tests above and below
-    (bitwise neutrality of the whole results.json is the DEV-0 smoke comparison
-    of WU-0004d). Tolerance: exact.
+    This is a regression guard, not correctness evidence. The input is that of
+    ``test_h3a_holm_and_raw_p_match_independent_references``. The test pins
+    the structure: the earlier keys are exactly the 14 of the previous output,
+    and the verdict values are the ones that the earlier test asserts (pass,
+    the pairs, ``n_per_regime``). The numerical independence of the p-values
+    is in the scipy comparisons of the tests above and below. The DEV-0 smoke
+    comparison showed that the whole results.json stayed bitwise the same.
+    Tolerance: exact.
     """
 
     regime, durations, target = _regime_data((0.05, 0.45, 0.15), 60, 3)
@@ -3104,14 +3176,14 @@ def test_regression_h3a_new_keys_change_no_pre_existing_number() -> None:
     ] == [0, 0, 0]
 
 
-# ------------------------------------------------------------- WU-0002.8: H3b
+# H3b: the tree importances of Lambda_tilde for the weight and the horizon.
 def _h3b_data(seed: int, n: int = 600):
-    """Profile ``(n, 2, 4)`` with ``x`` drawn per state and repeated over 2
-    draws.
+    """Return a profile ``(n, 2, 4)`` with ``x`` drawn per state.
 
-    Returns ``x``, the repeated profile and the curvature weights. The
-    curvature weights are integers 1..4 and the profile is uniform on [0, 1]^4,
-    from ``np.random.default_rng(seed)``. Column 2 is ``lambda_tilde``.
+    The profile repeats ``x`` over 2 draws. The function returns ``x``, the
+    repeated profile and the curvature weights. The curvature weights are
+    integers 1..4 and the profile is uniform on [0, 1]^4, from
+    ``np.random.default_rng(seed)``. Column 2 is ``lambda_tilde``.
     """
     rng = np.random.default_rng(seed)
     x = rng.uniform(size=(n, 4))
@@ -3122,26 +3194,24 @@ def _h3b_data(seed: int, n: int = 600):
 def test_h3b_known_ordering_lambda_irrelevant_for_the_weight_and_first_for_the_horizon() -> (
     None
 ):
-    """H3b passes where ``Lambda_tilde`` is irrelevant to the weight and leads
-    the horizon.
+    """Make sure that H3b passes when Lambda_tilde leads only the horizon.
 
     Reference: manufactured truth, 600 states x 2 draws, ``x ~ U[0, 1]^4``
     drawn per state and repeated over its draws (the targets are per state).
     Column 2 is Lambda_tilde. The weight is ``w* = 0.5 1{x0 > 0.5} + 0.25 1{x1
-    > 0.3}`` (dyadic; it depends on x0 and x1 only), the curvature weights are
-    integers 1..4, and ``ln T = 3 x2 + 0.5 x0``.
+    > 0.3}`` (dyadic, and it depends on x0 and x1 only). The curvature weights
+    are integers 1..4, and ``ln T = 3 x2 + 0.5 x0``.
 
     After the splits on x0 and x1, every leaf of the weight tree is pure with
     an exactly zero impurity (dyadic values and integer weights make the leaf
-    mean and squared mean exact), so no split on x2 can improve it. The
-    importance of Lambda_tilde is therefore exactly 0.0 in the full fit and in
-    every resample, and the interval is [0.0, 0.0], inside the band [0, 0.2).
-    In the horizon tree the first three splits are on x2 (impurity decrease
-    0.703 of 0.771 of the total, a 9-fold margin over any x0 split, which gains
-    at most 0.0039), so ``D`` is about 0.96 and positive in every resample:
-    stability is exactly 1.0 and the lower bound of D is at least 0.9 (the
-    plan's bound; the applied-mathematician observed at least 0.982 over 8
-    seeds).
+    mean and squared mean exact). So no split on x2 can improve it. The
+    importance of Lambda_tilde is exactly 0.0 in the full fit and in every
+    resample, and the interval is [0.0, 0.0], inside the band [0, 0.2). In the
+    horizon tree the first three splits are on x2 (impurity decrease 0.703 of
+    0.771 of the total, a 9-fold margin over any x0 split, which gains at most
+    0.0039). So ``D`` is about 0.96 and positive in every resample, stability
+    is exactly 1.0 and the lower bound of D is at least 0.9 (the plan's bound.
+    A separate check saw at least 0.982 over 8 seeds).
 
     Tolerance: exact equalities for the zeros and ``>= 0.9`` for D, fixed
     before the run.
@@ -3177,20 +3247,18 @@ def test_h3b_known_ordering_lambda_irrelevant_for_the_weight_and_first_for_the_h
 
 
 def test_h3b_reversed_ordering_fails_both_parts() -> None:
-    """With Lambda_tilde carrying the weight and not the horizon, both parts
-    fail.
+    """Make sure that both H3b parts fail when Lambda_tilde leads the weight.
 
     Reference: manufactured truth on the data of the previous test with the
-    roles reversed: ``w* = 0.5 1{x2 > 0.5}`` (so the weight tree's only split
-    is on Lambda_tilde = x2) and ``ln T = 3 x0 + 0.5 x2`` (x0 dominates the
-    horizon tree). The weight importance of x2 is then exactly 1.0 in every
-    resample (a single feature carries all the impurity decrease, 1.0 / 1.0),
-    so the interval is [1.0, 1.0] (the plan asked for >= 0.2; tightened by the
-    applied-mathematician, who verified it). That misses the band [0, 0.2):
-    ``pass`` is False and, as a fail, there is no inconclusive reason. D is
-    about -0.95, so its upper bound is at most -0.9 (observed at most -0.978
-    over 8 seeds), stability is exactly 0.0, and the combined result is not a
-    pass.
+    roles reversed: ``w* = 0.5 1{x2 > 0.5}`` (so the only split of the weight
+    tree is on Lambda_tilde = x2) and ``ln T = 3 x0 + 0.5 x2`` (x0 dominates
+    the horizon tree). The weight importance of x2 is then exactly 1.0 in every
+    resample (a single feature carries all the impurity decrease, 1.0 / 1.0).
+    So the interval is [1.0, 1.0]. The plan asked for >= 0.2, and the exact
+    value is a tighter check. That misses the band [0, 0.2): ``pass`` is False
+    and, as a fail, there is no inconclusive reason. D is about -0.95, so its
+    upper bound is at most -0.9 (at most -0.978 over 8 seeds in a separate
+    check). Stability is exactly 0.0, and the combined result is not a pass.
     """
 
     x, profile, curvature = _h3b_data(31)
@@ -3215,7 +3283,9 @@ def test_h3b_reversed_ordering_fails_both_parts() -> None:
 
 
 def test_h3b_construction_leaf_count_row_expansion_and_point_fit() -> None:
-    """The trees have 8 leaves, a state's draws stay together, and the point
+    """Make sure that the H3b trees, rows and point fit are correct.
+
+    The trees have 8 leaves, the draws of a state stay together, and the point
     fit is plain.
 
     Reference: (a) the estimator parameters, read from
@@ -3225,9 +3295,9 @@ def test_h3b_construction_leaf_count_row_expansion_and_point_fit() -> None:
     equal those of a ``DecisionTreeRegressor(max_leaf_nodes=8,
     random_state=seed)`` fitted in the test on the flattened rows, with the
     curvature as sample weight for the weight tree (scikit-learn is the
-    independent implementation). The comparison is by exact equality: both fits
-    run the same deterministic algorithm on identical inputs (the seed 20261005
-    is below 2**32, so ``sklearn_seed`` is the identity).
+    independent code). The comparison is by exact equality: both fits run the
+    same deterministic algorithm on identical inputs (the seed 20261005 is
+    below 2**32, so ``sklearn_seed`` is the identity).
     """
 
     tree_w, tree_t = _h3b_trees(CONFIG.seed)
@@ -3261,15 +3331,17 @@ def test_h3b_construction_leaf_count_row_expansion_and_point_fit() -> None:
 def test_h3b_degenerate_fits_are_counted_failed_resamples_and_not_zeros() -> (
     None
 ):
-    """A single-leaf tree has no importance: NaN in a resample (counted),
-    inconclusive if full-data.
+    """Make sure that a single-leaf tree counts as a failure, not a zero.
+
+    A single-leaf tree has no importance: NaN in a resample (counted), and
+    inconclusive if it is the full-data fit.
 
     Reference, all compared exactly:
 
     * (a) A constant ``w*``: the full-data weight tree has one leaf (checked
-      with the independent scikit-learn fit's ``get_n_leaves() == 1`` as a
-      premise), so the weight part is "not computable" (importance None, pass
-      False, reason naming the degenerate full-data fit).
+      with ``get_n_leaves() == 1`` of the independent scikit-learn fit, as a
+      premise). So the weight part is "not computable" (importance None, pass
+      False, reason that names the degenerate full-data fit).
       ``degenerate_fits.weight_tree`` equals the number of resamples (200:
       every resample is constant too), ``nan_resamples`` is 200, and the whole
       result is not a pass.
@@ -3277,8 +3349,8 @@ def test_h3b_degenerate_fits_are_counted_failed_resamples_and_not_zeros() -> (
       resample whose blocks miss all five states has a constant target and a
       single-leaf tree. The expected number of such resamples is replayed with
       ``block_resample_indices`` on the same generator (an independent use of
-      the tested helper), and must equal ``degenerate_fits.weight_tree`` and
-      the weight interval's ``n_failed_resamples``.
+      the tested helper). It must equal ``degenerate_fits.weight_tree`` and the
+      ``n_failed_resamples`` of the weight interval.
     * (c) A constant ``ln T`` makes D not computable and stability 0.0.
     """
 
@@ -3333,10 +3405,13 @@ def test_h3b_degenerate_fits_are_counted_failed_resamples_and_not_zeros() -> (
     )
 
 
-# ------------------------------------------------ WU-0002.8: H3c, H2c, wiring
+# H3c (regime excess error), H2c (the closed form beats simple rules) and
+# the wiring of h3_regimes.
 def test_h3c_ratio_of_means_paired_resampling_and_closed_bound() -> None:
-    """H3c is ``mean(A5) / mean(A4)`` with one index array, level 1 - 0.05/3;
-    pass iff hi <= 1.05.
+    """Make sure that H3c is a paired ratio of means with a closed bound.
+
+    H3c is ``mean(A5) / mean(A4)`` with one index array, at level 1 -
+    0.05/3. It passes if and only if hi <= 1.05.
 
     Reference:
 
@@ -3346,12 +3421,12 @@ def test_h3c_ratio_of_means_paired_resampling_and_closed_bound() -> None:
       no pass (the bound 1.2 exceeds 1.05).
     * (b) A random pair (60 states, ``default_rng(21)``, A4 uniform on [1, 2],
       A5 = A4 (1 + 0.1 u) with u uniform): the point ratio equals ``np.mean(a5)
-      / np.mean(a4)`` (abs 1e-12) and the interval equals
+      / np.mean(a4)`` (abs 1e-12). The interval equals
       ``statistics.block_bootstrap`` of the ratio at ``make_rng(seed, system,
       "h3c-ratio")``, level 1 - 0.05/3, exactly (the same index array in the
       numerator and the denominator).
     * (c) The closed bound (an upper bound of exactly 1.05 passes) is tested
-      through ``criterion_verdict``, which has its own tests; the case A5 =
+      through ``criterion_verdict``, which has its own tests. The case A5 =
       1.05 A4 is exact only up to round-off, so it is not asserted exactly here
       (see ``test_h3c_closed_edge_at_exactly_1_05_passes`` for an exact case).
     * (d) Fewer than 50 states: pass False with the reason "n_states < 50".
@@ -3394,8 +3469,9 @@ def test_h3c_ratio_of_means_paired_resampling_and_closed_bound() -> None:
 
 
 def _scores(**state_mse: np.ndarray) -> dict[str, RuleScores]:
-    """Rule scores that carry only ``state_mse_ref`` (the field H2c and H3c
-    read).
+    """Return rule scores that carry only ``state_mse_ref``.
+
+    H2c and H3c read only that field.
     """
     return {
         name: RuleScores(
@@ -3413,11 +3489,11 @@ def _scores(**state_mse: np.ndarray) -> dict[str, RuleScores]:
 def _calibration(
     cp_sq: float, plp_sq: float, n: int = 6, draws: int = 2
 ) -> SplitData:
-    """A calibration split whose errors at H_ref (second of horizons 8, 30) are
-    fixed.
+    """Return a calibration split with fixed errors at H_ref.
 
-    The CP squared error is ``cp_sq`` and the PLP squared error is ``plp_sq``.
-    The other horizon holds a large value (100) that must never be read.
+    H_ref is the second of the horizons 8 and 30. The CP squared error is
+    ``cp_sq`` and the PLP squared error is ``plp_sq``. The other horizon holds
+    a large value (100) that must never be read.
     """
     cp = np.zeros((n, draws, 2))
     plp = np.zeros((n, draws, 2))
@@ -3448,27 +3524,27 @@ def _calibration(
 def test_h2c_chooses_the_better_single_forecaster_on_calibration_and_reports_a4o() -> (
     None
 ):
-    """The better single forecaster comes from the calibration split; A4o - A2
-    is reported only.
+    """Make sure that H2c picks the better single forecaster on calibration.
+
+    The difference A4o - A2 is reported only.
 
     Reference: hand-built data. The calibration squared errors at H_ref are
     0.25 for CP (A0) and 4.0 for PLP (A1), so the realized calibration MSEs are
-    0.25 and 4.0 and the choice is A0, although on the test scores A1 has the
-    smaller per-state MSE (0.1 against 0.2), which the old rule would have
-    picked. A tie (equal squares) goes to A0. The value at the other horizon
-    (100) must not be read: the column is located by the horizon value, not by
-    position. The entry ``A4_minus_A0`` exists and ``A4_minus_A1`` does not.
+    0.25 and 4.0 and the choice is A0. On the test scores A1 has the smaller
+    per-state MSE (0.1 against 0.2), which the old rule would have picked. A
+    tie (equal squares) goes to A0. The value at the other horizon (100) must
+    not be read: the column is located by the horizon value, not by position.
+    The entry ``A4_minus_A0`` exists and ``A4_minus_A1`` does not.
 
     ``A4o_minus_A2.mean`` is the hand mean of ``a4o - a2``. Tolerance
     ``abs=1e-12``: one reduction of 60 numbers (the six hand values tiled ten
     times, each of order 1), so round-off is below 60 * 1.1e-16 * 1 = 7e-15,
-    two orders under the tolerance. Its interval is at level 0.95, it carries
+    two orders under the tolerance. Its interval is at level 0.95, and it has
     ``role == "reported"`` and no ``pass``.
     """
 
-    # WU-0002.9 plan-listed edit: the six hand states are tiled ten times (60
-    # states), because each part now carries the 50-state minimum of DEC-0008
-    # A3; every mean is unchanged.
+    # The six hand states are tiled ten times (60 states), because each part
+    # has the 50-state minimum of the verdict guards. Every mean is the same.
     a2 = np.tile(np.array([1.0, 1.5, 2.0, 2.5, 3.0, 3.5]), 10)
     a4 = a2 - 0.5
     a4o = a2 - np.tile(np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6]), 10)
@@ -3486,9 +3562,9 @@ def test_h2c_chooses_the_better_single_forecaster_on_calibration_and_reports_a4o
     assert reported["mean"] == pytest.approx(
         -0.35, abs=1e-12
     )  # mean of -0.1 .. -0.6
-    # Review R4: counted bootstrap, same resamples as the other H2c parts (the
-    # generator make_rng(seed, system, "bootstrap", "H2c")), bitwise equal to
-    # the pre-existing block_bootstrap when nothing fails; failures would be
+    # Counted bootstrap, with the resamples of the other H2c parts (the
+    # generator make_rng(seed, system, "bootstrap", "H2c")). It is bitwise
+    # equal to the earlier block_bootstrap when nothing fails. Failures are
     # counted.
     reference = block_bootstrap(
         lambda idx: float(np.mean((a4o - a2)[idx])),
@@ -3530,10 +3606,11 @@ def test_h2c_chooses_the_better_single_forecaster_on_calibration_and_reports_a4o
 def test_h3_regimes_wiring_keys_and_arguments(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``h3_regimes`` returns exactly H3a, H3b, H3c and regime_curve, calling
-    the helpers.
+    """Make sure that ``h3_regimes`` returns H3a, H3b, H3c and regime_curve.
 
-    Reference: the key sets of the plan (D4), written out below; no ``p_eff``
+    It calls the helpers.
+
+    Reference: the key sets of the plan, written out below, and no ``p_eff``
     key anywhere. The helpers are checked against direct calls on the same
     arrays: H3c equals ``h3c_ratio`` of the scores, H3b equals
     ``h3b_importances`` of the construction arrays, and H3a uses the first
@@ -3553,6 +3630,7 @@ def test_h3_regimes_wiring_keys_and_arguments(
     n_test, n_con, n_hor, n_draws = 60, 80, 30, 2
 
     def moments_of(n: int) -> EnsembleMoments:
+        """Return ensemble moments for ``n`` states."""
         t = realizable_triples(
             rng, n // 3, n // 3, n - 2 * (n // 3), inside=(0.1, 0.9)
         )
@@ -3656,7 +3734,7 @@ def test_h3_regimes_wiring_keys_and_arguments(
         "reason",
         "n_events_per_regime",
         "n_censored_per_regime",
-    }  # WU-0004d, additive
+    }  # the event counts are new, and no earlier key changed
     assert set(out["H3b"]) == {
         "weight_lambda",
         "D",
@@ -3708,19 +3786,18 @@ def test_h3_regimes_wiring_keys_and_arguments(
 
 
 def test_h2c_a4o_minus_a2_counts_failed_resamples() -> None:
-    """A non-finite state in A4o - A2 makes resamples fail; they are counted,
-    not dropped (R4).
+    """Make sure that failed resamples of A4o - A2 are counted, not dropped.
 
     Reference: a hand-built situation. One of 60 states has a NaN squared error
     for A4o, so every resample that contains it has a NaN mean. With blocks of
-    5 over 60 states a resample misses it with probability about (1 - 5/56)^12
-    = 0.33, so many of the 200 resamples fail. The counted helper puts failures
-    at the unfavorable tail (``percentile_interval``): the bounds become
-    infinite once the count reaches ``floor((B - 1) a) + 1 = 5`` at B = 200,
-    level 0.95 (a = 0.025). The point estimate is NaN. The number of failures
-    equals a replay of the same resamples with ``block_resample_indices`` at
-    ``make_rng(config.seed, system, "bootstrap", "H2c")`` (an independent use
-    of the tested helper). Tolerance: exact.
+    5 over 60 states, a resample misses it with probability about (1 -
+    5/56)^12 = 0.33, so many of the 200 resamples fail. The counted helper
+    puts failures at the unfavorable tail (``percentile_interval``). The bounds
+    become infinite when the count reaches ``floor((B - 1) a) + 1 = 5`` at B =
+    200, level 0.95 (a = 0.025). The point estimate is NaN. The number of
+    failures equals a replay of the same resamples with
+    ``block_resample_indices`` at ``make_rng(config.seed, system, "bootstrap",
+    "H2c")`` (an independent use of the tested helper). Tolerance: exact.
     """
 
     n = 60
@@ -3745,8 +3822,9 @@ def test_h2c_a4o_minus_a2_counts_failed_resamples() -> None:
 
 
 def test_h2b_combined_verdict_uses_both_parts() -> None:
-    """H2b combines (i) and (ii): a straddling (i) is inconclusive, a failing
-    (i) fails (R2).
+    """Make sure that the H2b verdict combines parts (i) and (ii).
+
+    A straddling (i) is inconclusive and a failing (i) fails.
 
     Reference: hand-built outcomes with 60 states (above the 50-state minimum).
     Part (ii) is the tiled six-state table (every resample mean is at least
@@ -3755,10 +3833,11 @@ def test_h2b_combined_verdict_uses_both_parts() -> None:
 
     * (a) All states fixed at 0.5 for rho = 1% and 0.5 +- 0.125 (alternating by
       state) at 2%: the per-state Spearman is +1/-1 alternately, every block of
-      5 has mean +-0.2 and the resample means straddle 0, so (i) is
-      inconclusive ("interval meets band edge") although ``pass`` was False
-      before the fix. The combined verdict is inconclusive, ``pass`` False, and
-      the reason names ``noise`` and not ``library_change``.
+      5 has mean +-0.2 and the resample means straddle 0. So (i) is
+      inconclusive ("interval meets band edge"), although an earlier version
+      of the code gave ``pass`` False. The combined verdict is inconclusive,
+      ``pass`` False, and the reason names ``noise`` and not
+      ``library_change``.
     * (b) All states fall with rho: Spearman -1 in every resample, interval
       [-1, -1], entirely below the open band, so (i) fails. With (ii) missing
       (inconclusive), one fail still fails the criterion (v3 section 7):
@@ -3813,14 +3892,15 @@ def test_h2b_combined_verdict_uses_both_parts() -> None:
 
 
 def test_h3c_closed_edge_at_exactly_1_05_passes() -> None:
-    """The H3c bound is closed: an upper bound of exactly 1.05 passes (R5).
+    """Make sure that an H3c upper bound of exactly 1.05 passes.
 
-    Reference: DEC-0008 A1 (H3c closed, v3 section 2) and exact arithmetic.
-    With A4 = 20.0 and A5 = 21.0 in all 60 states, every resample mean is an
-    exact integer, so every resample ratio is the correctly rounded 21/20,
-    which is the float literal 1.05 (both are the nearest double to the real
-    number 1.05). The interval is [1.05, 1.05]: pass. A5 = 21.000001 gives a
-    ratio above the bound: not a pass (a fail, no reason). Tolerance: exact.
+    Reference: the boundary convention (H3c closed, v3 section 2) and exact
+    arithmetic. With A4 = 20.0 and A5 = 21.0 in all 60 states, every resample
+    mean is an exact integer. So every resample ratio is the correctly rounded
+    21/20, which is the float literal 1.05 (both are the nearest double to the
+    real number 1.05). The interval is [1.05, 1.05]: pass. A5 = 21.000001
+    gives a ratio above the bound: not a pass (a fail, no reason). Tolerance:
+    exact.
     """
 
     edge = h3c_ratio(np.full(60, 21.0), np.full(60, 20.0), CONFIG, SYSTEM)
@@ -3841,18 +3921,20 @@ def test_h3c_closed_edge_at_exactly_1_05_passes() -> None:
 def test_h3b_weight_band_is_open_at_0_2(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The weight-importance band is [0, 0.2): an upper bound of exactly 0.2 is
-    no pass (R5).
+    """Make sure that an H3b weight upper bound of exactly 0.2 does not pass.
 
-    Reference: DEC-0008 A1 (H3b weight band strict at 0.2, v3 section 2). The
-    interval of the weight column is replaced by the hand value (0.0, 0.2, 0)
-    through a wrapper around ``percentile_interval`` (first call, the weight
-    column; the second call, for D, is the real function), on the data of the
-    known-ordering test, where the real interval is [0, 0]. The unit under test
-    is the edge convention passed to ``criterion_verdict``. With upper 0.2 the
-    interval is not inside the open band and not entirely outside it, so the
-    result is inconclusive ("interval meets band edge"); with upper
-    0.19999999999999998 (the float below) it passes. Tolerance: exact.
+    The weight-importance band is [0, 0.2).
+
+    Reference: the boundary convention (H3b weight band strict at 0.2, v3
+    section 2). The interval of the weight column is replaced by the hand value
+    (0.0, 0.2, 0) through a wrapper around ``percentile_interval`` (first call,
+    the weight column. The second call, for D, is the real function), on the
+    data of the known-ordering test, where the real interval is [0, 0]. The
+    unit under test is the edge convention passed to ``criterion_verdict``.
+    With upper 0.2 the interval is not inside the open band and not entirely
+    outside it, so the result is inconclusive ("interval meets band edge").
+    With upper 0.19999999999999998 (the float below) it passes. Tolerance:
+    exact.
     """
     from lpcstudy import analysis
 
@@ -3867,6 +3949,7 @@ def test_h3b_weight_band_is_open_at_0_2(
         calls = []
 
         def fake(values, level, upper=upper, calls=calls):
+            """Return the hand interval on the first call, else the real one."""
             calls.append(1)
             return (
                 (0.0, float(upper), 0)
@@ -3884,22 +3967,23 @@ def test_h3b_weight_band_is_open_at_0_2(
             assert out["weight_lambda"]["reason"] == "interval meets band edge"
 
 
-# --------------------------- WU-0002.9: H1c, H2c, H2d and gain-bound verdicts
-# Plan checks V3 to V7 of WU-0002.9 with the main-session amendments (B1, N3,
-# N5). Every reference is a hand table, a closed-form value, a polyfit slope,
-# or the pre-existing ``block_bootstrap`` (an independent code path); nothing
-# is classified by the code under test.
+# Verdicts of H1c, H2c, H2d and the gain bound. Every reference is a hand
+# table, a closed-form value, a polyfit slope, or the earlier
+# ``block_bootstrap`` (an independent code path). The code under test
+# classifies nothing in a reference.
 
 
 def test_h1c_ratio_block_closed_band_edges_and_state_minimum() -> None:
-    """H1c band [0.8, 1.25] is closed; fewer than 50 states is inconclusive;
+    """Make sure that the H1c band edges and state minimum are correct.
+
+    The band [0.8, 1.25] is closed. Fewer than 50 states is inconclusive, and
     fewer than 10 gives no number.
 
-    Reference: hand cases (plan V4).
+    Reference: hand cases.
 
     * 60 ratios equal to 1.25 (0.8) give the interval [1.25, 1.25] ([0.8,
       0.8]): the median of 60 equal floats is that float exactly (an even count
-      averages x and x, which is x), so the interval touches the closed edge
+      averages x and x, which is x). So the interval touches the closed edge
       and passes. 1.5 is outside: fail.
     * Values alternating 0.7 and 1.0 (60 states) have resample medians in [0.7,
       1.0] and the 95% interval straddles 0.8: inconclusive "interval meets
@@ -3908,12 +3992,13 @@ def test_h1c_ratio_block_closed_band_edges_and_state_minimum() -> None:
       would pass, and the interval is still reported. Nine ratios give no
       median and no interval (None), with the same reason.
     * ``with_verdict=False`` (the CP) adds no verdict key.
-    * Two non-finite ratios among 60 finite ones are excluded and counted (N3).
+    * Two non-finite ratios among 60 finite ones are excluded and counted.
 
     Tolerance: all exact.
     """
 
     def block(value: float, n: int = 60) -> dict:
+        """Return the H1c ratio block of ``n`` equal values."""
         return h1c_ratio_block(np.full(n, value), CONFIG, SYSTEM)
 
     for value, ci, verdict in (
@@ -3975,16 +4060,15 @@ def test_h1c_ratio_block_closed_band_edges_and_state_minimum() -> None:
 def test_regression_h1c_h2c_h2d_numbers_equal_block_bootstrap_at_the_same_generator(
     n_states: int,
 ) -> None:
-    """Regression guard: the counted intervals equal the earlier
-    ``block_bootstrap`` bitwise (V7).
+    """Make sure that the counted intervals equal ``block_bootstrap`` bitwise.
 
-    This guards against the previous code path, which stays in
+    This is a regression guard against the earlier code path, which stays in
     ``lpcstudy.statistics``. With no failed resample, the estimate and both
     bounds of the H1c median (generator ``make_rng(seed, system, "bootstrap",
     "H1c")``), the H2c mean differences (``... "H2c"``) and the H2d excess
     (``... "H2d"``) are the same floats. The size 51 is the smoke size of the
     H1c PLP ratios. The synthetic data come from ``default_rng(11)``.
-    Tolerance: exact (``==``) on floats; non-finite ratios are excluded before
+    Tolerance: exact (``==``) on floats. Non-finite ratios are excluded before
     the median, so the reference runs on the finite ones.
     """
 
@@ -4037,19 +4121,20 @@ def test_regression_h1c_h2c_h2d_numbers_equal_block_bootstrap_at_the_same_genera
 def _horizon_stub(
     tables: dict[str, np.ndarray], growth: np.ndarray, h_max: int = 40
 ) -> Cell:
-    """A cell whose first-passage horizons at thresholds (0.1, 0.2, 0.3, 0.5)
-    are the tables.
+    """Build a cell whose first-passage horizons are the tables.
 
-    ``tables["PLP"]`` and ``tables["CP"]`` are ``(n, 4)`` integer first
-    horizons (0 = never). The root-mean-square error is a step function: 0.05
-    up to the first passage, then the midpoint between the crossed threshold
-    and the next one (1.0 above the last), so the first horizon above threshold
-    k is exactly the table entry (noise 0).
+    The thresholds are (0.1, 0.2, 0.3, 0.5). ``tables["PLP"]`` and
+    ``tables["CP"]`` are ``(n, 4)`` integer first horizons (0 = never), for
+    ``n`` states. The root-mean-square error is a step function: 0.05 up to the
+    first passage, then the midpoint between the crossed threshold and the next
+    one (1.0 above the last). So the first horizon above threshold k is exactly
+    the table entry (noise 0).
     """
     thetas = np.array([0.1, 0.2, 0.3, 0.5])
     levels = np.append((thetas[:-1] + thetas[1:]) / 2.0, 1.0)
 
     def curves(table: np.ndarray) -> np.ndarray:
+        """Return the r.m.s. error curves of a first-passage table."""
         out = np.full((len(table), h_max), 0.05)
         for i, row in enumerate(table):
             for k, first in enumerate(row):
@@ -4082,18 +4167,20 @@ def _horizon_stub(
 
 
 def _h1c_stub_world(n_good: int) -> tuple[Cell, float]:
-    """Build the H1c stub world; return the cell and the CP/PLP slope ratio.
+    """Build the H1c stub world, and return the cell and the slope ratio.
 
-    There are ``n_good`` good states (PLP horizons [10, 14, 17, 21] plus a
-    shift 0..4, growth set to 1/slope). Six more states follow: one with the
-    same horizon at every threshold (zero range), two censored with two events,
-    two with growth 0 and -0.1 (ineligible), and one with infinite growth
-    (whose ratio is inf). The CP horizons [6, 12, 16, 24] give the ratio
-    ``slope_cp / slope_plp``, about 1.6.
+    The ratio is that of the CP slope to the PLP slope. There are ``n_good``
+    good states (PLP horizons [10, 14, 17, 21] plus a shift 0..4, growth set
+    to 1/slope). Six more states follow: one with the same horizon at every
+    threshold (zero range), two censored with two events, two with growth 0
+    and -0.1 (ineligible), and one with infinite growth (whose ratio is inf).
+    The CP horizons [6, 12, 16, 24] give the ratio ``slope_cp / slope_plp``,
+    about 1.6.
     """
     thetas = np.log([0.1, 0.2, 0.3, 0.5])
 
     def slope(row: np.ndarray) -> float:
+        """Return the polyfit slope of a horizon row on ln(theta)."""
         return np.polyfit(thetas, row, 1)[0]
 
     plp_row, cp_row = np.array([10, 14, 17, 21]), np.array([6, 12, 16, 24])
@@ -4119,8 +4206,9 @@ def _h1c_stub_world(n_good: int) -> tuple[Cell, float]:
 def test_h1c_horizon_law_decides_on_the_plp_counts_exclusions_and_leaves_cp_without_verdict() -> (
     None
 ):
-    """H1c end to end on a stub cell: PLP verdict from the interval; CP
-    reported; exclusions counted.
+    """Make sure that H1c decides on PLP, counts exclusions, and reports CP.
+
+    The test runs end to end on a stub cell.
 
     Reference: hand-built first-passage tables and ``np.polyfit`` of T on
     ln(theta) (independent of ``ols_slope``). Good states have PLP horizons
@@ -4128,14 +4216,14 @@ def test_h1c_horizon_law_decides_on_the_plp_counts_exclusions_and_leaves_cp_with
     with growth set to 1/slope, so every PLP ratio is 1 to round-off (abs
     1e-12: a few operations of order 1). Their CP horizons [6, 12, 16, 24] give
     the ratio slope_cp/slope_plp, about 1.6, outside the band, and the CP must
-    carry no verdict.
+    have no verdict.
 
-    Extra states (the N3 count rules): two with growth <= 0, one with the same
+    Extra states for the count rules: two with growth <= 0, one with the same
     horizon at every threshold (zero range) and two censored with two events
-    (under three), all ineligible (5 in all); and one with infinite growth,
+    (under three), all ineligible (5 in all). One more has infinite growth,
     whose ratio is inf and is excluded as non-finite (1). With 60 good states
-    the PLP passes; with 40 good states it is inconclusive "n_states < 50"
-    although the numbers are reported. Counts are exact; the keys of CP are
+    the PLP passes. With 40 good states it is inconclusive "n_states < 50",
+    although the numbers are reported. Counts are exact, and the keys of CP are
     exactly those of the helper without a verdict.
     """
 
@@ -4158,7 +4246,7 @@ def test_h1c_horizon_law_decides_on_the_plp_counts_exclusions_and_leaves_cp_with
     assert (out["verdict"], out["reason"], out["pass"]) == ("pass", None, True)
     assert (
         out["n_failed_resamples"] == 0 and out["n_states"] == 60
-    )  # copied from the PLP (R2)
+    )  # copied from the PLP
     assert (
         cp["median_ratio"] == pytest.approx(cp_ratio, abs=1e-12)
         and cp_ratio > 1.25
@@ -4182,24 +4270,25 @@ def test_h1c_horizon_law_decides_on_the_plp_counts_exclusions_and_leaves_cp_with
 def test_h1c_horizon_law_capture_holds_the_per_state_ratios_and_reproduces_the_leaves() -> (
     None
 ):
-    """``capture`` (the dump's hook) gets the per-state ratios; the block on
-    them is the leaf.
+    """Make sure that ``capture`` gets the per-state H1c ratios.
+
+    ``capture`` is the hook of the dump. The block on the captured ratios is
+    the leaf.
 
     Reference: the stub world of the test above, decided by hand. States 0..59
-    are good and eligible; then a zero-range state, two censored states with
-    two events and two states with growth <= 0 are ineligible; the last state
+    are good and eligible. Then a zero-range state, two censored states with
+    two events and two states with growth <= 0 are ineligible. The last state
     has infinite growth, so its ratio is inf and it is eligible.
 
     * (i) ``eligible`` is that mask, ``ratio`` is NaN exactly where it is
       False, and the ratio of the good states is 1 to 1e-12 (a few operations
-      of order 1); ``thresholds`` is [0.1, 0.2, 0.3, 0.5].
+      of order 1). ``thresholds`` is [0.1, 0.2, 0.3, 0.5].
     * (ii) The returned block is the same with and without ``capture`` (JSON
       text).
     * (iii) **Dump-fidelity check** (reference: the production statistic
-      itself; not an independent verification of H1c). ``h1c_ratio_block``
-      applied to ``ratio[eligible]`` equals the PLP and CP leaves bitwise (same
-      function, same array, same generator label), apart from
-      ``n_ineligible_states``.
+      itself, not an independent check of H1c). ``h1c_ratio_block`` applied to
+      ``ratio[eligible]`` equals the PLP and CP leaves bitwise (same function,
+      same array, same generator label), apart from ``n_ineligible_states``.
 
     The independent parts are the hand-built mask and NaN placement and the
     ratio 1 to 1e-12. Everything else is exact.
@@ -4245,14 +4334,15 @@ def test_h1c_horizon_law_capture_holds_the_per_state_ratios_and_reproduces_the_l
 def test_h1a_library_scaling_capture_holds_the_seed_errors_and_reproduces_the_statistics() -> (
     None
 ):
-    """``capture`` gets the squared seed errors, sizes, levels and inverse
-    dimension.
+    """Make sure that ``capture`` gets the H1a seed errors and inputs.
+
+    It gets the squared seed errors, sizes, levels and inverse dimension.
 
     Reference: the synthetic world of the H1a tests (two noise levels, 300
     states, the five library sizes, the Gamma law of the local dimension, fixed
-    ``default_rng``). The squared seed errors are written into the cells by the
-    helper (``analog_seed = sqrt(sq)``); the dumped array is ``analog_seed **
-    2`` as production forms it, so it is compared to that, not to ``sq``.
+    ``default_rng``). The helper writes the squared seed errors into the cells
+    (``analog_seed = sqrt(sq)``). The dumped array is ``analog_seed ** 2`` as
+    production forms it, so it is compared to that, not to ``sq``.
 
     * (i) The returned block is the same with and without ``capture`` (JSON
       text).
@@ -4260,13 +4350,13 @@ def test_h1a_library_scaling_capture_holds_the_seed_errors_and_reproduces_the_st
       correction ``(k - 2) / ((k - 1) local_dim)`` at k = 20, written here).
     * (iii) The medians and the reference of the leaf are reproduced from the
       dumped arrays. This is a **dump-fidelity check** (reference: the
-      production statistic itself; not an independent verification of H1a). The
+      production statistic itself, not an independent check of H1a). The
       independent parts are the formula ``18 / (19 local_dim)`` and the
       hand-written filter, median and mean. ``sqrt(median(seed_sq[keep], 0))``
       equals ``median_seed_by_n_lib`` and ``mean(inverse_dim[keep])`` equals
-      ``inverse_dim_reference``, bitwise, with ``keep`` the states where every
-      ``seed_sq`` and ``inverse_dim`` is finite (one state is made non-finite
-      to exercise the filter). The fit statistics ``ratio`` and
+      ``inverse_dim_reference``, bitwise. Here ``keep`` is the states where
+      every ``seed_sq`` and ``inverse_dim`` is finite (one state is made
+      non-finite to exercise the filter). The fit statistics ``ratio`` and
       ``fitted_inverse_dim`` equal ``_median_fit_stats`` on the dumped arrays
       with the production generator label, bitwise.
 
@@ -4342,10 +4432,10 @@ def test_h1a_library_scaling_capture_holds_the_seed_errors_and_reproduces_the_st
 def _h2c_stub_scores(
     d_a2: np.ndarray, d_best: np.ndarray
 ) -> dict[str, RuleScores]:
-    """Scores for 60 states with A4 - A2 = ``d_a2`` and A4 - A0 = ``d_best``
-    exactly.
+    """Return scores for 60 states with set H2c differences.
 
-    The differences are small integers, so the arithmetic is exact.
+    The differences are exactly A4 - A2 = ``d_a2`` and A4 - A0 = ``d_best``.
+    They are small integers, so the arithmetic is exact.
     """
     n = len(d_a2)
     base = 5.0 + (np.arange(n) % 7)
@@ -4358,23 +4448,24 @@ def _h2c_stub_scores(
 def test_h2c_multi_part_verdicts_all_nine_combinations_and_the_open_edge() -> (
     None
 ):
-    """H2c: each part is pass (diff -1), fail (+1) or inconclusive
-    (straddling); 9 combinations.
+    """Make sure that the H2c verdict is correct for all nine combinations.
 
-    Reference (plan V3, V5): the hand table of v3 section 7 for two parts,
-    classified by counting labels: fail if either fails, pass if both pass,
-    else inconclusive; the reason lists the inconclusive parts and is None
+    Each part is pass (difference -1), fail (+1) or inconclusive (straddling).
+
+    Reference: the hand table of v3 section 7 for two parts, classified by
+    counting labels: fail if either fails, pass if both pass, else
+    inconclusive. The reason lists the inconclusive parts and is None
     otherwise. A part with a constant difference -1 (+1) has the interval [-1,
     -1] ([1, 1]) in every resample, so pass (fail). The alternating -1/+1
-    difference (60 states, block 5) has resample means S/60 with S even, so its
+    difference (60 states, block 5) has resample means S/60 with S even. So its
     2.5% quantile is strictly negative and its 97.5% quantile strictly
     positive: inconclusive "interval meets band edge" at any seed.
 
-    Open edge (V5, DEC-0008 A1): a difference identically 0 has the interval
-    [0, 0], which is not inside the open band (-inf, 0) and lies in its closed
-    complement: **fail**, for both parts. The best single forecaster is A0
-    (calibration 0.25 against 4.0). The top-level ``n_failed_resamples`` is 0.
-    Tolerance: exact.
+    Open edge (the boundary convention): a difference identically 0 has the
+    interval [0, 0], which is not inside the open band (-inf, 0) and lies in
+    its closed complement: **fail**, for both parts. The best single
+    forecaster is A0 (calibration 0.25 against 4.0). The top-level
+    ``n_failed_resamples`` is 0. Tolerance: exact.
     """
 
     n = 60
@@ -4451,25 +4542,26 @@ def test_h2c_multi_part_verdicts_all_nine_combinations_and_the_open_edge() -> (
 def test_h2d_closed_edge_at_one_tenth_through_the_real_percentile_interval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """H2d band (-inf, 0.10] is closed at 0.10, tested on the real interval
-    code (V6, B1).
+    """Make sure that the H2d band (-inf, 0.10] is closed at 0.10.
 
-    Reference: hand cases and the mathematician's exact construction.
+    The test uses the real interval code.
+
+    Reference: hand cases and an exact construction.
 
     * (a) A4 = A3 gives the excess 0 in every resample, so [0, 0] is inside the
       band: pass. A4 = 2 A3 gives exactly 1: [1, 1] is above 0.10: fail.
     * (b) No single resample value can equal 0.10 (fl(0.1) is not a multiple of
       2**-52, and y - 1.0 is exact there), but the interpolated 97.5% quantile
-      can. With 1950 values of lo = 0.09999999999999987 and 50 of lo + k *
-      2**-52 returned in place of the bootstrap (``bootstrap_values`` is
-      replaced; ``block_bootstrap_counted`` and ``percentile_interval`` are the
-      real code), the upper bound is 0.1 exactly for k = 25 (index 1999 * 0.975
-      = 1949.025, weight 0.025 on the step, 0.025 * 25 * 2**-52 = 0.625 *
-      2**-52, which lifts lo to fl(0.1)): pass. For k = 27 it is
+      can. The test replaces ``bootstrap_values`` and keeps the real
+      ``block_bootstrap_counted`` and ``percentile_interval``. The stub returns
+      1950 values of lo = 0.09999999999999987 and 50 of lo + k * 2**-52. For
+      k = 25 the upper bound is 0.1 exactly: pass. (The index is 1999 * 0.975 =
+      1949.025, and the weight 0.025 on the step gives 0.025 * 25 * 2**-52 =
+      0.625 * 2**-52, which lifts lo to fl(0.1).) For k = 27 it is
       0.10000000000000002, one ulp above the edge: inconclusive "interval meets
-      band edge". The values were checked once by running
-      ``percentile_interval`` before this test was relied on (k = 23:
-      0.09999999999999999, 24..26: 0.1, 27: 0.10000000000000002).
+      band edge". One run of ``percentile_interval`` checked the values before
+      this test was used (k = 23: 0.09999999999999999, 24..26: 0.1, 27:
+      0.10000000000000002).
     * (c) A spy on ``criterion_verdict`` records the band and the closedness
       that the function passes.
 
@@ -4541,15 +4633,17 @@ def test_h2d_closed_edge_at_one_tenth_through_the_real_percentile_interval(
 
 
 def test_gain_bound_has_no_bar_and_reports_each_screen() -> None:
-    """The gain bound has no ``pass`` or ``threshold``; the screens' counts are
+    """Make sure that the gain bound has no bar and reports each screen.
+
+    The result has no ``pass`` or ``threshold``. The counts of the screens are
     reported.
 
     Reference: a hand-built stub with cross moment 0 and zero means, so the
     oracle hybrid error is ``V = E_C E_P / (E_C + E_P)`` (closed form). Both
     forecasters have E = 0.05 from step T0 (r.m.s. 0.2236 > theta 0.2: first
     passage T0) and E = 0.09 from T1 (V = 0.045 > 0.04 = theta^2, while at
-    0.05, V = 0.025 < 0.04): the hybrid crosses at T1 and the gain is T1 - T0.
-    Growth 0.05 gives the bound ln2 / 0.1 = 6.93 and, with the +1 step
+    0.05, V = 0.025 < 0.04). So the hybrid crosses at T1 and the gain is T1 -
+    T0. Growth 0.05 gives the bound ln2 / 0.1 = 6.93 and, with the +1 step
     tolerance, 7.93: gains 5 and 3 are within, 10 is not.
 
     Seven states: three good (gains 5, 10, 3), one with CP censored, one with a
@@ -4627,28 +4721,26 @@ def test_gain_bound_has_no_bar_and_reports_each_screen() -> None:
     assert out["max_gain_lyapunov"] == pytest.approx(10.0 / 30.0, abs=1e-12)
 
 
-# ------------------------------------------------------------
-# WU-0002.11b: counters for the cases that were handled silently (DEF-0001,
-# inventory rows T3, N2, N3, N4, N6, N7). Every count is an exact integer from
-# a hand-built input; the values the counters sit beside are the earlier
-# code's (bitwise), checked in the older tests of this file and again below
-# where a closure of the old expression is available.
-# ------------------------------------------------------------
+# Counters for cases that the code once handled without a report. Every
+# count is an exact integer from a hand-built input. The values beside the
+# counters are bitwise those of the earlier code. The older tests of this
+# file check them, and the tests below check them again where a closure of
+# the old expression is available.
 def test_boot_returns_the_old_interval_and_the_dropped_count() -> None:
-    """B1 at the call site: ``_boot`` is ``block_bootstrap`` plus the NaN
-    count.
+    """Make sure that ``_boot`` is ``block_bootstrap`` plus the NaN count.
 
     Reference: ``statistics.block_bootstrap`` (separately tested against a
-    verbatim pre-refactor copy) at a fresh ``make_rng(CONFIG.seed, SYSTEM,
-    "bootstrap", "B1")`` (the integer seed ``CONFIG.seed + 3`` before
-    WU-0002.14), with a statistic that is NaN on calls 4, 11 and 25 of the 200
-    resamples (a fresh closure per function: the call order is the resamples,
-    then the point). The count is 3 by construction. Tolerance: none (``==``).
+    verbatim copy of the code before a refactor) at a fresh
+    ``make_rng(CONFIG.seed, SYSTEM, "bootstrap", "B1")``. The statistic is NaN
+    on calls 4, 11 and 25 of the 200 resamples (a fresh closure per function:
+    the call order is the resamples, then the point). The count is 3 by
+    construction. Tolerance: none (``==``).
     """
 
     x_values = np.random.default_rng(31).standard_normal(60)
 
     def nan_on(calls: set[int]):
+        """Return a mean statistic that is NaN on the given call numbers."""
         counter = itertools.count()
         return lambda idx: (
             float("nan")
@@ -4738,27 +4830,31 @@ def _stats_with_fit(monkeypatch: pytest.MonkeyPatch, fit) -> np.ndarray:
 def test_h1a_fit_at_a_bound_and_covariance_warnings_are_counted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """B2: a 2/d at a bound of ``curve_fit`` is flagged and ``OptimizeWarning``
-    are counted.
+    """Make sure that a 2/d at a fit bound and the warnings are counted.
+
+    A 2/d at a bound of ``curve_fit`` is flagged, and each ``OptimizeWarning``
+    is counted.
 
     Reference: hand-built fits. ``_fit_seed_law`` is replaced by stubs that
     return a chosen 2/d and emit a chosen number of ``OptimizeWarning`` (the
-    class scipy's ``curve_fit`` uses), so the expected counts are known by
+    class that scipy's ``curve_fit`` uses), so the expected counts are known by
     construction. The bounds are [0.01, 10.0] (``H1A_EXPONENT_BOUNDS``) and "at
     a bound" means within 1e-6 (``H1A_BOUND_TOL``): 0.01, 0.010000099 (distance
-    9.9e-8), 10.0 and 9.9999995 are flagged; 0.01001 (distance 1e-5), 9.99 and
+    9.9e-8), 10.0 and 9.9999995 are flagged. 0.01001 (distance 1e-5), 9.99 and
     0.5 are not.
 
     Tolerance: it comes from the solver, which keeps iterates strictly inside
     the bounds: an exponent constrained at 0.01 returned 0.0100000000250 (a
     distance of 2.5e-11), four orders below 1e-6. A different warning class is
-    re-issued (not swallowed), and a fit that returns NaN is not at a bound.
+    issued again (not swallowed), and a fit that returns NaN is not at a bound.
     The first three entries (ratio, fitted 1/d, floor) are those of the fit,
     bitwise.
     """
 
     def make_fit(two_over_d: float, n_optimize: int, n_other: int = 0):
+        """Return a fit stub with a set 2/d and warning counts."""
         def fit(sizes, medians):
+            """Emit the set warnings, then return the set fit."""
             for _ in range(n_optimize):
                 warnings.warn(
                     "Covariance of the parameters could not be estimated",
@@ -4802,6 +4898,7 @@ def test_h1a_fit_at_a_bound_and_covariance_warnings_are_counted(
     assert nan_fit[3] == 0.0 and nan_fit[4] == 0.0
 
     def raises(sizes, medians):
+        """Emit one OptimizeWarning, then raise ValueError."""
         warnings.warn("Covariance", OptimizeWarning)
         raise ValueError("non-finite residuals")
 
@@ -4812,17 +4909,19 @@ def test_h1a_fit_at_a_bound_and_covariance_warnings_are_counted(
 def test_h1a_real_fit_at_the_lower_bound_is_flagged_and_matches_the_warning_record() -> (
     None
 ):
-    """B2 on the real ``curve_fit``: data whose least-squares 2/d is below 0.01
-    is flagged.
+    """Make sure that a real fit below the lower bound 0.01 is flagged.
+
+    The fit is the real ``curve_fit``, on data whose least-squares 2/d is
+    below 0.01.
 
     Reference: the medians ``n^(-0.001) + 1e-8`` (a true exponent 2/d = 0.001,
     below the lower bound 0.01) on the three library sizes 1e3, 1e4, 1e5. The
     constrained fit ends at the bound (probe: 0.0100000000250), so the flag is
     1. The warning count is compared with an independent record of the warnings
-    of the same ``_fit_seed_law`` call made here with
-    ``warnings.catch_warnings(record=True)`` (three data points for three
+    of the same ``_fit_seed_law`` call, made here with
+    ``warnings.catch_warnings(record=True)``. Three data points for three
     parameters leave no degrees of freedom, so scipy warns that the covariance
-    cannot be estimated: expected 1). A well-determined data set (exponent 0.5
+    cannot be estimated: expected 1. A well-determined data set (exponent 0.5
     over 5 sizes) is not at a bound.
     """
 
@@ -4853,10 +4952,11 @@ def test_h1a_real_fit_at_the_lower_bound_is_flagged_and_matches_the_warning_reco
 def test_h1a_library_scaling_reports_the_bound_and_warning_counts_per_noise(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Wiring and regression guard (LPC.PC.21), not value evidence.
+    """Make sure that H1a reports the bound and warning counts per noise level.
 
-    Checks that ``by_noise[rho]`` carries point and resample counts, and that
-    the old keys are still those of the earlier bootstrap.
+    This is a wiring and regression guard, not value evidence. It checks that
+    ``by_noise[rho]`` has point and resample counts, and that the old keys are
+    still those of the earlier bootstrap.
 
     The counts are exact by construction: a fit stub always returns the lower
     bound (0.01) and emits one OptimizeWarning per call, so the point fit
@@ -4864,13 +4964,12 @@ def test_h1a_library_scaling_reports_the_bound_and_warning_counts_per_noise(
     ``ratio``, ``ratio_ci`` and ``n_failed_resamples`` with
     ``block_bootstrap_counted`` of the ratio helper compares the code with
     itself (the helper is ``_median_fit_stats(...)[0]``, and under the stub the
-    ratio is constant), so it only guards the wiring of the joint bootstrap.
-    The evidence that the H1a numbers are unchanged is the DEV-0 smoke
-    comparison (V1: 0 leaves changed) together with the older tests of this
-    file, which compare with an independent hand ratio and the hand median fit
-    (the hand-value ratio test and the heavy-tail recovery test of H1a).
-    Without the stub, on ordinary data, the real result has the same keys with
-    nonnegative integers.
+    ratio is constant). So it only guards the wiring of the joint bootstrap.
+    The evidence that the H1a numbers did not change is the DEV-0 smoke
+    comparison (0 leaves changed) and the older tests of this file, which
+    compare with an independent hand ratio and the hand median fit. Without the
+    stub, on ordinary data, the real result has the same keys with nonnegative
+    integers.
     """
 
     from lpcstudy import analysis
@@ -4882,6 +4981,7 @@ def test_h1a_library_scaling_reports_the_bound_and_warning_counts_per_noise(
     config = _config(200)
 
     def pinned(sizes, medians):
+        """Emit one OptimizeWarning and return the lower bound."""
         warnings.warn(
             "Covariance of the parameters could not be estimated",
             OptimizeWarning,
@@ -4922,23 +5022,24 @@ def test_h1a_library_scaling_reports_the_bound_and_warning_counts_per_noise(
 def test_h1b_counts_floored_states_among_the_regression_states_and_dropped_cp_resamples() -> (
     None
 ):
-    """B3: ``n_floored`` counts regression states with ``E e^2 - floor <
-    1e-12``; CP drops are counted.
+    """Make sure that H1b counts floored states and dropped CP resamples.
+
+    ``n_floored`` counts regression states with ``E e^2 - floor < 1e-12``.
 
     Reference: hand-built squared errors. PLP (floor 0): states 0, 1 and 2 have
-    E e^2 = 0.0, 5e-13 and exactly 1e-12; the first two are below the floor and
-    count, the third equals it and does not (the floor ``max(., 1e-12)``
+    E e^2 = 0.0, 5e-13 and exactly 1e-12. The first two are below the floor and
+    count. The third equals it and does not (the floor ``max(., 1e-12)``
     changes nothing there). State 9 has a NaN gain, so it is excluded from both
-    regressions and not counted even though its E e^2 is 0 (the count is over
+    regressions and not counted, although its E e^2 is 0 (the count is over
     the states of the regression). CP (floor ``copied = rho^2/k``): states 5
     and 6 have E e^2 equal to ``copied``, a difference of exactly 0.0, and
     count. Expected: PLP = 2, CP = 2, exact.
 
     The slopes and intervals equal ``block_bootstrap`` of the earlier
     expressions on the same arrays (the floored y values are finite, so no
-    resample fails and the counted PLP bootstrap is bitwise equal), and the
-    other states are untouched. A constant CP regressor (all x = 0) makes every
-    CP resample NaN: ``CP.n_dropped_resamples == B``.
+    resample fails and the counted PLP bootstrap is bitwise equal). The other
+    states do not change. A constant CP regressor (all x = 0) makes every CP
+    resample NaN: ``CP.n_dropped_resamples == B``.
     """
 
     config = _config(100)
@@ -4992,18 +5093,19 @@ def test_h1b_counts_floored_states_among_the_regression_states_and_dropped_cp_re
 def test_per_state_spearman_counted_reports_the_constant_states_and_h2b_carries_them() -> (
     None
 ):
-    """B3: states whose weight is the same at every noise level get 0 and are
-    counted.
+    """Make sure that states with a constant weight get 0 and are counted.
+
+    A constant state has the same weight at every noise level.
 
     Reference: the count is formed by hand as the number of rows with a single
     distinct value (an independent definition of "zero rank denominator"). Rows
-    0, 1 and 4 are constant; row 5 is tied only in part (not constant). The
-    correlations of the other rows are ``scipy.stats.spearmanr`` (independent),
-    the constant rows 0 by the stated convention; ``abs=1e-12`` (a rank
-    computation and one division). In ``h2b_knob_response`` the key
-    ``noise.n_constant_states`` is 3 and ``noise.n_dropped_resamples`` is 0 (a
-    mean of finite correlations cannot fail), and the mean of the per-state
-    values is the hand mean.
+    0, 1 and 4 are constant. Row 5 is tied only in part (not constant). The
+    correlations of the other rows are ``scipy.stats.spearmanr``
+    (independent), and the constant rows are 0 by the stated convention
+    (``abs=1e-12``: a rank computation and one division). In
+    ``h2b_knob_response`` the key ``noise.n_constant_states`` is 3 and
+    ``noise.n_dropped_resamples`` is 0 (a mean of finite correlations cannot
+    fail), and the mean of the per-state values is the hand mean.
     """
 
     levels = np.array([0.01, 0.02, 0.04])
@@ -5037,23 +5139,25 @@ def test_per_state_spearman_counted_reports_the_constant_states_and_h2b_carries_
     assert out["n_constant_states"] == 3 and out["n_dropped_resamples"] == 0
     assert (
         out["n_failed_resamples"] == 0
-    )  # WU-0002.9b: the A3 count, the alias above equals it
+    )  # the failure count of the verdict guards, equal to the alias
     assert out["mean_state_spearman"] == pytest.approx(
         np.mean(reference), abs=1e-12, rel=0
     )
 
 
 def test_h3a_counts_empty_regimes_and_degenerate_pairs() -> None:
-    """B3: ``n_empty_regimes`` (no test state) and ``n_degenerate_pairs`` (zero
-    log-rank variance).
+    """Make sure that H3a counts empty regimes and degenerate pairs.
+
+    An empty regime has no test state. A degenerate pair has zero log-rank
+    variance.
 
     Reference: a hand-built situation, K = 4. Regime 0 has 30 states with
-    events (geometric hazard 0.1, seed 41); regimes 2 and 3 have 30 states
-    each, all censored at 40; regime 1 has no state. Kaplan-Meier medians [5,
+    events (geometric hazard 0.1, seed 41). Regimes 2 and 3 have 30 states
+    each, all censored at 40. Regime 1 has no state. Kaplan-Meier medians [5,
     nan, 10, 20] give the order 0, 2, 3, 1 and the pairs (0, 2), (2, 3), (3,
-    1). The first has events in one group (variance positive); the second has
-    no event at all (variance exactly 0, a degenerate pair); the third contains
-    the empty regime (counted as empty, not as degenerate). So
+    1). The first has events in one group (variance positive). The second has
+    no event at all (variance exactly 0, a degenerate pair). The third has the
+    empty regime (counted as empty, not as degenerate). So
     ``n_empty_regimes == 1`` (K minus the regimes that occur, an independent
     definition), ``n_degenerate_pairs == 1`` and ``n_km_not_reached == 1``. A
     well-populated example has both counts 0. The raw p-values and reasons are
@@ -5105,10 +5209,9 @@ def _old_boot(
     rng: np.random.Generator,
     level: float = 0.95,
 ):
-    """Body of ``analysis._boot`` before WU-0002.9b (the independent
-    reference).
+    """Run the earlier body of ``analysis._boot`` (the independent reference).
 
-    It takes the generator that WU-0002.14 gave it in place of the integer
+    It takes a generator in place of the earlier integer seed
     ``config.seed + salt``.
     """
     return block_bootstrap_dropped(
@@ -5124,15 +5227,13 @@ def _old_boot(
 def _inject_first_call(
     monkeypatch: pytest.MonkeyPatch, failing: set[int], value: float
 ) -> None:
-    """Make the first ``analysis.bootstrap_values`` call fail on chosen
-    resamples.
+    """Make the first ``bootstrap_values`` call fail on chosen resamples.
 
     The statistic of the FIRST call returns ``value`` on the calls numbered
-    ``failing`` (0-based; calls 0..B-1 are the resamples, call B is the point
-    estimate). Later calls (part ii) are untouched. WU-0008.2a: H2b(i) calls
+    ``failing`` (0-based. Calls 0..B-1 are the resamples, and call B is the
+    point estimate). Later calls (part ii) do not change. H2b(i) calls
     ``bootstrap_values`` (the body of ``block_bootstrap_counted``) to keep the
-    resample values, so the injection point moved from the wrapper to its body;
-    the semantics are unchanged.
+    resample values, so the injection point is that body, not the wrapper.
     """
     from lpcstudy import analysis
 
@@ -5140,12 +5241,14 @@ def _inject_first_call(
     seen = {"calls": 0}
 
     def wrapper(statistic, *args, **kwargs):
+        """Make the first call fail on the chosen resamples."""
         seen["calls"] += 1
         if seen["calls"] > 1:
             return real(statistic, *args, **kwargs)
         count = {"n": 0}
 
         def faulty(idx):
+            """Return ``value`` on a failing call, else the statistic."""
             k = count["n"]
             count["n"] += 1
             return value if k in failing else statistic(idx)
@@ -5158,18 +5261,19 @@ def _inject_first_call(
 def test_h2b_noise_interval_is_bitwise_the_old_boot_interval_when_nothing_fails() -> (
     None
 ):
-    """WU-0002.9b (1): with all-finite resamples the H2b(i) interval equals the
-    old one bitwise.
+    """Make sure that H2b(i) equals the old interval when nothing fails.
+
+    The comparison is bitwise, with all resamples finite.
 
     Reference: a copy of the old ``_boot`` body (``block_bootstrap_dropped`` at
     ``make_rng(config.seed, system, "bootstrap", "H2b-noise")``,
     ``PRIMARY_LEVEL``), and a hand loop (``block_resample_indices`` then
-    ``np.nanquantile``). Both use the per-state correlations of the unchanged
-    ``_per_state_spearman_counted`` (the changed part is only the bootstrap
-    path).
+    ``np.nanquantile``). Both use the per-state correlations of
+    ``_per_state_spearman_counted``, which did not change (only the bootstrap
+    path changed).
 
     Tolerance: none, exact. With no failed resample the percentile computation
-    is the same ``np.quantile`` (``block_bootstrap_counted`` is documented
+    is the same ``np.quantile`` (``block_bootstrap_counted`` is documented as
     bitwise equal to ``block_bootstrap``). The failure count and its alias
     ``n_dropped_resamples`` are 0.
     """
@@ -5220,11 +5324,11 @@ def test_h2b_noise_interval_is_bitwise_the_old_boot_interval_when_nothing_fails(
 def test_h2b_noise_failed_resample_goes_to_the_a3_tail_and_threshold_gives_inconclusive(
     monkeypatch: pytest.MonkeyPatch, bad: float
 ) -> None:
-    """WU-0002.9b (2): a failed resample is counted, widens the interval, and
-    can force inconclusive.
+    """Make sure that a failed H2b(i) resample follows the failure rule.
 
-    A non-finite resample goes to the unfavorable tail; at the tail threshold
-    the verdict turns inconclusive (DEC-0008 A3, DEC-0012).
+    The failure is counted and widens the interval. At the tail threshold the
+    verdict turns inconclusive (the verdict guards). See DEC-0012 (shared
+    bootstrap and verdict helpers) in docs/agent/records/decisions.md.
 
     Reference: the threshold ``floor((B - 1) a) + 1`` with ``a = (1 -
     level)/2`` is formed in the test (B = 200, level ``1 - 0.05/3``: a =
@@ -5233,16 +5337,16 @@ def test_h2b_noise_failed_resample_goes_to_the_a3_tail_and_threshold_gives_incon
     * Part A: ``F = threshold - 1`` failures injected into random-looking data.
       The bounds equal ``np.quantile`` of the hand-built resample values with
       the failed ones set to -inf (lower) and +inf (upper), the definition of
-      the unfavorable tail (no quantile index reaches the failure, so both stay
-      finite and exact). ``n_failed_resamples == F``, and the alias
-      ``n_dropped_resamples`` carries the same value.
+      the unfavorable tail. No quantile index reaches the failure, so both stay
+      finite and exact. ``n_failed_resamples == F``, and the alias
+      ``n_dropped_resamples`` has the same value.
     * Part B: states that all rise (Spearman +1, every resample mean exactly 1,
-      interval [1, 1]). With ``F = threshold - 1`` the verdict is still a pass;
-      with ``F = threshold`` both bounds are infinite and the verdict is
+      interval [1, 1]). With ``F = threshold - 1`` the verdict is still a pass.
+      With ``F = threshold`` both bounds are infinite and the verdict is
       inconclusive with the reason of ``criterion_verdict`` (the old code
       dropped the failures and passed).
 
-    Tolerance: exact comparisons; the injected values are in the resamples, not
+    Tolerance: exact comparisons. The injected values are in the resamples, not
     in a computation.
     """
 
@@ -5324,29 +5428,27 @@ def test_h2b_noise_failed_resample_goes_to_the_a3_tail_and_threshold_gives_incon
             assert result["reason"].startswith("noise: ")
 
 
-# ----------------------------- WU-0008.2a: ci_mc_se at the five primary sites
+# The Monte Carlo error of the interval endpoints at the five primary sites.
 
 
 def test_ci_mc_se_is_persisted_at_the_five_primary_sites_and_only_there(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A2: ``ci_mc_se`` equals ``endpoint_mc_error`` of the same resample
-    values, exactly.
+    """Make sure that ``ci_mc_se`` is correct and only at the primary sites.
 
     The key reports the Monte Carlo standard error of the interval endpoints.
+    It equals ``endpoint_mc_error`` of the same resample values, exactly.
 
-    Reference: the values are recomputed in the test with
+    Reference: the values are computed again in the test with
     ``statistics.bootstrap_values`` at the documented generators (H3c
-    ``make_rng(seed, system, "h3c-ratio")``; H2b(i) ``make_rng(seed, system,
-    "bootstrap", "H2b-noise")``; H2b(ii) ``make_rng(seed, system,
-    "h2b-library-change", "0.01")``), and ``endpoint_mc_error`` is the helper
-    tested in ``test_statistics`` (E1 to E3). H2a(i) and H2a(ii) are checked by
-    spying on the helper: the array it receives for each part is the one the
-    reported interval is the percentile interval of (``percentile_interval`` of
-    that array equals ``ci``), and the key equals the helper's output on it.
-    The sites that are not primary carry no such key: this is asserted for the
-    reported H2b change and for each H2e noise level (H2c is not exercised
-    here). Tolerance: exact equality.
+    ``make_rng(seed, system, "h3c-ratio")``, H2b(i) ``make_rng(seed, system,
+    "bootstrap", "H2b-noise")``, H2b(ii) ``make_rng(seed, system,
+    "h2b-library-change", "0.01")``). ``endpoint_mc_error`` is tested in
+    ``test_statistics``. H2a(i) and H2a(ii) are checked by a spy on the helper:
+    ``percentile_interval`` of the array it gets for each part equals ``ci``,
+    and the key equals the output of the helper on it. The sites that are not
+    primary have no such key: this is asserted for the reported H2b change and
+    for each H2e noise level (H2c is not exercised here). Tolerance: exact.
     """
     from lpcstudy import analysis as an
 
@@ -5408,6 +5510,7 @@ def test_ci_mc_se_is_persisted_at_the_five_primary_sites_and_only_there(
     real = an.endpoint_mc_error
 
     def spy(array: np.ndarray, level: float):  # noqa: ANN202
+        """Record the array and level, then call the real function."""
         seen.append((np.array(array), level))
         return real(array, level)
 
@@ -5450,17 +5553,16 @@ def test_ci_mc_se_is_persisted_at_the_five_primary_sites_and_only_there(
 
 
 def test_stored_levels_are_found_on_real_producer_output() -> None:
-    """R8: ``budget.stored_levels`` is non-empty on the output of each real
-    producer.
+    """Make sure that ``budget.stored_levels`` finds levels in real output.
 
     Reference: the producers are called on small synthetic inputs of this file
-    (H1a, H1d, H2b, H2e, H3b, H3c) and the expected number of levels is written
+    (H1a, H1d, H2b, H2e, H3b, H3c). The expected number of levels is written
     out from the plan: one for H1a, H1d, H2b (``library_change``) and H3c, two
     for H3b (``weight_lambda`` and ``D``), and one per noise level for H2e
-    (two). A producer that renamed a key on a path of ``STORED_LEVEL_PATHS``
-    would make ``stored_levels`` return nothing and silently disable the
-    label's level cross-check (PRIME.4); every key of ``STORED_LEVEL_PATHS``
-    must be covered here. Each level equals the level of the row's role.
+    (two). If a producer renamed a key on a path of ``STORED_LEVEL_PATHS``,
+    ``stored_levels`` would return nothing, and the level cross-check of the
+    label would stop without a report. Every key of ``STORED_LEVEL_PATHS``
+    must be covered here. Each level equals the level of the role of the row.
     Tolerance: exact counts, levels within 1e-12.
     """
     from lpcstudy import analysis as an
@@ -5510,17 +5612,18 @@ def test_stored_levels_are_found_on_real_producer_output() -> None:
             ), row.key
 
 
-# ------------------------------------- WU-0002.14: the pairings are kept (P9)
+# Paired parts draw the same resamples from fresh generators.
 def test_h2c_parts_resample_with_identical_index_arrays() -> None:
-    """P9: the three H2c differences use the same resamples (a fresh generator
-    per part).
+    """Make sure that the three H2c differences use the same resamples.
 
-    Reference: with the A2 scores equal to the best single's (A0) and A4o equal
-    to A4, the three differences ``A4 - A2``, ``A4 - A0`` and ``A4o - A2`` are
-    the same array, so their intervals must be bitwise equal when every part
-    draws from its own fresh generator with the same labels (M4); a generator
+    Each part uses a fresh generator.
+
+    Reference: with the A2 scores equal to those of the best single (A0) and
+    A4o equal to A4, the three differences ``A4 - A2``, ``A4 - A0`` and ``A4o -
+    A2`` are the same array. So their intervals must be bitwise equal when each
+    part draws from its own fresh generator with the same labels. A generator
     shared across the parts would advance and give different intervals. The
-    premise that the test can see the difference is checked: the same statistic
+    test checks the premise that it can see the difference: the same statistic
     on a generator that has already drawn gives another interval. Tolerance:
     none (``==``).
     """
@@ -5554,15 +5657,16 @@ def test_h2c_parts_resample_with_identical_index_arrays() -> None:
 def test_qn_profiles_share_one_resample_set_from_a_fresh_generator_each(
     monkeypatch,
 ) -> None:
-    """P9: the oracle and deployable Q-N profiles bootstrap from identical
-    generator states.
+    """Make sure that both Q-N profiles bootstrap from the same generator state.
+
+    The profiles are the oracle and the deployable profile.
 
     Reference: ``qn_profile_block`` is replaced by a recorder (its numerical
-    content is tested elsewhere). The ``boot_seed`` it receives for each
-    profile must be a generator in the initial state of ``make_rng(seed,
-    system, "bootstrap", "Q-N")``: the same state for both profiles, equal to a
-    fresh one (a shared generator would have advanced). The data stubs only
-    supply shapes. Tolerance: none (bit-generator state equality).
+    content is tested elsewhere). The ``boot_seed`` it gets for each profile
+    must be a generator in the initial state of ``make_rng(seed, system,
+    "bootstrap", "Q-N")``: the same state for both profiles, equal to a fresh
+    one (a shared generator would have advanced). The data stubs only supply
+    shapes. Tolerance: none (bit-generator state equality).
     """
     from lpcstudy import analysis as an
 
@@ -5570,6 +5674,7 @@ def test_qn_profiles_share_one_resample_set_from_a_fresh_generator_each(
     states: list[dict] = []
 
     def record(*args, boot_seed, **kwargs):
+        """Record the generator state of ``boot_seed``."""
         states.append(boot_seed.bit_generator.state)
         return {}
 
@@ -5606,8 +5711,9 @@ def test_qn_profiles_share_one_resample_set_from_a_fresh_generator_each(
 def test_qn_noise_redundancy_records_the_dump_keys_without_a_key_that_is_also_a_prefix(
     monkeypatch,
 ) -> None:
-    """With a dump, ``qn_noise_redundancy`` records ``x_test``, ``w_star`` and
-    ``log_t`` per kind (R6, R10).
+    """Make sure that ``qn_noise_redundancy`` records the dump keys.
+
+    With a dump, it records ``x_test``, ``w_star`` and ``log_t`` per kind.
 
     Reference: the schema of ``lpcstudy/dump.py`` (written by hand in the
     test). Per kind (``oracle``, ``deployable``) the keys are ``x_test``,
@@ -5616,9 +5722,10 @@ def test_qn_noise_redundancy_records_the_dump_keys_without_a_key_that_is_also_a_
     ``domain``. ``qn_profile_block`` is a stub that fills ``capture`` with
     those target keys, so only the wiring of ``qn_noise_redundancy`` is under
     test. The key set is exact, and no key is also the ``/`` prefix of another
-    (a tree built from the keys must not collide: R6 renamed the input
-    ``log_horizon`` to ``log_t`` because it was also the folder of the target's
-    keys), so reverting the rename fails here. Tolerance: exact.
+    (a tree built from the keys must not collide). The input is named
+    ``log_t``, not ``log_horizon``, because ``log_horizon`` is also the folder
+    of the keys of the target. A return to the old name fails here. Tolerance:
+    exact.
     """
     from lpcstudy import analysis as an
 
@@ -5626,6 +5733,7 @@ def test_qn_noise_redundancy_records_the_dump_keys_without_a_key_that_is_also_a_
     targets = ("logit_w_interior", "w_zero_indicator", "log_horizon")
 
     def stub(*args, capture=None, **kwargs):
+        """Fill ``capture`` with zero arrays for each target key."""
         capture.update(
             {
                 f"{t}/{k}": np.zeros(n)
@@ -5686,24 +5794,26 @@ def test_qn_noise_redundancy_records_the_dump_keys_without_a_key_that_is_also_a_
 def test_qn_profile_block_capture_holds_the_predictions_and_changes_nothing() -> (
     None
 ):
-    """``capture`` (the state dump's hook) gets both models' predictions,
-    targets and domains.
+    """Make sure that ``capture`` gets the Q-N predictions and changes nothing.
 
-    Reference: independent fits in the test with the literal parameters of T2
-    (as in the Q-N test above; not ``qn_regressor``) on the same data.
-    ``pred3`` and ``pred4`` equal them exactly (the same deterministic fit of
-    the same library on the same arrays: no tolerance is claimed beyond
+    ``capture`` is the hook of the state dump. It gets the predictions of both
+    models, the targets and the domains.
+
+    Reference: independent fits in the test with the literal parameters of the
+    regressor test (as in the Q-N test above, not ``qn_regressor``) on the same
+    data. ``pred3`` and ``pred4`` equal them exactly (the same deterministic
+    fit of the same library on the same arrays: no tolerance is claimed beyond
     equality).
 
     * (i) The returned block is the same with and without ``capture`` (JSON
       text).
     * (ii) The target ``y`` is the logit of ``w*`` inside the interior and the
-      placeholder 0.0 outside it, the indicator, and the log horizon;
-      ``domain`` is the interior mask for the logit and all-True for the
+      placeholder 0.0 outside it, the indicator, and the log horizon.
+      ``domain`` is the interior mask for the logit and all True for the
       others.
     * (iii) ``analysis.delta_r2`` of the captured arrays on the domain rows
-      reproduces the ``delta_r2`` leaf bitwise (it is the same call on the same
-      arrays; b3 of the plan).
+      gives the ``delta_r2`` leaf bitwise (it is the same call on the same
+      arrays).
     """
 
     d = _qn_synthetic(500, 200, 31)
@@ -5722,6 +5832,7 @@ def test_qn_profile_block_capture_holds_the_predictions_and_changes_nothing() ->
     assert json.dumps(out, sort_keys=True) == json.dumps(plain, sort_keys=True)
 
     def fit_predict(cols, rows, y):
+        """Fit the reference regressor on ``cols`` and predict ``x_test``."""
         return _reference_fit_predict(d, cols, rows, y, d["x_test"])
 
     int_tr = (d["w_train"] > 0) & (d["w_train"] < 1)

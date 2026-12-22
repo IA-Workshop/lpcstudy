@@ -1,18 +1,20 @@
-"""Tests of ``tools/lpc_confirm.py``, the phase J verdict tool (WU-0054).
+"""Test ``tools/lpc_confirm.py``, the verdict tool of the phase J study.
 
-Synthetic seed sets only: every record, ``results.json`` and cache file is
-written here, with fake seed ids and no seed value. The reading rows are
-built by ``lpc_replicate.seed_rows`` (tested in
-``test_tools_lpc_replicate.py``); the row used is A drop-one, oracle,
-H=30, ``drop I: MSE ratio``, whose words carry the 1.05 table's claims.
+Phase J is the confirmatory follow-on study, pre-registered in
+docs/study/preregistration_phase_j.md. The tests use synthetic seed sets
+only: every record, ``results.json`` and cache file is written here, with
+fake seed ids and no seed value. ``lpc_replicate.seed_rows`` builds the
+reading rows (tested in ``test_tools_lpc_replicate.py``). The row used is
+A drop-one, oracle, H=30, ``drop I: MSE ratio``, whose words carry the
+claims of the 1.05 table.
 
 Reference: verdicts computed by hand from the rule of the claim table
-(``docs/study/preregistration_phase_j/claims.json``) and the words'
-definitions (``substantial`` = ratio > 1.05, ``negligible`` = ratio <= 1.05,
-``small`` = 1 < ratio <= 1.05, ``undetermined`` = no claim). For the claim
-``ratio > 1.05``: ``substantial`` implies it, ``small`` and ``negligible``
-do not, and ``negligible`` contradicts ``substantial``. Tolerance: none
-(words, counts, exit codes).
+(``docs/study/preregistration_phase_j/claims.json``) and the definitions
+of the words (``substantial`` = ratio > 1.05, ``negligible`` = ratio <=
+1.05, ``small`` = 1 < ratio <= 1.05, ``undetermined`` = no claim). For the
+claim ``ratio > 1.05``, ``substantial`` implies it, ``small`` and
+``negligible`` do not, and ``negligible`` contradicts ``substantial``.
+Tolerance: none (words, counts, exit codes).
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ sys.path.insert(0, str(TOOLS))
 
 
 def _load(name: str):
+    """Load a tool module from ``tools/`` by its name."""
     spec = importlib.util.spec_from_file_location(name, TOOLS / f"{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -52,6 +55,7 @@ DEV_LABEL = "DEVELOPMENT ({seed_id}): exploratory, not a hypothesis test"
 
 
 def table(claim: str = "ratio > 1.05", systems=SYSTEMS) -> dict:
+    """Return a synthetic claim table with one claim."""
     return {
         "schema": tool.SCHEMA,
         "rule": "the rule (synthetic)",
@@ -80,7 +84,10 @@ def table(claim: str = "ratio > 1.05", systems=SYSTEMS) -> dict:
 
 
 def contrib_system(words: dict[str, str]) -> dict:
-    """A/D rows of one system: ``drop X: MSE ratio`` with the given words."""
+    """Return the A and D rows of one system with the given words.
+
+    Each row is ``drop X: MSE ratio``.
+    """
     return {
         "allocation": {
             "30": {
@@ -110,10 +117,12 @@ def write_seed(
     commit: str = "abc123",
     extra: dict[str, str] | None = None,
 ) -> Path:
-    """``<root>/<seed>/phasej/`` (run) and ``<root>/<seed>/contrib-x/``.
+    """Write the run folder and the contribution folder of one seed.
 
-    ``words`` maps a system to its ``drop I`` word; ``extra`` adds a
-    ``drop R`` word per system (a row outside the claim table).
+    The folders are ``<root>/<seed>/phasej/`` (run) and
+    ``<root>/<seed>/contrib-x/``. ``words`` maps a system to its ``drop I``
+    word. ``extra`` adds a ``drop R`` word per system (a row outside the claim
+    table).
     """
     run = root / seed / "phasej"
     (run / "cache").mkdir(parents=True)
@@ -175,8 +184,11 @@ def seed_set(
     sealed: bool = True,
     **kw,
 ) -> list[str]:
-    """Five seeds; seed k reads ``words[k]`` on both systems, and its
-    lorenz63 gate is ``gates[k]`` (rossler always passes)."""
+    """Write five seeds and return their folders.
+
+    Seed k reads ``words[k]`` on both systems. Its lorenz63 gate is
+    ``gates[k]``, and the rossler gate always passes.
+    """
     ids = SEALED if sealed else DEV
     gates = gates or [True] * len(words)
     return [
@@ -195,6 +207,7 @@ def seed_set(
 
 
 def run(tmp_path: Path, dirs: list[str], *flags: str, claims=None) -> tuple:
+    """Run the tool and return the exit code, record and output folder."""
     path = tmp_path / "claims.json"
     path.write_text(json.dumps(claims or table()))
     out = tmp_path / "out"
@@ -209,6 +222,7 @@ def run(tmp_path: Path, dirs: list[str], *flags: str, claims=None) -> tuple:
 
 
 def verdict_of(record: dict, system: str = "lorenz63") -> tuple[str, str]:
+    """Return the row verdict and the claim verdict of one system."""
     (row,) = [r for r in record["rows"] if r["system"] == system]
     (claim,) = [v for v in record["verdicts"] if v["system"] == system]
     return row["verdict"], claim["verdict"]
@@ -217,7 +231,7 @@ def verdict_of(record: dict, system: str = "lorenz63") -> tuple[str, str]:
 S, U, N = "substantial", "undetermined", "negligible"
 
 
-# ------------------------------------------------------------- the rule
+# The rule of the claim table.
 @pytest.mark.parametrize(
     ("words", "gates", "expected", "n_implying", "n_present"),
     [
@@ -241,11 +255,12 @@ S, U, N = "substantial", "undetermined", "negligible"
 def test_row_and_system_verdicts_on_five_sealed_seeds(
     tmp_path: Path, words, gates, expected, n_implying, n_present
 ) -> None:
-    """Hand-computed verdicts for lorenz63; rossler (gates pass) as a check.
+    """Make sure that the lorenz63 verdicts equal the hand verdicts.
 
-    The system verdict equals the row verdict (one row per system). Absent
-    seeds (failed lorenz63 gate) are not counted present on lorenz63 but are
-    present on rossler, so rossler reads every seed.
+    Rossler (all gates pass) is a check. The system verdict equals the row
+    verdict (one row per system). Absent seeds (failed lorenz63 gate) are not
+    counted present on lorenz63, but they are present on rossler, so rossler
+    reads every seed.
     """
     code, record, out = run(tmp_path, seed_set(tmp_path, words, gates))
     assert code == 0
@@ -266,8 +281,10 @@ def test_row_and_system_verdicts_on_five_sealed_seeds(
 def test_contradicting_pair_is_listed_and_beats_not_confirmable(
     tmp_path: Path,
 ) -> None:
-    """Three absent seeds and a contradicting pair among the two present:
-    "contradicted" (the rule's order: contradicted before not confirmable).
+    """Make sure that a contradicting pair gives "contradicted".
+
+    There are three absent seeds and a contradicting pair among the two
+    present. The order of the rule puts contradicted before not confirmable.
     """
     code, record, _ = run(
         tmp_path,
@@ -280,7 +297,7 @@ def test_contradicting_pair_is_listed_and_beats_not_confirmable(
 
 
 def test_claim_by_system_combines_rows() -> None:
-    """Hand table of the per-system rule."""
+    """Make sure that the per-system rule matches a hand table."""
     c, x, nc, n = (tool.CONFIRMED, tool.CONTRADICTED, tool.NOT_CONFIRMABLE,
                    tool.NOT_CONFIRMED)
     assert tool.system_verdict([c, c]) == c
@@ -290,9 +307,12 @@ def test_claim_by_system_combines_rows() -> None:
 
 
 def test_point_claims_never_contradict() -> None:
-    """Readings with point claims only: opposite sides of 1.05, no
-    contradiction; four imply ``ratio > 1.05`` (through the word, S3), so
-    the row is confirmed."""
+    """Make sure that point claims never give a contradiction.
+
+    The readings have point claims only, on opposite sides of 1.05, so there
+    is no contradiction. Four readings imply ``ratio > 1.05`` through the word,
+    so the row is confirmed.
+    """
     above = rep.Reading("p", (rep.Claim("ratio", ">", 1.05, "point"),), "p")
     below = rep.Reading("q", (rep.Claim("ratio", "<", 1.0, "point"),), "p")
     claim = rep.Claim("ratio", ">", 1.05)
@@ -304,8 +324,11 @@ def test_point_claims_never_contradict() -> None:
 
 
 def test_only_table_rows_are_reported(tmp_path: Path) -> None:
-    """A ``drop R`` row on every seed is outside the table: not in the
-    output (JSON rows or markdown)."""
+    """Make sure that only rows of the claim table are reported.
+
+    A ``drop R`` row on every seed is outside the table. It is not in the JSON
+    rows or the markdown.
+    """
     dirs = [
         str(write_seed(tmp_path, s, {x: S for x in SYSTEMS},
                        extra={x: "lowers" for x in SYSTEMS}))
@@ -319,7 +342,7 @@ def test_only_table_rows_are_reported(tmp_path: Path) -> None:
 
 
 def test_markdown_labels_every_table(tmp_path: Path) -> None:
-    """The label paragraph comes before every table of ``confirm.md``."""
+    """Make sure that a label paragraph is before each ``confirm.md`` table."""
     code, record, out = run(tmp_path, seed_set(tmp_path, [S] * 5))
     assert code == 0
     blocks = (out / "confirm.md").read_text().split("\n\n")
@@ -329,9 +352,12 @@ def test_markdown_labels_every_table(tmp_path: Path) -> None:
         assert record["label"] in blocks[i - 1]
 
 
-# ------------------------------------------------------------- refusals
+# Refusals.
 def test_missing_pre_registered_row_is_an_error(tmp_path: Path) -> None:
-    """A present seed without the row: exit 64, nothing written."""
+    """Make sure that a present seed without the row gives exit 64.
+
+    Nothing is written.
+    """
     dirs = seed_set(tmp_path, [S] * 5)
     claims = table()
     claims["claims"][0]["rows"][0]["item"] = "drop O: MSE ratio"
@@ -340,8 +366,11 @@ def test_missing_pre_registered_row_is_an_error(tmp_path: Path) -> None:
 
 
 def test_missing_row_on_an_absent_seed_is_not_an_error(tmp_path: Path) -> None:
-    """A seed whose lorenz63 gate failed and that has no lorenz63 rows is
-    absent there, not an error."""
+    """Make sure that a missing row on an absent seed is not an error.
+
+    The seed is absent on lorenz63 because its gate failed, and it has no
+    lorenz63 rows.
+    """
     dirs = seed_set(tmp_path, [S] * 4)
     last = write_seed(tmp_path, "CONF-9", {"rossler": S, "lorenz63": S},
                       gate={"lorenz63": False})
@@ -368,7 +397,7 @@ def test_missing_row_on_an_absent_seed_is_not_an_error(tmp_path: Path) -> None:
     ],
 )
 def test_refusals_write_nothing(tmp_path: Path, case: str) -> None:
-    """Each refusal: exit 64 and no output folder."""
+    """Make sure that each refusal gives exit 64 and no output folder."""
     flags: list[str] = []
     claims = None
     if case == "cache mismatch":
@@ -408,13 +437,16 @@ def test_refusals_write_nothing(tmp_path: Path, case: str) -> None:
     assert code == 64 and not out.exists()
 
 
-# ------------------------------------------------------------ rehearsal
+# Rehearsal on development seeds.
 def test_rehearsal_reports_a_cache_mismatch_and_labels_development(
     tmp_path: Path,
 ) -> None:
-    """Development seeds with ``--rehearsal``: exit 0, the cache mismatch of
-    one seed reported (not refused), the rehearsal label, and the gate
-    honored unless ``--ignore-gate``."""
+    """Make sure that a rehearsal reports a cache mismatch and the label.
+
+    On development seeds with ``--rehearsal``, the exit is 0. The cache
+    mismatch of one seed is reported, not refused. The output has the
+    rehearsal label, and the gate applies unless ``--ignore-gate`` is given.
+    """
     dirs = seed_set(tmp_path, [S] * 5, [True] * 3 + [False] * 2,
                     sealed=False)
     cache = Path(dirs[2]).parent / "phasej" / "cache" / "lyapunov.json"
@@ -432,19 +464,22 @@ def test_rehearsal_reports_a_cache_mismatch_and_labels_development(
 
 
 def test_rehearsal_on_two_seeds_runs(tmp_path: Path) -> None:
-    """N = 2 (the dress rehearsal): exit 0, every row not confirmable."""
+    """Make sure that N = 2 (the dress rehearsal) gives exit 0.
+
+    Every row is not confirmable.
+    """
     dirs = seed_set(tmp_path, [S] * 2, sealed=False)
     code, record, _ = run(tmp_path, dirs, "--rehearsal")
     assert code == 0
     assert {r["verdict"] for r in record["rows"]} == {"not confirmable"}
 
 
-# ---------------------------------------- source rows J-I1, J-C2 (seq 53)
-# Reference: the reading tables of claims.json (ledger seq 53), copied below
-# by hand. J-I1: substantial -> delta_r2 > 0; distinct but small -> 0 <
-# delta_r2 < 0.05; reduces -> delta_r2 < 0.05; undetermined -> none. J-C2:
-# above target (ci[0] > 0.10) -> false_trust > 0.10; below target (ci[1] <
-# 0.10) -> false_trust < 0.10; not determined -> none.
+# Source rows J-I1 and J-C2 (claim ids of claims.json, ledger seq 53).
+# Reference: the reading tables of claims.json, copied below by hand.
+# J-I1: substantial -> delta_r2 > 0. Distinct but small -> 0 < delta_r2 <
+# 0.05. Reduces -> delta_r2 < 0.05. Undetermined -> none.
+# J-C2: above target (ci[0] > 0.10) -> false_trust > 0.10. Below target
+# (ci[1] < 0.10) -> false_trust < 0.10. Not determined -> none.
 I1_PATH = (
     "systems/{s}/ablation/profile_conditions/deployable/logit_w_interior/"
     "leave_one_out/I"
@@ -470,12 +505,13 @@ READING_TABLES = {
 
 
 def test_source_claims_imply_and_contradict_by_hand() -> None:
-    """The threshold claims of the two reading tables, pair by pair.
+    """Make sure that the claims of the two reading tables match hand logic.
 
-    By hand: "reduces" (delta_r2 < 0.05) is compatible with "substantial"
-    (delta_r2 > 0) and does not imply delta_r2 > 0, so J-I1 is never
-    contradicted; "distinct but small" implies delta_r2 > 0. "above target"
-    and "below target" are disjoint; "not determined" claims nothing.
+    The check is pair by pair. By hand: "reduces" (delta_r2 < 0.05) is
+    compatible with "substantial" (delta_r2 > 0) and does not imply delta_r2 >
+    0, so J-I1 is never contradicted. "Distinct but small" implies delta_r2 >
+    0. "Above target" and "below target" are disjoint. "Not determined" claims
+    nothing.
     """
     table = {"reading_tables": READING_TABLES}
     i1 = tool.word_claims(table, "J-I1")
@@ -509,13 +545,17 @@ def test_source_claims_imply_and_contradict_by_hand() -> None:
     ],
 )
 def test_j_c2_word_from_the_interval(ci: list, word: str) -> None:
-    """Above if ci[0] > 0.10, below if ci[1] < 0.10, else not determined
-    (``None``: a non-finite bound, never beyond the target)."""
+    """Make sure that the J-C2 word follows the interval.
+
+    The word is above if ci[0] > 0.10, below if ci[1] < 0.10, else not
+    determined. A non-finite bound gives None, never beyond the target.
+    """
     words = tool.word_claims({"reading_tables": READING_TABLES}, "J-C2")
     assert tool.read_ci_threshold({"ci": ci}, words) == word
 
 
 def source_table() -> dict:
+    """Return a claim table with the source claims J-I1 and J-C2."""
     out = table(systems=("lorenz63",))
     out["claims"] += [
         {
@@ -556,8 +596,11 @@ def source_table() -> dict:
 def source_seeds(
     root: Path, i1_words: list, c2_cis: list, gates: list | None = None
 ) -> list[str]:
-    """Five sealed seeds with a J-I1 word (results.json) and a J-C2
-    interval (ce.json); lorenz63's gate per seed from ``gates``."""
+    """Write five sealed seeds with a J-I1 word and a J-C2 interval.
+
+    The J-I1 word is in results.json and the J-C2 interval in ce.json. The
+    lorenz63 gate of each seed comes from ``gates``.
+    """
     dirs = seed_set(root, [S] * 5, gates)
     for d, word, ci in zip(dirs, i1_words, c2_cis):
         folder = Path(d)
@@ -588,6 +631,7 @@ def source_seeds(
 
 
 def by_claim(record: dict, claim_id: str) -> tuple[str, dict]:
+    """Return the verdict and the row of one claim."""
     (row,) = [r for r in record["rows"] if r["claim_id"] == claim_id]
     (v,) = [v for v in record["verdicts"] if v["claim_id"] == claim_id]
     assert v["verdict"] == row["verdict"]
@@ -619,8 +663,10 @@ ABOVE, BELOW, ND = [0.12, 0.14], [0.05, 0.08], [0.09, 0.12]
 def test_source_rows_follow_the_rule(
     tmp_path: Path, i1_words, c2_cis, gates, i1, c2
 ) -> None:
-    """Hand-computed verdicts of the J-I1 and J-C2 rows under the rule; the
-    lorenz63 gate does not touch the rossler row."""
+    """Make sure that the J-I1 and J-C2 rows get the hand verdicts of the rule.
+
+    The lorenz63 gate does not touch the rossler row.
+    """
     dirs = source_seeds(tmp_path, i1_words, c2_cis, gates)
     code, record, out = run(tmp_path, dirs, claims=source_table())
     assert code == 0
@@ -632,7 +678,7 @@ def test_source_rows_follow_the_rule(
 
 
 def test_source_row_with_a_missing_path_is_an_error(tmp_path: Path) -> None:
-    """A present seed without the J-I1 leaf: exit 64, nothing written."""
+    """Make sure that a seed without the J-I1 leaf gives exit 64, no output."""
     dirs = source_seeds(tmp_path, ["substantial"] * 5, [ABOVE] * 5)
     results_path = Path(dirs[3]).parent / "phasej" / "results.json"
     results = json.loads(results_path.read_text())
@@ -643,8 +689,11 @@ def test_source_row_with_a_missing_path_is_an_error(tmp_path: Path) -> None:
 
 
 def test_source_table_refusals(tmp_path: Path) -> None:
-    """An unknown word, a table quantity unlike the claim's, a claim with no
-    reader: exit 64, nothing written."""
+    """Make sure that bad source tables give exit 64 and no output.
+
+    The cases are an unknown word, a table quantity unlike that of the claim,
+    and a claim with no reader.
+    """
     dirs = source_seeds(
         tmp_path / "a", ["substantial"] * 4 + ["large"], [ABOVE] * 5
     )
@@ -661,14 +710,17 @@ def test_source_table_refusals(tmp_path: Path) -> None:
     assert not out.exists()
 
 
-# ------------------------------------------- secondary v3 description (7a)
+# The secondary v3 description (pre-registration section 7a).
 def test_v3_description_lists_words_per_seed_and_counts(
     tmp_path: Path,
 ) -> None:
-    """A synthetic ``verdicts`` block: the word per seed and system, "gate
-    failed" where lorenz63's gate failed, "(missing)" counted, the counts
-    per word; no seed-level verdict, no combined word; the section 7a label
-    (sealed) or the rehearsal label.
+    """Make sure that the v3 description lists the words and the counts.
+
+    The input is a synthetic ``verdicts`` block. The output has the word per
+    seed and system, "gate failed" where the lorenz63 gate failed, "(missing)"
+    counted, and the counts per word. It has no seed-level verdict and no
+    combined word. It has the section 7a label (sealed) or the rehearsal
+    label.
 
     Reference: the hand-written block and expected rows below.
     """

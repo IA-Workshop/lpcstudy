@@ -1,4 +1,4 @@
-"""Shared builders of test data for the unit tests (WU-0010.2).
+"""Build shared test data for the unit tests.
 
 Several unit tests (oracle, allocation, experiments, dump) need an
 ``EnsembleMoments`` object: the table of averages (means, mean squares and cross
@@ -50,15 +50,13 @@ def realizable_triples(
     n_above: int,
     inside: tuple[float, float] = (0.0, 1.0),
 ) -> dict[str, np.ndarray]:
-    """Draw realizable second-moment triples ``(E_C, E_P, C)`` with a known
-    ``u``.
+    """Draw realizable second-moment triples ``(E_C, E_P, C)`` with known ``u``.
 
     ``E_C`` and ``E_P`` are the mean squared errors of CP and PLP, and ``C`` is
     their mean cross product. A triple is "realizable" when it could come from
     real error draws, which means the matrix ``[[E_C, C], [C, E_P]]`` is
-    positive semidefinite (a Gram matrix). The best blend weight ``u`` is
-    known by construction, so a test can compare it with what the code finds
-    (WU-0002.3).
+    positive semidefinite (a Gram matrix). The unclipped best weight ``u`` is
+    known by construction, so a test can compare it with what the code finds.
 
     The triples are manufactured in four steps. Draw the curvature ``c``
     (log-uniform on [1e-3, 10]), the optimal-value scale ``V_u / c`` (uniform
@@ -91,11 +89,12 @@ def realizable_triples(
 def moments_from_triples(
     e_c: np.ndarray, e_p: np.ndarray, cross: np.ndarray
 ) -> EnsembleMoments:
-    """Wrap ``(n_states, n_horizons)`` arrays of ``E_C``, ``E_P``, ``C`` as
-    moments.
+    """Wrap arrays of ``E_C``, ``E_P`` and ``C`` as moments.
 
-    The fields the blend weight does not use (means, seeds, noise sensitivity)
-    are filled with dummy values.
+    The arrays have the shape ``(n_states, n_horizons)``.
+
+    The fields that the blend weight does not use (means, seeds, noise
+    sensitivity) get placeholder values.
     """
     n_states, n_hor = e_c.shape
     return EnsembleMoments(

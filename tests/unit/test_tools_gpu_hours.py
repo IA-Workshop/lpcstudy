@@ -1,10 +1,11 @@
-"""Tests of ``tools/gpu_hours.py``, the weekly GPU-hour tally (WU-0012.3).
+"""Test ``tools/gpu_hours.py``, the weekly tally of GPU hours.
 
-The study may use at most 60 GPU-hours per week (rule LPC.AUTH.3). The tool adds
-up the GPU time recorded in ``run.meta.json`` files and refuses to start a run
-that could pass the cap. ``tools/run_preset.sh`` calls it before every preset
-run. These tests check the sums, the week boundaries, the cap boundary, the
-handling of unreadable files, and the wrapper's use of the tool.
+The study can use at most 60 GPU-hours per week (the cap of LPC.AUTH.3 in
+docs/agent/governance/). The tool adds up the GPU time recorded in
+``run.meta.json`` files and refuses to start a run that could pass the cap.
+``tools/run_preset.sh`` calls it before every preset run. These tests check
+the sums, the week boundaries, the cap boundary, the handling of unreadable
+files, and the use of the tool by the wrapper.
 
 Reference for every test: a hand sum, in integer seconds, of a fixture tree of
 ``run.meta.json`` files, written literally in the docstring or comment of each
@@ -16,9 +17,9 @@ expected values comes from the tool. The tool runs as a subprocess with
 
 Tolerance: none. All times have whole-second resolution, so the sums are exact
 integers and the comparison is equality. The cap boundary is tested at exactly
-60 h (passes) and at 60 h + 1 s (refuses). The wrapper tests (n) use the fake
-root of ``wrapper_helpers.FakeRoot`` with a recording fake ``gpu_hours.py``, a
-fake lock and a fake interpreter. The real tally is used only with
+60 h (passes) and at 60 h + 1 s (refuses). The wrapper tests use the fake
+root of ``wrapper_helpers.FakeRoot`` with a recording fake ``gpu_hours.py``,
+a fake lock and a fake interpreter. The real tally is used only with
 date-independent trees (empty, or one corrupt file), because the wrapper never
 passes ``--now``.
 """
@@ -48,8 +49,9 @@ def write_meta(
     device: str = "gpu",
     **extra: object,
 ) -> Path:
-    """Write a ``run.meta.json`` (schema ``lpcstudy.run-meta/1``) and return its
-    path.
+    """Write a ``run.meta.json`` and return its path.
+
+    The schema is ``lpcstudy.run-meta/1``.
 
     ``end=None`` writes a null end time, which means the run is still open.
     """
@@ -83,7 +85,7 @@ def gpu_hours(*args: str) -> subprocess.CompletedProcess[str]:
 def fields(done: subprocess.CompletedProcess[str]) -> dict[str, str]:
     """Parse the one stdout line ``key=value ...`` into a dictionary.
 
-    Also checks that the output is exactly one line.
+    The function also checks that the output is exactly one line.
     """
     lines = done.stdout.strip().splitlines()
     assert len(lines) == 1, done.stdout
@@ -91,13 +93,14 @@ def fields(done: subprocess.CompletedProcess[str]) -> dict[str, str]:
 
 
 def test_tool_is_executable() -> None:
-    """The script exists and has the executable bit (reference: ``os.stat``)."""
+    """Check that the script exists and has the executable bit (``os.stat``)."""
     assert os.access(TOOL, os.X_OK)
 
 
 def test_weekly_sum_matches_a_hand_sum(tmp_path: Path) -> None:
-    """Two roots, nested directories and a fixed "now" (a Wednesday of 2026-W42)
-    (l).
+    """Check the weekly sum of two roots against a hand sum.
+
+    The roots have nested directories, and "now" is fixed.
 
     ``--now 2026-10-14T12:00:00Z`` is a Wednesday. The week is
     [2026-10-12T00:00Z, 2026-10-19T00:00Z). Hand sums in integer seconds:
@@ -176,7 +179,7 @@ def test_weekly_sum_matches_a_hand_sum(tmp_path: Path) -> None:
 
 
 def test_run_crossing_the_end_boundary_is_split(tmp_path: Path) -> None:
-    """A run over a week boundary counts 2 h in each week.
+    """Check that a run over a week boundary counts 2 h in each week.
 
     The run is from Sunday 2026-10-18T22:00Z to Monday 10-19T02:00Z. Hand sum:
     W42 gets [22:00, 24:00) = 7200 s, and W43 gets [00:00, 02:00) = 7200 s. The
@@ -202,7 +205,7 @@ def test_run_crossing_the_end_boundary_is_split(tmp_path: Path) -> None:
 
 
 def test_iso_week_53_and_year_boundary(tmp_path: Path) -> None:
-    """The ISO week 53 and the year boundary are handled (l).
+    """Check the ISO week 53 and the year boundary.
 
     ``--now 2027-01-02T12:00:00Z`` is 2026-W53, which starts on Monday
     2026-12-28. Hand sums: X, gpu 2026-12-27T22:00Z to 12-28T03:00Z, counts
@@ -254,7 +257,7 @@ def test_iso_week_53_and_year_boundary(tmp_path: Path) -> None:
 
 
 def test_monday_midnight_belongs_to_the_new_week(tmp_path: Path) -> None:
-    """A run ending exactly at Monday 00:00Z adds 0 to the new week.
+    """Check that a run that ends at Monday 00:00Z adds 0 to the new week.
 
     A run starting there is counted. Hand sum: the interval is half-open,
     ``[start, end)``. So [10-11T23:00, 10-12T00:00) is last week (0), and
@@ -275,7 +278,9 @@ def test_monday_midnight_belongs_to_the_new_week(tmp_path: Path) -> None:
 
 
 def test_overlapping_roots_count_each_file_once(tmp_path: Path) -> None:
-    """The same root twice, and a root nested in another, count one run once.
+    """Check that overlapping roots count one run once.
+
+    The cases are the same root twice, and a root nested in another.
 
     The run is 3600 s long.
     """
@@ -303,7 +308,7 @@ def test_overlapping_roots_count_each_file_once(tmp_path: Path) -> None:
 def exact_run(tmp_path: Path, seconds: int) -> list[str]:
     """Write one closed gpu run of ``seconds`` from Monday 2026-10-12T00:00Z.
 
-    Returns the command-line options (root and "now") to use with it.
+    Return the command-line options (root and "now") to use with it.
     """
     end = (
         datetime(2026, 10, 12, tzinfo=timezone.utc) + timedelta(seconds=seconds)
@@ -329,8 +334,9 @@ def exact_run(tmp_path: Path, seconds: int) -> list[str]:
 def test_check_boundary_at_exactly_60_hours(
     tmp_path: Path, used: int, hours: str, code: int
 ) -> None:
-    """Used time plus reserved time above 216000 s refuses (65); exactly 60 h
-    passes (m).
+    """Check the cap at exactly 60 h: 60 h passes, and more refuses (65).
+
+    The refusal is for used time plus reserved time above 216000 s.
 
     Reference: the arithmetic of LPC.AUTH.3 (60 h = 216000 s). One run of
     ``used`` seconds starts on Monday 2026-10-12T00:00Z. The cases bracket the
@@ -354,7 +360,7 @@ def test_check_boundary_at_exactly_60_hours(
 def test_check_rejects_hours_outside_0_to_12(
     tmp_path: Path, hours: str
 ) -> None:
-    """The hours to reserve must be a number in [0, 12]; otherwise exit 64 (m).
+    """Check that hours to reserve outside [0, 12] give exit 64.
 
     The tool prints one stderr line.
     """
@@ -377,7 +383,7 @@ def test_check_rejects_hours_outside_0_to_12(
     ],
 )
 def test_usage_errors_exit_64(args: list[str]) -> None:
-    """Bad usage exits 64.
+    """Check that bad usage exits 64.
 
     Bad usage means a missing subcommand or ``--hours``, an unknown subcommand,
     a bad ``--now`` or a missing root.
@@ -389,7 +395,7 @@ def test_usage_errors_exit_64(args: list[str]) -> None:
 def corrupt_cases() -> list[tuple[str, str]]:
     """Return the name and file text of each unusable meta file.
 
-    They are built independently of the tool.
+    The cases are built independently of the tool.
     """
     good = {
         "schema": "lpcstudy.run-meta/1",
@@ -437,11 +443,11 @@ def corrupt_cases() -> list[tuple[str, str]]:
 def test_unusable_file_is_counted_named_and_refuses_check(
     tmp_path: Path, name: str, text: str
 ) -> None:
-    """An unusable file is counted and named by ``sum`` (exit 0), and ``check``
-    refuses (65) (m).
+    """Check that ``sum`` counts and names a bad file, and ``check`` refuses.
 
-    Reference: PRIME.4 and the plan: a file is never skipped silently. A valid
-    3600 s run beside it still counts: the corrupt file does not hide it.
+    ``sum`` exits 0, and ``check`` exits 65. Reference: the rule that a file
+    is never skipped silently. A valid 3600 s run beside it still counts, so
+    the corrupt file does not hide it.
     """
     bad = tmp_path / name / "run.meta.json"
     bad.parent.mkdir()
@@ -465,9 +471,9 @@ def test_unusable_file_is_counted_named_and_refuses_check(
 
 
 def test_symlinked_meta_is_not_followed_and_is_reported(tmp_path: Path) -> None:
-    """A symlinked ``run.meta.json`` is not read; it counts as unreadable.
+    """Check that a symlinked ``run.meta.json`` counts as unreadable.
 
-    It is not skipped silently.
+    The tool does not read it, and does not skip it silently.
     """
     real = write_meta(
         tmp_path / "real.json", "2026-10-12T08:00:00Z", "2026-10-12T09:00:00Z"
@@ -490,16 +496,14 @@ def test_symlinked_meta_is_not_followed_and_is_reported(tmp_path: Path) -> None:
 def test_unreadable_directory_is_counted_named_and_refuses_check(
     tmp_path: Path,
 ) -> None:
-    """A directory that cannot be listed is counted as unreadable (R2).
+    """Check that a directory that cannot be listed counts as unreadable.
 
-    ``check`` refuses it too.
-
-    Reference: PRIME.4 and the tool's own contract (nothing is skipped
-    silently). Hand sums: two gpu runs of 10 h (36000 s each) inside the week.
-    With one directory at mode 000, only the other is visible: 36000 s, with
-    unreadable=1. Before the fix the result was 36000 s and unreadable=0, exit 0
-    on ``check --hours 12``, which was a silent under-count of 10 h. Permissions
-    are restored afterwards.
+    ``check`` refuses it too. Reference: the contract of the tool, which
+    skips nothing silently. Hand sums: two gpu runs of 10 h (36000 s each)
+    inside the week. With one directory at mode 000, only the other is
+    visible: 36000 s, with unreadable=1. Without this rule, the result would
+    be unreadable=0 and exit 0 on ``check --hours 12``, a silent under-count
+    of 10 h. The test restores the permissions at the end.
     """
     write_meta(
         tmp_path / "seen" / "run.meta.json",
@@ -544,11 +548,10 @@ def run_git(cwd: Path, *args: str) -> None:
 
 
 def test_default_roots_are_the_runs_of_every_worktree(tmp_path: Path) -> None:
-    """Without ``--root`` the tool counts ``runs/`` of every worktree.
+    """Check that with no ``--root`` the tool counts ``runs/`` of all worktrees.
 
-    That means the main worktree and a linked one.
-
-    Reference: the plan ("all worktrees share one tally"). Hand sum: 3600 s in
+    The worktrees are the main worktree and a linked one. Reference: the
+    rule "all worktrees share one tally". Hand sum: 3600 s in
     the main worktree plus 7200 s in the linked one is 10800 s, in 2 runs. The
     tool is copied into the repository so that it finds its root from its own
     path.
@@ -592,10 +595,9 @@ def test_default_roots_are_the_runs_of_every_worktree(tmp_path: Path) -> None:
 def test_without_git_only_the_own_runs_are_counted_with_a_note(
     tmp_path: Path,
 ) -> None:
-    """Outside a git repository only ``<root>/runs`` is scanned, and a note says
-    so.
+    """Check that outside git only ``<root>/runs`` is scanned, with a note.
 
-    Reference: the plan (the fallback must not be silent).
+    Reference: the rule that the fallback must not be silent.
     """
     (tmp_path / "tools").mkdir()
     (tmp_path / "tools" / "gpu_hours.py").write_text(TOOL.read_text())
@@ -624,7 +626,7 @@ def test_without_git_only_the_own_runs_are_counted_with_a_note(
     assert "git worktree list failed" in done.stderr
 
 
-# --- (n) the wrapper calls the tally -----------------------------------------
+# The wrapper calls the tally.
 
 
 def lock_is_free(fake: FakeRoot) -> bool:
@@ -655,7 +657,9 @@ def cli_runs(fake: FakeRoot) -> list[dict]:
 def test_wrapper_calls_the_tally_before_pilot_and_stops_on_65(
     tmp_path: Path,
 ) -> None:
-    """A fake tally exiting 65 makes ``pilot`` exit 65; the CLI never runs (n).
+    """Check that a tally exit of 65 stops ``pilot`` with 65.
+
+    The command line never runs.
 
     Reference: the criterion text. The fake records its arguments: ``check
     --hours 12`` and no ``--now``. The lock is free afterwards, so the refusal
@@ -677,9 +681,9 @@ def test_wrapper_calls_the_tally_before_pilot_and_stops_on_65(
 
 
 def test_wrapper_propagates_64_from_the_tally(tmp_path: Path) -> None:
-    """Exit 64 from the tally is returned as 64.
+    """Check that the wrapper returns exit 64 of the tally as 64.
 
-    A child exit code of 64 or 65 is propagated.
+    The wrapper passes on a child exit code of 64 or 65.
     """
     fake = FakeRoot(tmp_path)
     done = fake.run(
@@ -694,7 +698,7 @@ def test_wrapper_propagates_64_from_the_tally(tmp_path: Path) -> None:
 
 
 def test_wrapper_tally_hours_per_device_and_preset(tmp_path: Path) -> None:
-    """The wrapper reserves hours per device and preset (n).
+    """Check the hours that the wrapper reserves for each device and preset.
 
     ``pilot --device cpu`` calls the tally with ``--hours 0``; smoke on the CPU
     does not call it. The pilot's background fake ends by itself (no sentinel),
@@ -715,7 +719,7 @@ def test_wrapper_tally_hours_per_device_and_preset(tmp_path: Path) -> None:
 def test_wrapper_with_the_real_tally_starts_on_an_empty_tree(
     tmp_path: Path,
 ) -> None:
-    """With the real tool and no ``run.meta.json`` anywhere, ``pilot`` starts.
+    """Check that ``pilot`` starts with the real tool and no meta file.
 
     It exits 0. The test does not depend on the date.
     """
@@ -734,7 +738,7 @@ def test_wrapper_with_the_real_tally_starts_on_an_empty_tree(
 def test_wrapper_with_the_real_tally_refuses_on_a_corrupt_file(
     tmp_path: Path,
 ) -> None:
-    """With the real tool and a corrupt file, ``pilot`` gives 65 (m, n).
+    """Check that ``pilot`` gives 65 with the real tool and a corrupt file.
 
     The file is named in the error output.
     """

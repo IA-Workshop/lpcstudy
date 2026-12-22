@@ -1,21 +1,29 @@
-"""Tests of experiment C of phase J (WU-0049, ``lpcstudy/joint_decisions.py``).
+"""Tests of ``lpcstudy/joint_decisions.py``, experiment C of phase J.
 
-The acceptance list of the plan as amended by the mathematics specification:
+The experiment asks if one profile of the four local predictability
+conditions informs both the allocation (the weight on the analog forecaster)
+and the horizon. The plan is section 4 C of
+docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md. The
+mathematics specification, docs/agent/notes/2026-10-26-phase-j-math-spec.md,
+amends it. The tests check:
 
-* the horizon of a policy: ``T - 1 <= T_c <= T`` and ``ceil(T_c)`` equals
-  ``oracle.characteristic_horizon`` exactly on hand-built curves, with
-  ``T_c = T - 1`` only where ``e_{T-1} = theta`` exactly (counted); ``T_c``
-  equals the analytic crossing of a log-linear curve;
-* the bottleneck skill identities: retained skill 1 for a bottleneck equal to
+* The horizon of a policy: ``T - 1 <= T_c <= T``, and ``ceil(T_c)`` equals
+  ``oracle.characteristic_horizon`` exactly on hand-built curves.
+  ``T_c = T - 1`` only where ``e_{T-1} = theta`` exactly (counted). ``T_c``
+  equals the analytic crossing of a log-linear curve. The *crossing time*
+  ``T_c`` is the time (steps) at which the RMS error of a hybrid first
+  exceeds ``theta``, by log-linear interpolation.
+* The bottleneck skill identities: retained skill 1 for a bottleneck equal to
   the full model, 0 for one equal to the constant, an exact manufactured
-  value in between, and the reading rules;
-* the A2 rebuild, the ``ln H`` interpolation, the Kaplan-Meier leaf quantile,
-  the false-trust rate, the cross-fitting folds and the per-row targets of
-  the learner, each against an independent reference.
+  value in between, and the reading rules.
+* The rebuild of the global weight (rule A2), the ``ln H`` interpolation,
+  the Kaplan-Meier leaf quantile, the false-trust rate, the cross-fitting
+  folds and the per-row targets of the learner, each against an independent
+  reference.
 
-The realized-horizon reproduction of the run's stored aggregates needs a
-dump: ``tests/integration/test_contribution_dump.py``. Random inputs come
-from fixed ``np.random.default_rng(<int>)``.
+The reproduction of the stored aggregates of a run needs a dump:
+``tests/integration/test_contribution_dump.py``. Random inputs come from
+fixed ``np.random.default_rng(<int>)``.
 """
 
 from __future__ import annotations
@@ -32,11 +40,11 @@ from lpcstudy.allocation import global_weight
 from lpcstudy.oracle import characteristic_horizon
 
 
-# ------------------------------------------------------- policy horizons
+# Policy horizons
 def test_policy_crossing_equals_the_analytic_log_linear_crossing() -> None:
     """``T_c`` of a per-draw weight on ``E = a^2 e^{2 lam H}`` curves.
 
-    With ``C = 0`` and ``rho = 0`` the policy's r.m.s. error is exactly
+    With ``C = 0`` and ``rho = 0`` the r.m.s. error of the policy is exactly
     ``A e^{lam H}``, ``A = sqrt(w^2 a_C^2 + (1 - w)^2 a_P^2)``, so the
     crossing is ``ln(theta / A) / lam``. Reference: that formula, and
     ``oracle.characteristic_horizon`` of the same curve for ``T`` (an
@@ -79,7 +87,7 @@ def test_policy_crossing_equals_the_analytic_log_linear_crossing() -> None:
 
 
 def test_crossing_bounds_ceiling_and_exact_theta_on_hand_built_curves() -> None:
-    """``T - 1 <= T_c <= T``; ``ceil(T_c) = T`` except at ``e_{T-1} = theta``.
+    """``T - 1 <= T_c <= T``, and ``ceil(T_c) = T`` unless e_{T-1} = theta.
 
     Hand-built r.m.s. curves ``(n, r, H)``: random increasing curves, one with
     ``e_{T-1} = theta`` exactly (``T_c = T - 1``, counted, the only entry where
@@ -123,11 +131,11 @@ def test_crossing_bounds_ceiling_and_exact_theta_on_hand_built_curves() -> None:
 
 
 def test_crossing_time_is_unchanged_for_the_oracle_hybrid() -> None:
-    """``crossing_time`` (WU-0048) now goes through ``rms_crossing``.
+    """``crossing_time`` of the oracle hybrid goes through ``rms_crossing``.
 
     Reference: the same curve through ``policy_crossing`` with the oracle
     weight ``w*`` on every column (the moment form at ``w*`` is ``V(w*)``).
-    Tolerance: exact for ``T`` and the event; 1e-12 relative for ``T_c``
+    Tolerance: exact for ``T`` and the event, 1e-12 relative for ``T_c``
     (``quad_mse`` at ``w*`` and ``V(w*)`` are the same expression).
     """
     rng = np.random.default_rng(4902)
@@ -148,9 +156,11 @@ def test_crossing_time_is_unchanged_for_the_oracle_hybrid() -> None:
     np.testing.assert_allclose(a.T_c[fin], b.T_c[fin, 0], rtol=1e-12)
 
 
-# ------------------------------------------------------------- weights
+# Weights
 def test_pooled_weight_equals_the_production_global_weight() -> None:
-    """A2 on ``1..H_max`` against ``allocation.global_weight`` (the run's A2).
+    """Rule A2 on ``1..H_max`` equals ``allocation.global_weight`` of the run.
+
+    Rule A2 is one global weight per system.
 
     Reference: the production function on an ``EnsembleMoments`` built by
     plain sample averages (``unit_helpers``). Tolerance: 1e-14 relative (two
@@ -171,7 +181,7 @@ def test_full_grid_weight_is_linear_in_log_h_and_exact_at_the_knots() -> None:
     """Interpolation in ``ln H``, constant beyond the end knots.
 
     Reference: ``np.interp`` on ``ln H`` row by row (an independent code).
-    Tolerance: exact at the knots (copied values); 1e-15 absolute elsewhere
+    Tolerance: exact at the knots (copied values), 1e-15 absolute elsewhere
     (one convex combination of numbers in [0, 1]).
     """
     rng = np.random.default_rng(4904)
@@ -189,11 +199,14 @@ def test_full_grid_weight_is_linear_in_log_h_and_exact_at_the_knots() -> None:
             assert np.all(out[i, j, 119:] == w[i, j, -1])
 
 
-# ----------------------------------------------------- KM and false trust
+# Kaplan-Meier quantiles and false trust
 def _brute_quantile(
     t: np.ndarray, event: np.ndarray, h_max: int, level: float
 ) -> float:
-    """Smallest H with #{event, T <= H} >= level n (censoring at H_max only)."""
+    """Return the smallest H with #{event, T <= H} >= level n.
+
+    Censoring is at H_max only.
+    """
     n = len(t)
     for h in range(1, h_max + 1):
         if np.sum(event & (t <= h)) >= level * n:
@@ -233,7 +246,7 @@ def test_km_leaf_quantile_matches_a_direct_count() -> None:
 
 
 def test_false_trust_never_counts_a_censored_path() -> None:
-    """Hand-built: ``T <= q`` counts only events; ties at ``q`` count.
+    """``T <= q`` counts only events, and ties at ``q`` count (hand cases).
 
     Reference: the cases enumerated by hand. Tolerance: exact.
     """
@@ -244,9 +257,9 @@ def test_false_trust_never_counts_a_censored_path() -> None:
     assert jd.false_trust(y, event, q).tolist() == [0.5]  # censored: never
 
 
-# ------------------------------------------------- bottleneck identities
+# Bottleneck identities
 def test_retained_skill_identities_and_readings() -> None:
-    """Retained skill is 1 for the full model, 0 for the constant, exact between.
+    """Retained skill is 1 for the full model, 0 for the constant, and exact.
 
     Manufactured losses: ``L(const) = 4``, ``L(F) = 2``, ``L(B) = 3.5`` per
     state give ``(4 - 3.5) / (4 - 2) = 0.25`` exactly in binary. The
@@ -285,7 +298,7 @@ def test_retained_skill_identities_and_readings() -> None:
 
 
 def test_c2_prediction_rule() -> None:
-    """The math-spec prediction is read from the bottleneck readings."""
+    """The predicted reading of the specification follows the bottleneck."""
 
     def record(text: str, ratio: float = 0.1) -> dict:
         return {"retained": {"reading": text, "ratio": ratio}}
@@ -342,7 +355,7 @@ def test_shapley_rank_is_the_spearman_of_the_shares() -> None:
     assert out["30"]["spearman"] == pytest.approx(-1.0, abs=1e-15)
 
 
-# ------------------------------------------------------------ fit helpers
+# Fit helpers
 def _job(n: int, r: int, y: np.ndarray, weight=None) -> cb.FitJob:
     rng = np.random.default_rng(4907)
     x = rng.standard_normal((n, r, 2))
@@ -363,7 +376,8 @@ def _job(n: int, r: int, y: np.ndarray, weight=None) -> cb.FitJob:
 def test_cross_fit_folds_partition_the_training_states() -> None:
     """Five contiguous time blocks, each predicted by a model not trained on it.
 
-    The weight is renormalized to mean 1 on the kept states (M-2). Reference:
+    The weight is renormalized to mean 1 on the kept states, as the
+    specification requires. Reference:
     set arithmetic. Tolerance: exact, and 1e-15 for the mean.
     """
     n = 53
@@ -396,8 +410,8 @@ def test_per_row_targets_are_paired_with_their_rows() -> None:
 
     Reference: ``HistGradientBoostingRegressor`` fitted directly on the
     flattened rows with the per-row targets and weight ``1/r`` (the
-    learner's own row weight), the same setting and seed. Tolerance: exact
-    (the same fit on the same data); the loss is checked against a hand
+    row weight of the learner), the same setting and seed. Tolerance: exact
+    (the same fit on the same data). The loss is checked against a hand
     pinball sum.
     """
     rng = np.random.default_rng(4908)
@@ -424,8 +438,9 @@ def test_per_row_targets_are_paired_with_their_rows() -> None:
 def test_coverage_accepts_a_target_per_entry() -> None:
     """``coverage`` with ``(n, r)`` targets equals the per-entry count.
 
-    Reference: a loop over the entries with the M-4 cap rule. Tolerance:
-    exact (counts).
+    Reference: a loop over the entries with the cap rule of the horizon
+    quantiles (count only predictions below the cap). Tolerance: exact
+    (counts).
     """
     rng = np.random.default_rng(4909)
     cap = math.log(100)
@@ -443,7 +458,7 @@ def test_coverage_accepts_a_target_per_entry() -> None:
     assert rec["coverage_below_cap"] == np.mean(hits)
 
 
-# ------------------------------------------- WU-0049b: deployable and L_w
+# Deployable profile and the L_w fit
 def _c2_record(forward: str, reverse: str) -> dict:
     return {
         "forward": {"retained": {"reading": forward}},
@@ -455,10 +470,10 @@ def test_retention_comparison_is_the_paired_difference() -> None:
     """Deployable minus oracle retained skill, exact on manufactured losses.
 
     Oracle ``(4, 3, 2)`` per state retains ``1/2``, deployable ``(4, 3.5,
-    2)`` retains ``1/4``: the difference is ``-1/4`` exactly on every
-    resample, so the interval is degenerate and reads "retains less";
-    identical triples give 0 and "no difference detected"; a row whose
-    reading is blocked on either profile reads not determined with that
+    2)`` retains ``1/4``. The difference is ``-1/4`` exactly on each
+    resample, so the interval is degenerate and reads "retains less".
+    Identical triples give 0 and "no difference detected". A row whose
+    reading is blocked on either profile reads not determined, with that
     reason. Reference: the hand values. Tolerance: exact (binary fractions).
     """
     n = 120
@@ -491,9 +506,9 @@ def test_retention_comparison_is_the_paired_difference() -> None:
 
 
 def test_unit_allocation_job_is_the_l_w_fit() -> None:
-    """``unit=True`` gives M-2 rule 2's fit: u, no sample weight, ``L_w`` loss.
+    """``unit=True`` gives the unit-weight fit: u, no sample weight, ``L_w``.
 
-    Reference: the definition of the WU-0048 ``W/<set>`` job. Exact.
+    Reference: the definition of the ``W/<set>`` job. Exact.
     """
     from types import SimpleNamespace
 
@@ -513,7 +528,7 @@ def test_unit_allocation_job_is_the_l_w_fit() -> None:
 
 
 def _moments_like(rng: np.random.Generator, n: int) -> tuple[np.ndarray, ...]:
-    """Moments of correlated draws (a valid Gram matrix per state)."""
+    """Return moments of correlated draws (a valid Gram matrix per state)."""
     e_c = rng.standard_normal((n, 50)) * rng.uniform(0.1, 1, (n, 1))
     e_p = 0.3 * e_c + rng.standard_normal((n, 50)) * 0.5
     return (e_c**2).mean(1), (e_p**2).mean(1), (e_c * e_p).mean(1)

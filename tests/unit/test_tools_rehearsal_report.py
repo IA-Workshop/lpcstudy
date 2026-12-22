@@ -1,37 +1,46 @@
-"""Tests of ``tools/rehearsal_report.py`` (WU-0003.3a; plan amendment 5, row
-.3a, acceptance f1 to f4).
+"""Tests of ``tools/rehearsal_report.py``, the rehearsal projection tool.
 
-The tool projects the confidence-interval half-widths of a small rehearsal
-(pilot) run to the full-size run. These tests check each piece of that
-projection against a reference that does not come from the tool itself. This is
-a DEVELOPMENT file; the tool needs owner review before freeze. The references:
+The tool projects the confidence-interval half-widths (hw) of a small
+rehearsal (pilot) run to the full-size run. The target precisions come from
+docs/study/proposal_and_methods_v3.md (v3), section 7. These tests check each
+part of the projection against a reference that does not come from the tool
+itself. The tool is a development tool. The references:
 
-* f1: the factors of the mathematics note ``2026-10-14-math-wu0003.md`` section
-  M3 as printed there (0.717, 0.555, 0.712, 0.552 and the ranges 0.504 to 0.712,
-  0.507 to 0.717, 0.434 to 0.712, 0.527 to 0.712), to half a unit of their last
-  printed digit (5e-4). Also the closed forms ``sqrt(n_run/n_full) x B x range``
-  written in the tests, to 1e-15, and the bootstrap factors 1.014 and 1.007
-  exactly.
-* f3: ``m3_projection.log``, the output of the mathematician's script (which is
-  never imported), parsed here. Half-widths and factors of all 54 rows of P0 and
-  P1 (DEV-0 pilots, extracted to ``fixtures/rehearsal_report/``, lpcstudy
-  1b20db9 and 5b3fd8f) are compared to half a unit of the last printed digit (4
-  decimals for half-widths, 3 for factors). The ratios to the v3 statements are
-  compared with the note's section M3 table (H2b(ii) 0.68 to 0.85, H2e 0.44 to
-  0.76, Q-N 0.45 to 1.2).
-* f4: the band edges (0.67 and 1.5) by hand on exactly representable numbers,
-  and the false-trigger rates against ``scipy.stats.norm`` (an independent
-  implementation of the normal CDF; the tool uses ``math.erf``) and the note's
-  "about 0.4%" and "about 7%".
-* kappa_E (the factor for the number of evaluation draws): the block variance
-  and influence series against naive loops with ``math.fsum``; kappa against the
-  closed forms 1 (no draw part) and ``sqrt(E_run/E_full)`` (no state part); and
-  the whole dump path against an independent loop implementation on a synthetic
-  dump (relative 1e-10: about 500 terms and 6 operations give round-off near
-  3e-13, with a margin of 300 for the centered series). The Monte Carlo test of
-  f2 is ``tests/slow/test_rehearsal_report_mc.py``.
+* Projection factors: the factors of the mathematics note
+  ``docs/agent/notes/2026-10-14-math-wu0003.md``, section M3, as printed
+  there (0.717, 0.555, 0.712, 0.552 and the ranges 0.504 to 0.712, 0.507 to
+  0.717, 0.434 to 0.712, 0.527 to 0.712), to half a unit of their last
+  printed digit (5e-4). Also the closed forms
+  ``sqrt(n_run/n_full) x B x range`` written in the tests, to 1e-15, and the
+  bootstrap factors 1.014 and 1.007 exactly.
+* Pilot projections: ``m3_projection.log``, the output of the script of the
+  note (never imported), parsed here. The hw values and factors of all 54
+  rows of P0 and P1 are compared to half a unit of the last printed digit
+  (4 decimals for hw, 3 for factors). P0 and P1 are the two DEV-0 pilots,
+  extracted to ``fixtures/rehearsal_report/`` (lpcstudy 1b20db9 and
+  5b3fd8f). The ratios to the v3 statements are compared with the M3 table
+  of the note (H2b(ii) 0.68 to 0.85, H2e 0.44 to 0.76, Q-N 0.45 to 1.2).
+* Readings: the band edges (0.67 and 1.5) by hand on exactly representable
+  numbers. The false-trigger rates are compared with ``scipy.stats.norm``,
+  an independent implementation of the normal CDF (the tool uses
+  ``math.erf``), and with the "about 0.4%" and "about 7%" of the note.
+* kappa_E, the factor for the number of evaluation draws: the block variance
+  and influence series against naive loops with ``math.fsum``. Kappa against
+  the closed forms 1 (no draw part) and ``sqrt(E_run/E_full)`` (no state
+  part). The whole dump path against an independent loop implementation on a
+  synthetic dump, to a relative 1e-10. About 500 terms and 6 operations give
+  round-off near 3e-13, with a margin of 300 for the centered series.
 
-Every test takes under 5 s (synthetic dumps of 500 states; no run output).
+The Monte Carlo test of the projection is
+``tests/slow/test_rehearsal_report_mc.py``.
+
+A *reading* compares a projected hw with the v3 precision statement. Reading
+(i) uses the sample-size factor alone. Reading (ii) uses the whole factor
+range, and is outside only if the whole range is outside the band [0.67, 1.5]
+times the v3 value. R1 is the pilot run and R5 the full-size run of the
+rehearsal.
+
+Every test takes under 5 s (synthetic dumps of 500 states, no run output).
 """
 
 from __future__ import annotations
@@ -74,11 +83,11 @@ SYSTEMS = ("lorenz63", "rossler", "chua")
 
 
 def rng_for(label: str) -> np.random.Generator:
-    """A generator from ``make_rng``, the project's only random source."""
+    """Return a generator from ``make_rng``, the only random source."""
     return make_rng(SEED, "test_rehearsal_report", label)
 
 
-# -------------------------------------------------------------------------- f1
+# Projection factors against the M3 table of the note.
 def test_factors_equal_the_note_table_to_printed_digits() -> None:
     """The projection factors equal the note's M3 table.
 
@@ -104,9 +113,7 @@ def test_factors_equal_the_note_table_to_printed_digits() -> None:
     half = 5e-4 + 1e-12
 
     def product(n_run, n_full, level, extra):
-        """The closed-form factor: sample-size factor x bootstrap factor x extra
-        factor.
-        """
+        """Return sample-size factor x bootstrap factor x extra factor."""
         return (
             rr.n_factor(n_run, n_full) * rr.b_factor(level, 500, 2000) * extra
         )
@@ -211,7 +218,7 @@ def test_specs_are_the_eighteen_rows_of_the_note_and_v7() -> None:
     assert len([s.label for s in rr.specs_for(cfg, None)]) == 22
 
 
-# -------------------------------------------------------------------------- f3
+# Pilot projections against the log of the script of the note.
 ROW = re.compile(
     r"^(?P<name>.{22}) (?P<system>\S+)\s+(?P<hw>\d\.\d{4}) +(?P<fl>\d\.\d{3})-"
     r"(?P<fh>\d\.\d{3}) +(?P<lo>\d\.\d{4})- *(?P<hi>\d\.\d{4})"
@@ -219,8 +226,9 @@ ROW = re.compile(
 
 
 def parse_log() -> dict[str, dict[tuple[str, str], dict[str, float]]]:
-    """The rows of ``m3_projection.log`` by pilot (``p0``, ``p1``), then by
-    (label, system).
+    """Return the rows of ``m3_projection.log`` by pilot, then by row.
+
+    The pilot keys are ``p0`` and ``p1``. The row keys are (label, system).
     """
     out: dict[str, dict[tuple[str, str], dict[str, float]]] = {}
     current = ""
@@ -242,8 +250,9 @@ def parse_log() -> dict[str, dict[tuple[str, str], dict[str, float]]]:
 
 
 def tool_rows(name: str, tmp_path: Path) -> dict[tuple[str, str], dict]:
-    """The tool's rows for a fixture. There is no dump, so the kappa range is
-    used, as the script did.
+    """Return the rows of the tool for a fixture.
+
+    There is no dump, so the tool uses the kappa range, as the script did.
     """
     rep = rr.Report()
     rr.run(
@@ -262,7 +271,7 @@ def tool_rows(name: str, tmp_path: Path) -> dict[tuple[str, str], dict]:
 def test_p0_p1_projections_equal_the_script_log(
     name: str, tmp_path: Path
 ) -> None:
-    """All 54 rows of each pilot equal the mathematician's log.
+    """All 54 rows of each pilot equal the log of the script.
 
     Reference: ``m3_projection.log``, produced by an independent script.
 
@@ -287,8 +296,7 @@ def test_p0_p1_projections_equal_the_script_log(
 
 
 def test_ratios_to_v3_equal_the_note_table(tmp_path: Path) -> None:
-    """The ratio ranges to the v3 statements over P0 and P1 equal the note's
-    table.
+    """The ratio ranges to v3 over P0 and P1 equal the table of the note.
 
     The note lists H2b(ii) 0.68 to 0.85, H2e 0.44 to 0.76 and Q-N 0.45 to 1.2.
 
@@ -346,15 +354,14 @@ def test_ratios_to_v3_equal_the_note_table(tmp_path: Path) -> None:
 def test_pilot_fixture_report_is_complete_but_for_kappa(
     tmp_path: Path, capsys
 ) -> None:
-    """Without a dump the range is used and shown; the dump itself is "not
-    computable".
+    """Without a dump, use and show the range. The dump is "not computable".
 
     The kappa range is printed as FALLBACK and counts as a computed row. Each
     system gets one "no dump" line, so the exit code is 2.
 
-    Reference: the arithmetic of the plan. There are 12 kappa_E parts (H2c
-    twice, H2d and H3c over 3 systems) and one "no dump" line per system
-    (amendment 8, H1: the range-governed rows themselves count as computed).
+    Reference: hand arithmetic. There are 12 kappa_E parts (H2c twice, H2d
+    and H3c over 3 systems) and one "no dump" line per system. A row that the
+    range governs counts as computed.
     Findings ("v3 precision not reproduced") never change the exit code, and no
     MISMATCH arises.
     """
@@ -369,7 +376,7 @@ def test_pilot_fixture_report_is_complete_but_for_kappa(
         "not a hypothesis test"
     )
     assert out.count("(FALLBACK)") == 12
-    # three systems without a dump, plus the closing count
+    # Three systems without a dump, plus the closing count.
     assert out.count("not computable: ") == 3 + 1
     assert "not computable: 3 item(s)" in out
     assert "kappa_E: the range [0.7071, 1] governs 12 of 12 parts" in out
@@ -383,8 +390,8 @@ def test_chua_p0_h2a_interior_pass_is_impossible(
 ) -> None:
     """The tool flags that Chua's H2a(ii) interior part cannot pass at P0.
 
-    The note (M3 pre-check) says this part needs ``|pc| < 0.1 - 0.1045 =
-    -0.005``, which no correlation can satisfy.
+    The pre-check in section M3 of the note says this part needs ``|pc| < 0.1 -
+    0.1045 = -0.005``, which no correlation can satisfy.
     """
     rr.main(
         [str(FIXTURES / "p0_pilot.json"), "--states", str(tmp_path / "none")]
@@ -394,9 +401,9 @@ def test_chua_p0_h2a_interior_pass_is_impossible(
     assert "pass needs |pc| < -0.005 .. -0.005; IMPOSSIBLE" in block
 
 
-# -------------------------------------------------------------------------- f4
+# Readings (i) and (ii) at the band edges, and the false-trigger rates.
 def test_reading_i_at_the_band_edges() -> None:
-    """Reading (i): the band edges 0.67 and 1.5 of the reference are inside.
+    """Make sure that reading (i) puts the band edges 0.67 and 1.5 inside.
 
     One floating-point step (ulp) beyond an edge is outside.
     """
@@ -416,7 +423,7 @@ def test_reading_i_at_the_band_edges() -> None:
 
 
 def test_reading_ii_at_the_band_edges() -> None:
-    """Reading (ii) against v3: the whole range must lie outside the band.
+    """Make sure that reading (ii) needs the whole range outside the band.
 
     A range that merely touches an edge counts as inside.
     """
@@ -437,7 +444,7 @@ def test_reading_ii_at_the_band_edges() -> None:
 
 
 def test_reading_ii_against_an_observed_value_at_the_edges() -> None:
-    """Reading (ii) against an observed full-size value.
+    """Read (ii) against an observed full-size value.
 
     A value below 0.67 x low or above 1.5 x high is outside; the edges are
     inside.
@@ -453,7 +460,7 @@ def test_reading_ii_against_an_observed_value_at_the_edges() -> None:
 
 
 def test_the_two_readings_differ_as_pf4_says() -> None:
-    """Readings (i) and (ii) can disagree, in either direction.
+    """Show that readings (i) and (ii) can disagree, in either direction.
 
     (i) fires and (ii) does not when the range reaches into the band. (ii) fires
     and (i) does not when the whole range is below the band but the n-only value
@@ -474,7 +481,7 @@ def test_the_two_readings_differ_as_pf4_says() -> None:
 
 
 def test_row_level_readings_on_a_hand_built_tree() -> None:
-    """The readings at the level of a whole report row.
+    """Check the readings at the level of a whole report row.
 
     H2b(ii) with an n-only ratio of 0.665 and a projected ratio of 0.665 x 1.014
     = 0.6743. Hand arithmetic: 0.665 < 0.67, so (i) fires; 0.6743 > 0.67, so
@@ -502,8 +509,9 @@ def test_row_level_readings_on_a_hand_built_tree() -> None:
 
 
 def test_false_trigger_rates_against_scipy() -> None:
-    """The two-sided rate at which the band fires by chance, for the note's
-    log-ratio SDs.
+    """Check the two-sided chance rate of a band trigger.
+
+    The log-ratio standard deviations (SDs) are those of the note.
 
     Reference: ``scipy.stats.norm`` (the tool uses ``math.erf``). Tolerance
     1e-12, since both are accurate to a few units in the last place. The note's
@@ -527,8 +535,9 @@ def test_false_trigger_rates_against_scipy() -> None:
 
 
 def test_false_trigger_rate_is_printed_per_part(capsys, tmp_path: Path) -> None:
-    """Every part line shows its rate: 0.4% for 66 of the 69 rows and 7.0% for
-    the three H3c rows.
+    """Every part line shows its false-trigger rate.
+
+    The rate is 0.4% for 66 of the 69 rows and 7.0% for the three H3c rows.
     """
     rr.main(
         [str(FIXTURES / "p1_pilot.json"), "--states", str(tmp_path / "none")]
@@ -540,10 +549,11 @@ def test_false_trigger_rate_is_printed_per_part(capsys, tmp_path: Path) -> None:
     )
 
 
-# ----------------------------------------------------------------------- kappa
+# The evaluation-draw factor kappa_E against loop implementations.
 def loop_block_variance(values: list[float], block: int) -> float:
-    """``b x`` the variance (ddof 0) of the overlapping block means, by loops
-    and ``fsum``.
+    """Return ``b x`` the variance of the overlapping block means.
+
+    The variance has ddof 0. The loops use ``fsum``.
     """
     n = len(values)
     mean = math.fsum(values) / n
@@ -598,8 +608,9 @@ def test_kappa_limits() -> None:
 
 
 def influence_by_hand(kind: str, a: list[float], b: list[float]) -> list[float]:
-    """The influence series by loops: the centered difference, or ``(a - R
-    b)/mean(b)``.
+    """Return the influence series, computed by loops.
+
+    The series is the centered difference, or ``(a - R b)/mean(b)``.
     """
     n = len(a)
     if kind == "diff":
@@ -640,11 +651,14 @@ def test_kappa_estimate_equals_a_loop_implementation(kind: str) -> None:
     assert math.sqrt(0.5) <= kappa <= 1.0
 
 
-# ----------------------------------------------------------------------- world
+# Synthetic run directories with dumps.
 def make_dump(
     system: str, n: int = 500, draws: int = 2, ref: int = 2
 ) -> dict[str, np.ndarray]:
-    """A synthetic dump with the arrays that the tool reads (schema /2 keys)."""
+    """Return a synthetic dump with the arrays that the tool reads.
+
+    The keys are those of dump schema version 2.
+    """
     g = rng_for(f"dump-{system}")
     e_c = 0.4 + g.gamma(4.0, 0.1, (n, 5))
     e_p = 0.3 + g.gamma(4.0, 0.1, (n, 5))
@@ -694,8 +708,10 @@ def write_run(
     mutate=None,
     dump_preset: dict | None = None,
 ) -> Path:
-    """A run directory: the P0 fixture with the kappa leaves recomputed from
-    synthetic dumps.
+    """Write a run directory and return its path.
+
+    The run is the P0 fixture, with the kappa leaves recomputed from synthetic
+    dumps.
     """
     res = json.loads((FIXTURES / "p0_pilot.json").read_text())
     if drop_block:
@@ -737,16 +753,15 @@ def write_run(
 
 
 def kappa_by_hand(system: str, kind: str, first: str, second: str) -> float:
-    """kappa_E for a system's synthetic dump by loops (V_i from the definition,
-    per draw).
+    """Return kappa_E for the synthetic dump of a system, computed by loops.
+
+    Each variance V_i comes from the definition, per draw.
     """
     arrays = make_dump(system)
     ref, n = 2, 500
 
     def draw_free(rule: str) -> list[float]:
-        """The draw-free per-state MSE of one rule, written out from the
-        definition.
-        """
+        """Return the draw-free per-state MSE of one rule."""
         out = []
         for i in range(n):
             ec, ep, cc = (
@@ -779,8 +794,12 @@ def kappa_by_hand(system: str, kind: str, first: str, second: str) -> float:
 
 
 def run_world(tmp_path: Path, capsys, **kwargs) -> tuple[int, str, dict]:
-    """Write a synthetic run, report it with ``--json``, and return (exit code,
-    stdout, parsed json).
+    """Write a synthetic run and report it with ``--json``.
+
+    Returns
+    -------
+    tuple[int, str, dict]
+        The exit code, the standard output and the parsed JSON.
     """
     tmp_path.mkdir(parents=True, exist_ok=True)
     run = write_run(tmp_path / "run", **kwargs)
@@ -792,10 +811,9 @@ def run_world(tmp_path: Path, capsys, **kwargs) -> tuple[int, str, dict]:
 def test_complete_pilot_with_dump_exits_zero_with_range_governed_rows(
     tmp_path: Path, capsys
 ) -> None:
-    """A complete pilot with dumps exits 0, and the kappa rows are
-    range-governed.
+    """A complete pilot with dumps exits 0, and the range governs kappa rows.
 
-    Amendment 8, H1: every row is computed (18 criteria, V7, every H3a pair),
+    Every row is computed (18 criteria, V7, every H3a pair),
     every reproduction check passes, and the 12 H2c, H2d and H3c rows are
     governed by the range (printed FALLBACK, labeled, counted as computed). The
     exit code is 0, nothing is "not computable", and the summary says that 12
@@ -849,7 +867,7 @@ def test_the_point_kappa_never_enters_a_projection(
 ) -> None:
     """A mutation test: the point kappa is information only.
 
-    Amendment 8, H3: replacing the point kappa by an absurd value changes only
+    A change of the point kappa to an absurd value changes only
     the information (the ``kappa`` block and the note text), not one projected
     number. Every other field of every row (factors, half-widths, relative
     half-widths, readings, rates) is compared as serialized JSON text, which
@@ -889,8 +907,9 @@ def test_the_point_kappa_never_enters_a_projection(
 
 
 def test_best_single_a0_uses_cp_alone(tmp_path: Path, capsys) -> None:
-    """With ``best_single = A0`` the second H2c row is A4 - A0, and V is E_C
-    (weight 1).
+    """Use CP alone when ``best_single = A0``.
+
+    The second H2c row is A4 - A0, and V is E_C (weight 1).
     """
     code, out, data = run_world(tmp_path, capsys, best="A0")
     assert code == 0, out
@@ -904,8 +923,9 @@ def test_best_single_a0_uses_cp_alone(tmp_path: Path, capsys) -> None:
 def test_dump_that_disagrees_with_the_results_is_a_mismatch(
     tmp_path: Path, capsys
 ) -> None:
-    """An H3c leaf off by a relative 1e-6 (the allowed bound is 1e-12) is a
-    MISMATCH: exit 1, and 1 beats 2.
+    """Make sure that an H3c leaf off by a relative 1e-6 is a MISMATCH.
+
+    The allowed bound is 1e-12. The exit code is 1, and 1 beats 2.
     """
     run = write_run(tmp_path / "run", scale_h3c=1.0 + 1e-6)
     code = rr.main([str(run)])
@@ -915,12 +935,11 @@ def test_dump_that_disagrees_with_the_results_is_a_mismatch(
     assert (
         out.count("  MISMATCH: ") == 3 and out.count("H3c ratio: dump") == 6
     )  # check line + defect
-    # R1: the mismatching dump is not used for H3c (no information value
-    # either); all 12 rows are
-    # range-governed (FALLBACK) in any case
+    # The dump that does not match is not used for H3c, not even for
+    # information. The range governs all 12 rows (FALLBACK) in any case.
     assert out.count("(FALLBACK)") == 12
-    # R12: the dump of a system with one failing leaf is not used for any of its
-    # four rows
+    # The dump of a system with one failing leaf is not used for any of its
+    # four rows.
     assert (
         out.count(
             "failed a check (H3c does not reproduce its results leaf); not used"
@@ -938,11 +957,10 @@ def test_dump_that_disagrees_with_the_results_is_a_mismatch(
 def test_mismatch_beats_not_computable_and_nothing_is_skipped(
     tmp_path: Path, capsys
 ) -> None:
-    """A MISMATCH outranks "not computable" in the exit code, and nothing is
-    skipped.
+    """A MISMATCH outranks "not computable", and nothing is skipped.
 
-    Rule G2: a MISMATCH together with an H3a pair whose p_raw is None and a
-    missing V7 block still exits 1. Without the mismatch the same run exits 2.
+    Exit-code rule: a MISMATCH together with an H3a pair whose p_raw is None and
+    a missing V7 block still exits 1. Without the mismatch the same run exits 2.
     """
 
     def edit(res: dict) -> None:
@@ -982,7 +1000,7 @@ def test_reproduction_bound_passes_at_half_and_fails_at_twice(
 
     A pass is a complete run (exit 0, no MISMATCH, information for all 12
     parts). A failure exits 1, and the failing dump gives no information value
-    for any row (0 of 12, review finding R12).
+    for any row (0 of 12).
     """
     run = write_run(tmp_path / "run", scale_h3c=scale)
     assert rr.main([str(run)]) == code
@@ -994,8 +1012,9 @@ def test_reproduction_bound_passes_at_half_and_fails_at_twice(
 
 
 def test_level_disagreement_is_a_mismatch(tmp_path: Path, capsys) -> None:
-    """The results say 95% where the table has 1 - 0.05/3 (H3c): a MISMATCH,
-    exit 1.
+    """Make sure that a wrong confidence level is a MISMATCH (exit 1).
+
+    The results say 95% where the table has 1 - 0.05/3 (H3c).
     """
     run = write_run(tmp_path / "run", h3c_level=0.95)
     assert rr.main([str(run)]) == 1
@@ -1005,8 +1024,9 @@ def test_level_disagreement_is_a_mismatch(tmp_path: Path, capsys) -> None:
 def test_dump_without_matching_seed_id_is_refused(
     tmp_path: Path, capsys
 ) -> None:
-    """A dump that records another seed id than the run is refused: exit 2 and a
-    stderr line.
+    """Refuse a dump that records another seed id than the run.
+
+    The exit code is 2, with one line on standard error.
     """
     run = write_run(tmp_path / "run", dump_seed="DEV-1")
     assert rr.main([str(run)]) == 2
@@ -1018,7 +1038,9 @@ def test_dump_without_matching_seed_id_is_refused(
 def test_non_development_run_is_refused(
     tmp_path: Path, capsys, edit: str
 ) -> None:
-    """A run is refused if its seed id is not DEV-n, its kind is not
+    """Refuse a run that is not a development run.
+
+    The tool refuses a run if its seed id is not DEV-n, its kind is not
     development, or its ids differ.
     """
     res = json.loads((FIXTURES / "p0_pilot.json").read_text())
@@ -1038,8 +1060,9 @@ def test_non_development_run_is_refused(
 def test_missing_block_and_bad_interval_are_listed_and_exit_two(
     tmp_path: Path, capsys
 ) -> None:
-    """A missing H1d block and a zero-width interval are "not computable"; the
-    rest is still printed.
+    """Mark a missing H1d block and a zero-width interval "not computable".
+
+    The tool still prints the other rows.
     """
     res = json.loads((FIXTURES / "p0_pilot.json").read_text())
     del res["systems"]["chua"]["H1d"]
@@ -1063,8 +1086,9 @@ def test_missing_block_and_bad_interval_are_listed_and_exit_two(
 
 
 def test_tool_does_not_modify_the_run_directory(tmp_path: Path) -> None:
-    """The tool is read-only: every file of the run directory is byte-identical
-    afterward.
+    """Make sure that the tool does not change the run directory.
+
+    Every file of the run directory is byte-identical afterward.
     """
     run = write_run(tmp_path / "run")
     before = {p: p.read_bytes() for p in sorted(run.rglob("*")) if p.is_file()}
@@ -1074,8 +1098,9 @@ def test_tool_does_not_modify_the_run_directory(tmp_path: Path) -> None:
 
 
 def test_script_runs_isolated(tmp_path: Path) -> None:
-    """``python -I tools/rehearsal_report.py`` works in isolated mode (it sets
-    its own path) and prints the label.
+    """Run ``python -I tools/rehearsal_report.py`` in isolated mode.
+
+    The script sets its own path and prints the label.
     """
     done = subprocess.run(
         [
@@ -1095,11 +1120,11 @@ def test_script_runs_isolated(tmp_path: Path) -> None:
     assert done.stdout.startswith("DEVELOPMENT (DEV-0)")
 
 
-# -------------------------------------------------------------------- R5 vs R1
+# A full-size run (R5) read against the projection of the pilot (R1).
 def observed_file(
     dest: Path, factors: dict[str, float], run_path: Path
 ) -> Path:
-    """A full-size results file for the ``--observed`` option.
+    """Write a full-size results file for the ``--observed`` option.
 
     The half-width of each listed label is ``factor x`` the n-only projection of
     the run. The intervals are centered on 0, since only the half-widths are
@@ -1142,7 +1167,7 @@ def observed_file(
 
 
 def test_observed_run_is_read_against_the_projection(tmp_path: Path) -> None:
-    """R5 (the full run) against R1 (the pilot): both readings, by hand.
+    """Read R5 (the full run) against R1 (the pilot), both readings, by hand.
 
     H1b has a point projection of 1.007 x nominal. An observed 1.2 x nominal is
     inside both readings; 2 x is outside both; 0.65 x nominal is outside (i) (<
@@ -1189,8 +1214,9 @@ def test_observed_run_is_read_against_the_projection(tmp_path: Path) -> None:
 
 
 def test_observed_run_must_be_full_and_development(tmp_path: Path) -> None:
-    """``--observed`` with a pilot run, or a non-development one, is refused
-    (exit 2).
+    """Refuse ``--observed`` with a pilot run or a non-development run.
+
+    The exit code is 2.
     """
     run = FIXTURES / "p0_pilot.json"
     with pytest.raises(rr.NotComputable, match="not 'full'"):
@@ -1208,7 +1234,7 @@ def test_observed_run_must_be_full_and_development(tmp_path: Path) -> None:
         rr.run(run, states_dir=tmp_path / "none", observed_path=bad)
 
 
-# ----------------------------------------------------------------- predictions
+# The pre-registered predictions of the pilot projections.
 def test_preregistered_predictions_are_checked_within_printed_precision(
     tmp_path: Path,
 ) -> None:
@@ -1227,7 +1253,7 @@ def test_preregistered_predictions_are_checked_within_printed_precision(
     def row_for(
         label: str, hw_full_over_v3: float, v3: float, factor: float
     ) -> dict:
-        """A row whose projected half-width is the given multiple of v3."""
+        """Return a row whose projected hw is the given multiple of v3."""
         spec = next(s for s in rr.specs_for(cfg, "A1") if s.label == label)
         hw = hw_full_over_v3 * v3 / factor
         block = {
@@ -1278,8 +1304,10 @@ def test_preregistered_predictions_are_checked_within_printed_precision(
 
 
 def test_qn_prediction_holds_iff_reading_ii_is_silent() -> None:
-    """The Q-N prediction ("undetermined by the projection") holds exactly when
-    reading (ii) is silent.
+    """The Q-N prediction holds if and only if reading (ii) is silent.
+
+    Q-N is the v3 estimate "how much does N add to the other three". Its
+    prediction is "undetermined by the projection".
 
     Hand arithmetic with v3 = 0.04 and the training range 0.61 to 1 times the
     point factor. A high end of 0.04 gives the range [0.0244, 0.04], which
@@ -1312,7 +1340,7 @@ def test_missing_block_length_is_not_computable_not_a_default(
 ) -> None:
     """A missing block length is counted, never replaced by a default.
 
-    Review finding R4: with no ``bootstrap_block`` in the configuration, kappa_E
+    With no ``bootstrap_block`` in the configuration, kappa_E
     falls back to the range (FALLBACK) and there is one "not computable" line
     per part (12). The exit code is 2, and the dump is not read with an invented
     block.
@@ -1331,8 +1359,9 @@ def test_missing_block_length_is_not_computable_not_a_default(
 def test_v7_rows_are_projected_like_the_sweep_criteria() -> None:
     """The V7 rows are projected like the sweep criteria.
 
-    Review finding R5: V7 (the median slope, and the efficiency at each noise
-    level) uses n_test_sweep, 95% and a bootstrap factor of 1.007.
+    V7 is the efficiency check of v3 section 6: the median slope, and the
+    efficiency at each noise level. It uses n_test_sweep, 95% and a bootstrap
+    factor of 1.007.
 
     Reference: the fixture's own V7 intervals and the closed form
     ``sqrt(300/1000) x 1.007`` (relative 1e-12, a product of three numbers).
@@ -1358,7 +1387,7 @@ def test_v7_rows_are_projected_like_the_sweep_criteria() -> None:
 
 
 def tool_rows_from(res: dict) -> dict[str, list[dict]]:
-    """The rows by system of a results tree held in memory (no dump)."""
+    """Return the rows by system of a results tree in memory (no dump)."""
     rep = rr.Report()
     cfg, full = res["config"], PRESETS["full"]
     out: dict[str, list[dict]] = {}
@@ -1371,8 +1400,7 @@ def tool_rows_from(res: dict) -> dict[str, list[dict]]:
 
 
 def test_h2c_is_printed_relative_to_its_mse_level() -> None:
-    """H2c is also printed as half-width over MSE level, with level = mean /
-    relative.
+    """Print H2c also as hw over MSE level, with level = mean / relative.
 
     Hand arithmetic: a mean of 0.02 and a relative value of 0.2 give a level of
     0.1, so a half-width of 0.01 prints as 0.1. The projection scales it by the
@@ -1397,17 +1425,19 @@ def test_h2c_is_printed_relative_to_its_mse_level() -> None:
         )
 
 
-# --------------------------------------------------------------------- G1: H3a
+# The H3a projection: log-rank p-values, Holm correction and readings.
 def erfc_p(chi: float) -> float:
-    """The one-degree-of-freedom chi-square survival function,
-    ``erfc(sqrt(x/2))`` (an exact closed form).
+    """Return the chi-square survival function for one degree of freedom.
+
+    The exact closed form is ``erfc(sqrt(x/2))``.
     """
     return math.erfc(math.sqrt(chi / 2.0))
 
 
 def test_production_alpha_is_read_from_the_source() -> None:
-    """The H3a bar is the constant of ``lpcstudy/analysis.py``, read as text,
-    and equals the imported one.
+    """Read the H3a bar from ``lpcstudy/analysis.py`` as text.
+
+    The value equals the imported constant.
     """
     from lpcstudy import analysis
 
@@ -1417,8 +1447,10 @@ def test_production_alpha_is_read_from_the_source() -> None:
 
 
 def test_holm_equals_production_and_hand_values() -> None:
-    """Holm step-down: the hand case (0.01, 0.04, 0.03) gives (0.03, 0.06,
-    0.06), and the tool equals production's function.
+    """Check the Holm step-down correction by hand and against production.
+
+    The hand case (0.01, 0.04, 0.03) gives (0.03, 0.06, 0.06). The tool equals
+    the production function.
     """
     from lpcstudy.statistics import holm_adjust
 
@@ -1481,8 +1513,9 @@ def test_h3a_tiny_p_is_a_lower_bound_and_counted_computed(p_raw: float) -> None:
 
 
 def test_h3a_none_is_not_computed() -> None:
-    """A p_raw of None (zero log-rank variance) is not computed, and no number
-    is invented.
+    """Mark a p_raw of None as not computed, and invent no number.
+
+    A p_raw of None comes from a zero log-rank variance.
     """
     got = rr.h3a_projection(None, 2.0)
     assert (
@@ -1493,8 +1526,9 @@ def test_h3a_none_is_not_computed() -> None:
 
 
 def h3a_tree(raw: list) -> tuple[dict, dict]:
-    """A results tree with an H3a block of ``len(raw)`` pairs, and the pilot
-    configuration.
+    """Return a results tree with ``len(raw)`` H3a pairs, and the config.
+
+    The configuration is the pilot configuration.
     """
     cfg = json.loads((FIXTURES / "p0_pilot.json").read_text())["config"]
     pairs = [[i + 1, i] for i in range(len(raw))]
@@ -1513,7 +1547,7 @@ def test_h3a_reading_reachable_not_reachable_and_not_determined() -> None:
       over 2 gives (2e-20, 0.0056), both below 0.01: reachable.
     * (1e-10, 0.1): chi2_pilot is 2.7055 and p_full = erfc(1.645) = 0.0200 >
       0.01: not reachable.
-    * A None pair: not determined, and the other pairs' values stay.
+    * A None pair: not determined, and the values of the other pairs stay.
     * (0.0, 1e-5): the tiny pair counts as computed; reachable.
     """
     full = PRESETS["full"]
@@ -1552,8 +1586,9 @@ def test_h3a_reading_reachable_not_reachable_and_not_determined() -> None:
 
 
 def test_h3a_missing_leaves_are_not_computable() -> None:
-    """An H3a block without ``logrank_p_raw``, or with unequal lengths, is "not
-    computable".
+    """Mark an H3a block "not computable" if its leaves are bad.
+
+    A bad block has no ``logrank_p_raw``, or lists of unequal lengths.
     """
     tree, cfg = h3a_tree([0.1, 0.2])
     with pytest.raises(rr.NotComputable):
@@ -1568,8 +1603,7 @@ def test_h3a_missing_leaves_are_not_computable() -> None:
 def test_h3a_is_printed_conditional_on_k_and_matches_a_hand_holm(
     tmp_path: Path, capsys
 ) -> None:
-    """H3a is printed conditional on the pilot's K, and matches a hand Holm
-    computation.
+    """Print H3a conditional on the pilot K, and match a hand Holm result.
 
     On the P0 fixture each system prints its pairs, the words "conditional on
     K_pilot", and a reading. The Chua largest projected Holm p equals a hand
@@ -1607,8 +1641,9 @@ def test_h3a_is_printed_conditional_on_k_and_matches_a_hand_holm(
 
 
 def test_h3a_tiny_and_none_pairs_in_the_report(tmp_path: Path, capsys) -> None:
-    """A tiny pair prints a lower bound and counts as computed; a None pair is
-    listed.
+    """Print a lower bound for a tiny pair, and list a None pair.
+
+    The tiny pair counts as computed.
 
     The tiny pair prints ">=". The None pair is listed as not computable (exit
     2), and the reading is "not determined".
@@ -1621,11 +1656,11 @@ def test_h3a_tiny_and_none_pairs_in_the_report(tmp_path: Path, capsys) -> None:
     out = capsys.readouterr().out
     assert code == 2
     assert "chi2 >= " in out
-    # R9: the valid strict bound, never "<= 0" (sf underflows to 0.0 at
-    # chi2_full about 2750)
+    # The valid strict bound, never "<= 0". The survival function underflows
+    # to 0.0 at chi2_full of about 2750.
     assert "p_full < 1e-300, Holm < " in out and "p_full <= " not in out
-    # R8: production writes None for an empty regime as well as for zero
-    # log-rank variance
+    # Production writes None for an empty regime and also for a zero
+    # log-rank variance.
     assert (
         "not computable: rossler H3a pair (1, 0): p_raw is None (empty regime "
         "or zero "
@@ -1641,10 +1676,11 @@ def test_h3a_tiny_and_none_pairs_in_the_report(tmp_path: Path, capsys) -> None:
     )
 
 
-# ------------------------------------------------------------------ G3: margin
+# The margin reading of H2a(ii).
 def test_margin_reading_at_the_edges() -> None:
-    """G3: the margin m = 0.1 - hw_full is read against [0.0067, 0.015]; the
-    edges are inside.
+    """Read the margin m = 0.1 - hw_full against [0.0067, 0.015].
+
+    The edges are inside.
 
     Here [0.0067, 0.015] is 0.01 x [0.67, 1.5]. Reference: hand values. A
     hw_full of 0.0933 and of 0.0850 are the same two bounds expressed on the
@@ -1679,8 +1715,9 @@ def test_margin_reading_at_the_edges() -> None:
 
 
 def h2a_row(hw_projected: float, label: str = "H2a(ii) zero") -> dict:
-    """A row of H2a(ii) whose projected half-width is ``hw_projected`` (primary
-    level, n factor).
+    """Return an H2a(ii) row whose projected hw is ``hw_projected``.
+
+    The row uses the primary level and the sample-size factor.
     """
     cfg = json.loads((FIXTURES / "p0_pilot.json").read_text())["config"]
     hw = hw_projected / (math.sqrt(0.5) * 1.014)
@@ -1695,8 +1732,7 @@ def h2a_row(hw_projected: float, label: str = "H2a(ii) zero") -> dict:
 def test_h2a_ii_governing_reading_is_the_margin_and_the_hw_band_is_beside_it() -> (
     None
 ):
-    """The margin reading governs H2a(ii); the old half-width band is printed
-    beside it.
+    """The margin reading governs H2a(ii). The old hw band is printed beside.
 
     Hand arithmetic at a projected hw (n factor 0.7071, bootstrap factor 1.014;
     nominal = projected / 1.014):
@@ -1705,8 +1741,8 @@ def test_h2a_ii_governing_reading_is_the_margin_and_the_hw_band_is_beside_it() -
     * 0.0950: m = 0.0050 < 0.0067, so both fire; the old hw band (ratio 1.06) is
       silent.
     * 0.0935: m = 0.0065 fires (ii). The n-only value 0.0935/1.014 = 0.09221 has
-      m = 0.0078, so (i) is silent. The readings differ on the low side, as PF-4
-      says.
+      m = 0.0078, so (i) is silent. The readings differ on the low side, as
+      expected: reading (ii) is wider on the low side.
     * 0.0800: m = 0.0200 > 0.015 fires both; the old band (ratio 0.89) is
       silent.
     """
@@ -1741,8 +1777,9 @@ def test_h2a_ii_governing_reading_is_the_margin_and_the_hw_band_is_beside_it() -
 def test_h2a_ii_governing_readings_on_p0_p1_against_the_log(
     name: str, tmp_path: Path
 ) -> None:
-    """On P0 and P1 the margin reading fires on most H2a(ii) parts, as
-    pre-registered.
+    """On P0 and P1, the margin reading fires on most H2a(ii) parts.
+
+    This result was pre-registered.
 
     Reference: the log's projected half-widths (4 decimals, so the margin is
     known to 5e-5). No part lies within 1e-4 of an edge, so the rounding cannot
@@ -1765,7 +1802,7 @@ def test_h2a_ii_governing_readings_on_p0_p1_against_the_log(
             )
 
 
-# ------------------------------------------------------------------ R7: policy
+# The kappa policy.
 @pytest.mark.parametrize(
     "bad", ["Range", "points", "point", "", None, "RANGE ", 0]
 )
@@ -1774,9 +1811,9 @@ def test_unknown_kappa_policy_is_refused_not_reported(
 ) -> None:
     """An unknown kappa policy is refused, not reported.
 
-    Review finding R7 (PRIME.4): any value outside {"range"} gives exit 2, a
-    stderr line naming the value, and no report. ``"point"`` is refused too
-    (amendment 8, H3: that branch was removed).
+    Any value outside {"range"} gives exit 2, a line on standard error that
+    names the value, and no report. The tool also refuses ``"point"``,
+    because it has no point branch.
     """
     monkeypatch.setattr(rr, "KAPPA_POLICY", bad)
     tmp_path.mkdir(exist_ok=True)
@@ -1790,21 +1827,22 @@ def test_unknown_kappa_policy_is_refused_not_reported(
 
 
 def test_policy_is_recorded_in_the_json(tmp_path: Path, capsys) -> None:
-    """R7: the governing kappa rule is recorded in the machine-readable output
-    (exit 0 on a complete run).
+    """Record the governing kappa rule in the JSON output.
+
+    The exit code is 0 on a complete run.
     """
     got, out, data = run_world(tmp_path, capsys)
     assert got == 0, out
     assert data["kappa_policy"] == "range" and rr.KAPPA_POLICIES == ("range",)
 
 
-# ------------------------------------------------------------------ R11 to R13
+# Missing or extra systems, and dump provenance.
 def test_a_core_system_missing_from_the_results_is_not_computable(
     tmp_path: Path, capsys
 ) -> None:
     """A core system absent from the results is counted, not silently dropped.
 
-    Review finding R11 (PRIME.4): chua is listed in config.core_systems but is
+    Here chua is listed in config.core_systems but is
     not in results.json. The report has one "not computable" item naming it and
     exits 2 (not 0 with "8 of 8"). The absence is not silent in the JSON either.
     """
@@ -1831,8 +1869,10 @@ def test_a_core_system_missing_from_the_results_is_not_computable(
 def test_restricting_systems_checks_only_the_requested_ones(
     tmp_path: Path, capsys
 ) -> None:
-    """``--systems rossler`` on a run without chua is complete (exit 0);
-    ``--systems chua`` is not.
+    """Check only the systems that ``--systems`` names.
+
+    ``--systems rossler`` on a run without chua is complete (exit 0).
+    ``--systems chua`` is not complete.
     """
 
     def edit(res: dict) -> None:
@@ -1850,8 +1890,9 @@ def test_restricting_systems_checks_only_the_requested_ones(
 def test_missing_core_systems_leaf_is_not_computable_without_a_default(
     tmp_path: Path, capsys
 ) -> None:
-    """With no ``core_systems`` in the configuration the report is "not
-    computable" (there is no default list): exit 2.
+    """Without ``core_systems`` in the config, the report is "not computable".
+
+    There is no default list. The exit code is 2.
     """
 
     def edit(res: dict) -> None:
@@ -1865,8 +1906,9 @@ def test_missing_core_systems_leaf_is_not_computable_without_a_default(
 def test_a_system_not_in_core_systems_is_reported_not_dropped(
     tmp_path: Path, capsys
 ) -> None:
-    """A system in results.json but not in config.core_systems is noted and
-    still projected.
+    """Note a system that is not in config.core_systems, and project it.
+
+    The system is in results.json.
     """
 
     def edit(res: dict) -> None:
@@ -1887,7 +1929,7 @@ def test_a_dump_with_a_provenance_defect_supplies_no_information(
 ) -> None:
     """A dump with a provenance defect supplies no information.
 
-    Review finding R12: the Rossler dump says preset "smoke", which is a
+    The Rossler dump says preset "smoke", which is a
     MISMATCH (exit 1). Not one of its four rows gets a point kappa, while the
     other two systems keep theirs (information for 8 of 12).
     """
@@ -1918,7 +1960,7 @@ def test_summary_range_follows_the_run_configuration(
 ) -> None:
     """The summary's kappa range follows the run's configuration.
 
-    Review finding R13: with one evaluation draw (a smoke-like configuration),
+    With one evaluation draw (a smoke-like configuration),
     kappa_range(1, 4) = (0.5, 1). The summary then says [0.5000, 1] and never
     the pilot's 0.7071; the pilot world still says [0.7071, 1].
     """
@@ -1936,14 +1978,14 @@ def test_summary_range_follows_the_run_configuration(
     assert "kappa_E: the range [0.7071, 1] governs 12 of 12 parts" in out
 
 
-# ------------------------------------------------------------------ R14 to R16
+# Malformed inputs and unexpected exceptions.
 @pytest.mark.parametrize("bad", [[], "abc", 5, [""], None])
 def test_malformed_core_systems_is_one_counted_item(
     tmp_path: Path, capsys, bad
 ) -> None:
     """A malformed ``core_systems`` is one counted item.
 
-    Review finding R14: only a non-empty list of non-empty names is accepted.
+    The tool accepts only a non-empty list of non-empty names.
     Anything else is one "not computable" item (exit 2). It is never read as
     "nothing required" (exit 0 with chua missing), never read letter by letter,
     and never a crash.
@@ -1966,8 +2008,9 @@ def test_malformed_core_systems_is_one_counted_item(
 
 
 def break_rossler_dump(tmp_path: Path, how: str) -> Path:
-    """A world whose Rossler dump has an input that raises an unexpected
-    exception.
+    """Write a run whose Rossler dump makes the tool raise, and return it.
+
+    The exception is one that the tool does not expect.
     """
     tmp_path.mkdir(exist_ok=True)
     run = write_run(tmp_path / "run")
@@ -1988,10 +2031,9 @@ def break_rossler_dump(tmp_path: Path, how: str) -> Path:
 def test_an_unexpected_dump_exception_is_counted_and_the_report_is_complete(
     tmp_path: Path, capsys, how: str
 ) -> None:
-    """An unexpected dump exception is counted, and the report is still
-    complete.
+    """Count an unexpected dump exception, and still complete the report.
 
-    Review finding R15: an out-of-range ``core/ref_index`` or a one-dimensional
+    An out-of-range ``core/ref_index`` or a one-dimensional
     ``state_mse`` makes ``verify_dump`` raise IndexError. The tool catches it,
     as specified, records an INTERNAL ERROR item and marks the Rossler dump
     failed (no information from it). The other systems, H3a and the summary are
@@ -2017,8 +2059,10 @@ def test_an_unexpected_dump_exception_is_counted_and_the_report_is_complete(
 def test_mismatch_elsewhere_still_wins_over_an_internal_error(
     tmp_path: Path, capsys
 ) -> None:
-    """R15: with a broken Rossler dump and a failing H3c leaf (chua among
-    others), the exit code is 1.
+    """A MISMATCH still wins over an internal error.
+
+    With a broken Rossler dump and a failing H3c leaf (chua among others), the
+    exit code is 1.
     """
     run = break_rossler_dump(tmp_path, "ref_index")
     res = json.loads((run / "results.json").read_text())

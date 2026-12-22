@@ -1,4 +1,9 @@
-"""Tests for ``lpcstudy.rq5.tuning`` (RQ5-10): grid rules, selection, guards."""
+"""Tests of ``lpcstudy.rq5.tuning``: grid rules, selection and guards.
+
+The module tunes the next-generation reservoir computer (NGRC) of research
+question 5 (RQ5). The rules are in section 2.3 of
+docs/agent/notes/rq5/plan-t5a.md (the plan).
+"""
 
 from __future__ import annotations
 
@@ -20,8 +25,9 @@ def _row(**kw) -> dict:
 def test_grid_constraints_hold_for_every_structure() -> None:
     """Lookback and feature-count caps hold for all structures.
 
-    Reference: the plan's rules ``(k-1) s <= history`` and ``C(k+m, m) <= 3000``
-    recomputed with ``math.comb``. Exact integer arithmetic, no tolerance.
+    Reference: the rules ``(k-1) s <= history`` and ``C(k+m, m) <= 3000``
+    of the plan, recomputed with ``math.comb``. Exact integer arithmetic, no
+    tolerance.
     """
     for system, history in (("lorenz63", 30), ("rossler", 18), ("rossler_hyper", 27)):
         grid = tuning.search_grid(system, history)
@@ -34,9 +40,9 @@ def test_grid_constraints_hold_for_every_structure() -> None:
 
 
 def test_odd_only_offered_only_for_odd_systems_and_odd_degrees() -> None:
-    """``odd_only`` appears for Lorenz-63 and Chua at odd ``m`` only (plan 2.3).
+    """``odd_only`` appears for Lorenz-63 and Chua at odd ``m`` only.
 
-    Reference: the plan text; exact set membership.
+    Reference: the plan text, by exact set membership.
     """
     assert not any(c.odd_only for c in tuning.search_grid("rossler", 18))
     assert not any(c.odd_only for c in tuning.search_grid("rossler_hyper", 27))
@@ -45,9 +51,9 @@ def test_odd_only_offered_only_for_odd_systems_and_odd_degrees() -> None:
 
 
 def test_select_ties_go_to_fewer_features_and_excluded_are_skipped() -> None:
-    """Lowest loss wins; a tie goes to fewer features; excluded rows never win.
+    """Lowest loss wins, a tie goes to fewer features, excluded rows never win.
 
-    Reference: the stage 1 rule of plan 2.3. Exact comparisons.
+    Reference: the stage 1 rule of the plan. Exact comparisons.
     """
     rows = [
         _row(k=2, features=200, full_loss=0.3),
@@ -61,9 +67,9 @@ def test_select_ties_go_to_fewer_features_and_excluded_are_skipped() -> None:
 
 
 def test_edge_axes_flags_grid_boundaries() -> None:
-    """Edges on alpha, k and m are reported; interior picks report none.
+    """Edges on alpha, k and m are reported, and interior picks report none.
 
-    Reference: the plan's edge rule. Exact.
+    Reference: the edge rule of the plan. Exact.
     """
     assert tuning.edge_axes(_row()) == []
     row = _row(k=7, m=2, alpha=1e-12)
@@ -72,7 +78,7 @@ def test_edge_axes_flags_grid_boundaries() -> None:
 
 
 def test_loss_clips_and_counts_nonfinite() -> None:
-    """The loss clips at 10 sigma_x, replaces non-finite values by the clip and counts them.
+    """The loss clips at 10 sigma_x, and counts non-finite values as the clip.
 
     Reference: hand arithmetic on three values: errors 1, 50 -> 10, nan -> 10,
     so the mean of squares is (1 + 100 + 100) / 3. Exact in float64 (1e-12).
@@ -83,7 +89,7 @@ def test_loss_clips_and_counts_nonfinite() -> None:
 
 
 def test_diverged_counts_nonfinite_and_large_rollouts() -> None:
-    """A rollout diverges when any step is non-finite or exceeds 10 (hand-built paths)."""
+    """A rollout diverges if a step is non-finite or exceeds 10 (hand paths)."""
     paths = np.zeros((4, 5))
     paths[1, 2] = np.nan
     paths[2, 4] = 10.5
@@ -92,9 +98,10 @@ def test_diverged_counts_nonfinite_and_large_rollouts() -> None:
 
 
 def test_memory_guard_refuses_and_scales() -> None:
-    """The guard needs 12 GB at 1e5 rows, scales linearly below and floors at 1 GB (AM-19).
+    """The memory guard needs 12 GB at 1e5 rows, and less in proportion below.
 
-    Reference: the AM-19 text. Exact arithmetic.
+    The floor is 1 GB. Reference: AM-19 (NGRC memory guard) in
+    docs/agent/notes/rq5/plan-master.md. Exact arithmetic.
     """
     assert tuning.memory_guard(100_000, 3000, available_gb=12.0) == 12.0
     with pytest.raises(MemoryError):
@@ -104,7 +111,7 @@ def test_memory_guard_refuses_and_scales() -> None:
 
 
 def test_persistence_and_climatology_on_hand_data() -> None:
-    """Persistence predicts the last noisy sample; climatology predicts 0 (hand arithmetic)."""
+    """Persistence predicts the last noisy sample, climatology 0 (by hand)."""
     windows = np.array([[[0.0, 1.0], [0.0, 2.0]]])
     future = np.zeros((1, tuning.H_ROLL))
     future[0, tuning.H_LOSS - 1] = 3.0
@@ -119,7 +126,7 @@ def test_run_search_screens_promotes_and_selects_on_sine() -> None:
 
     Reference: y[t+1] = 2 cos(0.2) y[t] - y[t-1], exactly representable by a
     k = 2 linear NGRC. Tolerance: the h = 30 clipped squared error must be
-    below 1e-6; with alpha 1e-10 the fit is exact to about 1e-12 and a 30 step
+    below 1e-6. With alpha 1e-10 the fit is exact to about 1e-12, and a 30-step
     rollout of a neutrally stable recursion keeps that error below 1e-9.
     """
     y = np.sin(0.2 * np.arange(500))

@@ -13,7 +13,10 @@ from lpcstudy.rq5.family import holm_family
 
 
 def test_holm_hand_values() -> None:
-    """p = (0.03, 0.04) adjusts to (0.06, 0.06); both readings fail at 0.05."""
+    """Make sure that p = (0.03, 0.04) adjusts to (0.06, 0.06).
+
+    Both readings fail at 0.05.
+    """
     out = holm_family(0.03, 0.04, 0.08, 2, "DEV-10")
     assert abs(out.adjusted_a - 0.06) < 1e-15
     assert abs(out.adjusted_b - 0.06) < 1e-15
@@ -22,7 +25,10 @@ def test_holm_hand_values() -> None:
 
 
 def test_holm_passes_and_practical_conjunct() -> None:
-    """p = (0.01, 0.02) adjusts to (0.02, 0.02); H5b also needs delta >= 0.05."""
+    """Make sure that p = (0.01, 0.02) adjusts to (0.02, 0.02).
+
+    H5b also needs delta >= 0.05.
+    """
     ok = holm_family(0.01, 0.02, 0.05, 2, "DEV-10")
     assert ok.h5a_holds and ok.h5b_holds
     small = holm_family(0.01, 0.02, 0.049, 2, "DEV-10")
@@ -47,7 +53,10 @@ def test_invalid_p_raises() -> None:
 
 
 def test_pooled_label_names_every_seed() -> None:
-    """A pooled reading names all five held-out seeds; one seed keeps its id (B2)."""
+    """Make sure that a pooled reading names all five held-out seeds.
+
+    A reading on one seed keeps its id.
+    """
     seeds = tuple(f"DEV-{n}" for n in range(10, 15))
     pooled = holm_family(0.03, 0.04, 0.08, 2, seeds)
     assert pooled.label.startswith("DEVELOPMENT (DEV-10/DEV-11/DEV-12/DEV-13/DEV-14)")

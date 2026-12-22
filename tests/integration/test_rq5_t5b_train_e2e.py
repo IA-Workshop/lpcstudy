@@ -1,10 +1,12 @@
-"""End-to-end T5b train and heldout stages on synthetic stores (integration tier).
+"""Run the T5b train and heldout stages end to end on synthetic stores.
 
-Moved from the unit tier because it takes about 23 s. Reference and tolerances
-as in ``tests/unit/test_rq5_t5b_train.py``: the Bayes labels are the bit pairs
-of the construction (computed here, independent of the code under test); LPC
-macro-F1 >= 0.95 (misclassification below 1 % plus margin for boosting on 1600
-states) and empirical <= 0.45 (chance 0.25, sd about 0.02, beyond 8 sd).
+T5b is the diagnosis test of docs/agent/notes/rq5/plan-t5bde.md, section
+2.3. This module is in the integration tier, because it takes about 23 s.
+The reference and tolerances are as in ``tests/unit/test_rq5_t5b_train.py``.
+The Bayes labels are the bit pairs of the construction, computed here,
+independent of the code under test. The LPC macro-F1 is >= 0.95
+(misclassification below 1 % plus a margin for boosting on 1600 states).
+The empirical macro-F1 is <= 0.45 (chance 0.25, sd about 0.02, beyond 8 sd).
 """
 
 from __future__ import annotations
@@ -29,12 +31,16 @@ CELL = "rho0.01_n10000"
 
 
 def _bits(n: int) -> tuple[np.ndarray, np.ndarray]:
-    """CP and PLP responsive bits; category A, B, C, D = (1,0), (0,1), (1,1), (0,0)."""
+    """Return the CP and PLP responsive bits.
+
+    The categories A, B, C, D are (1,0), (0,1), (1,1), (0,0).
+    """
     k = np.arange(n) % 4
     return np.isin(k, (0, 2)), np.isin(k, (1, 2))
 
 
 def write_seed(root, seed, system, n=N, gain_cp=None, rng_label="a"):
+    """Write a synthetic store of one seed and system under ``root``."""
     rng = make_rng(7, "t5b-test", seed, system, rng_label)
     a, b = _bits(n)
     a, b = np.repeat(a[:, None], E, 1), np.repeat(b[:, None], E, 1)
@@ -60,7 +66,11 @@ def write_seed(root, seed, system, n=N, gain_cp=None, rng_label="a"):
 
 
 def test_train_and_heldout_recover_structure(tmp_path, monkeypatch) -> None:
-    """End to end: counts per distinct state, LPC near Bayes, empirical near chance, predictions stored."""
+    """Check the stages end to end.
+
+    The counts are by distinct state, LPC is near Bayes, empirical is near
+    chance, and the predictions are stored.
+    """
     monkeypatch.setattr(guard, "freeze_exists", lambda: True)
     systems = diagnosis.SPEC.systems
     for seed in (*t5b_train.TRAIN_SEEDS, *diagnosis.HELD_OUT_SEEDS):

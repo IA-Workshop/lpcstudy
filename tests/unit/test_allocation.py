@@ -1,10 +1,16 @@
-"""Tests for ``lpcstudy.allocation``: the weights that blend CP and PLP.
+"""Test ``lpcstudy.allocation``: the weights that blend CP and PLP.
 
-The module under test holds the allocation rules (the closed-form weight, the
-seed proxy, the regime map and the counters of handled cases). Each test names
-an independent reference (a formula written out by hand, a brute-force search
-or a manufactured answer) and explains in plain words why its tolerance is
-what it is.
+*CP* is the analog forecaster (context parroting). It copies the future of
+the nearest past delay vector. *PLP* is the physics-based forecaster
+(latent-state propagation). It estimates the hidden state, then integrates
+the known equations. The module under test holds the allocation rules of
+docs/study/proposal_and_methods_v3.md (v3), section 5: the closed-form
+weight, the seed proxy, the regime map, and the counters of handled cases.
+
+Each test names an independent reference: a formula written out by hand, a
+brute-force search, or a manufactured answer. Each test also gives the
+reason for its tolerance: round-off for exact formulas, Monte Carlo
+standard errors for sampled moments, and grid spacing for brute force.
 """
 
 from __future__ import annotations
@@ -36,7 +42,8 @@ def test_closed_form_matches_uncorrelated_isotropic_case() -> None:
 
     What is checked: when the CP and PLP errors are independent with variances
     eps^2 and delta^2, the best blend weight tends to
-    delta^2/(eps^2+delta^2) (FW Corollary 1).
+    delta^2/(eps^2+delta^2). This is Corollary 1 of the Mathematical
+    Framework v2 (FW).
 
     Reference: the formula, evaluated by hand as 0.81/0.97 = 0.8351 inside the
     test (not taken from ``closed_form_weight``). The quantity tested is
@@ -63,7 +70,7 @@ def test_closed_form_matches_uncorrelated_isotropic_case() -> None:
 def test_closed_form_weight_exact_values() -> None:
     """``closed_form_weight`` equals delta^2/(eps^2+delta^2) on easy cases.
 
-    Reference: the formula evaluated on exact fractions (FW Corollary 1).
+    Reference: the formula of FW Corollary 1, evaluated on exact fractions.
     The pair 0.16, 0.81 gives 81/97. Setting eps^2 = 0 gives 1, and
     delta^2 = 0 gives 0 (the weight sits entirely on the more accurate
     forecaster). Equal seeds give 1/2.
@@ -111,7 +118,7 @@ def test_seed_proxy_recovers_parameters() -> None:
 
 
 def test_rule_set_is_the_v3_rule_set() -> None:
-    """The rule labels are exactly A0-A5, A4o and A*; A4f is gone (WU-0002.1).
+    """The rule labels are exactly A0 to A5, A4o and A*. A4f is not a rule.
 
     Reference: proposal and methods v3 section 5 (rules A0 to A5, A4o, A*) and
     the decision log (rule A4f was dropped), written out in the test and not
@@ -158,8 +165,8 @@ def test_regime_regret_is_mean_exact_excess() -> None:
     c (w_k - w*)^2 >= 0.0625 c, so the relative bias is at most 4e-8 (the
     argument of the 10-fold looser bound at 0.1). Round-off is about 1e-12.
     The test also asserts that the old shortcut c (w - w*)^2 mean is below the
-    exact value by more than 1e-3 relative, so it would detect DEF-0002 (the
-    old wrong formula) coming back.
+    exact value by more than 1e-3 relative. Thus the test detects a return of
+    that wrong formula.
     """
     rng = np.random.default_rng(31)
     parts = []
@@ -202,6 +209,7 @@ def test_regime_regret_is_mean_exact_excess() -> None:
     grid = np.linspace(0.0, 1.0, 10_000)
 
     def direct_v(weight: np.ndarray) -> np.ndarray:
+        """Return V(w) of each state at the column, from the moments."""
         return (
             weight**2 * e_c[:, [column]]
             + (1 - weight) ** 2 * e_p[:, [column]]
@@ -221,7 +229,9 @@ def test_regime_regret_is_mean_exact_excess() -> None:
 
 
 def test_regime_weight_matches_brute_force() -> None:
-    """``regime_weight`` is clip(sum b / sum c), the best common weight (P3(a)).
+    """``regime_weight`` is the best common weight clip(sum b / sum c).
+
+    This is Theorem P3(a), proposal_and_methods_v3.md.
 
     What is checked: the closed form returns the same weight as a brute-force
     search for the minimizer of sum_i V_i(w) over the members of a regime.
@@ -243,11 +253,11 @@ def test_regime_weight_matches_brute_force() -> None:
     Tolerance ``abs=1e-6``: |g2 - w_S| <= h2/2 + sqrt(delta / S_c) with
     h2 = 2e-8 and the round-off of the sum delta <= 9 eps * 138 S_c
     (V <= 46 c per member). That is about 1e-8 + 3.7e-7 = 3.8e-7, a margin of
-    2.6. The mathematician's measurement on 200 such regimes gave 3.9e-8.
+    2.6. A measurement on 200 such regimes gave 3.9e-8.
 
     Sensitivity: in at least one mixed regime the old curvature-weighted mean
-    of the clipped w* misses the reference by more than 1e-2 (DEF-0003), so the
-    test would catch that old formula.
+    of the clipped w* misses the reference by more than 1e-2. Thus the test
+    detects that wrong formula.
     """
     rng = np.random.default_rng(4242)
     grid = np.linspace(0.0, 1.0, 10_000)
@@ -283,6 +293,7 @@ def test_regime_weight_matches_brute_force() -> None:
         assert got.shape == (1,)
 
         def total(weights: np.ndarray) -> np.ndarray:
+            """Return sum_i V_i(w) over the members at each grid weight."""
             v = (
                 weights[None, :] ** 2 * t["E_C"][:, None]
                 + (1 - weights[None, :]) ** 2 * t["E_P"][:, None]
@@ -307,7 +318,7 @@ def test_regime_weight_matches_brute_force() -> None:
 
 
 def test_regime_weight_rejects_empty_members() -> None:
-    """An empty regime raises ``ValueError`` (no silent fallback; PRIME.4).
+    """An empty regime raises ``ValueError``, with no silent fallback.
 
     Reference: the documented contract of the function. Tolerance: none,
     because only the type of the exception is checked.
@@ -319,9 +330,9 @@ def test_regime_weight_rejects_empty_members() -> None:
         regime_weight(moments, np.array([], dtype=int))
 
 
-# ------------------------------------------- WU-0002.11a: counters (DEF-0001)
+# Counters of the handled cases.
 def test_floor_counters_a5_count_and_leave_outputs_unchanged() -> None:
-    """A5: the floor counters count where a floor binds and change no output.
+    """The floor counters count where a floor binds, and change no output.
 
     What is checked: ``closed_form_floor_count`` and ``pooled_floor_count``
     count the entries where the ``1e-300`` floor of a denominator binds, and
@@ -387,7 +398,7 @@ def test_floor_counters_a5_count_and_leave_outputs_unchanged() -> None:
 
 
 def test_nu_cap_and_constant_target_counters_a9() -> None:
-    """A9: the cap counter and the constant-target counter count correctly.
+    """The cap counter and the constant-target counter count correctly.
 
     What is checked: ``nu_cap_clip_count`` counts only entries strictly above
     the cap, and ``constant_target_count`` counts each constant tree target
@@ -424,7 +435,7 @@ def test_nu_cap_and_constant_target_counters_a9() -> None:
 
 
 def test_calibrate_regimes_counts_an_empty_regime_a6() -> None:
-    """A6: a tree leaf that no calibration profile reaches is flagged.
+    """The code flags a tree leaf that no calibration profile reaches.
 
     What is checked: an empty regime is flagged in ``empty``, takes the
     fallback weights exactly (bit for bit), and has a NaN Kaplan-Meier horizon.
@@ -482,11 +493,11 @@ def test_calibrate_regimes_counts_an_empty_regime_a6() -> None:
     assert result.pooled_curvature_floor == 0
 
 
-# ------------------------------ WU-0003.7a: nfev, status, A5 leaf digest
+# Fit records of the seed proxy, and the leaf digest of the regime map.
 def test_seed_proxy_records_nfev_and_status_equal_to_scipys_optimize_result() -> (
     None
 ):
-    """``SeedProxy.fit`` stores ``nfev`` and ``status`` of its scipy call (a3).
+    """``SeedProxy.fit`` stores ``nfev`` and ``status`` of its scipy call.
 
     What is checked: the number of function evaluations (``nfev``) and the
     termination status that the proxy records are the ones scipy reports.
@@ -515,6 +526,7 @@ def test_seed_proxy_records_nfev_and_status_equal_to_scipys_optimize_result() ->
     def scipy_fit(
         feature_sq: np.ndarray, floor_sq: np.ndarray, seed_sq: np.ndarray
     ):
+        """Run the scipy fit of the seed proxy and return its result."""
         scale = np.median(seed_sq)
         design = np.column_stack([feature_sq, floor_sq]) / scale
         coef, _ = nnls(design, seed_sq / scale)
@@ -570,7 +582,7 @@ def _stump() -> tuple[DecisionTreeRegressor, RegimeMap]:
 def test_regime_leaf_digest_equals_sha256_of_the_int64_leaf_index_and_tracks_one_leaf() -> (
     None
 ):
-    """``RegimeMap.leaf_digest`` is the SHA-256 of the int64 leaf ids (a4).
+    """``RegimeMap.leaf_digest`` is the SHA-256 hash of the int64 leaf ids.
 
     What is checked: the fingerprint is the SHA-256 hash of the leaf id of
     every (state, draw), and it changes when one state moves to another leaf.
@@ -598,6 +610,7 @@ def test_regime_leaf_digest_equals_sha256_of_the_int64_leaf_index_and_tracks_one
     test = np.array([[0.7, 0.2], [0.5, 0.51]])[..., None]
 
     def by_hand(*profiles: np.ndarray) -> str:
+        """Return the SHA-256 hash of the hand leaves of the profiles."""
         leaves = [
             1 if x <= 0.5 else 2 for p in profiles for x in p[..., 0].ravel()
         ]

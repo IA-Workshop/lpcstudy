@@ -1,9 +1,14 @@
-"""Tests of the AM-6b summation bound in ``tools/rq5_reproduce.py``.
+"""Tests of the summation bound in ``tools/rq5_reproduce.py``.
+
+The reproduction rule compares regrouped moments with a reference. A change
+of the order of a float64 sum changes the last bits, so the rule accepts a
+difference within a summation bound. See AM-6b (regrouped moments) in
+docs/agent/notes/rq5/plan-master.md.
 
 Reference: ``math.fsum`` (exactly rounded sum) and the textbook bound
 ``|fl(sum) - sum| <= gamma_{n-1} sum|x|`` for a recursive sum (Higham, ch. 4).
 Two summation orders differ by at most twice that. Tolerance: none beyond the
-bound itself; the data are fixed-seed draws and the check is a deterministic
+bound itself. The data are fixed-seed draws and the check is a deterministic
 inequality, so there is no Monte Carlo error.
 """
 

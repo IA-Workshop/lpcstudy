@@ -1,4 +1,11 @@
-"""Tests for ``lpcstudy.rq5.ngrc_stage`` (RQ5-15a): structure, penalty, errors."""
+"""Test the NGRC stage of ``lpcstudy.rq5.ngrc_stage``.
+
+The next-generation reservoir computing (NGRC) forecaster is the benchmark
+of the hybrid comparison of research question 5 (RQ5). The tests cover the
+frozen structure of each cell, the choice of the ridge penalty, and the
+clipped errors. References: hand values and a brute-force loop. Tolerance:
+none (exact comparisons).
+"""
 
 from __future__ import annotations
 
@@ -11,10 +18,11 @@ from lpcstudy.rq5.spec import CellSpec
 
 
 def test_structure_lookup_matches_the_draft_file() -> None:
-    """Cells map to the frozen structures of RQ5-10.
+    """Check that the cells map to the frozen NGRC structures.
 
-    Reference: values read by hand from the RQ5-10 note's tables (lorenz63 core
-    k=7 s=5 m=5 monomial; rossler n1000 k=7 s=3 m=6; chua rho0.05 k=6 s=5 m=7
+    Reference: values read by hand from the tables of
+    docs/agent/notes/rq5/rq5-10-ngrc-tuning.md (lorenz63 core k=7 s=5 m=5
+    monomial, rossler n1000 k=7 s=3 m=6, chua rho0.05 k=6 s=5 m=7
     odd_only). Exact comparison.
     """
     core = ngrc_stage.load_structure("lorenz63", CellSpec("lorenz63", 0.01, 10_000))
@@ -29,9 +37,10 @@ def test_structure_lookup_matches_the_draft_file() -> None:
 
 
 def test_pick_alpha_rules() -> None:
-    """Lowest loss wins, ties go to the smaller alpha, excluded rows never win.
+    """Check that the lowest loss wins, and a tie goes to the smaller alpha.
 
-    Reference: the AM-17 rule written out; exact comparisons.
+    An excluded row never wins. Reference: the selection rule of the penalty,
+    written out. Exact comparisons.
     """
     rows = [
         {"alpha": 1e-3, "loss": 0.2, "excluded": False},
@@ -45,9 +54,9 @@ def test_pick_alpha_rules() -> None:
 
 
 def test_clipped_errors_counts_every_clip() -> None:
-    """Errors are clipped at 10 and non-finite entries take +10, all counted.
+    """Check that errors clip at 10, non-finite entries take +10, and all count.
 
-    Reference: hand-computed on four entries; exact.
+    Reference: hand computation on four entries. Exact.
     """
     prediction = np.array([[[0.5, 30.0, np.nan, -40.0]]])
     truth = np.zeros((1, 1, 4))
@@ -57,7 +66,9 @@ def test_clipped_errors_counts_every_clip() -> None:
 
 
 def test_choose_penalty_equals_brute_force_loss() -> None:
-    """The chosen penalty minimizes a loss recomputed without the module.
+    """Check that the chosen penalty minimizes an independent loss.
+
+    The loss is computed without the module.
 
     Reference: a brute-force loop over the grid that fits with ``fit_ridge``
     and scores h = 30 with its own NumPy loss (clip 10). The series is a noisy
@@ -90,7 +101,7 @@ def test_choose_penalty_equals_brute_force_loss() -> None:
 
 
 def test_write_ngrc_once_and_finite(tmp_path) -> None:
-    """The store writes once and refuses non-finite errors."""
+    """Check that the store writes once and refuses non-finite errors."""
     store.write_ngrc(tmp_path, np.zeros((2, 2, 3)), {"a": 1})
     assert store.read_ngrc(tmp_path)["errors_ngrc"].shape == (2, 2, 3)
     with pytest.raises(FileExistsError):

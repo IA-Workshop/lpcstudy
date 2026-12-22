@@ -1,9 +1,19 @@
-"""Tests of the pre-freeze fixes (AM-43): levels, pairs, pairing, refits, held-out tool.
+"""Test the corrections made to the RQ5 code before the freeze.
 
-References are written out by hand or built independently of the code under
-test: ``np.quantile`` for bounds, the T5cf matrix for the T5c pairs, the
-construction of synthetic tables for the refits, and the stage log format of
-``tools/rq5_heldout.py`` for the refusal paths. Tolerances are stated per test.
+The corrections cover the Holm levels, the T5c pairs and their pairing,
+the refits, and the held-out tool ``tools/rq5_heldout.py``. H5a ("LPC-guided
+CP-PLP beats a partly observed NGRC forecaster") and H5b (failure
+diagnosis) form one Holm family. The tests T5a, T5b and T5c are those of
+docs/agent/notes/rq5/plan-t5a.md, plan-t5bde.md and plan-t5cf.md. *CP* is
+the analog forecaster (context parroting), *PLP* the physics-based
+forecaster (latent-state propagation), and NGRC the next-generation
+reservoir computer.
+
+References are written out by hand or built independently of the code
+under test: ``np.quantile`` for bounds, the pair matrix of plan-t5cf.md
+section 5 for the T5c pairs, the construction of synthetic tables for the
+refits, and the stage log format of ``tools/rq5_heldout.py`` for the
+refusal paths. Each test states its tolerance.
 """
 
 from __future__ import annotations
@@ -34,7 +44,10 @@ HELDOUT_SPEC.loader.exec_module(heldout)
 
 
 def test_holm_levels_hand_values() -> None:
-    """The smaller p is read at 0.975, the larger at 0.95; a tie gives H5a the first step.
+    """Make sure that the Holm levels equal the hand values.
+
+    The smaller p is read at 0.975 and the larger at 0.95. A tie gives H5a the
+    first step.
 
     Reference: 1 - alpha / (m - rank + 1) with m = 2, alpha = 0.05, by hand.
     """
@@ -46,7 +59,9 @@ def test_holm_levels_hand_values() -> None:
 
 
 def test_q_bootstrap_stores_both_levels() -> None:
-    """``by_level`` holds the quantile of ``Q*`` at 0.95 and 0.975 and a reading at each.
+    """Make sure that ``by_level`` holds the quantile of ``Q*`` at both levels.
+
+    The levels are 0.95 and 0.975, each with a reading.
 
     Reference: ``np.quantile`` of the returned resamples. Tolerance: exact
     (the same float64 quantile of the same array).
@@ -64,9 +79,12 @@ def test_q_bootstrap_stores_both_levels() -> None:
 
 
 def test_h5b_reading_stores_both_levels_and_refit_range() -> None:
-    """The lower bounds at 0.95 and 0.975 are the 5 % and 2.5 % quantiles; a range holding 0 sets the qualifier.
+    """Make sure that the H5b reading stores both levels and the refit range.
 
-    Reference: ``np.quantile`` of the averaged resamples; labels exact.
+    The lower bounds at 0.95 and 0.975 are the 5 % and 2.5 % quantiles. A
+    range that holds 0 sets the qualifier.
+
+    Reference: ``np.quantile`` of the averaged resamples. Labels are exact.
     """
     rng = np.random.default_rng(2)
     deltas = {s: 0.08 + 0.03 * rng.standard_normal(400) for s in ("a", "b")}
@@ -82,6 +100,7 @@ def test_h5b_reading_stores_both_levels_and_refit_range() -> None:
 
 
 def _q_record(p: float) -> dict:
+    """Return a family input whose H5a p-value is ``p``."""
     rng = np.random.default_rng(9)
     a = [1.0 + rng.random(40) for _ in range(5)]
     b = [1.0 + rng.random(40) for _ in range(5)]
@@ -92,7 +111,11 @@ def _q_record(p: float) -> dict:
 
 
 def test_family_record_reads_h5a_at_the_holm_level() -> None:
-    """p_a = 0.03 with H5b inconclusive: level 0.975, adjusted p 0.06, H5a does not hold, U97.5 reading.
+    """Make sure that the family record reads H5a at the Holm level.
+
+    With p_a = 0.03 and H5b inconclusive, the level is 0.975, the adjusted p
+    is 0.06, H5a does not hold, and the reading is that of the upper 97.5 %
+    bound.
 
     Reference: the hand Holm step (0.03 * 2 = 0.06 > 0.05) and the level rule.
     """
@@ -107,17 +130,19 @@ def test_family_record_reads_h5a_at_the_holm_level() -> None:
 
 
 def test_t5c_plan_matches_the_t5cf_matrix() -> None:
-    """Each noise and library row reads the pairs the T5cf matrix lists (AM-43 a, b).
+    """Make sure that each T5c row reads the pairs of the plan matrix.
 
-    Reference: the matrix written out by hand. Library: 1e3 reads (1e3, 3162),
-    3162 reads (3162, 1e4), 31623 reads (1e4, 31623), 1e5 reads (31623, 1e5);
-    noise: 0.5 % reads (0.5, 1 %), 2 % reads (2, 5 %) and the library pair at
-    2 %, 5 % is not run.
+    Reference: the matrix of plan-t5cf.md section 5, written out by hand.
+    Library: 1e3 reads (1e3, 3162), 3162 reads (3162, 1e4), 31623 reads (1e4,
+    31623), 1e5 reads (31623, 1e5). Noise: 0.5 % reads (0.5, 1 %), 2 % reads
+    (2, 5 %), and the library pair at 2 %. 5 % is not run.
     """
     def pair(*cells):
+        """Return the (noise, size) pairs of the cells."""
         return tuple((c.noise, c.size) for c in cells)
 
     def plan(**kwargs):
+        """Return the pairs of the T5c plan for one condition."""
         got = variation._t5c_plan(variation.Condition(**kwargs), "s")
         return {k: pair(*v[0]) for k, v in got.items()}
 
@@ -140,7 +165,9 @@ def test_t5c_plan_matches_the_t5cf_matrix() -> None:
 
 
 def test_every_changed_pair_is_read_by_a_row() -> None:
-    """The four library pairs at 1 % and the noise pairs are each read by some row (R5).
+    """Make sure that every changed pair is read by some row.
+
+    The pairs are the four library pairs at 1 % and the noise pairs.
 
     Reference: ``sweep.CHANGED_PAIRS`` against the union of the pairs of every
     T5c row, the base pairs and the transfer pairs.
@@ -157,7 +184,10 @@ def test_every_changed_pair_is_read_by_a_row() -> None:
 
 
 def test_manifest_holds_the_d10_cells() -> None:
-    """The manifest lists the three D10 variant cells of rossler_hyper after the base cells (AM-43 k)."""
+    """Make sure that the manifest lists the three D10 cells after the base.
+
+    D10 is the variant of rossler_hyper at embedding dimension 10.
+    """
     cells = sweep.build_manifest("DEV-1").cells
     d10 = [c for c in cells if c.variant == "D10"]
     assert [(c.system, c.noise, c.size) for c in d10] == [
@@ -177,10 +207,10 @@ def test_d10_override_sets_the_variant(tmp_path: Path) -> None:
 
 
 def test_state_resamples_with_skipped_states_align_with_the_full_run() -> None:
-    """Skipped states keep the draws of the full run and carry zero weight (AM-43 l, B3).
+    """Make sure that skipped states keep the full-run draws and zero weight.
 
     Reference: the rows of the full 40-state run that lie on states >= 10,
-    mapped to the skipped run's row numbering (row r of the skipped run is
+    mapped to the row numbers of the skipped run (row r of the skipped run is
     row r + 10 * draws of the full run). Exact integer equality.
     """
     draws, states, skip = 2, 40, 10
@@ -198,7 +228,9 @@ def test_state_resamples_with_skipped_states_align_with_the_full_run() -> None:
 
 
 def test_evaluate_system_accepts_skipped_states() -> None:
-    """``skip_states`` changes the resample count of states, not the point outcomes.
+    """Make sure that ``skip_states`` changes no point outcome.
+
+    It changes the resample count of states only.
 
     Reference: the point reduction at the primary budget is a function of the
     evaluated arrays only, so it is the same with and without ``skip_states``.
@@ -218,14 +250,17 @@ def test_evaluate_system_accepts_skipped_states() -> None:
 
 
 def test_system_costs_mapping_and_pair() -> None:
-    """``costs`` may be one pair or a per-system mapping (R13)."""
+    """Make sure that ``costs`` can be one pair or a per-system mapping."""
     assert policy._system_costs(Path("."), "chua", {"chua": (1.0, 2.0)}) == (1.0, 2.0)
     assert policy._system_costs(Path("."), "chua", (3.0, 4.0)) == (3.0, 4.0)
     assert set(policy.COSTS) == {"lorenz63", "rossler", "chua"}
 
 
 def test_write_once_summary_and_row(tmp_path: Path) -> None:
-    """A second ``write_summary`` or ``run_row`` into the same directory raises (R3)."""
+    """Make sure that a second write into the same directory raises.
+
+    The writes are ``write_summary`` and ``run_row``.
+    """
     primary = sweep.Primary(1.0, 0.5, 1.5, 1.0)
     variation.write_summary(tmp_path / "d", "t5a", "DEV-10", {"x": primary}, {})
     with pytest.raises(FileExistsError):
@@ -237,6 +272,7 @@ def test_write_once_summary_and_row(tmp_path: Path) -> None:
 
 
 def _write_cells(root: Path, seed: str, rows: dict[str, float]) -> None:
+    """Write synthetic T5a cells with the A5 errors scaled per row."""
     rng = np.random.default_rng(12)
     for label, scale in rows.items():
         directory = store.cell_directory(root, seed, "lorenz63", label)
@@ -247,12 +283,14 @@ def _write_cells(root: Path, seed: str, rows: dict[str, float]) -> None:
 
 
 def test_persistence_analyze_end_to_end_on_synthetic_cells(tmp_path: Path) -> None:
-    """``analyze`` reads every T5a row of a synthetic store; absent cells are listed, none dropped.
+    """Make sure that ``analyze`` reads every T5a row and lists absent cells.
+
+    No cell is dropped.
 
     Reference: A and B hold the same errors, so Q = 1 exactly and the
     bootstrap interval is the point 1, which includes the null: "none in
-    either" (no sampling error enters; labels are exact). The 5 % cell has A
-    scaled by 3 (the squared-error ratio Q = 9), whose degenerate interval
+    either" (no sampling error enters, and labels are exact). The 5 % cell has
+    A scaled by 3 (the squared-error ratio Q = 9), whose degenerate interval
     excludes 1: "appears". The hyper rows have no cells and must be counted in
     ``missing``.
     """
@@ -274,7 +312,11 @@ def test_persistence_analyze_end_to_end_on_synthetic_cells(tmp_path: Path) -> No
 
 
 def test_persistence_lets_programming_errors_through(tmp_path: Path) -> None:
-    """A horizon beyond the stored steps (a ValueError) is not counted as a missing row (R23)."""
+    """Make sure that a programming error is not counted as a missing row.
+
+    A horizon beyond the stored steps raises a ValueError, which must stop the
+    run.
+    """
     _write_cells(tmp_path, "DEV-2", {"rho0.01_n10000": 1.0})
     directory = store.cell_directory(tmp_path, "DEV-2", "lorenz63", "rho0.01_n10000")
     np.savez(directory / "ngrc_errors.npz", errors_ngrc=np.ones((1000, 1, 10)))
@@ -287,6 +329,7 @@ SEEDS = t5b_train.TRAIN_SEEDS
 
 
 def _synthetic_tables(seed_offset: int) -> dict[str, t5b_train.OriginTable]:
+    """Return synthetic origin tables for each seed."""
     width = 2 * (3 - 1) * 2 + 1
     tables = {}
     for position, seed in enumerate(SEEDS):
@@ -302,12 +345,15 @@ def _synthetic_tables(seed_offset: int) -> dict[str, t5b_train.OriginTable]:
 
 
 def test_refit_predictions_four_refits_predict_held_out_labels(monkeypatch) -> None:
-    """Four leave-one-seed-out refits each predict the held-out origins, the LPC side near the truth (B2).
+    """Make sure that four leave-one-seed-out refits predict held-out labels.
+
+    Each refit predicts the held-out origins, and the LPC side is near the
+    truth.
 
     Reference: the construction. The profile is the one-hot category plus
-    N(0, 0.05) (a gap of 1 against a decision threshold of 0.5), so any
-    refit on three seeds reaches accuracy >= 0.98; the history is pure noise,
-    so the empirical accuracy stays well below (chance 0.25, bound 0.6 is
+    N(0, 0.05) (a gap of 1 against a decision threshold of 0.5), so any refit
+    on three seeds reaches accuracy >= 0.98. The history is pure noise, so the
+    empirical accuracy stays well below (chance 0.25, and the bound 0.6 is
     beyond 8 sd for 240 held-out origins). Counts are exact.
     """
     learner = diagnosis.Learner(seed=3, grid=t5b_train.GRID[:1])
@@ -327,7 +373,10 @@ def test_refit_predictions_four_refits_predict_held_out_labels(monkeypatch) -> N
 
 
 def test_predict_heldout_raises_without_models(tmp_path: Path) -> None:
-    """A missing models or categories file raises instead of reading as "not estimable" (R6)."""
+    """Make sure that a missing models or categories file raises.
+
+    It must not read as "not estimable".
+    """
     spec = RQ5Spec("t5b", ("heldout",), ("lorenz63",))
     with pytest.raises(FileNotFoundError):
         t5b_train.predict_heldout(spec, tmp_path, tmp_path, ("DEV-10",))
@@ -337,7 +386,7 @@ def test_predict_heldout_raises_without_models(tmp_path: Path) -> None:
 
 
 def test_t5c_consistency_four_of_five(tmp_path: Path) -> None:
-    """A reading standing on 4 of 5 seeds is consistent, on 3 of 5 it is not (AM-1, AM-43 d).
+    """Make sure that a reading on 4 of 5 seeds is consistent, on 3 of 5 not.
 
     Reference: counting by hand over the written per-seed files.
     """
@@ -356,10 +405,14 @@ def test_t5c_consistency_four_of_five(tmp_path: Path) -> None:
     assert not rows["s|noise"]["consistent"]
 
 
-# ---- the held-out tool's refusal paths -------------------------------------------
+# The refusal paths of the held-out tool.
 
 def test_heldout_refuses_bad_seed_arguments() -> None:
-    """The ngrc stage takes only a held-out seed; no other stage takes one; the sealed path is refused."""
+    """Make sure that the held-out tool refuses bad seed arguments.
+
+    The ngrc stage takes only a held-out seed, no other stage takes one, and
+    the sealed path is refused.
+    """
     with pytest.raises(RQ5Refusal):
         heldout.execute("ngrc", "DEV-1")
     with pytest.raises(RQ5Refusal):
@@ -378,7 +431,11 @@ def test_heldout_stops_when_a_freeze_check_fails(tmp_path: Path) -> None:
 
 
 def test_heldout_stage_runs_once(tmp_path: Path) -> None:
-    """A finished stage cannot start again, an unfinished one only with ``--restart-aborted``; outputs move to aborted/."""
+    """Make sure that a held-out stage runs once.
+
+    A finished stage cannot start again. An unfinished one can, only with
+    ``--restart-aborted``, and its outputs move to aborted/.
+    """
     root = tmp_path / "heldout"
     heldout.begin_stage(root, "t5a", tmp_path)
     with pytest.raises(RuntimeError, match="no end record"):
@@ -394,10 +451,13 @@ def test_heldout_stage_runs_once(tmp_path: Path) -> None:
 
 
 def test_heldout_t5f_restart_moves_old_outputs_before_the_cache_check(tmp_path: Path) -> None:
-    """A t5f restart moves the aborted outputs (and their cache) aside, then needs an empty cache (AM-44).
+    """Make sure that a t5f restart moves old outputs before the cache check.
+
+    The restart moves the aborted outputs and their cache, then needs an empty
+    cache.
 
     Reference: the file system state set up by hand. A refusal before the start
-    record writes no record, so it does not consume the single attempt.
+    record writes no record, so it does not use the single attempt.
     """
     root = tmp_path / "heldout"
     heldout.begin_stage(root, "t5f", tmp_path)
@@ -408,6 +468,7 @@ def test_heldout_t5f_restart_moves_old_outputs_before_the_cache_check(tmp_path: 
     (root / "t5f").mkdir(exist_ok=True)
 
     def refuse() -> None:
+        """Refuse the stage start."""
         raise RuntimeError("refused")
 
     before = (root / heldout.STAGE_LOG).read_text()
@@ -420,7 +481,11 @@ def test_heldout_t5f_restart_moves_old_outputs_before_the_cache_check(tmp_path: 
 
 
 def test_heldout_models_digest_and_cache_and_overwrite(tmp_path: Path) -> None:
-    """A changed model file, a non-empty cache, a missing or already staged model and an existing output refuse (R4, R6)."""
+    """Make sure that changed or missing inputs and outputs are refused.
+
+    The cases are a changed model file, a non-empty cache, a missing or
+    already staged model, and an existing output.
+    """
     train = tmp_path / "analysis"
     for test, names in heldout.MODEL_FILES.items():
         (train / test).mkdir(parents=True)
@@ -453,7 +518,10 @@ def test_heldout_models_digest_and_cache_and_overwrite(tmp_path: Path) -> None:
 
 
 def test_heldout_constants_are_in_the_frozen_spec() -> None:
-    """The tool's constants equal the ``heldout`` section of the committed frozen file (single source)."""
+    """Make sure that the tool constants equal the frozen ``heldout`` section.
+
+    The committed frozen file is the single source.
+    """
     frozen = json.loads((heldout.REPO / "docs/agent/notes/rq5/rq5-frozen.json").read_text())
     assert frozen["heldout"] == json.loads(json.dumps(heldout.heldout_spec()))
     assert frozen["heldout"]["stream_seed_id"] == "DEV-10"

@@ -1,10 +1,18 @@
-"""T18: the shared driver on the smoke preset, lorenz63, CPU.
+"""Test the shared RQ5 driver on the smoke preset, lorenz63, on the CPU.
 
-Reference: the store contract and the conservation counts. Checks are exact:
-shapes, finiteness, oracle keys living only in ``oracle.npz``, ``errors_a5``
-equal to the blend ``w e_CP + (1 - w) e_PLP`` (bitwise, same arithmetic), a
-stored cell skipped on a second run, and the guard's refusal of an argument
-that names the sealed path. No tolerance is used.
+The driver runs every cell of a seed for the research question 5 (RQ5)
+tests. See test T18 in docs/agent/notes/rq5/plan-master.md, row RQ5-08.
+Reference: the store contract and the conservation counts. The checks are
+exact:
+
+- shapes and finiteness;
+- *oracle* keys, which use the true state, only in ``oracle.npz``;
+- ``errors_a5`` equal to the blend ``w e_CP + (1 - w) e_PLP`` (bitwise,
+  the same arithmetic), with w the weight of rule A5 (regime lookup);
+- a stored cell skipped on a second run;
+- the refusal by the guard of an argument that names the sealed path.
+
+No tolerance is used.
 """
 
 from __future__ import annotations
@@ -30,7 +38,7 @@ def stored(tmp_path_factory: pytest.TempPathFactory):  # noqa: ANN201
 
 
 def test_shapes_and_finiteness(stored) -> None:  # noqa: ANN001
-    """Arrays have the documented shapes and no non-finite entry."""
+    """Check that the arrays have the documented shapes and finite entries."""
     study, directory, _ = stored
     dep, ora = store.read_deployable(directory), store.read_oracle(directory)
     n, draws = study.config.n_test, study.config.n_eval_draws
@@ -48,7 +56,7 @@ def test_shapes_and_finiteness(stored) -> None:  # noqa: ANN001
 
 
 def test_blend_and_oracle_separation(stored) -> None:  # noqa: ANN001
-    """``errors_a5`` is the weighted blend; oracle keys are not deployable."""
+    """Check that ``errors_a5`` is the blend and oracle keys stay separate."""
     _, directory, _ = stored
     dep = store.read_deployable(directory)
     w = dep["weight_a5"]
@@ -58,7 +66,7 @@ def test_blend_and_oracle_separation(stored) -> None:  # noqa: ANN001
 
 
 def test_second_run_skips_and_refusal(stored) -> None:  # noqa: ANN001
-    """A stored cell is skipped, and a sealed-path argument is refused."""
+    """Check that a stored cell is skipped and a sealed path is refused."""
     study, _, root = stored
     assert driver.run_manifest(study, Manifest("DEV-1", (SPEC,)), root) == []
     with pytest.raises(RQ5Refusal):
@@ -66,7 +74,9 @@ def test_second_run_skips_and_refusal(stored) -> None:  # noqa: ANN001
 
 
 def test_stored_a5_tree_reproduces_weights_and_costs(stored) -> None:  # noqa: ANN001
-    """The stored tree arrays give the run's A5 weights; costs and background are stored.
+    """Check that the stored tree arrays give the A5 weights of the run.
+
+    The costs and the background are also stored.
 
     Reference: ``weight_a5`` of the same cell, computed by ``rule_weights`` from
     the sklearn tree. The walk must pick the same leaf for every (state, draw),

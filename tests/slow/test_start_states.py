@@ -1,54 +1,51 @@
-"""Tests S-D1 and S-D2: are the seed-drawn start states of a run safe and well
-distributed? (WU-0002.14).
+"""Test that the start states drawn from a seed are safe and well distributed.
 
 Each study run starts its three chaotic systems (Lorenz-63, Rossler, Chua) from
 states that are drawn from the run's seed by ``lpcstudy.data.draw_starts``. Two
-things could go wrong. First, a start could make the trajectory blow up or leave
-a sensible region, and then the run would be refused by the orbit guard
-(``systems.guard_orbit``). Second, the starts could be concentrated in the wrong
-part of the attractor (the set the system settles onto) instead of looking like
-typical states. S-D1 checks safety by running 400 starts from 200 made-up seeds
-for the full run length and counting refusals. S-D2 checks the distribution with
-the Kolmogorov-Smirnov statistic, which is the largest gap between two
-cumulative distribution curves, comparing the starts after the burn-in (the
-initial stretch that is thrown away) with a long reference orbit. The helper
+things could go wrong. First, a start could make the trajectory blow up or
+leave a sensible region, and then the run would be refused by the orbit guard
+(``systems.guard_orbit``). Second, the starts could be concentrated in the
+wrong part of the attractor (the set the system settles onto) instead of
+looking like typical states. The safety test (S-D1) runs 400 starts from 200
+made-up seeds for the full run length and counts refusals. The distribution
+test (S-D2) uses the Kolmogorov-Smirnov (KS) statistic, the largest gap between
+two cumulative distribution curves. It compares the starts after the burn-in
+(the initial stretch that is discarded) with a long reference orbit. The helper
 functions at the top advance a whole batch of starts at once.
 
-DEVELOPMENT: synthetic seeds only (62-bit integers from
-``numpy.random.default_rng(14002)``), never a registry seed and never the sealed
-seed. Seed code: needs owner review before freeze. Slow tier: per system the
-cost is the statistics orbit (203 000 steps), the Benettin exponent and two
-vmapped scans of 400 starts for about 7.1e5 steps (a few seconds each on one CPU
-core); run once, by the developer of the unit, with the results in the unit log.
+The tests use synthetic seeds only (62-bit integers from
+``numpy.random.default_rng(14002)``), never a registry seed and never the
+sealed seed. Slow tier: for each system, the cost is the statistics orbit
+(203 000 steps), the Benettin exponent and two vmapped scans of 400 starts
+for about 7.1e5 steps. Each takes a few seconds on one CPU core.
 
-What is checked (the plan and its mathematics check, M1 and M6; the numbers were
-fixed there):
+What is checked (the plan and its mathematics check fixed the numbers):
 
 * **S-D1 safety.** For N = 200 synthetic seeds the 400 starts of a system (main
   and estimator), drawn by ``data.draw_starts`` on the production statistics
   orbit, are run for ``burn + 705 000`` steps (the burn-in plus the full-preset
   main length, which is longer than the estimator's) under the orbit guard of
-  ``systems.guard_orbit`` (finite, ``|x| <= B``, the start included), vectorized
-  over the starts. **0 refusals.** The rule of three alone gives only a 1.5%
-  bound at 95%; the bound for a confirmatory seed comes from the mathematics
-  check (M1(b)), not from this test. A **stress arm** repeats the same seeds at
-  ``eta = 1e-3`` for the burn-in only: 0 refusals, through the real code path
-  (whitening, eta and the guard), so a units or scaling error would show. A
-  **negative control** (a start at twice the bound) must be refused by the same
-  vectorized guard, so the check cannot pass vacuously.
-* **S-D2 distribution.** The ``x`` of the 400 states after the burn-in (main and
-  estimator pooled, independent draws) against the ``x`` marginal of the
+  ``systems.guard_orbit`` (finite, ``|x| <= B``, the start included),
+  vectorized over the starts. **0 refusals.** The rule of three alone gives
+  only a 1.5 % bound at 95 %. The bound for a confirmatory seed comes from the
+  mathematics check, not from this test. A **stress arm** repeats the same
+  seeds at ``eta = 1e-3`` for the burn-in only: 0 refusals, through the real
+  code path (whitening, eta and the guard), so a units or scaling error would
+  show. A **negative control** (a start at twice the bound) must be refused by
+  the same vectorized guard, so the check cannot pass vacuously.
+* **S-D2 distribution.** The ``x`` of the 400 states after the burn-in (main
+  and estimator pooled, independent draws) against the ``x`` marginal of the
   2e5-state statistics orbit: the two-sample Kolmogorov-Smirnov statistic is at
-  most ``D_crit = c(0.001) sqrt(1/400 + 1/200000) = 1.94947 * 0.05013 = 0.0976``
-  (alpha = 0.001 per system, family 0.003). The effective size of the
-  autocorrelated reference is at least 7000 (M6), so the true level is at most
+  most ``D_crit = c(0.001) sqrt(1/400 + 1/200000) = 1.94947 * 0.05013 =
+  0.0976`` (alpha = 0.001 per system, family 0.003). The effective size of the
+  autocorrelated reference is at least 7000, so the true level is at most
   1.5e-3. The statistic detects a start that stays near the registry state (D
-  about 0.40 for Rossler); it cannot detect a missing burn-in (``stats[k] +
-  eta`` is already distributed like the orbit), which is why the burn-in is
-  pinned by P8 in the unit tier.
+  about 0.40 for Rossler). It cannot detect a missing burn-in, because
+  ``stats[k] + eta`` already has the distribution of the orbit. So a unit test
+  pins the burn-in.
 
-Tolerances: S-D1 counts (0 refusals), S-D2 the derived D_crit; neither is to be
-changed to pass (PRIME.2).
+Tolerances: S-D1 counts (0 refusals), and S-D2 uses the derived D_crit.
+Neither is to be changed to pass.
 """
 
 from __future__ import annotations
@@ -94,12 +91,14 @@ SUMMARY: dict[str, dict] = {}
 
 
 def _advance(step, state, largest, finite, n_steps: int):
-    """Run ``n_steps`` of the flow map on a batch, tracking ``max |x_0|`` and
-    finiteness.
+    """Run ``n_steps`` of the flow map on a batch.
+
+    The batch carries ``max |x_0|`` and a finiteness flag along the run.
     """
     batched = jax.vmap(step)
 
     def body(carry, _):
+        """Advance the batch one step and update the largest |x_0| and flag."""
         current, big, ok = carry
         nxt = batched(current)
         ok = ok & jnp.all(jnp.isfinite(nxt), axis=1)
@@ -115,8 +114,9 @@ def _advance(step, state, largest, finite, n_steps: int):
 
 
 def _start_batch(state: np.ndarray):
-    """Pack start states into the ``(state, largest |x|, all finite)`` triple
-    that ``_advance`` takes.
+    """Pack start states into the triple that ``_advance`` takes.
+
+    The triple is ``(state, largest |x|, all finite)``.
     """
     return (
         jnp.asarray(state, dtype=jnp.float64),
@@ -136,7 +136,7 @@ def _refused(largest, finite, bound: float) -> np.ndarray:
 
 @pytest.fixture(scope="module", params=sorted(SYSTEMS))
 def run(request, tmp_path_factory) -> dict:
-    """Run the starts of one system and return everything S-D1 and S-D2 need.
+    """Run the starts of one system and return the data of the two tests.
 
     The module-scoped fixture runs once for each system in ``SYSTEMS``.
     """
@@ -156,6 +156,7 @@ def run(request, tmp_path_factory) -> dict:
     _, unwhiten = _symmetric_root(np.cov(orbit.T))
 
     def starts(eta: float) -> np.ndarray:
+        """Return the main and estimator starts of all synthetic seeds."""
         drawn = [
             draw_starts(seed, name, orbit, unwhiten, eta)
             for seed in SYNTHETIC_SEEDS
@@ -170,8 +171,8 @@ def run(request, tmp_path_factory) -> dict:
     state, big, ok = _advance(step, state, big, ok, HORIZON)
     stress = starts(STRESS_ETA)
     _, stress_big, stress_ok = _advance(step, *_start_batch(stress), burn)
-    # The control row has one entry per state coordinate (a hard-coded 3
-    # failed for the 4-dimensional S1 of WU-0021; identical for dim 3).
+    # The control row has one entry for each state coordinate. A fixed 3
+    # fails for a 4-dimensional system, and gives the same row for dim 3.
     control = np.vstack(
         [batch[:3], [[2.0 * bound] + [0.0] * (orbit.shape[1] - 1)]]
     )
@@ -203,13 +204,13 @@ def run(request, tmp_path_factory) -> dict:
 
 
 def test_sd1_no_start_is_refused_over_the_full_horizon(run: dict) -> None:
-    """S-D1: 0 refusals for 400 starts over ``burn + 705 000`` steps; the
-    control is refused.
+    """Make sure that 0 of 400 starts fail over ``burn + 705 000`` steps.
 
-    Reference: the rule of three (if 0 of 400 runs fail, the failure probability
-    is below 3/400 = 0.75% at 95% confidence; 1.5% for the 200 seeds) and the
-    bound B of the system. The control (a start at 2B) must be flagged, which
-    shows that the vectorized guard works. Tolerance: none (a count).
+    The control must be refused. Reference: the rule of three, and the bound B
+    of the system. If 0 of 400 runs fail, the failure probability is below
+    3/400 = 0.75 % at 95 % confidence, and 1.5 % for the 200 seeds. The control
+    (a start at 2B) must be flagged, which shows that the vectorized guard
+    works. Tolerance: none (a count).
     """
     assert len(run["starts"]) == 2 * N_SEEDS
     assert run["control_refused"].tolist() == [
@@ -226,10 +227,11 @@ def test_sd1_no_start_is_refused_over_the_full_horizon(run: dict) -> None:
 
 
 def test_sd1_stress_arm_at_eta_1e3_burn_in_only(run: dict) -> None:
-    """S-D1 stress arm: the same seeds at eta = 1e-3, burn-in only, 0 refusals.
+    """Make sure that the stress arm (eta = 1e-3, burn-in only) has 0 refusals.
 
-    Here eta is the size of the random offset added to a start. Reference: the
-    escape table of the mathematics check (M1(b)): no escape at a whitened
+    The stress arm uses the same seeds. Here eta is the size of the random
+    offset added to a start. Reference: the escape table of the mathematics
+    check: no escape at a whitened
     offset of 3e-3 or less on any system (Rossler's first escape is at 2e-2,
     Chua's at 0.2), and a margin of more than 10 against 1e-3. The offsets are
     drawn through the real ``draw_starts`` with the production whitening, so a
@@ -248,17 +250,18 @@ def test_sd1_stress_arm_at_eta_1e3_burn_in_only(run: dict) -> None:
 def test_sd2_the_x_marginal_after_the_burn_in_matches_the_statistics_orbit(
     run: dict,
 ) -> None:
-    """S-D2: the KS distance of the pooled post-burn ``x`` (n = 400) to the
-    orbit's ``x`` distribution.
+    """Make sure that ``x`` after the burn-in has the distribution of the orbit.
 
-    Reference: the two-sample Kolmogorov-Smirnov statistic of
-    ``scipy.stats.ks_2samp`` against the 2e5 orbit states (an independent sample
-    of the invariant measure, the long-run distribution of the system), and
-    ``D_crit`` = 0.0976 (derived in the module docstring, fixed before the run).
-    Recorded in ``runs/tests/start_states.json``. The test also computes the
-    statistic for the starts BEFORE the burn-in, which equals the orbit's
-    distribution by construction (``stats[k] + eta``), as a reminder that this
-    test cannot see a missing burn-in. Tolerance: ``D <= 0.0976``.
+    The statistic is the KS distance of the pooled ``x`` (n = 400) after the
+    burn-in to the orbit. Reference: the two-sample Kolmogorov-Smirnov
+    statistic of ``scipy.stats.ks_2samp`` against the 2e5 orbit states (an
+    independent sample of the invariant measure, the long-run distribution of
+    the system), and ``D_crit`` = 0.0976 (derived in the module docstring,
+    fixed before the run). Recorded in ``runs/tests/start_states.json``. The
+    test also computes the statistic for the starts BEFORE the burn-in, which
+    has the distribution of the orbit by construction (``stats[k] + eta``), as
+    a reminder that this test cannot see a missing burn-in. Tolerance: ``D <=
+    0.0976``.
     """
     reference = run["orbit"][:, 0]
     d_burned = float(sps.ks_2samp(run["x_burn"], reference).statistic)

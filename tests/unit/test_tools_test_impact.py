@@ -1,25 +1,25 @@
-"""Tests of ``tools/test_impact.py``, the blast-radius tool (WU-0011.1/.2).
+"""Test ``tools/test_impact.py``, the tool that selects the affected tests.
 
-The tool chooses which tests to run after a change, so that the whole test suite
-is not run every time. It maps each changed file to the tests it can affect,
-using the table in DEVELOPMENT_WORKFLOW.md section 4.2 and the import graph of
-``lpcstudy/`` (which module imports which). A wrong choice would either hide a
-broken test or waste time, so the mapping is checked carefully.
+The *blast radius* of a change is the set of tests that the change can
+affect. The tool computes it, so that the whole suite does not run after
+each change. It maps each changed file to tests with the table in
+DEVELOPMENT_WORKFLOW.md, section 4.2, and with the import graph of
+``lpcstudy/`` (which module imports which). A wrong choice hides a broken
+test or wastes time, so the tests check the mapping closely.
 
-Reference for every test: the mapping table and the dependency graph of section
-4.2, applied by hand to a small synthetic package built in ``tmp_path`` (the
-expected sets are written literally in each test). For the real package, the
-reference is the hand-derived fixture
-``tests/unit/fixtures/lpcstudy_graph.json`` (the LPC.PC.21a reference,
-WU-0011.2). None of the expectations comes from the tool's own output.
+Reference for each test: the mapping table and the dependency graph of
+section 4.2, applied by hand to a small synthetic package in ``tmp_path``.
+Each test writes its expected sets literally. For the real package, the
+reference is the fixture ``tests/unit/fixtures/lpcstudy_graph.json``,
+derived by hand. No expected value comes from the output of the tool.
 
-Tolerance: none. Every output is a discrete set of paths or an exit code,
+Tolerance: none. Each output is a discrete set of paths or an exit code,
 compared for exact equality. The one numeric check is the run time of the
-selection on the real package. Its bound (1.0 s) is the acceptance criterion;
-the expected time is about 0.1 s.
+selection on the real package. Its bound (1.0 s) is the acceptance
+criterion. The expected time is about 0.1 s.
 
-No test starts pytest: the tool's subprocess calls are replaced by a recorder
-(git passes through), so the tool is checked for what it would run.
+No test starts pytest. A recorder replaces the subprocess calls of the
+tool, and git calls pass through. Thus the tests check what the tool runs.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ FILES = {
     ".claude/y.md": "agent\n",
     "README.md": "readme\n",
 }
-# Written by hand from FILES plus the untracked `new.py` (written by the tests).
+# Written by hand from FILES, plus the untracked `new.py` that the tests write.
 GRAPH = {
     "__init__": [],
     "base": ["cyc"],
@@ -92,7 +92,7 @@ UNIT = "tests/unit/"
 
 
 def git(repo: Path, *args: str) -> str:
-    """Run git in ``repo`` with a fixed identity; return its stdout."""
+    """Run git in ``repo`` with a fixed identity and return its stdout."""
     base = [
         "git",
         "-c",
@@ -112,7 +112,7 @@ def git(repo: Path, *args: str) -> str:
 
 
 def write(repo: Path, rel: str, text: str) -> None:
-    """Write ``text`` to ``repo/rel``, creating directories as needed."""
+    """Write ``text`` to ``repo/rel``, and make directories as necessary."""
     path = repo / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
@@ -144,14 +144,17 @@ class Recorder:
     ) -> None:
         """Install the fake ``subprocess.run`` in the tool.
 
-        ``codes`` are the exit codes that the fake returns, in order (default
-        0).
+        Parameters
+        ----------
+        codes
+            Exit codes that the fake returns, in order (default 0).
         """
         self.calls: list[tuple[list[str], dict | None]] = []
         self.codes = list(codes or [])
         real = subprocess.run
 
         def fake(argv, *args, **kwargs):  # noqa: ANN001, ANN202
+            """Run git for real and record each other command."""
             argv = list(argv)
             if argv[0] == "git":
                 return real(argv, *args, **kwargs)
@@ -179,30 +182,36 @@ def pick(repo: Path, changed: list[str], **kwargs: bool):  # noqa: ANN201
     )
 
 
-# graph -----------------------------------------------------------------------
+# Tests of the import graph.
 
 
 def test_graph_of_synthetic_package_equals_hand_written(repo: Path) -> None:
-    """Function-level, aliased, cyclic and untracked-module edges are all found.
+    """Make sure that the graph has function-level, alias, cycle and new edges.
 
-    Reference: ``GRAPH``, read by hand from the FILES strings above
-    (``mid -> leaf`` exists only inside a ``def``; ``top -> mid`` only through
-    ``from . import mid as m``). No tolerance.
+    The new edges are those of an untracked module. Reference: ``GRAPH``,
+    read by hand from the FILES strings above. ``mid -> leaf`` is only in a
+    ``def``. ``top -> mid`` is only through ``from . import mid as m``. No
+    tolerance.
     """
     write(repo, "lpcstudy/new.py", "")
     assert tool.build_graph(repo / "lpcstudy") == GRAPH
 
 
 def test_graph_edge_forms(tmp_path: Path) -> None:
-    """Every import form of the plan's edge rules is checked, and the non-edges.
+    """Make sure that each import form gives the correct edge or no edge.
 
-    Reference: the rules of the WU-0011 plan, applied by hand to the source of
-    module ``m`` below. Edges: one-dot and sub-module imports (``.a.sub`` gives
-    a), ``from . import b`` (b.py exists), ``from . import ghost`` (no ghost.py,
-    so ``__init__``), the absolute forms ``import lpcstudy.c``,
-    ``import lpcstudy.d.deep`` and ``from lpcstudy import e``, and imports
-    nested in ``try``, ``if``, ``def`` and ``class`` (here ``f``, ``g``, ``h``).
-    Non-edges: two dots, third-party and standard library, a bare
+    Reference: the edge rules of the tool design, applied by hand to the
+    source of module ``m`` below. Edges:
+
+    * one-dot and submodule imports (``.a.sub`` gives a),
+    * ``from . import b`` (b.py exists),
+    * ``from . import ghost`` (no ghost.py, so ``__init__``),
+    * the absolute forms ``import lpcstudy.c``, ``import lpcstudy.d.deep``
+      and ``from lpcstudy import e``,
+    * imports nested in ``try``, ``if``, ``def`` and ``class`` (here ``f``,
+      ``g``, ``h``).
+
+    No edge: two dots, third-party and standard library, a bare
     ``import lpcstudy``, and the self-import ``from .m import me``. No
     tolerance.
     """
@@ -230,24 +239,25 @@ def test_graph_edge_forms(tmp_path: Path) -> None:
 
 
 def test_graph_syntax_error_is_named_not_skipped(tmp_path: Path) -> None:
-    """A module that does not parse raises an error naming it (PRIME.4).
+    """Make sure that a module that does not parse raises a named error.
 
-    ``main`` turns it into exit code 2. Reference: Python's grammar; ``def (``
-    is invalid. No tolerance.
+    The tool does not skip the module. ``main`` changes the error to exit
+    code 2. Reference: the Python grammar, in which ``def (`` is not valid.
+    No tolerance.
     """
     write(tmp_path, "lpcstudy/broken.py", "def (\n")
     with pytest.raises(tool.ToolError, match="broken.py"):
         tool.build_graph(tmp_path / "lpcstudy")
 
 
-# the criteria a-g ------------------------------------------------------------
+# Tests of the mapping rules for each kind of changed file.
 
 
 def test_a_leaf_change_selects_own_and_direct_dependents(repo: Path) -> None:
-    """(a) A change to ``leaf`` selects its test file and ``mid``'s.
+    """Make sure that a change to ``leaf`` selects its tests and those of mid.
 
-    The only edge is the function-level import. Reference: section 4.2, row 1,
-    on GRAPH: the dependents of leaf are {mid}. Exact set equality.
+    The only edge is the function-level import. Reference: section 4.2, row
+    1, on GRAPH: the dependents of leaf are {mid}. Exact set equality.
     """
     sel = pick(repo, ["lpcstudy/leaf.py"])
     assert sel.tiers["unit"] == [UNIT + "test_leaf.py", UNIT + "test_mid.py"]
@@ -262,16 +272,14 @@ def test_a_leaf_change_selects_own_and_direct_dependents(repo: Path) -> None:
 def test_b_core_change_selects_transitive_dependents_and_integration(
     repo: Path,
 ) -> None:
-    """(b) A core module selects its transitive dependents and the integration
-    tier.
+    """Make sure that a core module selects all dependents and integration.
 
-    Core ``base`` selects its own tests, mid and top (transitively, through
-    ``from . import mid``), plus integration.
-
-    Reference: section 4.2, row 2, on GRAPH: the dependents of base are {cyc,
-    mid, top, pipeline} (the cycle base <-> cyc terminates); unit files exist
-    for base, mid and top only. The slow file is excluded by default and added
-    by ``include_slow``. Exact set equality.
+    The core module ``base`` selects its own tests, mid and top (transitive,
+    through ``from . import mid``), and the integration tier. Reference:
+    section 4.2, row 2, on GRAPH. The dependents of base are {cyc, mid, top,
+    pipeline}, and the cycle base <-> cyc stops. Only base, mid and top have
+    unit files. The slow file is excluded by default, and ``include_slow``
+    adds it. Exact set equality.
     """
     sel = pick(repo, ["lpcstudy/base.py"])
     assert sel.tiers["unit"] == [
@@ -290,12 +298,13 @@ def test_b_core_change_selects_transitive_dependents_and_integration(
 def test_pipeline_module_selects_own_dependents_and_integration(
     repo: Path,
 ) -> None:
-    """A pipeline module selects its own file, its direct dependents and
-    integration.
+    """Make sure that a pipeline module selects its tests and integration.
 
-    This is section 4.2, row 3. Reference: GRAPH has no dependent of
-    ``pipeline`` and no ``test_pipeline.py`` exists, so the selection is the
-    integration tier alone, with the "no test file" warning. Exact equality.
+    It selects its own file, the files of its direct dependents and the
+    integration tier. This is section 4.2, row 3. Reference: GRAPH has no
+    dependent of ``pipeline``, and there is no ``test_pipeline.py``. Thus
+    the selection is only the integration tier, with the "no test file"
+    warning. Exact equality.
     """
     sel = pick(repo, ["lpcstudy/pipeline.py"])
     assert sel.tiers["unit"] == []
@@ -306,13 +315,12 @@ def test_pipeline_module_selects_own_dependents_and_integration(
 def test_c_docs_and_agent_changes_select_nothing(
     repo: Path, monkeypatch, capsys
 ) -> None:  # noqa: ANN001
-    """(c) Docs, ``.claude/`` and README changes select no tests.
+    """Make sure that docs, ``.claude/`` and README changes select no tests.
 
-    The tool prints ``no tests``, exits 0, and starts no pytest.
-
-    Reference: section 4.2, last row ("no tests"). The change is real (unstaged
-    edits to three tracked files) and ``--run`` is on, so a wrong mapping would
-    start the recorded runner.
+    The tool prints ``no tests``, exits 0, and starts no pytest. Reference:
+    section 4.2, last row ("no tests"). The change is real (unstaged edits
+    to three tracked files), and ``--run`` is on. Thus a wrong mapping
+    starts the recorded runner.
     """
     for rel in ("docs/x.md", ".claude/y.md", "README.md"):
         write(repo, rel, "edited\n")
@@ -325,7 +333,7 @@ def test_c_docs_and_agent_changes_select_nothing(
 
 
 def test_d_test_file_change_selects_that_file_only(repo: Path) -> None:
-    """(d) A change in ``tests/unit/test_mid.py`` selects exactly that file.
+    """Make sure that a change to ``tests/unit/test_mid.py`` selects only it.
 
     Reference: section 4.2, row 4. Exact equality.
     """
@@ -349,13 +357,12 @@ def test_d_test_file_change_selects_that_file_only(repo: Path) -> None:
 def test_e_gate_files_select_the_unit_tier_with_a_warning(
     repo: Path, path: str, unit: list[str], integration: list[str]
 ) -> None:
-    """(e) pytest.ini, conftest.py and requirements.txt select a whole tier and
-    warn.
+    """Make sure that the gate files select a whole tier and warn.
 
-    The first two select the whole unit tier; requirements.txt adds integration.
-
-    Reference: section 4.2, rows 5 and 9 (requirements.txt adds integration and
-    the recorded decision). Exact equality; the warning must say ``gate-sized``.
+    pytest.ini and conftest.py select the whole unit tier. requirements.txt
+    also adds the integration tier. Reference: section 4.2, rows 5 and 9,
+    and the recorded decision for requirements.txt. Exact equality. The
+    warning must say ``gate-sized``.
     """
     sel = pick(repo, [path])
     assert sel.tiers["unit"] == unit and sel.tiers["integration"] == integration
@@ -365,14 +372,12 @@ def test_e_gate_files_select_the_unit_tier_with_a_warning(
 
 
 def test_f_new_module_selects_dependents_and_warns(repo: Path) -> None:
-    """(f) A new module without a test file selects its dependents' tests and
-    warns.
+    """Make sure that a new module selects the tests of dependents and warns.
 
-    The untracked ``new`` selects ``test_top`` and warns.
-
-    Reference: section 4.2, "Unknown mapping": the dependents of new in GRAPH
-    are {top}, and top has a unit file. Exact equality, through the real git
-    change set (``new.py`` is untracked).
+    The module has no test file. The untracked ``new`` selects ``test_top``
+    and warns. Reference: section 4.2, "Unknown mapping". The dependents of
+    new in GRAPH are {top}, and top has a unit file. Exact equality, through
+    the real git change set (``new.py`` is untracked).
     """
     write(repo, "lpcstudy/new.py", "")
     graph = tool.build_graph(repo / "lpcstudy")
@@ -384,13 +389,12 @@ def test_f_new_module_selects_dependents_and_warns(repo: Path) -> None:
 
 
 def test_g_slow_and_gpu_need_their_flags(repo: Path) -> None:
-    """(g) Slow and gpu tests are never selected without their flag.
+    """Make sure that slow and gpu tests need their flags to be selected.
 
-    They are never dropped silently either: each is listed as excluded.
-
-    Reference: the plan's rule (g) on FILES: ``test_mid_repro.py`` belongs to
-    ``mid`` and ``test_base_coverage.py`` to ``base``. A changed slow test file
-    is excluded, not selected.
+    The tool also does not drop them silently: it lists each as excluded.
+    Reference: the tier rule of the tool design, on FILES.
+    ``test_mid_repro.py`` belongs to ``mid``, and ``test_base_coverage.py``
+    to ``base``. A changed slow test file is excluded, not selected.
     """
     sel = pick(repo, ["lpcstudy/mid.py"])
     assert sel.tiers["gpu"] == [] and sel.tiers["slow"] == []
@@ -407,12 +411,12 @@ def test_g_slow_and_gpu_need_their_flags(repo: Path) -> None:
 
 
 def test_excluded_lines_are_printed(repo: Path, capsys) -> None:  # noqa: ANN001
-    """The excluded slow file appears as an ``excluded (slow)`` output line.
+    """Make sure that the excluded slow file has an ``excluded (slow)`` line.
 
-    Reference: the output format of the plan, and section 4.2, row 1. ``main``
-    uses the real core list, in which the synthetic ``base`` is not core, so the
-    selection is the own file and the direct dependents' files (cyc has no file,
-    mid has one). Substring check on stdout.
+    Reference: the output format of the tool design, and section 4.2, row 1.
+    ``main`` uses the real core list, in which the synthetic ``base`` is not
+    core. Thus the selection is the own file and the files of the direct
+    dependents (cyc has no file, mid has one). Substring check on stdout.
     """
     write(repo, "lpcstudy/base.py", FILES["lpcstudy/base.py"] + "# edit\n")
     assert tool.main(["--root", str(repo)]) == 0
@@ -428,10 +432,10 @@ def test_excluded_lines_are_printed(repo: Path, capsys) -> None:  # noqa: ANN001
 def test_h_nothing_runs_without_run_flag(
     repo: Path, monkeypatch, capsys
 ) -> None:  # noqa: ANN001
-    """(h) Without ``--run`` no pytest or wrapper command is ever issued.
+    """Make sure that without ``--run`` no pytest or wrapper command starts.
 
-    The tool only prints a command. Reference: the plan's check h. The recorder
-    keeps every non-git subprocess call; the list must be empty.
+    The tool only prints a command. The recorder keeps each subprocess call
+    that is not git, and the list must be empty.
     """
     write(repo, "lpcstudy/leaf.py", "def h():\n    return 3\n")
     recorder = Recorder(monkeypatch)
@@ -444,15 +448,14 @@ def test_h_nothing_runs_without_run_flag(
 def test_h_run_issues_one_flagged_command_per_cpu_tier(
     repo: Path, monkeypatch
 ) -> None:  # noqa: ANN001
-    """(h) With ``--run`` there is one command per CPU tier, with quiet flags.
+    """Make sure that ``--run`` gives one quiet command for each CPU tier.
 
-    The environment is the CPU one.
-
-    Reference: DEVELOPMENT_WORKFLOW.md 4.5 and 4.6 (``-q --tb=short -rfE``, no
-    ``-n``, no ``-s``, ``JAX_PLATFORMS=cpu``, threads 4). Gpu files are not run.
-    Exact equality on the arguments and the environment. ``main`` uses the real
-    core list, so the synthetic ``base`` is a plain module (own file and
-    ``mid``'s) and ``pipeline`` is a pipeline module (integration).
+    The environment is the CPU environment. Reference: DEVELOPMENT_WORKFLOW.md
+    4.5 and 4.6 (``-q --tb=short -rfE``, no ``-n``, no ``-s``,
+    ``JAX_PLATFORMS=cpu``, threads 4). Gpu files do not run. Exact equality
+    on the arguments and the environment. ``main`` uses the real core list.
+    Thus the synthetic ``base`` is a plain module (own file and that of
+    ``mid``), and ``pipeline`` is a pipeline module (integration).
     """
     write(repo, "lpcstudy/base.py", FILES["lpcstudy/base.py"] + "# edit\n")
     write(
@@ -492,12 +495,10 @@ def test_h_run_issues_one_flagged_command_per_cpu_tier(
 def test_run_stops_at_first_failing_tier_and_returns_its_code(
     repo: Path, monkeypatch
 ) -> None:  # noqa: ANN001
-    """``--run`` stops at the first non-zero exit and returns that code.
+    """Make sure that ``--run`` stops at the first failing tier with its code.
 
-    The workflow is: fix, then rerun with ``--lf``.
-
-    Reference: DEVELOPMENT_WORKFLOW.md 4.4. The recorder fails the unit run with
-    code 1.
+    The workflow is: fix, then run again with ``--lf``. Reference:
+    DEVELOPMENT_WORKFLOW.md 4.4. The recorder fails the unit run with code 1.
     """
     write(repo, "lpcstudy/base.py", FILES["lpcstudy/base.py"] + "# edit\n")
     recorder = Recorder(monkeypatch, codes=[1])
@@ -508,10 +509,10 @@ def test_run_stops_at_first_failing_tier_and_returns_its_code(
 def test_run_delegates_to_the_wrapper_when_it_exists(
     repo: Path, monkeypatch
 ) -> None:  # noqa: ANN001
-    """If ``tools/run_tests.sh`` exists, ``--run`` calls it with tier and paths.
+    """Make sure that ``--run`` calls ``tools/run_tests.sh`` if it exists.
 
-    Reference: step 4 of the test-impact skill. The wrapper is only named, never
-    executed.
+    The call gives the tier and the paths. Reference: step 4 of the
+    test-impact skill. The test only names the wrapper and never runs it.
     """
     write(repo, "tools/run_tests.sh", "echo wrapper\n")
     write(repo, "lpcstudy/leaf.py", "def h():\n    return 4\n")
@@ -528,7 +529,7 @@ def test_run_delegates_to_the_wrapper_when_it_exists(
 
 
 def test_thread_environment_defaults_and_keeps_lpc_threads() -> None:
-    """The run environment forces the CPU and caps threads at ``LPC_THREADS``.
+    """Make sure that the run uses the CPU and at most ``LPC_THREADS`` threads.
 
     The default is 4. Reference: DEVELOPMENT_WORKFLOW.md 4.5. Exact equality.
     """
@@ -545,13 +546,11 @@ def test_thread_environment_defaults_and_keeps_lpc_threads() -> None:
     "paths", [[], ["tests"], ["tests/"], ["."], ["./"], ["tests/unit", "."]]
 )
 def test_commands_refuse_empty_and_whole_suite_paths(paths: list[str]) -> None:
-    """``pytest_commands`` raises on an empty or whole-suite path.
+    """Make sure that ``pytest_commands`` raises on an empty or full-suite path.
 
-    The tool is its own guard.
-
-    Reference: the plan, risk 1 (the hook cannot see the tool's subprocess). A
-    tier directory such as ``tests/unit`` is allowed (checked in the tests
-    above).
+    The tool is its own guard, because the hook cannot see the subprocess of
+    the tool. A tier directory such as ``tests/unit`` is allowed (the tests
+    above check this).
     """
     selection = tool.Selection(
         tiers={"unit": paths, "integration": [], "slow": [], "gpu": []}
@@ -561,12 +560,13 @@ def test_commands_refuse_empty_and_whole_suite_paths(paths: list[str]) -> None:
 
 
 def test_commands_for_a_tier_directory_are_allowed(tmp_path: Path) -> None:
-    """A tier directory is a legitimate argument (not the whole suite).
+    """Make sure that a tier directory is a correct argument.
 
-    Exact command equality. The test is hermetic (WU-0012 gate fix F1): the root
-    is an empty ``tmp_path`` with no ``tools/run_tests.sh``, so the direct
-    ``python -m pytest`` form is built whether or not the real repository has
-    the wrapper. The wrapper form is the next test.
+    A tier directory is not the whole suite. Exact command equality. The
+    test does not depend on the repository: the root is an empty
+    ``tmp_path`` with no ``tools/run_tests.sh``. Thus the tool builds the
+    direct ``python -m pytest`` form, whether the real repository has the
+    wrapper or not. The next test checks the wrapper form.
     """
     selection = tool.Selection(
         tiers={"unit": ["tests/unit"], "integration": [], "slow": [], "gpu": []}
@@ -588,12 +588,11 @@ def test_commands_for_a_tier_directory_are_allowed(tmp_path: Path) -> None:
 def test_commands_for_a_tier_directory_use_the_wrapper_when_it_exists(
     tmp_path: Path,
 ) -> None:
-    """With ``tools/run_tests.sh`` present, a tier directory goes through it.
+    """Make sure that a tier directory goes through ``tools/run_tests.sh``.
 
-    Exact command equality.
-
-    Reference: the plan of WU-0011 (Q6) and DEVELOPMENT_WORKFLOW.md 4.5:
-    ``run_tests.sh <tier> <paths>``. The wrapper is only named, never executed.
+    This applies when the wrapper exists. Exact command equality.
+    Reference: DEVELOPMENT_WORKFLOW.md 4.5: ``run_tests.sh <tier> <paths>``.
+    The test only names the wrapper and never runs it.
     """
     write(tmp_path, "tools/run_tests.sh", "echo wrapper\n")
     selection = tool.Selection(
@@ -604,15 +603,17 @@ def test_commands_for_a_tier_directory_use_the_wrapper_when_it_exists(
     ]
 
 
-# the other mapping rules -----------------------------------------------------
+# Tests of the other mapping rules.
 
 
 def test_tools_seeds_and_unknown_files(repo: Path) -> None:
-    """Section 4.2 rows for ``tools/<t>``, the seeds file and unknown files.
+    """Make sure that tools, the seeds file and unknown files map correctly.
 
-    Reference: the table. A tool with a test file selects it; one without warns.
-    The seeds file names two test files and warns for the ones that do not
-    exist. An unnamed file uses the default rule with a warning. Exact equality.
+    Reference: the section 4.2 rows for ``tools/<t>``, the seeds file and
+    unknown files. A tool with a test file selects it, and a tool without
+    one warns. The seeds file names two test files, and warns for those that
+    do not exist. A file that the table does not name uses the default rule,
+    with a warning. Exact equality.
     """
     write(repo, "notes.txt", "n\n")
     write(repo, "seeds/development_seeds.json", "{}\n")
@@ -638,11 +639,11 @@ def test_tools_seeds_and_unknown_files(repo: Path) -> None:
 
 
 def test_tool_data_files_select_their_tools_test(repo: Path) -> None:
-    """A data file under ``tools/findings/`` selects the findings tool's test.
+    """Make sure that a file in ``tools/findings/`` selects the findings test.
 
-    Reference: the plan of WU-0020 (review finding R11): a band or wording
-    edit alone must run ``test_tools_findings_build.py``, with no warning,
-    even though no ``tools/findings_build.py`` changed. Exact equality.
+    A band or wording edit alone must run ``test_tools_findings_build.py``,
+    with no warning, also when ``tools/findings_build.py`` did not change.
+    Exact equality.
     """
     write(
         repo,
@@ -663,11 +664,11 @@ def test_tool_data_files_select_their_tools_test(repo: Path) -> None:
 
 
 def test_test_helper_selects_tests_that_name_it(repo: Path) -> None:
-    """A non-test file under a tier selects the tests that name it.
+    """Make sure that a helper file in a tier selects the tests that name it.
 
-    Reference: the plan's rule (d), second sentence: ``test_uses_helper.py``
-    imports ``unit_helpers``; ``test_base.py`` does not. Exact equality, with a
-    warning.
+    Reference: the rule for test files in the tool design.
+    ``test_uses_helper.py`` imports ``unit_helpers``, and ``test_base.py``
+    does not. Exact equality, with a warning.
     """
     sel = pick(repo, ["tests/unit/unit_helpers.py"])
     assert sel.tiers["unit"] == ["tests/unit/test_uses_helper.py"]
@@ -675,13 +676,12 @@ def test_test_helper_selects_tests_that_name_it(repo: Path) -> None:
 
 
 def test_deleted_files_are_kept_and_warned(repo: Path) -> None:
-    """A deleted module keeps its own test file and its recorded dependents.
+    """Make sure that a deleted module keeps its test file and dependents.
 
-    A warning is given too.
-
-    Reference: the plan ("a deleted path is kept and mapped by name, with a
-    warning"). ``leaf.py`` is removed; ``mid`` still names it, so its test file
-    stays selected. Exact equality.
+    The tool also gives a warning. Reference: the tool design ("a deleted
+    path is kept and mapped by name, with a warning"). ``leaf.py`` is
+    removed. ``mid`` still names it, so the test file of mid stays selected.
+    Exact equality.
     """
     (repo / "lpcstudy" / "leaf.py").unlink()
     sel = pick(repo, ["lpcstudy/leaf.py"])
@@ -692,7 +692,10 @@ def test_deleted_files_are_kept_and_warned(repo: Path) -> None:
 def test_explain_lists_one_line_per_changed_file(
     repo: Path, capsys
 ) -> None:  # noqa: ANN001
-    """``--explain`` prints ``<file> -> <rule> -> <paths>`` per changed file."""
+    """Make sure that ``--explain`` prints one line for each changed file.
+
+    The line is ``<file> -> <rule> -> <paths>``.
+    """
     write(repo, "lpcstudy/leaf.py", "def h():\n    return 5\n")
     write(repo, "docs/x.md", "edited\n")
     assert tool.main(["--root", str(repo), "--explain"]) == 0
@@ -708,18 +711,17 @@ def test_explain_lists_one_line_per_changed_file(
     )
 
 
-# git -------------------------------------------------------------------------
+# Tests of the change set from git.
 
 
 def test_change_set_union_of_committed_staged_unstaged_untracked(
     repo: Path,
 ) -> None:
-    """The change set is the union of committed, staged, unstaged and untracked
-    files.
+    """Make sure that the change set has all four kinds of changed files.
 
-    Reference: git's own definitions, set up by hand with one file in each
-    state, including an untracked file inside a new directory. Exact equality
-    (sorted).
+    The kinds are committed, staged, unstaged and untracked. Reference: the
+    git definitions, set up by hand with one file in each state, and an
+    untracked file in a new directory. Exact equality (sorted).
     """
     git(repo, "checkout", "-q", "-b", "feat")
     write(repo, "docs/x.md", "committed\n")
@@ -739,10 +741,10 @@ def test_change_set_union_of_committed_staged_unstaged_untracked(
 def test_change_set_rename_gives_both_paths_and_deletion_is_kept(
     repo: Path,
 ) -> None:
-    """A rename yields the old and the new path; a deletion is kept.
+    """Make sure that a rename gives both paths and a deletion is kept.
 
-    Reference: git semantics, set up by hand (``git mv`` and ``git rm``). Exact
-    equality.
+    Reference: git semantics, set up by hand (``git mv`` and ``git rm``).
+    Exact equality.
     """
     git(repo, "mv", "lpcstudy/leaf.py", "lpcstudy/leaf2.py")
     git(repo, "rm", "-q", "tests/unit/test_top.py")
@@ -756,10 +758,10 @@ def test_change_set_rename_gives_both_paths_and_deletion_is_kept(
 def test_missing_base_is_an_error_not_a_fallback(
     repo: Path, capsys
 ) -> None:  # noqa: ANN001
-    """A base that does not exist exits 2 with a message.
+    """Make sure that a base that does not exist exits 2 with a message.
 
-    A fallback would under-select tests. Reference: the plan (change set). Exact
-    exit code; the message names the base.
+    A fallback can select too few tests. Exact exit code, and the message
+    names the base.
     """
     assert tool.main(["--root", str(repo), "--base", "nope"]) == 2
     assert "base 'nope' not found" in capsys.readouterr().err
@@ -768,7 +770,7 @@ def test_missing_base_is_an_error_not_a_fallback(
 def test_not_a_git_repository_is_an_error(
     tmp_path: Path, capsys
 ) -> None:  # noqa: ANN001
-    """Outside a git repository the tool exits 2 and says so."""
+    """Make sure that outside a git repository the tool exits 2 and says so."""
     write(tmp_path, "lpcstudy/a.py", "")
     assert tool.main(["--root", str(tmp_path)]) == 2
     assert "not a git repository" in capsys.readouterr().err
@@ -777,7 +779,7 @@ def test_not_a_git_repository_is_an_error(
 def test_syntax_error_in_package_exits_two(
     repo: Path, capsys
 ) -> None:  # noqa: ANN001
-    """A package module that does not parse makes the tool exit 2.
+    """Make sure that a package module that does not parse gives exit 2.
 
     The error message names the file.
     """
@@ -786,30 +788,29 @@ def test_syntax_error_in_package_exits_two(
     assert "leaf.py" in capsys.readouterr().err
 
 
-# WU-0011.2: the real package -------------------------------------------------
+# Tests on the real package.
 
 
 def test_graph_equals_hand_derived_fixture() -> None:
-    """The tool's graph of ``lpcstudy/`` equals the hand-derived fixture.
+    """Make sure that the graph of ``lpcstudy/`` equals the hand-made fixture.
 
     Reference: ``tests/unit/fixtures/lpcstudy_graph.json``, the independent
-    reference (LPC.PC.21a). The planner derived it by reading the
-    ``from .x import`` statements of each module, including function-level
-    imports, before the tool existed (git history: the fixture is committed
-    before the tool). Update the fixture by hand in the same change as any
-    import edit, never from tool output. A change to the import graph fails this
-    test until then. Tolerance: none; exact equality of a discrete mapping.
+    reference. It was derived from the ``from .x import`` statements of each
+    module, with function-level imports, before the tool existed. The git
+    history shows the fixture committed before the tool. Update the fixture
+    by hand in the same change as each import edit, never from tool output.
+    Until then, a change to the import graph fails this test. Tolerance:
+    none, exact equality of a discrete mapping.
     """
     expected = json.loads(FIXTURE.read_text())["graph"]
     assert tool.build_graph(ROOT / "lpcstudy") == expected
 
 
 def test_fixture_schema() -> None:
-    """The fixture has the 28 module names as keys and sorted lists of keys as
-    values.
+    """Make sure that the fixture maps the 28 modules to sorted lists of keys.
 
-    Reference: the file listing of ``lpcstudy/`` (``*.py`` names) and the schema
-    of the plan.
+    Reference: the file listing of ``lpcstudy/`` (``*.py`` names) and the
+    schema of the tool design.
     """
     data = json.loads(FIXTURE.read_text())
     assert set(data) == {"description", "source_commit", "graph"}
@@ -821,12 +822,12 @@ def test_fixture_schema() -> None:
 
 
 def test_function_level_import_is_an_edge(tmp_path: Path) -> None:
-    """The comparison is sensitive: a nested import adds exactly one edge.
+    """Make sure that a nested import adds exactly one edge.
 
-    Reference: the fixture. A copy of the package gets
-    ``def _probe(): from .config import StudyConfig`` appended to
-    ``embedding.py``; the graph must then differ from the fixture by exactly
-    ``embedding -> config``. Exact equality.
+    This shows that the comparison is sensitive. Reference: the fixture. The
+    test appends ``def _probe(): from .config import StudyConfig`` to
+    ``embedding.py`` in a copy of the package. Then the graph must differ
+    from the fixture by exactly ``embedding -> config``. Exact equality.
     """
     pkg = tmp_path / "lpcstudy"
     shutil.copytree(
@@ -843,12 +844,12 @@ def test_function_level_import_is_an_edge(tmp_path: Path) -> None:
 
 
 def test_subpackage_import_is_not_an_edge(tmp_path: Path) -> None:
-    """An import of a subpackage module gives no edge.
+    """Make sure that an import of a subpackage module gives no edge.
 
-    Reference: the fixture, whose values are module stems only (schema test).
-    A copy of the package gets ``def _probe(): from .rq5 import guard``
-    appended to ``embedding.py``; the graph must still equal the fixture.
-    Exact equality.
+    Reference: the fixture, whose values are only module stems (schema
+    test). The test appends ``def _probe(): from .rq5 import guard`` to
+    ``embedding.py`` in a copy of the package. The graph must still equal
+    the fixture. Exact equality.
     """
     pkg = tmp_path / "lpcstudy"
     shutil.copytree(
@@ -863,13 +864,12 @@ def test_subpackage_import_is_not_an_edge(tmp_path: Path) -> None:
 
 
 def test_selection_runtime_on_the_real_package_is_under_one_second() -> None:
-    """Graph build and selection on the real package take under 1 s.
+    """Make sure that the graph and selection on the real package take < 1 s.
 
-    Every module is treated as changed.
-
-    Reference: the acceptance criterion (run time under 1 s on the real
-    package). Tolerance: the expected time is about 0.1 s (18 files, about 5
-    kLOC, ``ast.parse``), so the 1.0 s bound leaves a margin of about 10 on a
+    The test treats each module as changed. Reference: the acceptance
+    criterion (run time under 1 s on the real package). Tolerance: the
+    expected time is about 0.1 s (18 files, about 5000 lines,
+    ``ast.parse``). Thus the 1.0 s bound leaves a margin of about 10 on a
     loaded 2-core CPU. One measurement, never repeated.
     """
     changed = [
@@ -890,7 +890,7 @@ def test_selection_runtime_on_the_real_package_is_under_one_second() -> None:
 def test_command_line_text_is_shell_quoted(
     repo: Path, capsys
 ) -> None:  # noqa: ANN001
-    """The printed command is the argument list joined with shell quoting."""
+    """Make sure that the printed command is the shell-quoted argument list."""
     write(repo, "lpcstudy/leaf.py", "def h():\n    return 6\n")
     tool.main(["--root", str(repo)])
     line = next(
@@ -911,17 +911,17 @@ def test_command_line_text_is_shell_quoted(
     assert line == "command: " + shlex.join(argv)
 
 
-# fix round 1 (R1 to R3) ------------------------------------------------------
+# Tests of deleted test files, gpu files and the module lists.
 
 
 def test_deleted_and_renamed_test_files_are_not_selected(repo: Path) -> None:
-    """A deleted test file selects nothing; a renamed one selects its new path
-    (R1).
+    """Make sure that a deleted test file selects nothing.
 
-    Reference: the plan ("a deleted path is kept and mapped by name, own test
-    file if present") and pytest's behavior (a path that does not exist is an
-    error), set up by hand with ``git mv`` and ``git rm`` on the synthetic
-    repository. Exact equality.
+    A renamed test file selects its new path. Reference: the tool design ("a
+    deleted path is kept and mapped by name, own test file if present"), and
+    the behavior of pytest (a path that does not exist is an error). The
+    setup uses ``git mv`` and ``git rm`` on the synthetic repository. Exact
+    equality.
     """
     graph = tool.build_graph(repo / "lpcstudy")
     git(repo, "mv", "tests/unit/test_top.py", "tests/unit/test_top2.py")
@@ -942,12 +942,13 @@ def test_deleted_and_renamed_test_files_are_not_selected(repo: Path) -> None:
 def test_gpu_files_are_listed_but_never_run(
     repo: Path, monkeypatch, capsys
 ) -> None:  # noqa: ANN001
-    """With ``--run --include-gpu`` a gpu file is printed, never run (R2).
+    """Make sure that ``--run --include-gpu`` prints a gpu file, never runs it.
 
-    Reference: the plan's ``--run`` bullet (gpu files are printed, never run by
-    the tool). ``mid`` is a plain module in ``main`` (own file and ``top``'s),
-    and ``test_mid_repro.py`` belongs to ``mid``. Exact equality on the recorded
-    commands; a gpu-only change runs nothing.
+    Reference: the ``--run`` rule of the tool design (the tool prints gpu
+    files and never runs them). ``mid`` is a plain module in ``main`` (own
+    file and that of ``top``), and ``test_mid_repro.py`` belongs to ``mid``.
+    Exact equality on the recorded commands. A change of only gpu files runs
+    nothing.
     """
     write(repo, "lpcstudy/mid.py", FILES["lpcstudy/mid.py"] + "# edit\n")
     recorder = Recorder(monkeypatch)
@@ -979,13 +980,13 @@ def test_gpu_files_are_listed_but_never_run(
 
 
 def test_core_and_pipeline_constants_equal_the_workflow_lists() -> None:
-    """``CORE_MODULES`` and ``PIPELINE_MODULES`` equal the lists of section 4.2
-    (R3).
+    """Make sure that the core and pipeline lists equal those of section 4.2.
 
-    Reference: section 4.2, mapping rules. Core modules: ``config``, ``data``,
+    The lists are ``CORE_MODULES`` and ``PIPELINE_MODULES``. Reference:
+    section 4.2, mapping rules. Core modules: ``config``, ``data``,
     ``systems``, ``dynamics``, ``statistics``, ``ensemble``, ``oracle``. The
-    pipeline row: ``pipeline``, ``experiments``, ``report``, ``__main__``. Lists
-    copied by hand from the text. Exact equality.
+    pipeline row: ``pipeline``, ``experiments``, ``report``, ``__main__``.
+    The lists are copied by hand from the text. Exact equality.
     """
     assert tool.CORE_MODULES == frozenset(
         {
@@ -1003,7 +1004,8 @@ def test_core_and_pipeline_constants_equal_the_workflow_lists() -> None:
     )
 
 
-# WU-0011.5: direct-import and scan-the-source rules (DEF-0016) ---------------
+# Tests of the direct-import rule and the source-scan rule. See DEF-0016
+# (missed direct importers) in docs/agent/records/defects.md.
 
 WIDE = (
     "from lpcstudy.leaf import h\nfrom lpcstudy import cyc\n\n\n"
@@ -1016,18 +1018,17 @@ TEXT_ONLY = (
 
 
 def test_direct_import_selects_a_test_whatever_its_name(repo: Path) -> None:
-    """T1: a test that imports a changed module directly is selected.
+    """Make sure that a test that imports a changed module directly is selected.
 
-    One that does not import it is not.
-
-    Reference: ``test_wide.py`` (WIDE above) imports ``leaf``
-    (``from lpcstudy.leaf import``), ``cyc`` (``from lpcstudy import cyc``) and,
-    inside a function, ``mid`` (``import lpcstudy.mid as m``): read by hand, and
-    no module named ``wide`` exists. The expected sets are written literally
-    from the rules: the name rules (own file, direct dependents' files) plus the
-    direct importers. ``base`` is imported by ``cyc`` and ``mid``, not by the
-    test, so a change to ``base`` must not select it (the rule is not
-    transitive). Exact equality.
+    A test that does not import it is not selected. Reference:
+    ``test_wide.py`` (WIDE above), read by hand. It imports ``leaf``
+    (``from lpcstudy.leaf import``), ``cyc`` (``from lpcstudy import cyc``)
+    and, in a function, ``mid`` (``import lpcstudy.mid as m``). There is no
+    module ``wide``. The expected sets come literally from the rules: the
+    name rules (own file, files of direct dependents) plus the direct
+    importers. ``cyc`` and ``mid`` import ``base``, but the test does not.
+    Thus a change to ``base`` must not select it, because the rule is not
+    transitive. Exact equality.
     """
     write(repo, "tests/unit/test_wide.py", WIDE)
     assert pick(repo, ["lpcstudy/leaf.py"]).tiers["unit"] == [
@@ -1050,17 +1051,16 @@ def test_direct_import_selects_a_test_whatever_its_name(repo: Path) -> None:
 def test_a_text_mention_is_not_an_import_and_a_broken_test_is_named(
     repo: Path,
 ) -> None:
-    """T2: strings, comments and other packages do not select a test.
+    """Make sure that strings, comments and other packages select no test.
 
-    An unparsable test gives a warning.
-
-    Reference: ``TEXT_ONLY`` imports only numpy and names ``lpcstudy.leaf`` in a
-    comment and a string. ``def (`` is not valid Python. The broken file also
-    names the package, so its imports matter; a broken file that never names the
-    package cannot affect the selection and is not read. Expected: the text-only
-    file is not selected; the broken file is not selected (no import can be
-    read), and a warning names it (PRIME.4: never skipped silently). Exact
-    equality.
+    A test that does not parse gives a warning. Reference: ``TEXT_ONLY``
+    imports only numpy, and names ``lpcstudy.leaf`` in a comment and a
+    string. ``def (`` is not valid Python. The broken file also names the
+    package, so its imports matter. A broken file that never names the
+    package cannot affect the selection, and the tool does not read it.
+    Expected: neither file is selected, because no import of the broken file
+    can be read. A warning names the broken file, so it is not skipped
+    silently. Exact equality.
     """
     write(repo, "tests/unit/test_text.py", TEXT_ONLY)
     write(
@@ -1075,13 +1075,11 @@ def test_a_text_mention_is_not_an_import_and_a_broken_test_is_named(
 
 
 def test_direct_import_respects_the_tiers(repo: Path) -> None:
-    """T3: slow and gpu importers are listed as excluded without the flags.
+    """Make sure that slow and gpu importers are excluded without the flags.
 
-    Integration importers are kept.
-
-    Reference: the plan (slow and gpu files reached by a rule follow the flags,
-    as for every rule). Files written by hand, each importing ``lpcstudy.leaf``.
-    Exact equality.
+    Integration importers stay. Reference: the tool design. Slow and gpu
+    files that a rule reaches follow the flags, as for each rule. The files
+    are written by hand, and each imports ``lpcstudy.leaf``. Exact equality.
     """
     write(repo, "tests/slow/test_wide_slow.py", "from lpcstudy.leaf import h\n")
     write(repo, "tests/gpu/test_wide_gpu.py", "from lpcstudy.leaf import h\n")
@@ -1104,15 +1102,15 @@ def test_direct_import_respects_the_tiers(repo: Path) -> None:
 def test_scan_rule_selects_source_scanning_tests_for_any_package_change(
     repo: Path,
 ) -> None:
-    """T4: tests that read the package source follow every package change.
+    """Make sure that tests that read the package source follow each change.
 
-    The same holds for tests that read the graph fixture.
-
-    Reference: DEF-0016's status line. ``test_scan.py`` globs ``*.py`` and
-    ``test_graphref.py`` names ``lpcstudy_graph.json``; neither imports the
-    package and no module is named ``scan`` or ``graphref``. Expected: both are
-    selected for ``leaf.py`` and for ``__init__.py`` (any module), and not for a
-    change to a test, a tool or a doc. Exact equality.
+    The same applies to tests that read the graph fixture. Reference: the
+    status line of DEF-0016 (missed direct importers). ``test_scan.py`` globs
+    ``*.py``, and ``test_graphref.py`` names ``lpcstudy_graph.json``. Neither
+    imports the package, and no module is named ``scan`` or ``graphref``.
+    Expected: both are selected for ``leaf.py`` and for ``__init__.py`` (any
+    module). They are not selected for a change to a test, a tool or a doc.
+    Exact equality.
     """
     write(
         repo,
@@ -1132,16 +1130,16 @@ def test_scan_rule_selects_source_scanning_tests_for_any_package_change(
 
 
 def test_fixture_graph_on_the_real_tree_selects_the_def_0016_cases() -> None:
-    """T5: with the hand-written fixture graph, the two DEF-0016 cases are
-    selected.
+    """Make sure that the fixture graph selects the two missed test cases.
 
-    Reference: DEF-0016 (entry and status line). ``test_identifiers.py`` scans
-    the source text of every ``lpcstudy/*.py`` and must follow any package
-    change (a docstring change in ``statistics.py`` made develop red).
-    ``test_validation.py`` imports ``lpcstudy.analysis`` (its line 22) and was
-    missed on a change to ``analysis``. ``test_tools_test_impact.py`` checks the
-    fixture. The graph is the fixture, not the tool's own graph. These are
-    membership checks on the real tree (T6 bounds the rest).
+    Reference: DEF-0016 (missed direct importers), entry and status line.
+    ``test_identifiers.py`` scans the source text of each
+    ``lpcstudy/*.py``, so it must follow each package change. A docstring
+    change in ``statistics.py`` once broke develop. ``test_validation.py``
+    imports ``lpcstudy.analysis`` (its line 22), and the tool missed it on a
+    change to ``analysis``. ``test_tools_test_impact.py`` checks the
+    fixture. The graph is the fixture, not the graph of the tool. These are
+    membership checks on the real tree. The next test bounds the rest.
     """
     graph = json.loads(FIXTURE.read_text())["graph"]
     stats = tool.select(
@@ -1160,21 +1158,20 @@ def test_fixture_graph_on_the_real_tree_selects_the_def_0016_cases() -> None:
 
 
 def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:
-    """T6: for a change to ``embedding.py`` every selected file has a reason.
+    """Make sure that each file selected for ``embedding.py`` has a reason.
 
-    This holds for each selected unit or integration test file.
+    This applies to each selected unit or integration test file. Reference:
+    an independent method. The allowed reasons are:
 
-    Reference: an independent method. The reasons allowed are:
-
-    * (a) the name rules read from the fixture graph: the own file
-      ``test_embedding``, and the files of modules that import ``embedding``
-      directly (``data``, ``ensemble``). ``embedding`` is not a core module, so
-      there is no transitive step, and no integration directory for a plain
-      module;
-    * (b) a text match by regular expression of ``lpcstudy.embedding`` or
-      ``from lpcstudy import ... embedding`` in the test file (not the tool's
-      ``ast``);
-    * (c) a scan marker (``glob("*.py")`` or ``lpcstudy_graph.json``) in the
+    * the name rules, read from the fixture graph: the own file
+      ``test_embedding``, and the files of modules that import
+      ``embedding`` directly (``data``, ``ensemble``). ``embedding`` is not
+      a core module. Thus there is no transitive step, and no integration
+      directory for a plain module.
+    * a regular-expression match of ``lpcstudy.embedding`` or
+      ``from lpcstudy import ... embedding`` in the test file (not the
+      ``ast`` of the tool).
+    * a scan marker (``glob("*.py")`` or ``lpcstudy_graph.json``) in the
       text.
 
     A selected file with none of these fails. Exact membership, no tolerance.
@@ -1211,11 +1208,13 @@ def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:
 
 
 def test_rq5_module_selects_only_its_own_test(repo: Path) -> None:
-    """A change to ``lpcstudy/rq5/<m>.py`` selects ``tests/unit/test_rq5_<m>.py``.
+    """Make sure that ``lpcstudy/rq5/<m>.py`` selects its own test only.
 
-    Reference: the mapping stated in the RQ5-01 row of the master plan, applied
-    by hand to a synthetic file pair. A module without a test file selects
-    nothing and warns. Exact equality.
+    Its test is ``tests/unit/test_rq5_<m>.py``. Reference: the mapping in
+    the row for the shared RQ5 code (RQ5-01) of
+    docs/agent/notes/rq5/plan-master.md, applied by hand to a synthetic file
+    pair. A module without a test file selects nothing and warns. Exact
+    equality.
     """
     write(repo, "tests/unit/test_rq5_store.py", "def test_a():\n    pass\n")
     sel = pick(repo, ["lpcstudy/rq5/store.py", "lpcstudy/rq5/nothing.py"])

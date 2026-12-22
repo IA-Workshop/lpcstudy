@@ -1,14 +1,20 @@
-"""Tests of ``lpcstudy/rq5/t5b_train.py`` on synthetic stores with known structure.
+"""Test ``lpcstudy/rq5/t5b_train.py`` on synthetic stores with known structure.
 
-Reference: the construction. Each state's category is set by two bits (CP and
-PLP responsive) that fix the intervention errors exactly, so the Bayes-optimal
-label is the bit pair and is computed here without the code under test. The
-LPC profile carries the bits plus N(0, 0.05) noise (a gap of 1, 10 sigma at the
-decision threshold 0.5), so a learner reaches accuracy above 0.98; the history
-is pure noise, so the empirical macro-F1 stays near chance 0.25.
-Tolerances: LPC macro-F1 >= 0.95 (misclassification below 1 %, plus margin for
-boosting on 1600 states); empirical macro-F1 <= 0.45 (chance 0.25, sd about
-0.02 on 3200 rows, so 0.45 is beyond 8 sd). Counts and labels are exact.
+The module trains the failure-diagnosis classifiers of test T5b in
+docs/agent/notes/rq5/plan-t5bde.md.
+
+Reference: the construction. Two bits (CP and PLP responsive) set the
+category of each state and fix the intervention errors exactly. So the
+Bayes-optimal label is the bit pair, and the test computes it without the
+code under test. The LPC profile carries the bits plus N(0, 0.05) noise (a
+gap of 1, 10 sigma at the decision threshold 0.5), so a learner reaches
+accuracy above 0.98. The history is pure noise, so the empirical macro-F1
+stays near chance 0.25.
+
+Tolerances: LPC macro-F1 >= 0.95 (misclassification below 1 %, plus margin
+for boosting on 1600 states). Empirical macro-F1 <= 0.45 (chance 0.25, sd
+about 0.02 on 3200 rows, so 0.45 is beyond 8 sd). Counts and labels are
+exact.
 """
 
 from __future__ import annotations
@@ -25,12 +31,16 @@ CELL = "rho0.01_n10000"
 
 
 def _bits(n: int) -> tuple[np.ndarray, np.ndarray]:
-    """CP and PLP responsive bits; category A, B, C, D = (1,0), (0,1), (1,1), (0,0)."""
+    """Return the CP and PLP responsive bits.
+
+    The categories A, B, C, D are the bit pairs (1,0), (0,1), (1,1), (0,0).
+    """
     k = np.arange(n) % 4
     return np.isin(k, (0, 2)), np.isin(k, (1, 2))
 
 
 def write_seed(root, seed, system, n=N, gain_cp=None, rng_label="a"):
+    """Write a synthetic store of one seed and system."""
     rng = make_rng(7, "t5b-test", seed, system, rng_label)
     a, b = _bits(n)
     a, b = np.repeat(a[:, None], E, 1), np.repeat(b[:, None], E, 1)
@@ -65,7 +75,7 @@ def test_residual_block_matches_hand_values() -> None:
 
 
 def test_history_lengths() -> None:
-    """The three length options select the taps, the base block and the window."""
+    """Make sure that the length options select taps, base block and window."""
     window = np.arange(WIDTH, dtype=float)[None, None, :]
     assert t5b_train.history_features(window, "full", TAPS).shape[-1] == WIDTH
     assert list(t5b_train.history_features(window, "taps", TAPS)[0, 0]) == [8.0, 6.0, 4.0]
@@ -76,8 +86,12 @@ def test_history_lengths() -> None:
 
 
 def test_table_labels_equal_bayes_labels_and_excludes_unstable(tmp_path) -> None:
-    """Stable labels equal the bit-pair category; a borderline gain is excluded and counted."""
-    # gain 0.055 at all windows: (0.5 c + 0.5)^2 = 0.945 -> c = 0.9459...; inside the 0.01 band
+    """Make sure that stable labels equal the bit-pair category.
+
+    A borderline gain is excluded and counted.
+    """
+    # Gain 0.055 at all windows: (0.5 c + 0.5)^2 = 0.945 -> c = 0.9459...,
+    # inside the 0.01 band.
     c = np.sqrt(1 - 0.055) * 2 - 1
     write_seed(tmp_path, "DEV-1", "lorenz63", gain_cp=np.full(8, c))
     table = t5b_train.build_table(store.cell_directory(tmp_path, "DEV-1", "lorenz63", CELL))
@@ -95,9 +109,10 @@ SEEDS = ("DEV-1", "DEV-2", "DEV-3", "DEV-4")
 
 
 def _tables(per_class: dict[str, int]) -> dict[str, t5b_train.OriginTable]:
-    """Four seeds of one-draw tables; category ``c`` fills ``per_class[c]`` states per seed.
+    """Return four seeds of one-draw tables.
 
-    The LPC profile carries the category (one-hot plus N(0, 0.05)), the history is noise.
+    Category ``c`` fills ``per_class[c]`` states per seed. The LPC profile
+    carries the category (one-hot plus N(0, 0.05)), and the history is noise.
     """
     names = [c for c in t5b_train.CATEGORIES for _ in range(per_class[c])]
     n = len(names)
@@ -115,7 +130,10 @@ def _tables(per_class: dict[str, int]) -> dict[str, t5b_train.OriginTable]:
 
 
 def _hand_macro(y: np.ndarray, p: np.ndarray, categories) -> float:
-    """Mean over ``categories`` of 2 tp / (2 tp + fp + fn), by explicit counting."""
+    """Return the mean over ``categories`` of 2 tp / (2 tp + fp + fn).
+
+    The counts tp, fp and fn are made by explicit counting.
+    """
     scores = []
     for c in categories:
         tp = sum(1 for a, b in zip(y, p) if a == c and b == c)
@@ -126,7 +144,10 @@ def _hand_macro(y: np.ndarray, p: np.ndarray, categories) -> float:
 
 
 def test_select_categories_boundary() -> None:
-    """The AM-27 rule keeps a class with exactly MIN_STATES = 50 states and drops 49, in order."""
+    """Make sure that the class-count rule keeps 50 states and drops 49.
+
+    A class with exactly MIN_STATES = 50 states stays, in order.
+    """
     counts = {"A": 60, "B": 49, "C": 10, "D": 50}
     assert t5b_train.select_categories(counts) == ("A", "D")
     assert t5b_train.select_categories({"A": 50, "B": 50, "C": 50, "D": 50}) == tuple("ABCD")
@@ -140,12 +161,15 @@ def test_select_categories_boundary() -> None:
     ],
 )
 def test_train_system_macro_f1_over_categories_meeting_count(per_class, expected) -> None:
-    """Macro-F1 is taken over the categories meeting the count rule only, never merged.
+    """Make sure that macro-F1 uses only the categories that meet the count.
 
-    Reference: F1 computed by explicit counting over ``expected`` from the stored
-    out-of-fold predictions; with B and C at 4 x 10 = 40 distinct states (below 50) the
-    categories are A and D and B and C are only counted. Equality to 1e-12 (both sides
-    are ratios of the same integer counts).
+    The categories are never merged.
+
+    Reference: F1 computed by explicit counting over ``expected`` from the
+    stored out-of-fold predictions. With B and C at 4 x 10 = 40 distinct
+    states (below 50), the categories are A and D, and B and C are only
+    counted. Equality to 1e-12 (both sides are ratios of the same integer
+    counts).
     """
     tables = _tables(per_class)
     result = t5b_train.train_system(tables, t5b_train.Learner(seed=3, grid=t5b_train.GRID[:1]))
@@ -165,7 +189,10 @@ def test_train_system_macro_f1_over_categories_meeting_count(per_class, expected
 
 
 def test_predictions_drop_unused_categories_and_roundtrip(tmp_path) -> None:
-    """Prediction arrays hold only the used categories; labels keep B and C; categories reload."""
+    """Make sure that prediction arrays hold only the used categories.
+
+    The labels keep B and C, and the categories load again.
+    """
     tables = _tables({"A": 40, "B": 10, "C": 10, "D": 40})
     result = t5b_train.train_system(tables, t5b_train.Learner(seed=3, grid=t5b_train.GRID[:1]))
     cats = tuple(result["categories"])
@@ -183,7 +210,10 @@ def test_predictions_drop_unused_categories_and_roundtrip(tmp_path) -> None:
 
 
 def test_too_few_categories_is_not_estimable() -> None:
-    """One category meeting the count rule gives a not-estimable report with the counts."""
+    """Make sure that one category that meets the count rule is not estimable.
+
+    The report has the counts.
+    """
     result = t5b_train.train_system(
         _tables({"A": 40, "B": 5, "C": 5, "D": 10}), t5b_train.Learner(seed=3)
     )

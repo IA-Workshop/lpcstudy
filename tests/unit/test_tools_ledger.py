@@ -1,7 +1,8 @@
-"""Tests of ``tools/ledger.py status``: a revocation ends a file's tracking.
+"""Test ``tools/ledger.py status``: a revocation ends the tracking of a file.
 
-Reference: the hand-written fixture ledger below; the expected lines follow
-from the rule in ``show_status``. Exact string comparison, no tolerance.
+Reference: the fixture ledger below, written by hand. The expected lines
+follow from the rule in ``show_status``. Exact string comparison, no
+tolerance.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ _SPEC.loader.exec_module(ledger)
 
 
 def _fixture(tmp_path: Path, entries: list[dict]) -> None:
+    """Write the fixture ledger with sequence numbers."""
     lines = [json.dumps({"seq": k, **e}) for k, e in enumerate(entries, 1)]
     (tmp_path / "ledger.jsonl").write_text("\n".join(lines) + "\n")
 
@@ -29,7 +31,7 @@ def _fixture(tmp_path: Path, entries: list[dict]) -> None:
 def test_revocation_ends_tracking(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An adopted file drops out of status after a revocation; others stay."""
+    """Make sure that a revoked file leaves the status and others stay."""
     (tmp_path / "a.md").write_text("a")
     (tmp_path / "b.md").write_text("b")
     _fixture(tmp_path, [
@@ -46,7 +48,7 @@ def test_revocation_ends_tracking(
 def test_adoption_after_revocation_tracks_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A later adoption of a revoked file brings it back under tracking."""
+    """Make sure that a new adoption of a revoked file tracks it again."""
     (tmp_path / "a.md").write_text("a")
     digest = ledger.sha256_file(tmp_path / "a.md")
     _fixture(tmp_path, [

@@ -1,16 +1,22 @@
-"""Tests for ``lpcstudy.estimation`` and the networks it uses.
+"""Test ``lpcstudy.estimation`` and the networks that it uses.
 
 The state estimator ``psi`` turns a noisy delay vector into a state estimate.
-These tests check three things. First, that every replacement the estimator
-makes (a non-finite value swapped for a stand-in) is counted (DEF-0001).
-Second, that the Levenberg-Marquardt (LM) refinement loop reports its final
-residual and the number of accepted steps (WU-0005.4, NVVUQ.10). Third, that
-the neural networks of ``networks.py`` draw their randomness in the documented
-order and that the weight digest is correct.
+The tests check three properties:
 
-The LM tests use a small hand-built world (the Lorenz-63 flow map and a stub
-network) so that the truth of each case comes from an independent simulation,
-never from the code under test.
+* The estimator counts each *replacement*: a non-finite value that it
+  changes to a stand-in value.
+* The Levenberg-Marquardt (LM) refinement loop reports its final residual,
+  its number of accepted steps and its flags.
+* The neural networks of ``networks.py`` draw their randomness in the
+  documented order, and the weight digest is correct.
+
+The LM tests use a small hand-built world: the Lorenz-63 flow map and a stub
+network. The truth of each case comes from an independent simulation, never
+from the code under test. The round-off bound ``eta`` of ``_eta`` sets the
+residual tolerances. Hand constructions, closed forms (chi-square survival
+function, order statistics) and ``hashlib`` are the other references.
+Regression guards against copies of the earlier code say so in their
+docstrings.
 """
 
 from __future__ import annotations
@@ -64,7 +70,7 @@ def _estimator(states: np.ndarray, nu: np.ndarray) -> StateEstimator:
 def _old_replacements(
     states: np.ndarray, nu: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Apply the two ``np.where`` lines of the pre-WU-0002.11a estimator.
+    """Apply the two ``np.where`` lines of the estimator before the counters.
 
     They are copied verbatim, so they serve as a bitwise reference.
     """
@@ -74,14 +80,14 @@ def _old_replacements(
 
 
 def test_estimate_counted_a1_one_nan_state_one_inf_nu() -> None:
-    """A1: one NaN coordinate and one infinite nu give one count each.
+    """One NaN coordinate and one infinite nu give one count each.
 
     Reference: a hand stub. Row 0 is finite, row 1 has one NaN coordinate,
     and row 2 has nu = +inf. The expected counts are read off the
     construction (1 and 1). The values are compared bitwise (``tobytes``) with
-    the two ``np.where`` lines of the code before the change, copied above.
-    The comparison is exact because the new code applies the same expressions
-    in the same order.
+    the two ``np.where`` lines of the code before the counters, copied above.
+    The comparison is exact because the code applies the same expressions in
+    the same order.
     """
     states = np.array([[1.0, 2.0, 3.0], [1.0, np.nan, 3.0], [4.0, 5.0, 6.0]])
     nu = np.array([2.0, 3.0, np.inf])
@@ -143,14 +149,12 @@ def test_estimate_delegates_to_estimate_counted() -> None:
     assert plain_nu.tobytes() == ref_nu.tobytes()
 
 
-# ---------------------------------------------------------------------------
-# WU-0005.4: Levenberg-Marquardt diagnostics (NVVUQ.10). The test world is
-# built by hand: Lorenz-63 flow map at a fixed interval, D = 7, identity
-# whitening, mean 0, and a stub network returning the chosen start. Data come
-# from literal ``np.random.default_rng(<int>)`` (development, not a study
-# seed). The truth of every case is an independent simulation, never the code
-# under test.
-# ---------------------------------------------------------------------------
+# Diagnostics of the Levenberg-Marquardt loop. The test world is built by
+# hand: the Lorenz-63 flow map at a fixed interval, D = 7, identity whitening,
+# mean 0, and a stub network that returns the chosen start. The data come from
+# a literal ``np.random.default_rng(<int>)`` (development, not a study seed).
+# The truth of each case is an independent simulation, never the code under
+# test.
 EMBED = 7
 INTERVAL = 1.0 / (30 * 0.9056)
 N_ROWS = 32
@@ -162,9 +166,11 @@ class _StubNetwork:
     width = 0
 
     def __init__(self) -> None:
+        """Start with no start state set."""
         self.u0: np.ndarray | None = None
 
     def predict(self, inputs):
+        """Return the start state ``u0`` that the test set."""
         return jnp.asarray(self.u0)
 
 
@@ -173,7 +179,7 @@ def _world(tau: int):
     """Build the flow map, trajectory, context and observations for delay tau.
 
     The trajectory is simulated with ``simulate_trajectory`` (the same
-    ``step`` object as the estimator, i.e. the same discrete map, LPC.NV.1)
+    ``step`` object as the estimator, that is the same discrete map)
     after a burn-in of 3000 steps, so the states are on the attractor.
     ``obs_mean`` and ``obs_scale`` are the mean and standard deviation of x on
     it, so the normalized observations are of order one.
@@ -236,7 +242,7 @@ def _shared(tau: int, steps: int):
 
 
 def _eta(x: np.ndarray) -> float:
-    """Return the round-off bound of the residual (WU-0005.4, M2/M3).
+    """Return the round-off bound of the residual.
 
     The bound is 1e-12 max(1, ||X||_inf), in normalized observation units. It
     bounds the difference between two XLA-CPU compilations of the same
@@ -275,7 +281,7 @@ def _expected_late(
     The flag is 1 when a material accepted step falls in the last 3
     iterations. "Material" means the cost fell by more than 1e-6 of the
     carried cost before the step, or the carried cost was infinite (a
-    non-finite start left for a finite cost; R4).
+    non-finite start left for a finite cost).
     """
     prev = np.concatenate([c0[:, None], cs[:, :-1]], axis=1)
     # Note that inf - c is not > 1e-6 inf, hence the isinf term.
@@ -285,7 +291,7 @@ def _expected_late(
 
 @pytest.mark.parametrize("tau", [2, 5])
 def test_l1_true_start_no_noise_exact_model(tau: int) -> None:
-    """L1 (ROADMAP verbatim): from the true state, cost never rises.
+    """From the true state, the cost never rises.
 
     The model is exact here, so the starting point is already the answer.
 
@@ -297,14 +303,14 @@ def test_l1_true_start_no_noise_exact_model(tau: int) -> None:
     (a) The carried cost is non-increasing at every iteration and strictly
     lower exactly where the accept flag is set (exact: the bookkeeping of the
     carry). (b) The production residual is at most D eta^2 with
-    eta = 1e-12 max(1, ||X||_inf) (applied-mathematician M3). The expected
+    eta = 1e-12 max(1, ||X||_inf). The expected
     value is about D (kappa eps |x|)^2, near 1e-28, and the observed maximum
     is 5e-31, so the bound is more than 1e7 above round-off and still about
     1e10 below the 1e-13 to 1e-12 an accidental float32 path would give.
     (c) The production ``accepted`` equals the test's count of accept flags
     and of strict decreases (exact). (d) The production final state, residual
     and flags equal the trace's bitwise: two programs of one body doing the
-    same float arithmetic. A mismatch of (d) would be a finding, never a
+    same float arithmetic. A mismatch of (d) is a defect to report, never a
     reason to add a tolerance. Both branches occur: with 32 states some
     iterations accept and some reject at the truth, where the decision is
     made by single units in the last place.
@@ -339,7 +345,7 @@ def test_l1_true_start_no_noise_exact_model(tau: int) -> None:
 
 
 def test_l2_perturbed_start_cost_matches_independent_recomputation() -> None:
-    """L2: from u_true + delta (|delta| = 0.01) the loop converges.
+    """From u_true + delta (|delta| = 0.01), the loop converges.
 
     There is no noise in this test.
 
@@ -355,7 +361,7 @@ def test_l2_perturbed_start_cost_matches_independent_recomputation() -> None:
 
     The iterates are non-increasing in J up to the two bounds:
     J_k <= J_{k-1} + b_k + b_{k-1} with b = eta (2 sqrt(J) + eta). Also
-    ``accepted >= 1`` and the final residual is at most D eta^2 (M3). The
+    ``accepted >= 1`` and the final residual is at most D eta^2. The
     perturbation delta is 10 to 50 times inside the edge of the Gauss-Newton
     basin (probe: 64 of 64 states converge at |delta| = 0.01, tau = 5, 15
     iterations; the edge is at about 0.5). ``refine_steps = 15`` is explicit
@@ -386,6 +392,7 @@ def test_l2_perturbed_start_cost_matches_independent_recomputation() -> None:
     )
 
     def bound(j: np.ndarray) -> np.ndarray:
+        """Return the round-off bound eta (2 sqrt(J) + eta) of a cost."""
         return eta * (2.0 * np.sqrt(j) + eta)
 
     assert np.all(np.abs(c0 - j_start) <= bound(j_start))
@@ -400,7 +407,7 @@ def test_l2_perturbed_start_cost_matches_independent_recomputation() -> None:
 
 
 def test_late_progress_flags_unconverged_estimates() -> None:
-    """D1: ``late_progress`` is 1 when a material step falls in the last 3.
+    """``late_progress`` is 1 when a material step falls in the last 3.
 
     The step must be accepted and its cost decrease "material" (see
     ``_expected_late``).
@@ -428,7 +435,7 @@ def test_late_progress_flags_unconverged_estimates() -> None:
 
 
 def test_late_progress_counts_a_first_accept_from_a_nonfinite_start() -> None:
-    """R4 and R7: leaving an infinite cost for a finite one sets the flag.
+    """A first accept from an infinite cost to a finite one sets the flag.
 
     This is about the last iterations of the loop.
 
@@ -442,16 +449,16 @@ def test_late_progress_counts_a_first_accept_from_a_nonfinite_start() -> None:
     infinite carried cost, where ``inf - c > 1e-6 inf`` is False in floating
     point.
 
-    With ``refine_steps = 1`` the single iteration is the inf-to-finite
-    accept, so it is the only candidate for the flag. The rule before the
-    fix, ``c_u - c_cand > 1e-6 c_u``, gives False (inf > inf), and the rule
-    with the ``isinf(c_u)`` term gives True; this is asserted from the trace,
-    and the production flag must be 1 (it would be 0 before the fix; with 3
-    iterations the later accepts, with relative decrease about 1 - 1e-8,
-    would have set it under the old rule too, R7). The expected flag is 1 by
-    the definition (a finite step out of an infinite cost is unboundedly
-    material). Row 1 starts at the minimum (cost exactly 0, nothing can be
-    accepted): flag 0, accepted 0. All comparisons are exact.
+    With ``refine_steps = 1`` the single iteration is the inf-to-finite accept,
+    so it is the only candidate for the flag. The rule without the
+    ``isinf(c_u)`` term, ``c_u - c_cand > 1e-6 c_u``, gives False (inf > inf),
+    and the rule with the term gives True. The test asserts this from the
+    trace, and the production flag must be 1. Without the term it would be 0.
+    With 3 iterations, the later accepts (relative decrease about 1 - 1e-8)
+    would set it under that rule too, so one iteration is used. The expected
+    flag is 1 by the definition (a finite step out of an infinite cost is
+    unboundedly material). Row 1 starts at the minimum (cost exactly 0, nothing
+    can be accepted): flag 0, accepted 0. All comparisons are exact.
     """
     ctx = _world(1)[2]
     network = _StubNetwork()
@@ -465,8 +472,8 @@ def test_late_progress_counts_a_first_accept_from_a_nonfinite_start() -> None:
     assert lm.accepted.tolist() == [1, 0] and np.isfinite(lm.residual[0])
     assert 1e300 < lm.residual[0] < 1e305 and lm.residual[1] == 0.0
     assert lm.late_progress.tolist() == [1, 0]
-    # The old rule on the same inputs, from the trace: the carried cost before
-    # the step is inf and the one after is finite, so
+    # The rule without the isinf term, on the same inputs, from the trace: the
+    # carried cost before the step is inf and the one after is finite, so
     # `c_u - c_cand > 1e-6 c_u` is False (the test discriminates).
     parts = est.refinement()
     _, _, (_, cs, accept) = jax.jit(jax.vmap(parts.trace))(
@@ -477,15 +484,13 @@ def test_late_progress_counts_a_first_accept_from_a_nonfinite_start() -> None:
     )
     cs, accept = np.asarray(cs), np.asarray(accept)
     assert np.isinf(c0[0]) and np.isfinite(cs[0, 0]) and accept[0, 0]
-    assert not (c0[0] - cs[0, 0] > 1e-6 * c0[0])  # the pre-fix expression
+    assert not (c0[0] - cs[0, 0] > 1e-6 * c0[0])  # the rule without the isinf term
     # With the isinf term the flag is set.
     assert np.array_equal(_expected_late(c0, cs, accept, 1), [1, 0])
 
 
 def test_l3_nonfinite_target_row_is_counted_per_estimate() -> None:
-    """L3(i): a NaN in one row's target gives S3 for that row only.
-
-    S3 is the "non-finite cost" flag.
+    """A NaN in the target of one row sets the non-finite cost flag there only.
 
     Reference: construction. Row 0 is finite and started 0.01 from the truth;
     row 1 has a NaN in its target and starts at the truth. The Jacobian does
@@ -519,15 +524,15 @@ def test_l3_nonfinite_target_row_is_counted_per_estimate() -> None:
 
 
 def test_l3_nan_model_counts_every_estimate_in_both_counters() -> None:
-    """L3(ii): a model returning NaN makes every estimate non-finite.
+    """A model that returns NaN makes every estimate non-finite.
 
     Both the cost and the Jacobian are non-finite, and both counters fire.
 
     Reference: construction, with the stub ``lambda s: s * jnp.nan``. (The
     forward-mode tangent of ``full_like(s, nan)`` or of ``s + nan`` is finite,
-    so those stubs would not exercise S4. From the applied-mathematician's
-    L3(ii): 18 of 21 Jacobian entries are non-finite with ``s * nan``; row 0
-    is the observation of the start state and stays finite.) Every cost is
+    so those stubs would not exercise the non-finite Jacobian flag. With
+    ``s * nan``, 18 of 21 Jacobian entries are non-finite. Row 0 is the
+    observation of the start state and stays finite.) Every cost is
     inf, every Jacobian has zeroed entries, and the right-hand side is NaN,
     so no step is accepted: ``accepted`` is 0 and the residual is inf for all
     n estimates. The advanced state is NaN, so ``state_replaced`` is True for
@@ -565,7 +570,8 @@ def test_zero_refine_steps_defines_the_diagnostics() -> None:
     refinement is disabled).
 
     Tolerance: the two residual computations are two compilations of the same
-    map, so eta (2 sqrt(J) + eta) as in L2, with J of order 1e-4. The integer
+    map, so eta (2 sqrt(J) + eta) as in the perturbed-start test, with J of
+    order 1e-4. The integer
     and boolean fields and the states are compared exactly.
     """
     tau = 2
@@ -602,7 +608,7 @@ def test_zero_refine_steps_defines_the_diagnostics() -> None:
 
 
 def _reference_run(est: StateEstimator):
-    """Return the compiled function of ``_build`` as it was before WU-0005.4.
+    """Return the compiled function of ``_build`` before the LM diagnostics.
 
     The code is copied verbatim; only ``self`` is renamed ``est``. The body is
     that of commit 221ae9a (the base of the branch). It returns
@@ -693,7 +699,7 @@ def _reference_run(est: StateEstimator):
 
 
 def _assert_same_estimates(est: StateEstimator, x: np.ndarray) -> None:
-    """Check ``estimate_counted`` values equal the pre-change function's.
+    """Make sure that ``estimate_counted`` equals the earlier function.
 
     The reference is the old function plus its replacements.
     """
@@ -718,7 +724,7 @@ def _old_replacements_for(
 
 
 def test_l4_no_number_changes_bitwise_against_the_pre_change_function() -> None:
-    """L4: the estimates and nu are bitwise those of the function before.
+    """The estimates and nu are bitwise those of the earlier function.
 
     Reference: ``_reference_run``, the old compiled function copied verbatim.
     This is a regression guard, not correctness evidence: it shows that adding
@@ -727,8 +733,8 @@ def test_l4_no_number_changes_bitwise_against_the_pre_change_function() -> None:
     deviation is 0.01). The starts are u_true + 0.02 N(0, I) except eight rows
     (the first eight) started exactly at u_true, where the accept decisions
     are ties decided by single units in the last place and any re-fusion of
-    the compiled loop shows first. A failure is a finding about XLA fusion,
-    never a reason to add a tolerance. A second call uses the NaN-stub model
+    the compiled loop shows first. A failure shows a change of XLA fusion. It
+    is never a reason to add a tolerance. A second call uses the NaN-stub model
     (``s * nan``), so the rebound ``isfinite`` mask path and the replacements
     are covered: the replaced states and nu are bitwise those of the old
     function.
@@ -785,8 +791,8 @@ def _chi2_survival(x: float, dof: int) -> float:
 def test_gof_threshold_is_the_chi2_999_quantile_for_any_dof(dof: int) -> None:
     """``gof_threshold(dof)`` is the root of P(chi^2_dof > x) = 0.001.
 
-    This is R2, D3 and DEC-0025. The "goodness-of-fit threshold" is the 0.999
-    quantile of the chi-square law.
+    The goodness-of-fit threshold is the 0.999 quantile of the chi-square law.
+    See DEC-0025 (LM diagnostics scope) in docs/agent/records/decisions.md.
 
     Reference: bisection (200 steps on [0, 200]) of the closed-form survival
     function of ``_chi2_survival`` (dof 2: exp(-x/2); dof 4:
@@ -853,11 +859,11 @@ def _hand(
 def test_l5_lm_summary_quantiles_with_infinities(
     values, p95, median, infs
 ) -> None:
-    """L5: the p95 is the order statistic x_(ceil(0.95 n)); an inf gives None.
+    """The p95 is the order statistic x_(ceil(0.95 n)). An inf gives None.
 
     Reference: the order statistics by hand (closed form). The linear
     quantile method is ruled out because it returns NaN for a finite quantile
-    next to an inf (applied-mathematician M5, measured with numpy 2.5.3). The
+    next to an inf (measured with numpy 2.5.3). The
     values are small integers, so equality is exact. The count of infinite
     residuals is exact.
     """
@@ -868,7 +874,7 @@ def test_l5_lm_summary_quantiles_with_infinities(
 
 
 def test_l5_lm_summary_other_keys_and_empty_and_errors() -> None:
-    """L5: other summary keys equal hand values; bad input raises.
+    """The other summary keys equal hand values, and bad input raises.
 
     Reference: hand arrays. accepted = [0, 0, 3, 5, 15] has median 3 and two
     zeros of five, so ``fraction_no_decrease`` is 0.4; late = [1, 0, 0, 0, 1]
@@ -912,7 +918,7 @@ def test_l5_lm_summary_other_keys_and_empty_and_errors() -> None:
 
 
 def test_lm_summary_threshold_follows_the_degrees_of_freedom() -> None:
-    """R2: the chi-square fraction uses the cell's dof, which is stored.
+    """The chi-square fraction uses the stored dof of the cell.
 
     Reference: hand fractions. The noise is 1.0 and the residuals are
     [13, 14, 19, 21, 25]. The thresholds (0.999 quantiles) are 13.82
@@ -932,7 +938,7 @@ def test_lm_summary_threshold_follows_the_degrees_of_freedom() -> None:
     assert [got[d]["gof_dof"] for d in (2, 4, 7)] == [2, 4, 7]
 
 
-# ----------------------- randomness of the networks (WU-0002.14, P7)
+# Randomness of the networks.
 def _tiny_training_set() -> tuple[np.ndarray, np.ndarray]:
     """Return a tiny fixed training set: 40 inputs of size 2 and one target."""
     rng = np.random.default_rng(14007)
@@ -944,9 +950,9 @@ def _tiny_training_set() -> tuple[np.ndarray, np.ndarray]:
 def test_train_mlp_draws_randomness_from_generator_in_documented_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """P7: equal generators give equal networks; other labels give other ones.
+    """Equal generators give equal networks, and other labels other ones.
 
-    This also checks the M7 order in which the generator is used.
+    The test also checks the documented order of use of the generator.
 
     Reference: a hand re-draw from
     ``np.random.default_rng([seed, crc32(label)])`` (NumPy used directly,
@@ -974,6 +980,7 @@ def test_train_mlp_draws_randomness_from_generator_in_documented_order(
     seed, label = 20261005, "lorenz63|7|5|estimator|0.01|32"
 
     def hand() -> np.random.Generator:
+        """Return a fresh NumPy generator for the seed and the label."""
         return np.random.default_rng([seed, zlib.crc32(label.encode())])
 
     recorded: list[int] = []
@@ -1023,7 +1030,7 @@ def test_train_mlp_draws_randomness_from_generator_in_documented_order(
 def test_train_estimator_gives_each_width_its_own_fresh_stream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """P7: ``train_estimator`` calls ``stream(width)`` once per width.
+    """``train_estimator`` calls ``stream(width)`` one time for each width.
 
     It trains each width from that stream.
 
@@ -1042,6 +1049,7 @@ def test_train_estimator_gives_each_width_its_own_fresh_stream(
     seen: dict[int, np.random.Generator] = {}
 
     def stub(inputs, targets, width, epochs, rng, input_noise=0.0, **kwargs):
+        """Record the generator of a width and return a stub network."""
         seen[width] = rng
         return SimpleNamespace(val_loss=1.0, width=width)
 
@@ -1059,11 +1067,11 @@ def test_train_estimator_gives_each_width_its_own_fresh_stream(
     assert seen[32].bit_generator.state != seen[64].bit_generator.state
 
 
-# ---------------- weight digest of a trained network (WU-0003.7a)
+# Weight digest of a trained network.
 def test_weights_digest_is_sha256_of_layer_arrays_in_order() -> None:
     """``weights_digest`` hashes weight then bias of every layer, in order.
 
-    The arrays are hashed as binary64 numbers in C order (a2).
+    The arrays are hashed as binary64 numbers in C order.
 
     Reference: ``hashlib.sha256`` of the values of a hand-built three-layer
     network (distinct, non-symmetric weights so that a transpose or a layer
@@ -1103,6 +1111,7 @@ def test_weights_digest_is_sha256_of_layer_arrays_in_order() -> None:
     ]
 
     def reference(layers) -> str:
+        """Return the SHA-256 digest of the layers, packed with ``struct``."""
         values = [
             v for w, b in layers for a in (w, b) for v in a.ravel().tolist()
         ]
@@ -1111,6 +1120,7 @@ def test_weights_digest_is_sha256_of_layer_arrays_in_order() -> None:
         ).hexdigest()
 
     def network(layers, **changes) -> TrainedNetwork:
+        """Return a ``TrainedNetwork`` with these layers and field changes."""
         base = dict(
             params=layers,
             in_mean=np.zeros(2),

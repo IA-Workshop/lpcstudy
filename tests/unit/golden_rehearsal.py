@@ -1,4 +1,4 @@
-"""Golden-output cases and runner for the two rehearsal tools (WU-0003.10).
+"""Provide the golden-output cases and runner of the two rehearsal tools.
 
 What this module does for the study
 -----------------------------------
@@ -9,9 +9,8 @@ pre-registered criteria, and ``tools/rehearsal_diagnostics.py`` checks that
 the numbers behind those criteria are consistent. Both tools print text, and
 a silent change in that text could change what the study team reads. A
 *golden file* is a saved copy of the exact output of a tool on a fixed input.
-If the tool's output ever differs from the golden file by even one byte, a
-test fails and tells us. (The plan reference is plan amendment 7, item G4,
-step h1.)
+If the output of the tool ever differs from the golden file by even one
+byte, a test fails and says so.
 
 How the pieces connect
 ----------------------
@@ -38,15 +37,14 @@ Machine-dependent text
 Three kinds of text differ from machine to machine or from run to run, so
 they are replaced by placeholders and the golden files hold on any machine:
 
-* the temporary directory of a run becomes ``<TMP>``;
-* the repository root becomes ``<ROOT>``;
+* the temporary directory of a run becomes ``<TMP>``,
+* the repository root becomes ``<ROOT>``,
 * the values on the analysis-stack lines of the diagnostics (python, numpy,
   scipy, CPU, BLAS, SIMD, environment) become ``<values>``. The status of
   each line (``same``, ``different`` or ``unusable``) is kept, because that
   status is part of what the tool reports.
 
-Regenerate (only to record a deliberate change of output, with the reason
-written in the unit Log)::
+Regenerate the files only to record a deliberate change of output::
 
     python tests/unit/golden_rehearsal.py tests/unit/fixtures/golden_rehearsal
 """
@@ -76,8 +74,8 @@ DIAGNOSTIC_OPTIONS = ["--resamples", "100", "--permutations", "50"]
 """Command-line options that keep the diagnostics tool fast.
 
 The tool resamples the data (bootstrap) and shuffles it (permutations) many
-times. These small counts are the ones its own tests use; the random seed is
-left at the tool's default, so the output is reproducible.
+times. These small counts are the ones that its own tests use. The random
+seed is the default of the tool, so the output is reproducible.
 """
 
 
@@ -110,8 +108,8 @@ def _normalize_json(text: str, tmp: Path) -> str:
 
     In addition, the "run" and "own" values in ``stack.rows`` (the two machine
     dependent columns) become ``<value>``. The JSON must also survive a
-    load-and-dump round trip unchanged; if not, the tool's formatting changed
-    and the assertion says so.
+    load-and-dump round trip unchanged. If not, the formatting of the tool
+    changed, and the assertion says so.
     """
     text = text.replace(str(tmp), "<TMP>").replace(str(ROOT), "<ROOT>")
     tree = json.loads(text)
@@ -156,8 +154,8 @@ def produce() -> dict[str, str]:
     dict[str, str]
         File name -> normalized text. The report tool's cases come first,
         then the diagnostics tool's. The cases cover exit codes 0, 1 and 2
-        (success, a mismatch found, an input refused or incomplete), so each way the tools can end is
-        guarded.
+        (success, a mismatch found, an input refused or incomplete). Thus
+        each way that the tools can end is guarded.
     """
     files: dict[str, str] = {}
     with tempfile.TemporaryDirectory(prefix="golden_rehearsal_") as raw:

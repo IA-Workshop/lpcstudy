@@ -1,12 +1,25 @@
-"""Tests for ``lpcstudy.oracle``: the optimal blend weight and its helpers.
+"""Tests of ``lpcstudy.oracle``: the best blend weight and its helpers.
 
-The oracle module computes the best weight ``w*`` for blending the analog
-forecaster (CP) with the physics-based forecaster (PLP), the error of any
-weight, the first time a forecast error exceeds a tolerance, and the local
-dimension of the attractor. These tests check each piece against a reference
-that does not use the code under test: brute-force searches on a grid, exact
-algebra, hand-worked examples, and the exact probability law of the
-local-dimension estimator.
+*CP* is the analog forecaster (context parroting). It copies the future of
+the nearest past delay vector. *PLP* is the physics-based forecaster
+(latent-state propagation). It estimates the hidden state, then integrates
+the known equations. The oracle module computes:
+
+* the best weight ``w*`` on CP in the blend ``w e_C + (1 - w) e_P``, where
+  ``e_C`` and ``e_P`` are the CP and PLP forecast errors against the
+  noise-free truth (Theorem P1 in docs/study/proposal_and_methods_v3.md);
+* the mean squared error of any weight, and its excess over that of ``w*``;
+* the *horizon*: the number of steps until the error of a forecast first
+  exceeds the tolerance (30 steps = 1 Lyapunov time);
+* the local dimension of the attractor (Levina-Bickel estimator).
+
+Each test compares one part with a reference that does not use the code
+under test: a brute-force search on a grid, exact algebra, a hand-worked
+example, or the exact probability law of the local-dimension estimator.
+The *regret identity* is ``V(w) - V(w*) = c (w - w*)^2`` for an unclipped
+``w*``, with ``V`` the mean squared error and ``c`` the curvature. It is
+Prop. 5 of the framework paper (FW), cited in
+docs/study/methods_experimental_procedures_v2.md.
 """
 
 from __future__ import annotations
@@ -47,7 +60,7 @@ def _direct_v(
 
 
 def test_oracle_weight_minimizes_ensemble_mse() -> None:
-    """The weight w* equals a brute-force minimizer of the ensemble MSE.
+    """Make sure that w* equals a brute-force minimizer of the ensemble MSE.
 
     Reference: brute force. The average of (w e_C + (1 - w) e_P)^2 over the
     raw draws is computed on a grid of 2001 points in [0, 1], and the best
@@ -90,7 +103,9 @@ def test_oracle_weight_minimizes_ensemble_mse() -> None:
 
 
 def test_oracle_weight_clips_to_boundary() -> None:
-    """When the best unconstrained weight is outside [0, 1], w* is 0 or 1.
+    """Make sure that w* is 0 or 1 when the unclipped minimizer is outside.
+
+    Outside means outside [0, 1].
 
     Reference: brute force on the raw draws over the grid of 2001 points in
     [0, 1], as in ``test_oracle_weight_minimizes_ensemble_mse``.
@@ -115,6 +130,7 @@ def test_oracle_weight_clips_to_boundary() -> None:
     grid = np.linspace(0, 1, 2001)
 
     def brute_force(cp: np.ndarray, plp: np.ndarray) -> np.ndarray:
+        """Return the best grid weight for each state and horizon."""
         return np.array(
             [
                 [
@@ -151,14 +167,15 @@ def test_oracle_weight_clips_to_boundary() -> None:
 
 
 def test_regret_identity() -> None:
-    """V(w) - V(w*) = c (w - w*)^2 when w* is not clipped (FW Prop. 5).
+    """Make sure that V(w) - V(w*) = c (w - w*)^2 when w* is not clipped.
 
     Here V(w) is the expected squared error of weight w, and the difference
     is the "regret" of using w instead of the best weight.
 
-    Reference: the exact quadratic identity of FW Prop. 5. All three operands
-    (``hybrid_mse``, ``oracle_weight`` and ``curvature``) are code under test,
-    so this checks only that they agree with each other: the quadratic in
+    Reference: the exact regret identity (FW, Prop. 5). All three operands
+    (``hybrid_mse``, ``oracle_weight`` and ``curvature``) are code under
+    test. So the test checks only that they agree with each other. The
+    quadratic in
     ``hybrid_mse`` must have its lowest point at ``oracle_weight`` and its
     curvature equal to ``curvature`` (a sign or factor error in any one
     fails). The next test, ``test_regret_identity_matches_draws``, ties the
@@ -179,11 +196,11 @@ def test_regret_identity() -> None:
 
 
 def test_regret_identity_matches_draws() -> None:
-    """The regret identity holds when V is computed directly from the draws.
+    """Make sure that the regret identity holds for V from the raw draws.
 
     Reference: V(w) is the mean over the 300 draws of (w e_C + (1 - w) e_P)^2,
     computed from the raw draws with no use of ``hybrid_mse`` or the moments
-    (FW Prop. 5). This ties ``hybrid_mse`` to data. (i) ``hybrid_mse(w)``
+    (FW, Prop. 5). This ties ``hybrid_mse`` to data. (i) ``hybrid_mse(w)``
     equals V(w) from the draws at w = 0.3 and at the unclipped w*. (ii)
     V(0.3) - V(w*) equals c (0.3 - w*)^2, with c the ``curvature``.
 
@@ -201,6 +218,7 @@ def test_regret_identity_matches_draws() -> None:
     w = np.full_like(w_star, 0.3)
 
     def from_draws(weight: np.ndarray) -> np.ndarray:
+        """Return the mean squared error of weight w over the raw draws."""
         blend = weight[:, None, :] * cp + (1 - weight[:, None, :]) * plp
         return np.mean(blend**2, axis=1)
 
@@ -219,19 +237,22 @@ def test_regret_identity_matches_draws() -> None:
 
 
 def test_excess_mse_matches_grid_minimum() -> None:
-    """``excess_mse`` equals V(w) minus the brute-force minimum of V on [0, 1].
+    """Make sure that ``excess_mse`` is V(w) minus the grid minimum of V.
 
-    This is Theorem P1(a). The "excess" is how much worse a weight is than
-    the best weight in [0, 1].
+    The grid is on [0, 1].
+
+    The *excess* is how much worse a weight is than the best weight in
+    [0, 1] (Theorem P1(a), proposal_and_methods_v3.md).
 
     Reference: brute force. V(w) = w^2 E_C + (1-w)^2 E_P + 2w(1-w) C is
     evaluated directly from the moment triple on ``np.linspace(0, 1, 10_000)``
-    (spacing h = 1/9999; both end points are exact), and the reference excess
-    is V(w) minus the minimum over the grid.
+    (spacing h = 1/9999, both end points exact). The reference excess is
+    V(w) minus the minimum over the grid.
 
-    Inputs: 200 manufactured realizable triples (70 with u in (-5, 0), 60 in
-    [0, 1], 70 in (1, 6); c log-uniform on [1e-3, 10]); the reference sees
-    only (E_C, E_P, C). The weight w is uniform on [0, 1] with
+    Inputs: 200 manufactured realizable triples: 70 with u in (-5, 0), 60
+    in [0, 1] and 70 in (1, 6), with c log-uniform on [1e-3, 10]. Here u is
+    the unclipped minimizer and c the curvature. The reference sees only
+    (E_C, E_P, C). The weight w is uniform on [0, 1] with
     |w - w*| >= 0.1 (by rejection, fixed seed). The end points w = 0 and
     w = 1 are also tested whenever |w - w*| >= 0.1 (the end point is kept only
     under that guard) or w equals w* (then the excess and the reference are
@@ -287,7 +308,7 @@ def test_excess_mse_matches_grid_minimum() -> None:
 
 
 def test_excess_mse_is_nonnegative_and_zero_at_optimum() -> None:
-    """The excess is never negative and is exactly 0.0 at w*.
+    """Make sure that the excess is never negative and is exactly 0.0 at w*.
 
     It is also not negative at one to five floating-point steps (ulps) from
     w*, where a different algebraic form of the formula would fail.
@@ -296,8 +317,7 @@ def test_excess_mse_is_nonnegative_and_zero_at_optimum() -> None:
     is at least 0, with equality at w = w*. In floating-point arithmetic the
     form used is at least 0 exactly (rounding is monotone and
     |w - u| >= |w* - u|), and exactly 0.0 at w* computed from the same u. The
-    factored form fails the sign within 5 ulps of w* (measured by the
-    mathematician).
+    factored form fails the sign within 5 ulps of w* (a measured result).
 
     Inputs: the 200 triples of ``test_excess_mse_matches_grid_minimum`` (same
     seed), w on a 21-point grid of [0, 1], at w*, and at ``np.nextafter`` of
@@ -323,9 +343,10 @@ def test_excess_mse_is_nonnegative_and_zero_at_optimum() -> None:
 
 
 def test_excess_mse_clipped_case() -> None:
-    """When u > 1, c (w - w*)^2 underestimates the excess; ``excess_mse`` not.
+    """Make sure that ``excess_mse`` is correct for u > 1.
 
-    This is the case behind DEF-0002.
+    In this case c (w - w*)^2 with the clipped w* underestimates the
+    excess. The formula c (w - w*)^2 was a defect of an earlier version.
 
     Reference: direct evaluation of the quadratic. E_C = 1, E_P = 4 and
     C = 1.5 (realizable, because E_C E_P - C^2 = 1.75 >= 0) give c = 2,
@@ -350,9 +371,10 @@ def test_excess_mse_clipped_case() -> None:
 
 
 def test_excess_mse_unclipped_equals_curvature_form_and_broadcasts() -> None:
-    """For u in [0, 1] the excess is c (w - u)^2, and 3-D weights broadcast.
+    """Make sure that the excess is c (w - u)^2 for u in [0, 1].
 
-    Reference: the FW Prop. 5 identity (the unclipped case of
+    The test also makes sure that 3-D weights broadcast. Reference: the
+    regret identity (the unclipped case of
     ``test_regret_identity``) with the curvature and u written out from the
     triple by hand: c = E_C + E_P - 2C and u = (E_P - C) / c. Also,
     ``excess_mse`` of a ``(n, E, nH)`` weight equals the 2-D result for each
@@ -384,17 +406,18 @@ def test_excess_mse_unclipped_equals_curvature_form_and_broadcasts() -> None:
 
 
 def test_characteristic_horizon_and_censoring() -> None:
-    """The horizon is the first crossing above theta; censored rows get H_max.
+    """Make sure that the horizon is the first crossing above theta.
 
-    The test uses sqrt(mse + rho^2) with rho = 0. A row that never crosses is
-    "censored": we only know its horizon is at least H_max.
+    A *censored* row never crosses, and gets H_max: its horizon is only
+    known to be at least H_max. The test uses sqrt(mse + rho^2) with
+    rho = 0.
 
     Reference: hand computation. With rho = 0 and theta = 0.2, row 1 has
     sqrt(mse) = 0, 0.1, 0.224, 0.447, so the first value above 0.2 is at
     H = 3 (an event). Row 2 is identically 0, never crosses, and is censored
     at H_max = 4 (no event).
 
-    Tolerance: none; exact equality of integers and booleans. The strict
+    Tolerance: none, by exact equality of integers and booleans. The strict
     inequality is not at a boundary: 0.224 and 0.1 are away from theta = 0.2
     by 0.024 and 0.1.
     """
@@ -404,16 +427,16 @@ def test_characteristic_horizon_and_censoring() -> None:
 
 
 def test_characteristic_horizon_noise_in_quadrature() -> None:
-    """Horizons use the noisy observation: rho adds in quadrature.
+    """Make sure that horizons use the noisy observation (rho in quadrature).
 
     Reference: hand computation on the same mse as the noise-free test, with
     rho = 0.19 and theta = 0.2. Row 1: sqrt(0 + 0.0361) = 0.19 <= 0.2, then
     sqrt(0.01 + 0.0361) = sqrt(0.0461) = 0.2147 > 0.2, so H = 2 (an event).
     Row 2 stays at 0.19 for every horizon and is censored at H_max = 4. The
     expected result is ([2, 4], [True, False]). Also, horizons that are not
-    contiguous from 1 raise ``ValueError`` (PRIME.4).
+    contiguous from 1 raise ``ValueError``.
 
-    Tolerance: none; exact equality. The crossing is not at a boundary (0.19
+    Tolerance: none, by exact equality. The crossing is not at a boundary (0.19
     and 0.2147 are 0.01 and 0.015 from theta, far above round-off).
     """
     mse = np.array([[0.0, 0.01, 0.05, 0.2], [0.0, 0.0, 0.0, 0.0]])
@@ -446,7 +469,7 @@ def _uniform_known_dimension(
 
 
 def _assert_interior(reference: np.ndarray, queries: np.ndarray) -> None:
-    """Check the premise: each query's 20-neighbor ball lies inside the cube.
+    """Make sure that the 20-neighbor ball of each query is inside the cube.
 
     That is, the radius is below 0.2, the distance from the query box to the
     edge of the cube.
@@ -459,7 +482,9 @@ def _assert_interior(reference: np.ndarray, queries: np.ndarray) -> None:
 
 @pytest.mark.parametrize("m", [1, 2, 3])
 def test_local_dimension_known_sets(m: int) -> None:
-    """The Levina-Bickel estimate is unbiased on uniform sets of dimension m.
+    """Make sure that the Levina-Bickel estimate is unbiased in dimension m.
+
+    The sets are uniform.
 
     The sets are a segment, a unit square and a unit cube (dimension 1, 2, 3)
     embedded in R^7.
@@ -488,8 +513,8 @@ def test_local_dimension_known_sets(m: int) -> None:
     check of the code, and its reference value would have to come from
     simulation, not from an independent law.
 
-    Tolerance: ``abs(mean / m - 1) <= 0.03``, tightened from the roadmap's
-    10% (applied-mathematician, WU-0005 log). The mean of 2000 estimates with
+    Tolerance: ``abs(mean / m - 1) <= 0.03``, tighter than the 10 % of
+    ROADMAP.md. The mean of 2000 estimates with
     standard deviation 0.2425 m has standard deviation 0.0054 m if they are
     independent. In 200 simulated seeds the standard deviation of mean / m was
     0.0054, 0.0057 and 0.0057 for m = 1, 2, 3 (neighbors shared between
@@ -511,11 +536,13 @@ def test_local_dimension_known_sets(m: int) -> None:
 
 @pytest.mark.parametrize("m", [1, 2, 3])
 def test_local_dimension_median_poisson_value(m: int) -> None:
-    """The median of the per-query estimates sits at 0.964 m, below the mean.
+    """Make sure that the median of the query estimates is 0.964 m.
+
+    The median is below the mean.
 
     The test computes ``np.median`` itself and compares the median of the
-    per-query estimates with the exact Gamma law; it does not exercise any
-    caller's aggregation. The published aggregator is the arithmetic mean
+    per-query estimates with the exact Gamma law. It does not use the
+    aggregation of a caller. The published aggregator is the arithmetic mean
     (Levina and Bickel 2005, eq. 9; no median appears there). The per-query
     estimate (k - 2) / S has S ~ Gamma(19, rate m), so its median is
     18 m / median(Gamma(19, 1)) = 0.9642 m. That is 3.6% below the mean m,
@@ -527,15 +554,14 @@ def test_local_dimension_median_poisson_value(m: int) -> None:
     ``test_local_dimension_known_sets``.
 
     Tolerance: ``abs(median / (c m) - 1) <= 0.03`` with c = 0.9642. Over 200
-    simulated seeds the median / m averaged 0.9641, 0.9643 and 0.9653 for
-    m = 1, 2, 3, with standard deviation 0.006 to 0.0066
-    (applied-mathematician, WU-0005 log). That is a relative standard
-    deviation of at most 0.0068 about c m, and 3% is 4.4 standard deviations
-    (a false alarm of about 1e-5 per m). This test alone does not separate the
-    median from the mean: an estimate centered at m would be +3.7% from c m,
-    only 1 standard deviation beyond the bound. It pins the value of the
-    median (and so a gross change of the per-query law), while the mean test,
-    with its 3% bound about m, fixes the normalization.
+    simulated seeds the median / m averaged 0.9641, 0.9643 and 0.9653 for m =
+    1, 2, 3, with standard deviation 0.006 to 0.0066. That is a relative
+    standard deviation of at most 0.0068 about c m, and 3% is 4.4 standard
+    deviations (a false alarm of about 1e-5 per m). This test alone does not
+    separate the median from the mean: an estimate centered at m would be +3.7%
+    from c m, only 1 standard deviation beyond the bound. It pins the value of
+    the median (and so a gross change of the per-query law), while the mean
+    test, with its 3% bound about m, fixes the normalization.
     """
     from scipy.stats import gamma
 
@@ -549,10 +575,9 @@ def test_local_dimension_median_poisson_value(m: int) -> None:
 
 @pytest.mark.parametrize("m", [1, 2, 3])
 def test_inverse_dimension_is_unbiased_on_known_sets(m: int) -> None:
-    """The reference S / (k - 1) has mean 1 / m on sets of dimension m.
+    """Make sure that S / (k - 1) has mean 1 / m on sets of dimension m.
 
-    Reference: the exact Gamma law, independent of the code
-    (applied-mathematician, WU-0002.4-5 log, Job 1 item 2). The sets, queries
+    Reference: the exact Gamma law, independent of the code. The sets, queries
     and premises are those of ``test_local_dimension_known_sets`` (segment,
     square, cube in R^7; k = 20; interior queries with T_20 < 0.2, asserted).
     The k - 1 inner neighbors of a query are independent and uniform in the
@@ -566,7 +591,7 @@ def test_inverse_dimension_is_unbiased_on_known_sets(m: int) -> None:
     local-dimension mean test). The per-query relative standard deviation is
     1 / sqrt(k - 1) = 0.229, so the mean of 2000 queries has standard
     deviation 0.0054 (neighbors shared between queries inflate it by at most
-    1.06 in 900 simulated cases, applied-mathematician). A bound of 3% is 5.5
+    1.06 in 900 simulated cases). A bound of 3% is 5.5
     standard deviations (a false alarm over the three m has probability about
     1e-7). The k - 2 slip sits at +5.56%, 4.7 standard deviations beyond the
     bound, so it is caught.
@@ -583,7 +608,7 @@ def test_inverse_dimension_is_unbiased_on_known_sets(m: int) -> None:
 
 
 def test_inverse_dimension_equals_brute_force_log_ratio_mean() -> None:
-    """The inverse dimension is (1/(k-1)) sum_{j<k} ln(T_k/T_j).
+    """Make sure that the inverse dimension is (1/(k-1)) sum_{j<k} ln(T_k/T_j).
 
     Reference: an independent algorithm. The neighbor distances come from
     ``scipy.spatial``'s ``cdist`` (all pairs) and a full sort, not from the
@@ -595,12 +620,11 @@ def test_inverse_dimension_equals_brute_force_log_ratio_mean() -> None:
     ``local_dimension_counted.__defaults__`` (both ``(20,)``), so the two
     functions use the same k.
 
-    Tolerance: relative 1e-12. The code takes 19 logs, a sum, a division by
-    the local dimension (k - 2) / S and the reverse
-    (k - 2) / ((k - 1) local_dim); each step is a few ulp (2.2e-16), about 40
-    operations in all. The worst deviation between the k-d tree and the
-    brute-force distances is 3.3e-16 relative (applied-mathematician, 50
-    cases), so 1e-12 is about 3000 times the round-off.
+    Tolerance: relative 1e-12. The code takes 19 logs, a sum, a division by the
+    local dimension (k - 2) / S and the reverse (k - 2) / ((k - 1) local_dim);
+    each step is a few ulp (2.2e-16), about 40 operations in all. The worst
+    deviation between the k-d tree and the brute-force distances is 3.3e-16
+    relative (50 measured cases), so 1e-12 is about 3000 times the round-off.
     """
     from scipy.spatial.distance import cdist
 
@@ -627,14 +651,14 @@ def test_inverse_dimension_equals_brute_force_log_ratio_mean() -> None:
 def test_inverse_dimension_rejects_too_few_neighbors_and_keeps_nonfinite() -> (
     None
 ):
-    """k < 3 raises; a non-finite local dimension stays non-finite.
+    """Make sure that k < 3 raises and a non-finite dimension stays so.
 
     Nothing is replaced silently.
 
     Reference: the formula (k - 2) / ((k - 1) d). With k = 2 the estimator
     (k - 2) / S is identically zero (no information), and k < 2 has no log
-    ratio, so both raise (PRIME.4). For d = (nan, inf, 2) at k = 20 the values
-    are nan, 0 (the limit, an infinite dimension) and 18 / (19 * 2); the
+    ratio, so both raise. For d = (nan, inf, 2) at k = 20 the values
+    are NaN, 0 (the limit, an infinite dimension) and 18 / (19 * 2). The
     caller (H1a) decides what to exclude.
 
     Tolerance: relative 1e-15 on the one finite nonzero value (a division and
@@ -649,11 +673,11 @@ def test_inverse_dimension_rejects_too_few_neighbors_and_keeps_nonfinite() -> (
     assert out[2] == pytest.approx(18.0 / (19.0 * 2.0), rel=1e-15, abs=0.0)
 
 
-# ------------------------------- WU-0002.11a: counters (DEF-0001)
+# Counters of silent handling of bad values.
 def _old_local_dimension(
     reference: np.ndarray, queries: np.ndarray, k: int = 20
 ) -> np.ndarray:
-    """Return the local dimension as computed before WU-0002.11a, verbatim.
+    """Return the local dimension by the code before the counters, verbatim.
 
     This is the bitwise reference for the counted version.
     """
@@ -666,7 +690,7 @@ def _old_local_dimension(
 
 
 def test_local_dimension_counts_zero_distance_a7() -> None:
-    """A7: a query equal to a reference point is counted once.
+    """Make sure that a query equal to a reference point is counted once.
 
     The dimensions are unchanged by the counting.
 
@@ -691,13 +715,13 @@ def test_local_dimension_counts_zero_distance_a7() -> None:
 
 
 def test_oracle_handling_a8_oracle_path_replaces_nothing() -> None:
-    """A8 (oracle path): NaN, +inf and 0.0 are counted, never replaced.
+    """Make sure that the oracle path counts NaN, +inf and 0.0, not replaces.
 
     Reference: hand arrays with window 4 and 6 states. State 0 has a NaN
     gain. State 1 has a +inf gain. State 2 has a 0.0 gain in the window (a
     floor). State 3 is all finite. For the first three rows alone,
-    ``oracle_nonfinite == 2`` and ``oracle_gain_floor == 1`` (the plan's A8).
-    State 4 (D5) has NaN and +inf in one row, which counts once, making
+    ``oracle_nonfinite == 2`` and ``oracle_gain_floor == 1``, as the plan
+    gives. State 4 has NaN and +inf in one row, which counts once, making
     ``oracle_nonfinite == 3``. State 5 has ``nu`` = NaN with finite gains
     (this counts in ``oracle_nonfinite``). ``growth_exponent`` (unchanged
     code) keeps the NaN: the oracle gains are not replaced, so ``growth``
@@ -739,7 +763,7 @@ def test_oracle_handling_a8_oracle_path_replaces_nothing() -> None:
 
 
 def test_state_oracles_attaches_handled_and_keeps_values(monkeypatch) -> None:
-    """``state_oracles`` returns ``handled`` and leaves the other values alone.
+    """Make sure that ``state_oracles`` adds ``handled`` and keeps the values.
 
     The values that must not change are ``nu``, ``gains`` and ``growth``.
 
@@ -805,10 +829,12 @@ class _SpyTree:
     """A real ``cKDTree`` that records the keyword arguments of ``query``."""
 
     def __init__(self, tree, calls: list) -> None:
+        """Hold the real tree and the list of recorded calls."""
         self.tree = tree
         self.calls = calls
 
     def query(self, *args, **kwargs):
+        """Record the keyword arguments, then query the real tree."""
         self.calls.append(dict(kwargs))
         return self.tree.query(*args, **kwargs)
 
@@ -830,10 +856,11 @@ def _reference_and_queries() -> tuple[np.ndarray, np.ndarray]:
 def test_local_dimension_passes_lpc_threads_as_workers(
     monkeypatch, value, expected: int
 ) -> None:
-    """``local_dimension_counted`` queries with ``workers == LPC_THREADS``.
+    """Make sure that ``local_dimension_counted`` uses ``LPC_THREADS`` workers.
 
-    This is DEF-0012. The ``workers`` setting is the number of threads the
-    nearest-neighbor search may use.
+    The ``workers`` setting is the number of threads that the
+    nearest-neighbor search can use. Without it, the k-d tree queries use
+    all cores and ignore the thread cap.
 
     Reference: the expected integer is the environment value set by the test
     (4 when unset). The spy forwards to a real ``cKDTree``. The comparison is
@@ -856,9 +883,10 @@ def test_local_dimension_passes_lpc_threads_as_workers(
 def test_local_dimension_rejects_invalid_lpc_threads(
     monkeypatch, value: str
 ) -> None:
-    """An invalid ``LPC_THREADS`` raises ``ValueError`` and no query is made.
+    """Make sure that a bad ``LPC_THREADS`` raises before any query.
 
-    This follows PRIME.4: bad input must fail loudly, not run with a guess.
+    The error is ``ValueError``. Bad input must fail loudly, not run with a
+    guess.
     """
     from lpcstudy import oracle
 
@@ -875,7 +903,9 @@ def test_local_dimension_rejects_invalid_lpc_threads(
 def test_local_dimension_is_bitwise_independent_of_workers(
     monkeypatch, threads: str
 ) -> None:
-    """The estimates and flags are bitwise those of a ``workers=1`` query.
+    """Make sure that the estimates and flags equal a ``workers=1`` query.
+
+    The comparison is bitwise.
 
     Reference: the Levina-Bickel formula written out here from
     ``cKDTree.query(workers=1)`` (the formula with k = 20 neighbors and floor
@@ -902,9 +932,10 @@ def test_local_dimension_is_bitwise_independent_of_workers(
 def test_oracle_pool_is_the_seeded_labeled_draw_shared_by_the_splits(
     monkeypatch,
 ) -> None:
-    """P9 and DEC-0008 B: the 1/d pool is a fresh seeded draw per call.
+    """Make sure that the 1/d pool is a fresh seeded draw for each call.
 
-    The pool is ``make_rng(seed, system, "oracle-pool")``.
+    The pool is ``make_rng(seed, system, "oracle-pool")``. See DEC-0008 B
+    (defects) in docs/agent/records/decisions.md.
 
     Reference: a hand re-draw from
     ``np.random.default_rng([seed, crc32(b"<system>|oracle-pool")])`` (NumPy
@@ -912,8 +943,8 @@ def test_oracle_pool_is_the_seeded_labeled_draw_shared_by_the_splits(
     that ``state_oracles`` hands to ``local_dimension_counted`` is recorded.
     Every split of a system (two calls with different ``split``) gets the same
     pool. Another seed or another system gives a different one. The old
-    literal ``default_rng(0)`` pool is not used. Tolerance: none (the stubbed
-    pipeline passes the rows through unchanged).
+    literal ``default_rng(0)`` pool is not used. Tolerance: none, because
+    the stubbed pipeline passes the rows through unchanged.
     """
     import zlib
     from types import SimpleNamespace
@@ -926,6 +957,7 @@ def test_oracle_pool_is_the_seeded_labeled_draw_shared_by_the_splits(
     pools: list[np.ndarray] = []
 
     def spy(pool, queries):
+        """Record the pool and return unit dimensions with no flags."""
         pools.append(np.array(pool))
         return np.ones(len(queries)), np.zeros(len(queries), dtype=bool)
 
@@ -939,6 +971,7 @@ def test_oracle_pool_is_the_seeded_labeled_draw_shared_by_the_splits(
     monkeypatch.setattr(oracle, "local_dimension_counted", spy)
 
     def ctx(name: str) -> SimpleNamespace:
+        """Return a minimal system context with the given name."""
         return SimpleNamespace(
             spec=SimpleNamespace(name=name, params={}, observed_index=0),
             interval=0.1,

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Extract the float-leaf PATH SHAPES of pilot results into small committed fixtures (WU-0003.9b).
+"""Write the path shapes of the float leaves of pilot results as fixtures.
 
 What this script does for the study
 -----------------------------------
 A pilot run writes one big ``results.json``: a tree of numbers. The tool
 ``tools/compare_runs.py`` compares two such trees number by number, and each
 number (a *leaf* of the tree, found by its *path* of keys) must carry a *tag*
-that says how to compare it (for example, which chain of the study it belongs
-to). A test checks that no floating-point leaf of the pilot results is left
-without a tag. That test needs the list of leaf paths, but the full results
+that says how to compare it. An example is the chain of the study that it
+belongs to. A test checks that each floating-point leaf of the pilot results
+has a tag. That test needs the list of leaf paths, but the full results
 files are large and are not committed. This script reads them once and writes
 small text files that hold the paths only, never the values, so they are safe
 and small to commit. The tests under ``tests/unit/`` read those text files.
@@ -29,17 +29,18 @@ path by ``[]`` -> ``[0]`` and ``<sys>`` -> ``lorenz63``.
 
 The output format
 -----------------
-Each line is ``<shape><TAB><chain before>``. "Chain before" is the chain tag
-the tool assigned to the leaf BEFORE WU-0003.9b (tip ``d63677d`` of
-``wu/0003-rehearsal``). It is the chain of the leaf in the rule table of
-``tools/compare_pilot.py`` (empty means untagged), except that it is ``cp``
+Each line is ``<shape><TAB><chain before>``. "Chain before" is the chain
+tag that the tool gave the leaf before the change that added tags for the
+new leaves, at tip ``d63677d`` of ``wu/0003-rehearsal``. It is the chain
+of the leaf in the rule table of ``tools/compare_pilot.py`` (empty means
+untagged). The exception is ``cp``
 for the two H1a leaves that ``compare_runs`` then overrode
-(``inverse_dim_reference`` and ``median_seed_by_n_lib/*``; ``cp`` is the
-analog forecaster). The script computes it from the unchanged table plus that
-one inline rule, so running the script again reproduces the files. These files
-are the reference for the test "no existing tag changed" (t2). That test is a
-regression guard (it detects change); it is not evidence that the tags are
-correct.
+(``inverse_dim_reference`` and ``median_seed_by_n_lib/*``). ``cp`` is the
+analog forecaster. The script computes the tag from the unchanged table
+plus that one inline rule, so a new run of the script makes the same files.
+These files are the reference for the test "no existing tag changed". That
+test is a regression guard (it detects change). It is not evidence that the
+tags are correct.
 
 Which leaves are kept
 ---------------------
@@ -57,8 +58,9 @@ with ``P1`` = ``lpcstudy-wt/run/p1-5b3fd8f/runs/dev/p1/pilot/results.json``
 ``lpcstudy-wt/run/p0-1b20db9/runs/dev/p0/pilot/results.json`` (1b20db9) and
 ``SMOKE`` =
 ``lpcstudy-wt/run/wu0003-7c-tip/runs/wu0003-7c-tip/smoke/results.json`` (the
-smoke preset, a quick plumbing run, at the WU-0003.7c tip, which has every
-leaf of .7a, .7b and .7c; the state dump is a separate ``states/*.npz``).
+smoke preset, a quick plumbing run, at the tip of the ``wu0003-7c-tip``
+worktree, which has each leaf of the rehearsal diagnostics). The state dump
+is a separate ``states/*.npz``.
 ``OUT_P1`` holds the shapes of P1; ``OUT_P0_SMOKE`` holds the union of the
 shapes of P0 and the smoke run.
 """
@@ -80,10 +82,10 @@ SYSTEMS = ("lorenz63", "rossler", "chua")
 def load_pilot_tool():
     """Load ``tools/compare_pilot.py`` as a module and return it.
 
-    The script needs two things from it: ``flatten`` (turns a results tree
-    into a path -> value dictionary) and the unchanged rule table that maps a
-    path to its chain tag. The tool is loaded from its file because ``tools/``
-    is not an importable package.
+    The script needs two things from it: ``flatten``, which changes a results
+    tree into a path -> value dictionary, and the unchanged rule table that
+    maps a path to its chain tag. The tool is loaded from its file, because
+    ``tools/`` is not an importable package.
     """
     spec = importlib.util.spec_from_file_location(
         "compare_pilot", ROOT / "tools" / "compare_pilot.py"
@@ -118,7 +120,7 @@ def shape_of(path: tuple[str, ...]) -> str:
 
 
 def chain_before(cp, path: tuple[str, ...]) -> str:
-    """Return the chain tag of a leaf as it was before WU-0003.9b.
+    """Return the chain tag of a leaf before the new tags.
 
     This is the tag from the rule table, or the empty string if the table has
     no rule for the path. The one exception is the two H1a groups that
@@ -145,8 +147,8 @@ def float_shapes(cp, source: Path) -> dict[str, str]:
     """Map each shape to its chain-before tag for one results file.
 
     Only float leaves count (see the module docstring). Two leaves with the
-    same shape must have the same chain; if they do not, the shape notation
-    would lose information, so the script stops with an error instead.
+    same shape must have the same chain. If they do not, the shape notation
+    loses information, so the script stops with an error.
     """
     out: dict[str, str] = {}
     for path, value in cp.flatten(json.loads(source.read_text())).items():
@@ -185,10 +187,11 @@ def write(dst: Path, shapes: dict[str, str], sources: list[Path]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Command-line entry: write the two fixture files and print counts.
+    """Write the two fixture files and print counts (command-line entry).
 
-    The printed line gives, for each output, the number of shapes and how many
-    of them were untagged before WU-0003.9b. Returns the exit code, 0.
+    The printed line gives, for each output, the number of shapes and how
+    many of them were untagged before the new tags. Returns the exit
+    code, 0.
     """
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("out_p1", type=Path)

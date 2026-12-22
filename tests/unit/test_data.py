@@ -1,16 +1,18 @@
-"""Tests for ``lpcstudy.data``: seeded random streams, the Lyapunov cache, start
-states.
+"""Tests of ``lpcstudy.data``: seeded random streams, Lyapunov cache, starts.
 
-``data`` builds the trajectories and units that every experiment uses, and it
-owns ``make_rng``, the only source of random numbers in the package. The tests
-here check four things:
+``data`` builds the trajectories and units that each experiment uses. It also
+owns ``make_rng``, the only source of random numbers in the package. The study
+design is docs/study/proposal_and_methods_v3.md (v3). The tests check four
+things:
 
 * ``make_rng`` and ``sklearn_seed`` give the streams that NumPy gives when
-  called directly (WU-0001.1, WU-0002.6);
-* the largest Lyapunov exponent agrees with published values, and its disk
-  cache refuses bad entries (WU-0007.2, WU-0002.11c);
-* the seed-drawn start states of the trajectories follow the documented
-  recipe (WU-0002.14);
+  called directly. The seed rule for scikit-learn is DEC-0008 B
+  (scikit-learn seeds) in docs/agent/records/decisions.md.
+* The largest Lyapunov exponent agrees with published values, and its disk
+  cache refuses bad entries. The *orbit guard* refuses an orbit with a value
+  that is not finite, or with ``max|x|`` above the bound B of the system.
+* The seed-drawn start states of the trajectories follow the documented
+  recipe.
 * ``build_context`` records digests and guard values in ``ctx.meta``.
 
 Each test names its independent reference and the reason for its tolerance.
@@ -70,17 +72,15 @@ def test_make_rng_with_a_registry_seed_equals_numpy_directly() -> None:
 
 
 def test_no_delay_scale_parameter_remains() -> None:
-    """The removed ``delay_scale`` option is gone from the public functions
-    (WU-0002.1).
+    """The removed ``delay_scale`` option is gone from the public functions.
 
     ``build_context``, ``Study.context`` and ``Study.run_cell`` must not accept
     ``delay_scale``.
 
     Reference: the removal of the tau_d/2 robustness variant (v3 section 6, E6
     lists D, k and +-5/10% only; Methods v2 section M15 item 9), written out in
-    the test. Tolerance: none; the parameter names are read with
-    ``inspect.signature`` and compared as sets. Recorded placement: this file,
-    as the plan allows.
+    the test. Tolerance: none. The parameter names are read with
+    ``inspect.signature`` and compared as sets.
     """
     for function in (build_context, Study.context, Study.run_cell):
         assert (
@@ -88,7 +88,7 @@ def test_no_delay_scale_parameter_remains() -> None:
         ), function
 
 
-# sklearn_seed: seeds that scikit-learn accepts (WU-0002.6(a))
+# sklearn_seed: seeds that scikit-learn accepts
 
 SKLEARN_LABELS = (
     "qn-regressor",
@@ -100,8 +100,7 @@ LIMIT = 2**32
 
 
 def _registry_values(prefixes: tuple[str, ...]) -> dict[str, int]:
-    """Return the registry seed values for some ids, read with plain
-    ``json.load``.
+    """Return the registry seed values for some ids, read with ``json.load``.
 
     This is independent of ``lpcstudy.seeds``, so tests can trust it.
     """
@@ -111,8 +110,10 @@ def _registry_values(prefixes: tuple[str, ...]) -> dict[str, int]:
 
 
 def _numpy_derived(seed: int, label: str) -> int:
-    """Write out the derivation of DEC-0008 B with NumPy directly (not
-    ``make_rng``).
+    """Derive a large-seed value with NumPy directly, not with ``make_rng``.
+
+    The derivation is the rule of DEC-0008 B (scikit-learn seeds) in
+    docs/agent/records/decisions.md.
     """
     key = zlib.crc32(f"sklearn|{label}".encode())
     return int(np.random.default_rng([seed, key]).integers(0, 2**32))
@@ -121,9 +122,9 @@ def _numpy_derived(seed: int, label: str) -> int:
 def test_sklearn_seed_below_the_limit_is_the_raw_seed() -> None:
     """Seeds below 2**32 pass through ``sklearn_seed`` unchanged, as ``int``.
 
-    The seeds 0, the DEV-0 seed and 2**32 - 1 are checked (DEC-0008 B).
+    The seeds 0, the DEV-0 seed and 2**32 - 1 are checked.
 
-    Reference: the rule of DEC-0008 B (identity below 2**32), written out.
+    Reference: the scikit-learn seed rule (identity below 2**32), written out.
     Tolerance: none (exact integer equality). The identity keeps every DEV-0
     stream bitwise unchanged.
     """
@@ -135,13 +136,12 @@ def test_sklearn_seed_below_the_limit_is_the_raw_seed() -> None:
 
 
 def test_sklearn_seed_at_and_above_the_limit_equals_numpy_derivation() -> None:
-    """Seeds of 2**32 and above give the NumPy-derived value, in scikit-learn's
-    range.
+    """Seeds of 2**32 and above give the NumPy-derived value, in sklearn range.
 
     The seeds checked are 2**32 and DEV-1..4, for each label.
 
     Reference: ``np.random.default_rng([seed, crc32(b"sklearn|<label>")])
-    .integers(0, 2**32)`` built here without ``make_rng``; and
+    .integers(0, 2**32)`` built here without ``make_rng``, and
     ``sklearn.utils.check_random_state`` as the oracle of the accepted range (it
     raises ``ValueError`` for seeds outside [0, 2**32 - 1]). Tolerance: none
     (exact integers). The four labels give four distinct values for each large
@@ -167,14 +167,13 @@ def test_sklearn_seed_at_and_above_the_limit_equals_numpy_derivation() -> None:
 
 
 def test_sklearn_seed_pins_two_literals_and_is_deterministic() -> None:
-    """Two derived values are pinned as literals, and repeated calls agree
-    (DEC-0008 B).
+    """Two derived values are pinned as literals, and repeated calls agree.
 
     Reference: literals computed once with NumPy directly
     (``np.random.default_rng([seed, zlib.crc32(b"sklearn|qn-regressor")])
     .integers(0, 2**32)``) for seed 2**32 and for the DEV-1 registry value. This
     pins the mapping: a change of the derivation changes every large-seed run.
-    It is a regression guard on the pin; the independent derivation is checked
+    It is a regression guard on the pin. The independent derivation is checked
     in the test above. Tolerance: exact.
     """
 
@@ -189,8 +188,7 @@ def test_sklearn_seed_pins_two_literals_and_is_deterministic() -> None:
 
 
 def test_sklearn_seed_boundary_is_exactly_two_to_the_32() -> None:
-    """The seed 2**32 - 1 is returned as is, and 2**32 is replaced by a derived
-    value.
+    """The seed 2**32 - 1 is returned as is, and 2**32 gets a derived value.
 
     Reference: scikit-learn's accepted range [0, 2**32 - 1] via
     ``check_random_state``: the raw 2**32 raises there, the derived value does
@@ -207,10 +205,9 @@ def test_sklearn_seed_boundary_is_exactly_two_to_the_32() -> None:
 
 
 def test_sklearn_seed_rejects_negative_seed_and_bad_types() -> None:
-    """A negative seed raises ``ValueError`` and a non-integer raises
-    ``TypeError``.
+    """A negative seed raises ``ValueError``, a non-integer ``TypeError``.
 
-    Bad input must fail loudly (PRIME.4). Reference: the contract of the plan (a
+    Bad input must fail loudly. Reference: the contract of ``sklearn_seed`` (a
     negative seed raises). Tolerance: none.
     """
 
@@ -221,8 +218,9 @@ def test_sklearn_seed_rejects_negative_seed_and_bad_types() -> None:
 
 
 def _is_master_seed(node: ast.expr) -> bool:
-    """Say whether a syntax node is the master seed (``seed``, ``config.seed``
-    or ``cfg.seed``).
+    """Return True if a syntax node is the master seed.
+
+    The master seed is ``seed``, ``config.seed`` or ``cfg.seed``.
     """
     if isinstance(node, ast.Name):
         return node.id == "seed"
@@ -235,10 +233,9 @@ def _is_master_seed(node: ast.expr) -> bool:
 
 
 def _scan_random_state(sources: dict[str, str]) -> tuple[int, list[str]]:
-    """Scan module sources for ``random_state=`` uses that bypass
-    ``sklearn_seed``.
+    """Find the ``random_state=`` uses that bypass ``sklearn_seed``.
 
-    Returns the number of ``random_state=`` sites and a list of problems. A site
+    Return the number of ``random_state=`` sites and a list of problems. A site
     is accepted only if its value is ``sklearn_seed(<master seed>, "<literal
     label>")``, where the master seed is the name ``seed`` or ``config.seed`` /
     ``cfg.seed`` (not a constant, an offset or another name) and the label is a
@@ -307,17 +304,19 @@ def _scan_random_state(sources: dict[str, str]) -> tuple[int, list[str]]:
 
 
 def test_random_state_scan_flags_bypasses_and_passes_good_forms() -> None:
-    """The scanner flags every bypass of ``sklearn_seed`` and passes the good
-    forms.
+    """The scanner flags each bypass of ``sklearn_seed`` and passes good forms.
 
     Reference: hand-written source strings (not repository files) whose verdict
     is known by construction. Tolerance: none.
 
-    Flagged: ``random_state=0``; ``random_state=config.seed`` (raw seed);
-    ``sklearn_seed(0, "y")`` (constant first argument); ``sklearn_seed(seed + 1,
-    "z")`` (offset); ``sklearn_seed(other, "z")``; a duplicate label; a
-    non-literal label; a ``**`` unpacking with ``random_state`` either as a
-    keyword of the same call or as a key of a dict literal.
+    Flagged:
+
+    * ``random_state=0``, and ``random_state=config.seed`` (raw seed);
+    * ``sklearn_seed(0, "y")`` (constant first argument);
+    * ``sklearn_seed(seed + 1, "z")`` (offset), ``sklearn_seed(other, "z")``;
+    * a duplicate label, and a non-literal label;
+    * a ``**`` unpacking with ``random_state`` as a keyword of the same call
+      or as a key of a dict literal.
 
     Passed: ``sklearn_seed(seed, "x")`` and ``sklearn_seed(config.seed, "x")``
     (also ``cfg.seed``).
@@ -354,24 +353,25 @@ def test_random_state_scan_flags_bypasses_and_passes_good_forms() -> None:
 
 
 def test_every_random_state_keyword_is_a_sklearn_seed_call() -> None:
-    """Every ``random_state=`` in ``lpcstudy/`` is ``sklearn_seed(<master seed>,
-    "<label>")``.
+    """Each ``random_state=`` in ``lpcstudy/`` is a ``sklearn_seed`` call.
 
-    Why: scikit-learn estimators must take their randomness from the study's
-    master seed, so a run is repeatable (DEC-0008 B).
+    The form is ``sklearn_seed(<master seed>, "<label>")``. Why: scikit-learn
+    estimators must take their randomness from the master seed of the study,
+    so a run is repeatable (DEC-0008 B (scikit-learn seeds) in
+    docs/agent/records/decisions.md).
 
     Reference: the ``ast`` parse of every module (no import of the code under
     test), by the scanner whose verdicts are tested on source strings above. The
     first argument must be the master seed (``seed``, ``config.seed`` or
-    ``cfg.seed``), the label a distinct string literal, and no call may carry
+    ``cfg.seed``), the label a distinct string literal, and no call can carry
     ``random_state`` together with ``**`` unpacking. At least four sites must
     exist (analysis x3, allocation x1), so the scan cannot pass vacuously.
     Tolerance: none.
 
     Limit: a MISSING ``random_state`` keyword is not caught (scikit-learn then
     draws from the global NumPy state). Telling whether an estimator needs a
-    seed requires its class semantics, which an AST scan does not know, so that
-    stays with the review and with the ``make_rng`` rule in numerical-code.md.
+    seed requires its class semantics, which an AST scan does not know. Code
+    review and the ``make_rng`` rule in numerical-code.md cover that case.
     """
 
     package = Path(__file__).resolve().parents[2] / "lpcstudy"
@@ -385,7 +385,7 @@ def test_every_random_state_keyword_is_a_sklearn_seed_call() -> None:
     ), f"random_state= not routed through sklearn_seed: {problems}"
 
 
-# lambda_max against published values (WU-0007.2)
+# lambda_max against published values
 
 # These three constants mirror the settings of ``lyapunov_record``
 # (``lpcstudy/data.py``: the tangent step ``20 * spec.max_dt``,
@@ -440,19 +440,18 @@ def test_lyapunov_cached_matches_published_reference(
     bound: float,
     tmp_path,
 ) -> None:
-    """``lyapunov_record`` agrees with the published lambda_max on a bounded
-    orbit (WU-0007.2).
+    """``lyapunov_record`` agrees with the published lambda_max, orbit bounded.
 
     The test id keeps the old word "cached" on purpose: ``report.py`` prints
     the id ``...::test_lyapunov_cached_matches_published_reference[chua_memo]``
     in RESULTS.md as the evidence for the Chua memo check.
 
     The Lyapunov exponent measures how fast tiny errors grow. It sets the
-    study's time unit, so a wrong value would silently rescale everything.
+    time unit of the study, so a wrong value silently rescales everything.
 
     Reference: LITERATURE values per natural time unit, independent of the code,
     and NOT the code's own pilot output (which Methods v2 rounds to 0.905,
-    0.0719 and 0.431). The comparison is in natural time units; the per-step
+    0.0719 and 0.431). The comparison is in natural time units. The per-step
     lambda is 1/30 by construction and carries no information.
 
     * Lorenz-63 (sigma 10, rho 28, beta 8/3): 0.90563, Sprott, ``lespec.htm``
@@ -463,76 +462,71 @@ def test_lyapunov_cached_matches_published_reference(
       and 0.07062 +- 0.00066, Bogdanov and Bogdanova's own estimate (confirmed,
       primary). Both are asserted.
     * Chua (alpha 15.6, beta 28, m0 -1.143, m1 -0.714): NO confirmed published
-      value (WU-0007.1, DEC-0010). There is NO lambda assertion: a known
-      limitation, the exponent is not validated (NVVUQ.13). The case still
-      asserts that the exponent is finite and that the orbit is bounded.
+      value (DEC-0010, Chua reference, in docs/agent/records/decisions.md).
+      There is NO lambda assertion. This is a known limitation: the exponent
+      is not validated. The case still asserts that the exponent is finite
+      and that the orbit is bounded.
     * Chua memo set (``chua_memo``: alpha 9, beta 100/7, m0 -8/7 inner, m1 -5/7
-      outer; a DIFFERENT parameter set from the study's): mu_1 = 0.23 per
-      circuit
-      time t, Matsumoto, Chua and Komuro, memorandum UCB/ERL M84/73 (1984), eq.
-      (3.14) and (3.19), memo parameters (1.3). The reference is DERIVED from
-      the
-      memo: tau = G t / C2 = 0.7 t, so 0.23 / 0.7 = 0.3286 per dimensionless
-      time. It is confirmed to two digits, with a weak second source, Martins
-      (2016), SBMAC proceedings, DOI 10.5540/03.2016.004.01.0098, which states
-      0.33 for this set (algorithm, step and error bar not stated). This case
-      validates the routine and the field form, NOT the study's Chua parameters.
+      outer, a DIFFERENT parameter set from that of the study): mu_1 = 0.23
+      per circuit time t, Matsumoto, Chua and Komuro, memorandum UCB/ERL
+      M84/73 (1984), eq. (3.14) and (3.19), memo parameters (1.3). The
+      reference is DERIVED from the memo: tau = G t / C2 = 0.7 t, so
+      0.23 / 0.7 = 0.3286 per dimensionless time. It is confirmed to two
+      digits, with a weak second source, Martins (2016), SBMAC proceedings,
+      DOI 10.5540/03.2016.004.01.0098, which states 0.33 for this set
+      (algorithm, step and error bar not stated). This case validates the
+      routine and the field form, NOT the Chua parameters of the study.
       The memo's mu_3 (-0.28), exponent sum (-0.05) and Kaplan-Yorke dimension
       (2.82) are internally contradictory in the memo itself (the sum must equal
       the mean divergence, about -1.54 per t) and are deliberately NOT asserted.
 
     Tolerances are derived from the error budget alone, with no observed gap
-    used (the applied-mathematician's DEVELOPMENT standard errors at 10^5
-    Benettin steps, burn-in 5000). The code's pilot values for Lorenz and
-    Rossler were already visible when they were derived (VV.3), so they are not
-    blind; the memo value was measured before the 10% was confirmed:
+    used (DEVELOPMENT standard errors at 10^5 Benettin steps, burn-in 5000).
+    The pilot values of the code for Lorenz and Rossler were already visible
+    when the tolerances were derived, so they are not blind. The memo value
+    was measured before the 10% was confirmed:
 
-    * Lorenz 1%: code SE 0.0012 (0.13%); Sprott's own uncertainty is unstated,
+    * Lorenz 1%: code SE 0.0012 (0.13%). Sprott's own uncertainty is unstated,
       so Hartl's +-0.003 (0.33%) stands in. 3 * sqrt(0.13^2 + 0.33^2) = 1.06%.
       The RK4 bias is below 1e-4 relative (h = 0.01 against 0.02 and 0.04 shows
       no trend).
     * Rossler 3% against each reference: code SE 0.00055 (0.75%), B&B 0.93%,
       combined sqrt(0.75^2 + 0.93^2) = 1.19%, so 3% is about 2.5 sigma (a
       family-wise false-alarm probability of at most about 2%). It cannot be
-      tightened on SE grounds. The two references differ by 1.1%. The RK4 bias
-      at
-      h = 0.04 is about -0.1%.
-    * Chua memo set 10%: code SE 0.0050 (1.5%), memo finite-T SE 3.3% (T = 3000
-      t
-      = 2100 tau), rounding of "0.23" (SD 1.3%), discretization below 1.5%:
-      combined sigma about 3.9%, so 10% is about 2.6 sigma. It cannot be
-      tightened. The code's value at this set had been seen in development
-      before
-      the tolerance was fixed; the 10% rests on the error budget alone.
+      tightened on SE grounds. The two references differ by 1.1%. The RK4
+      bias at h = 0.04 is about -0.1%.
+    * Chua memo set 10%: code SE 0.0050 (1.5%), memo finite-T SE 3.3%
+      (T = 3000 t = 2100 tau), rounding of "0.23" (SD 1.3%), discretization
+      below 1.5%. The combined sigma is about 3.9%, so 10% is about 2.6 sigma.
+      It cannot be tightened. The value of the code at this set was seen in
+      development before the tolerance was fixed. The 10% rests on the error
+      budget alone.
 
-    Orbit guard (DEF-0015): ``estimate_lyapunov`` returns a finite, positive,
+    Orbit guard: ``estimate_lyapunov`` returns a finite, positive,
     plausible value for a diverging orbit, so "finite and positive" detects
     nothing. Each case therefore simulates its own orbit (the same map
     ``make_flow_step(spec, spec.params, 20 * max_dt)``, the same start state,
     5000 + 10^5 steps) and asserts every value is finite and the first
     coordinate obeys max|x| <= B.
 
-    * B = 3 for Chua, both parameter sets (attractor |x| <= 2.26; the start
-      (0.7, 0, 0) is inside the double-scroll basin for both, whereas about 3 of
-      12 perturbed starts leave it).
+    * B = 3 for Chua, both parameter sets (attractor |x| <= 2.26). The start
+      (0.7, 0, 0) is inside the double-scroll basin for both, but about 3 of
+      12 perturbed starts leave it.
     * B = 40 for Lorenz: the ball x^2 + y^2 + (z - sigma - rho)^2 <= (39.25)^2
-      is
-      forward invariant for the ODE and the start (1, 1, 1) is inside, so |x| <=
-      39.25, and the margin absorbs the RK4 error.
-    * B = 25 for Rossler: no trapping region is known; an escaping orbit has x >
-      c
-      persistently and z' = b + z (x - c) overflows within 10^5 steps, so any
-      bound well above the attractor separates the cases.
+      is forward invariant for the ODE and the start (1, 1, 1) is inside. So
+      |x| <= 39.25, and the margin absorbs the RK4 error.
+    * B = 25 for Rossler: no trapping region is known. An escaping orbit has
+      x > c persistently, and z' = b + z (x - c) overflows within 10^5 steps.
+      So any bound well above the attractor separates the cases.
 
-    The bound is not to be raised to pass. Runtime: about 1 s per case including
-    JIT, within the unit budget.
+    Do not raise the bound to make the test pass. Runtime: about 1 s per case,
+    JIT included, within the unit budget.
     """
     system = spec.name
     interval = LYAPUNOV_STEP_FACTOR * spec.max_dt
     value = lyapunov_record(spec, tmp_path / "lyapunov.json")[0]
     assert np.isfinite(value), f"{system}: lambda_max is not finite"
-    # WU-0002.11c: the cache now holds the exponent and the orbit maximum under
-    # the guard.
+    # The cache holds the exponent and the orbit maximum under the guard.
     stored = json.loads((tmp_path / "lyapunov.json").read_text())[system]
     assert (
         set(stored) == {"lambda_max", "orbit_max_abs"}
@@ -562,27 +556,23 @@ def test_lyapunov_cached_matches_published_reference(
     ), f"{system}: max|x| = {largest:.4g} exceeds the bound {bound}"
 
 
-# Orbit guard in the data layer (WU-0002.11c).
-#
-# Needs owner review before freeze (the guard sets the study's time unit).
-# References are hand JSON, hand arrays and the literal key lists of the plan
-# (G6 to G8); none is read from the code.
+# Orbit guard in the data layer. The guard sets the time unit of the study.
+# References are hand JSON, hand arrays and literal key lists. None of them
+# is read from the code.
 
 LORENZ_CACHE = {
     "lambda_max": 0.9054940534657817,
     "orbit_max_abs": 19.267721702218743,
 }
-"""This host's values of the Lorenz-63 Benettin run.
+"""The values of the Lorenz-63 Benettin run on this host.
 
-They come from the applied-mathematician (M4 and M2); the pilot baseline lambda
-is the same double. They are used only as inputs to the cache and to the
-fake-trajectory tests, never as expected results of a computation."""
+The applied mathematician measured them. The pilot baseline lambda is the
+same double. They are only inputs to the cache and to the fake-trajectory
+tests, never expected results of a computation."""
 
 
 def _write_cache(path, **entries) -> None:
-    """Write ``entries`` as a JSON cache file (hand-made input for the cache
-    tests).
-    """
+    """Write ``entries`` as a JSON cache file, a hand-made input of a test."""
     path.write_text(json.dumps(entries))
 
 
@@ -590,12 +580,11 @@ def test_build_context_refuses_a_failing_trajectory(
     monkeypatch,
     tmp_path,
 ) -> None:
-    """G6: each of the three trajectories is guarded, and a failing one refuses
-    the build.
+    """Each of the three trajectories is guarded, and a failing one stops it.
 
     The guard covers burn-in too. Reference: hand-corrupted copies of the real
     array: x = 40 + 1e-6 at row 7 (statistics), a NaN in z only at row 11 (main)
-    and +inf in y only at row 3 (estimator). Tolerance: none; the message must
+    and +inf in y only at row 3 (estimator). Tolerance: none. The message must
     name that orbit and the first failing row, and no context is returned. The
     exponent is read from a pre-written new-form cache entry so that only the
     trajectory simulation runs (a unit test of the guard wiring, not of the
@@ -643,20 +632,21 @@ def test_build_context_refuses_a_failing_trajectory(
 
 
 def test_build_context_meta_has_the_four_new_leaves() -> None:
-    """G8: ``ctx.meta`` has exactly the documented keys, with the right types
-    and ranges.
+    """``ctx.meta`` has exactly the documented keys, types and ranges.
 
-    The keys added over time are ``lyapunov_orbit_max_abs`` and
-    ``trajectory_max_abs``; since WU-0002.14, ``start_index`` and
-    ``start_state`` (2 + 6 leaves, checked in the last block); since WU-0003.7a,
-    the two trajectory digests ``main_digest`` and ``estimator_digest`` (their
-    values are checked in ``test_build_context_trajectory_digests_...``).
+    The keys under test are:
 
-    Reference: the literal key lists of the plan (4 leaves per system: the
+    * ``lyapunov_orbit_max_abs`` and ``trajectory_max_abs``;
+    * ``start_index`` and ``start_state`` (2 + 6 leaves, checked in the last
+      block);
+    * the two trajectory digests ``main_digest`` and ``estimator_digest``
+      (``test_build_context_trajectory_digests_...`` checks their values).
+
+    Reference: literal key lists (4 leaves per system: the
     exponent orbit and the three trajectories). Tolerance: none for the key sets
     and types. Values are Python floats, at most B = 40 and at least the start
     (|x_0| = 1). The Lorenz-63 attractor gives max|x| in the band [18, 20]
-    (block maxima of 3.2e6 states, M4) for each trajectory of 2e5 or more states
+    (block maxima of 3.2e6 states) for each trajectory of 2e5 or more states
     (the estimator orbit of the smoke preset is shorter, so only the bound is
     asserted for it). A cache is written in the new form.
     """
@@ -702,8 +692,8 @@ def test_build_context_meta_has_the_four_new_leaves() -> None:
         "lambda_max": meta["lambda_max"],
         "orbit_max_abs": meta["lyapunov_orbit_max_abs"],
     }
-    # WU-0002.14: the 8 start leaves per system (2 integer indices, 2 x 3
-    # floats), JSON types
+    # the 8 start leaves per system (2 integer indices, 2 x 3 floats), JSON
+    # types
     assert (
         set(meta["start_index"])
         == set(meta["start_state"])
@@ -723,8 +713,12 @@ def test_build_context_meta_has_the_four_new_leaves() -> None:
 
 
 def _stub_guarded(monkeypatch, result=(0.5, 1.25)) -> list:
-    """Replace ``data.lyapunov_guarded`` by a stub returning ``result``; return
-    its call log.
+    """Replace ``data.lyapunov_guarded`` by a stub that returns ``result``.
+
+    Returns
+    -------
+    list
+        The call log of the stub.
     """
     calls: list = []
 
@@ -740,12 +734,11 @@ def test_cache_migrates_a_legacy_entry_with_a_bitwise_check(
     monkeypatch,
     tmp_path,
 ) -> None:
-    """G7 (a), (b): a legacy flat float is recomputed once and rewritten; one
-    ulp more raises.
+    """A legacy flat float is recomputed once and rewritten. One ulp off raises.
 
-    Reference: hand JSON with a stubbed guarded recomputation returning (0.5,
-    1.25). (The real equality of the bits is the regression test of
-    ``test_systems`` and the V4 log check.) Tolerance: none, IEEE bytes.
+    Reference: hand JSON with a stubbed guarded recomputation that returns
+    (0.5, 1.25). The regression test of ``test_systems`` checks the real
+    equality of the bits. Tolerance: none, IEEE bytes.
 
     (a) A legacy 0.5 is accepted. The file becomes ``{"lambda_max": 0.5,
     "orbit_max_abs": 1.25}`` with the other system's entry untouched. The
@@ -776,7 +769,7 @@ def test_cache_migrates_a_legacy_entry_with_a_bitwise_check(
 
 
 def test_cache_new_form_entry_does_not_recompute(monkeypatch, tmp_path) -> None:
-    """G7 (c): a new-form entry is returned as stored, with no recomputation.
+    """A new-form entry is returned as stored, with no recomputation.
 
     Reference: hand JSON. ``lyapunov_guarded`` is stubbed to raise if called. A
     missing entry is computed once and written in the new form. Tolerance: none.
@@ -808,10 +801,10 @@ def test_cache_refuses_a_spec_without_a_bound_and_bad_entries(
     monkeypatch,
     tmp_path,
 ) -> None:
-    """G7 (d) and malformed entries raise; nothing is recomputed or rewritten
-    silently.
+    """A spec with no bound, or a malformed entry, raises an error.
 
-    Reference: hand JSON. Tolerance: none. A spec with ``orbit_bound=None``
+    Nothing is recomputed or rewritten silently. Reference: hand JSON.
+    Tolerance: none. A spec with ``orbit_bound=None``
     raises ``ValueError`` even when the cache holds an entry for it. An entry
     with a missing key, a string, a bool, or an ``orbit_max_abs`` above B or NaN
     is refused (``ValueError`` or ``OrbitDivergence``).
@@ -849,12 +842,11 @@ def test_cache_refuses_a_spec_without_a_bound_and_bad_entries(
     assert calls == []
 
 
-# Seed-drawn start states (WU-0002.14, P1 to P3, P8).  Seed code: needs owner
-# review before freeze. References: NumPy used directly for the draws (the
+# Seed-drawn start states. References: NumPy used directly for the draws (the
 # pattern of ``test_make_rng_with_a_registry_seed_equals_numpy_directly``),
 # ``scipy.linalg`` for the matrix root (independent of
-# ``data._symmetric_root``), and the formulas of the plan and its mathematics
-# check (M1(e) for the tolerance of P3).
+# ``data._symmetric_root``), and the formulas of the start recipe. The
+# tolerance of the norm identity comes from a round-off bound.
 
 N_STATS = 200_000
 ETA = 1e-6
@@ -863,8 +855,7 @@ BIG_SEED = 4611686018427387847
 
 
 def _synthetic_orbit() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Make a synthetic statistics orbit (200 000 x 3) with ``C^{1/2}`` and
-    ``C^{-1/2}``.
+    """Make a synthetic statistics orbit (200 000 x 3), C^{1/2} and C^{-1/2}.
 
     The roots come from ``scipy.linalg.sqrtm``, independent of the code under
     test.
@@ -881,11 +872,10 @@ def _synthetic_orbit() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def test_draw_starts_is_deterministic_and_depends_on_seed_and_system() -> None:
-    """P1: equal inputs give equal starts; another seed or system gives other
-    starts.
+    """Equal inputs give equal starts. Another seed or system gives others.
 
     "Another seed" includes a 62-bit one. Reference: the property itself (the
-    same call twice; distinct seeds and systems). The indices are compared as
+    same call twice, distinct seeds and systems). The indices are compared as
     integers, the states by IEEE bytes. Two distinct indices out of 200 000
     collide with probability 5e-6 per pair, so the inequality assertions are
     deterministic for these fixed seeds (checked when the test was written, not
@@ -920,8 +910,7 @@ def test_draw_starts_is_deterministic_and_depends_on_seed_and_system() -> None:
 
 
 def test_draw_starts_consumes_one_generator_in_the_documented_order() -> None:
-    """P2 and P3(a): a hand re-draw of ``k_main, u_main, k_est, u_est`` gives
-    the same starts.
+    """A hand re-draw of ``k_main, u_main, k_est, u_est`` gives the same starts.
 
     Reference: ``np.random.default_rng([seed, crc32(b"start|<system>")])``
     (NumPy used directly): ``integers(0, n)``, ``standard_normal(3)``,
@@ -951,19 +940,18 @@ def test_draw_starts_consumes_one_generator_in_the_documented_order() -> None:
 
 
 def test_draw_starts_support_and_norm_identity() -> None:
-    """P3(b): the index is in range and the start is ``eta`` away from its orbit
-    point.
+    """The index is in range, and the start is ``eta`` from its orbit point.
 
     In symbols: ``0 <= k < n`` and ``| ||C^{-1/2}(s - stats[k])|| - eta ||u|| |
     <= T``, with T derived below.
 
     Reference: the draws ``k`` and ``u`` re-drawn by hand with NumPy, ``W =
-    C^{-1/2}`` from scipy. The tolerance is the bound derived by the mathematics
-    check (M1(e)): the subtraction ``s - a`` recovers ``delta = eta C^{1/2} u``
-    only up to the rounding of the addition, ``|e_i| <= (eps/2)|s_i|``, so ``T =
+    C^{-1/2}`` from scipy. The tolerance is a derived round-off bound. The
+    subtraction ``s - a`` recovers ``delta = eta C^{1/2} u`` only up to the
+    rounding of the addition, ``|e_i| <= (eps/2)|s_i|``, so ``T =
     2 [ ||W||_2 (eps/2) ||s||_2 + 8 eps kappa_2(C^{1/2}) eta ||u|| ]`` with
     ``eps = 2.2e-16`` (the factor 2 is the margin; the worst measured case was
-    0.87 of the bracket). The plan's 1e-12 relative tolerance is not used: a
+    0.87 of the bracket). The planned 1e-12 relative tolerance is not used: a
     correct implementation fails it on 95 to 98 percent of the draws (asserted
     below as the reason for the correction). 300 seeds, two starts each.
     Tolerance: ``<= T`` exactly as derived.
@@ -1001,8 +989,7 @@ def test_draw_starts_support_and_norm_identity() -> None:
 
 @pytest.fixture(scope="module")
 def smoke_context(tmp_path_factory):
-    """Build one smoke-size Lorenz-63 context once, and record the trajectories
-    it simulated.
+    """Build one smoke-size Lorenz-63 context, and record its trajectories.
 
     The trajectories are returned in call order: statistics, main, estimator.
     """
@@ -1027,19 +1014,18 @@ def smoke_context(tmp_path_factory):
 def test_build_context_starts_are_drawn_burned_in_and_recorded(
     smoke_context,
 ) -> None:
-    """P8: the first post-burn-in state of each data trajectory matches a hand
-    burn-in, bitwise.
+    """The first state after burn-in of each trajectory matches a hand burn-in.
 
     Reference: ``simulate_trajectory(step, s, burn + 1)[burn]`` run in the test
     from the recorded start ``s`` (the burn-in done independently of
     ``build_context``), with ``step`` from ``make_flow_step``. The statistics
     orbit recomputed in the test gives ``draw_starts`` the same ``stats``, and
-    the recorded indices and states must equal its output.
+    the recorded indices and states must equal its output, bitwise.
 
     Also checked: the trajectories are simulated in the order statistics, main,
-    estimator; the main orbit has ``burn + trajectory_len`` states and
+    estimator. The main orbit has ``burn + trajectory_len`` states and
     ``trajectory_len`` is unchanged by the burn-in (the ``total`` of the
-    layout); the statistics orbit starts at the registry state. Tolerance: none
+    layout). The statistics orbit starts at the registry state. Tolerance: none
     (bitwise).
     """
     ctx, recorded = smoke_context
@@ -1082,8 +1068,7 @@ def test_build_context_starts_are_drawn_burned_in_and_recorded(
 def test_build_context_trajectory_digests_are_sha256(
     smoke_context,
 ) -> None:
-    """WU-0003.7a (a2): the two trajectory digests are the SHA-256 of the
-    post-burn-in orbits.
+    """The two trajectory digests are the SHA-256 of the orbits after burn-in.
 
     The orbits are the main and estimator trajectories, float64, C order.
 
@@ -1095,8 +1080,8 @@ def test_build_context_trajectory_digests_are_sha256(
     ``array_digest``. The main orbit is also ``ctx.eval_states`` (the digest of
     the stored array equals it). Not equal: the digest of the main orbit with
     its burn-in, the other trajectory and the statistics orbit (so the burn-in
-    cut is load-bearing). Exact (a digest is a deterministic function of the
-    bytes; no tolerance).
+    cut is load-bearing). Exact: a digest is a deterministic function of the
+    bytes, so there is no tolerance.
     """
     ctx, recorded = smoke_context
     burn = int(SMOKE.burn_in_lyapunov * SMOKE.steps_per_lyapunov)
@@ -1126,14 +1111,14 @@ def test_build_context_trajectory_digests_are_sha256(
 
 
 def test_the_start_does_not_depend_on_the_embedding_dimension(tmp_path) -> None:
-    """M3: contexts of one system with different ``D`` share the same start.
+    """Contexts of one system with different ``D`` share the same start.
 
     This gives common random numbers across the robustness sweep.
 
     Reference: the property. ``build_context`` at D = 7 (the smoke default) and
     D = 5 record the same indices and start states bitwise, and their main
     trajectories are the same states (the start and the burn-in do not depend on
-    D; the layout differs, the orbit prefix does not). Tolerance: none.
+    D. The layout differs, the orbit prefix does not). Tolerance: none.
     """
     _write_cache(tmp_path / "lyapunov.json", lorenz63=LORENZ_CACHE)
     seven = build_context("lorenz63", SMOKE, tmp_path)

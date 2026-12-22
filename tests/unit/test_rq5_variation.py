@@ -1,10 +1,15 @@
-"""Tests of ``rq5/variation.py`` and ``rq5/persistence.py`` (T5f entry points).
+"""Test ``rq5/variation.py`` and ``rq5/persistence.py`` of the robustness sweep.
 
-References are independent of the code under test: the Q ratio and the paired
-difference are computed here from the stored arrays by plain sums and
-differences; the overrides mapping and the pairing rules are written out by
-hand from AM-39 and AM-40. Tolerance: equality to round-off (1e-12) for sums of
-at most 1000 terms (n * eps64 * 1e2 is far below it); readings are labels.
+The robustness sweep repeats four tests of RQ5 at changed settings, and the
+persistence reading pairs each variation with the base condition of the
+same seed. See test T5f in docs/agent/notes/rq5/plan-t5cf.md, section 5.
+The references are independent of the code under test. The test computes
+the Q ratio and the paired difference from the stored arrays by plain sums
+and differences. The overrides mapping and the pairing rules are written
+out by hand from the variation table and the persistence rule of
+docs/agent/notes/rq5/plan-master.md. Tolerance: equality to round-off
+(1e-12) for sums of at most 1000 terms (n * eps64 * 1e2 is far below it).
+Readings are labels, so they are compared exactly.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ SEED = "DEV-2"
 
 
 def _cell(root: Path, label: str, errors_a: np.ndarray, errors_b: np.ndarray) -> None:
+    """Store the rule-A5 errors (a) and the NGRC errors (b) of one cell."""
     directory = store.cell_directory(root, SEED, SYSTEM, label)
     directory.mkdir(parents=True)
     np.savez(directory / "deployable.npz", errors_a5=errors_a)
@@ -30,12 +36,13 @@ def _cell(root: Path, label: str, errors_a: np.ndarray, errors_b: np.ndarray) ->
 
 
 def _write_overrides(directory: Path, overrides: dict) -> None:
+    """Write ``overrides.json`` into the directory."""
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "overrides.json").write_text(json.dumps(overrides))
 
 
 def test_overrides_map_to_condition(tmp_path: Path) -> None:
-    """Each override key sets its field; 2 LT is 60 steps; absent file is None."""
+    """Each override key sets its field, 2 LT is 60 steps, no file is None."""
     assert variation.read_condition(tmp_path) is None
     _write_overrides(tmp_path, {})
     assert variation.read_condition(tmp_path) == variation.Condition()
@@ -63,7 +70,7 @@ def test_store_root_needs_sweep_directory(tmp_path: Path) -> None:
 
 
 def test_t5a_variation_matches_direct_ratio_and_pairs(tmp_path: Path) -> None:
-    """Q equals the ratio of summed squared errors; equal cells give a zero difference.
+    """Q is a ratio of summed squared errors, and equal cells differ by 0.
 
     Reference: Q = sum(a^2) / sum(b^2) over the first 1000 states at step h,
     averaged over the draw axis first (a mean over E = 2 draws, then a sum).
@@ -103,10 +110,11 @@ def test_t5a_variation_matches_direct_ratio_and_pairs(tmp_path: Path) -> None:
 
 
 def test_t5a_missing_ngrc_is_guarded(tmp_path: Path) -> None:
-    """A cell without NGRC errors is withheld with a named guard and read "undetermined".
+    """A cell without NGRC errors has a named guard and reads "undetermined".
 
-    Reference: the guard text and the AM-40 rule that any guard gives
-    "undetermined"; no tolerance (labels).
+    NGRC is next-generation reservoir computing. Reference: the guard text and
+    the rule of the persistence reading that any guard gives "undetermined".
+    No tolerance (labels).
     """
     for label in ("rho0.01_n10000", "rho0.02_n10000"):
         directory = store.cell_directory(tmp_path, SEED, SYSTEM, label)
@@ -123,10 +131,10 @@ def test_t5a_missing_ngrc_is_guarded(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("test", ["t5b", "t5e"])
 def test_no_enhancement_row_is_guarded(tmp_path: Path, test: str) -> None:
-    """At library 1e5 the CP enhancement is n/a: every primary carries the guard.
+    """At library size 1e5, the CP enhancement is n/a: each primary is guarded.
 
-    Reference: ``sweep.ENHANCED_SIZE[100000] is None`` (AM-39); no stored
-    cell is read, so an empty store suffices.
+    Reference: ``sweep.ENHANCED_SIZE[100000] is None`` (the variation table).
+    The test reads no stored cell, so an empty store is sufficient.
     """
     row = sweep.Variation("library", 100_000, sweep.BASE_SIZE, ("t5b", "t5e"))
     _, summary = persistence.run_row(test, SEED, row, tmp_path)
@@ -135,7 +143,11 @@ def test_no_enhancement_row_is_guarded(tmp_path: Path, test: str) -> None:
 
 
 def test_pairing_rules() -> None:
-    """Keys pair with the base key AM-40 and the plan name; hyper reads all core bases."""
+    """Check the pairing of keys with the base key and the plan name.
+
+    The pairs follow the persistence rule. The higher-dimensional system
+    ("hyper") reads all core bases.
+    """
     base_t5c = [f"{s}|{t}" for s in ("a", "b") for t in ("lib", "noise")]
     assert persistence._pairs("a|lib", base_t5c) == [("a|lib", "a|lib")]
     assert persistence._pairs("a|C1", base_t5c) == [("a|C1", "a|lib")]
@@ -153,12 +165,13 @@ def test_pairing_rules() -> None:
 
 
 def test_transfer_data_rows_and_masks() -> None:
-    """Source non-test rows, the earliest target rows, then the target tests.
+    """Check the order: source non-test rows, early target rows, then tests.
 
     Reference: counts and orders written out by hand for 6 + 6 states with
     test states 3..5 and time order = index.
     """
     def part(offset: float) -> shift.ShiftData:
+        """Return shift data of 6 states with values offset by ``offset``."""
         n = 6
         values = np.arange(n, dtype=float) + offset
         fields = {f: values.copy() for f in shift.ShiftTargets.__dataclass_fields__}
@@ -179,7 +192,7 @@ def test_transfer_data_rows_and_masks() -> None:
 
 
 def test_train_mask_keeps_earliest_fraction() -> None:
-    """Fraction 0.5 of 4 non-test states keeps the two earliest by time order."""
+    """A fraction 0.5 of 4 non-test states keeps the 2 earliest in time."""
     n = 6
     fields = {f: np.zeros(n) for f in shift.ShiftTargets.__dataclass_fields__}
     data = shift.ShiftData(
@@ -193,8 +206,8 @@ def test_train_mask_keeps_earliest_fraction() -> None:
 def test_binding_counts() -> None:
     """A budget below the cost of every useful action binds; above it does not.
 
-    Reference: 4 origins with CP gain 1 each and PLP gain 0; CP costs 1, so
-    needing 4 units; budgets 3 and 5 bind and do not bind.
+    Reference: 4 origins with CP gain 1 each and PLP gain 0. CP costs 1, so
+    the actions need 4 units. Budget 3 binds, and budget 5 does not.
     """
     from lpcstudy.rq5.policy import _ordered_steps, binding_counts
 
@@ -209,7 +222,10 @@ def test_binding_counts() -> None:
 
 
 def test_cell_label_matches_variation_cells() -> None:
-    """The T5c pair tables name cells that the manifest lists (CHANGED_PAIRS)."""
+    """The shift-test pair tables name cells that the manifest lists.
+
+    The pair tables are ``CHANGED_PAIRS``.
+    """
     listed = {cell for pair in sweep.CHANGED_PAIRS for cell in pair}
     used = {
         (c.noise, c.size)
@@ -234,6 +250,7 @@ def test_train_system_unequal_origins_without_oof() -> None:
     rng = np.random.default_rng(3)
 
     def origins(count: int) -> policy.SeedOrigins:
+        """Return ``count`` origins with a manufactured step as CP gain."""
         x = rng.normal(size=(count, 3))
         features = {"lpc": x, **{f"history_{k}": x for k in t5b_lengths}}
         gain = (x[:, 0] > 0).astype(float)

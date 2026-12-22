@@ -1,23 +1,30 @@
-"""Tests of the extension systems S1, S2, S3 and of the frozen pins (WU-0021).
+"""Test the extension systems S1 to S6 and the pins of the frozen systems.
 
-Authority: DEC-0037; the unit file ``docs/agent/records/work/WU-0021-extension-
-attractors.md`` (acceptance criteria R3 and A1 to A5) and the specification note
-``docs/agent/notes/2026-10-20-math-extension-specs.md`` (section 0 for the
-values). The extension systems are exploratory: they are outside
-``statistics.V3_SYSTEMS`` and every preset.
+The frozen systems are Lorenz-63, Rossler and Chua, as fixed at the git tag
+``freeze-1``. The *extension systems* are six more attractors for an
+exploratory program: S1 (``rossler_hyper``, the hyperchaotic Rossler), S2
+(``lorenz63_r166``), S3 (``rossler_z``, Rossler with the state ordered
+(z, x, y)), S4 (``hindmarsh_rose``), S5 (``hyper_jha``) and S6
+(``lorenz96_4``, Lorenz-96 at N = 4). They are outside
+``statistics.V3_SYSTEMS`` and every preset. See DEC-0037 (owner authorizes
+the extension program) in docs/agent/records/decisions.md. The values come
+from the specification notes docs/agent/notes/2026-10-20-math-extension-
+specs.md (S1 to S3, "the specification note") and
+2026-10-20-math-extension-specs-2.md (S4 to S6, "specification note 2").
 
-What is checked, with the independent reference of each check:
+The checks, with the independent reference of each:
 
-* R3 (pins). The three frozen specs, the presets and ``V3_SYSTEMS`` equal
+* Pins: the three frozen specs, the presets and ``V3_SYSTEMS`` equal
   literals typed here from ``git show freeze-1:lpcstudy/systems.py``,
-  ``config.py`` and ``statistics.py``; exact equality.
-* A1 (field). Each new field against a NumPy evaluation of the equations as
-  quoted in the researcher's notes, at five fixed dyadic states.
-* A2 (Jacobian). ``jax.jacfwd`` of each field against the analytic Jacobian
+  ``config.py`` and ``statistics.py``. Exact equality.
+* Field: each new field against a NumPy evaluation of the equations quoted
+  in the researcher notes, at five fixed dyadic states.
+* Jacobian: ``jax.jacfwd`` of each field against the analytic Jacobian
   written by hand in this file.
-* A3 (RK4 order). Richardson self-convergence of ``make_flow_step``.
-* A4 (V6). The v3 section 6 criterion at the chosen ``max_dt``.
-* A5 (guard). ``guard_orbit`` at the bound, just above it and at NaN.
+* RK4 order: Richardson self-convergence of ``make_flow_step``.
+* Step halving: the check V6 of docs/study/proposal_and_methods_v3.md (v3),
+  section 6, at the chosen ``max_dt``.
+* Guard: ``guard_orbit`` at the bound, just above it and at NaN.
 * The S2 bound 185 against the analytic trapping ball.
 
 The slow-tier checks (cached exponents, independent Benettin) are in
@@ -58,8 +65,9 @@ EXTENSION = (
     "lorenz96_4",
 )
 
-# Cached largest Lyapunov exponents of the specification note section 0 (used
-# only to set the observation interval 1 / (30 lambda) of the checks below).
+# Cached largest Lyapunov exponents, specification note section 0 (1 / time
+# unit of the system). They only set the observation interval 1 / (30
+# lambda) of the checks below.
 LAMBDA = {
     "rossler_hyper": 0.11220508610149857,
     "lorenz63_r166": 0.6217010154674514,
@@ -68,9 +76,9 @@ LAMBDA = {
     "hyper_jha": 0.3603046265219353,
     "lorenz96_4": 1.2018430962199733,
 }
-# Standard deviation of the observed coordinate, specification note section 1
-# (S1 21.58, S2 20.34, S3 2.850). A relative error of 10% changes nothing: the
-# V6 margin is at least 12 (note section 2).
+# Standard deviation of the observed coordinate (units of the coordinate),
+# specification note section 1 (S1 21.58, S2 20.34, S3 2.850). A relative
+# error of 10% changes nothing: the V6 margin is at least 12 (note section 2).
 SIGMA_X = {
     "rossler_hyper": 21.58,
     "lorenz63_r166": 20.34,
@@ -83,21 +91,21 @@ SIGMA_X = {
 # are 48, 26 and 180, so a 10% error changes nothing.)
 
 
-# ------------------------------------------------------------------ R3 pins
+# Pins of the frozen systems.
 
 
 def test_frozen_specs_equal_the_freeze_1_literals() -> None:
-    """R3: the three frozen specs are unchanged, field by field.
+    """Make sure that the three frozen specs did not change, field by field.
 
     Reference: the literals below, copied from ``git show freeze-1:
-    lpcstudy/systems.py`` (the ratified registry, DEC-0017 Q1 and DEC-0026
-    item 3), plus ``lyapunov_steps = 100_000``, the literal that
+    lpcstudy/systems.py`` (the registry that the owner ratified). Two literals
+    are added: ``lyapunov_steps = 100_000``, the value that
     ``data.lyapunov_record`` used before the field existed, and
     ``estimator_starts = ("network",)``, the single network start of the
-    frozen estimator (WU-0039).
+    frozen estimator.
 
-    Tolerance: none; exact equality of floats, tuples and dicts, and identity
-    of the field functions.
+    Tolerance: none. Floats, tuples and dicts are compared exactly, and the
+    field functions by identity.
     """
     expected = {
         "lorenz63": dict(
@@ -150,11 +158,13 @@ def test_frozen_specs_equal_the_freeze_1_literals() -> None:
 
 
 def test_presets_and_v3_systems_are_unchanged() -> None:
-    """R3: the presets' ``core_systems`` and ``V3_SYSTEMS`` equal the literals.
+    """Make sure that the presets and ``V3_SYSTEMS`` equal the literals.
+
+    The presets are compared by ``core_systems``.
 
     Reference: ``config.py`` and ``statistics.py`` at freeze-1, typed here
     (FULL and PILOT run the three systems, SMOKE runs Lorenz-63 only).
-    Tolerance: none; exact equality of tuples.
+    Tolerance: none. Tuples are compared exactly.
     """
     three = ("lorenz63", "rossler", "chua")
     assert FULL.core_systems == three
@@ -164,10 +174,11 @@ def test_presets_and_v3_systems_are_unchanged() -> None:
 
 
 def test_registry_is_frozen_three_plus_the_extension_entries() -> None:
-    """The registry holds the frozen three and, separately, the extension three.
+    """Make sure that the registry holds the frozen three and the extensions.
 
-    Reference: DEC-0037 and the specification note section 0, written out here.
-    No extension system is in a preset or in ``V3_SYSTEMS``. Tolerance: none.
+    Reference: DEC-0037 (owner authorizes the extension program) and the
+    specification note section 0, written out here. No extension system is in
+    a preset or in ``V3_SYSTEMS``. Tolerance: none.
     """
     assert set(SYSTEMS) == set(FROZEN) | set(EXTENSION)
     for name in EXTENSION:
@@ -176,12 +187,15 @@ def test_registry_is_frozen_three_plus_the_extension_entries() -> None:
 
 
 def test_extension_specs_equal_the_specification_values() -> None:
-    """The extension specs equal specification note section 0, field by field.
+    """Make sure that the extension specs equal the specification values.
 
-    Reference: the table of section 0, typed here (not read from the code).
-    ``estimator_starts`` is fix F1 of the V7 diagnosis (note 2026-10-25,
-    section 6) on S2, S4, S5 and S6 only, typed here (WU-0039). Tolerance:
-    none; exact equality.
+    Reference: the table of section 0 of the specification notes, typed here
+    (not read from the code), field by field. ``estimator_starts`` is the
+    two-start fix of the V7 diagnosis on S2, S4, S5 and S6 only, typed here.
+    The fix keeps the lower final cost of the network start and a
+    nearest-neighbor pair start (docs/agent/notes/2026-10-25-v7-diagnosis.md,
+    section 6). V7 is the efficiency check of the estimator (v3 section 6).
+    Tolerance: none. The comparison is exact.
     """
     expected = {
         "rossler_hyper": dict(
@@ -266,7 +280,7 @@ def test_extension_specs_equal_the_specification_values() -> None:
     assert SYSTEMS["lorenz96_4"].field_fn is systems.lorenz96_ring_field
 
 
-# ------------------------------------------------- A1 field, A2 Jacobian
+# Fields and Jacobians of the extension systems.
 
 # Five dyadic states per system (every coordinate is a multiple of 1/8, so a
 # product of two coordinates is exact and the only round-off is in the sums
@@ -316,7 +330,8 @@ STATES = {
     ],
 }
 
-# Round-off bound factor K of A1 and A2: ``|diff| <= K eps sum|terms|``. Each
+# Round-off bound factor K of the field and Jacobian checks (dimensionless):
+# ``|diff| <= K eps sum|terms|``. Each
 # evaluation (code and reference) of a component with ``q`` floating-point
 # operations on the path of its worst term and ``n`` terms has a relative error
 # of at most ``(q + n - 1) eps / 2`` of ``sum|terms|``, and the difference of
@@ -400,7 +415,7 @@ def reference_field(name: str, state: np.ndarray, p: dict) -> tuple:
 
 
 def test_extension_fields_match_the_quoted_equations() -> None:
-    """A1: each field equals a NumPy evaluation of the quoted equations.
+    """Make sure that each field equals a NumPy evaluation of the equations.
 
     Reference: ``reference_field`` (equations in its docstring), evaluated in
     float64 NumPy at five dyadic states per system, independent of the code.
@@ -516,14 +531,14 @@ def analytic_jacobian(name: str, state: tuple, p: dict) -> tuple:
 
 
 def test_extension_jacobians_match_the_analytic_ones() -> None:
-    """A2: ``jax.jacfwd`` of each field equals the hand-written Jacobian.
+    """Make sure that ``jax.jacfwd`` of each field equals the hand Jacobian.
 
     Reference: the partial derivatives of the equations of ``reference_field``,
     differentiated by hand in ``analytic_jacobian``, at the same states.
 
     Tolerance: ``|diff| <= K eps sum|terms|`` per entry, ``K`` from
-    ``TOLERANCE_FACTOR`` (each entry is a sum of at most a few products;
-    autodiff adds no truncation error).
+    ``TOLERANCE_FACTOR``. Each entry is a sum of at most a few products, and
+    automatic differentiation adds no truncation error.
     """
     for name in EXTENSION:
         spec = SYSTEMS[name]
@@ -602,7 +617,7 @@ def test_divergence_identities_pin_the_transcribed_equations() -> None:
             assert abs(trace - want) <= bound, (name, state, trace, want)
 
 
-# ------------------------------------------------------- A3 RK4 order
+# Observed order of the RK4 integrator.
 
 
 def _attractor_states(name: str, count: int) -> list[np.ndarray]:
@@ -616,25 +631,26 @@ def _attractor_states(name: str, count: int) -> list[np.ndarray]:
     return [orbit[3000 + 150 * k] for k in range(count)]
 
 
-# Substeps of the coarsest run over a horizon of half a Lyapunov time. The
-# counts were fixed from a scan (T = 0.5 / 1 Lyapunov times, n = 20 ... 320, and
-# up to 1280 for S2) before the test was written: they are the smallest counts
-# in the table of the unit log for which the coarsest self-difference is below
-# 1e-3 and the three observed orders are in the asymptotic range; the
-# acceptance interval [3.8, 4.2] of the plan was not changed.
-# After the S1 re-specification (new lambda, so new attractor states) the S1
-# count was fixed again from a second scan (n = 160 gave orders 4.08, 4.43,
-# 3.75; 320 gave 4.04, 4.30, 3.88; 640 gives 4.02, 4.18, 3.94; 1280 gives
-# 4.01, 4.10, 3.97): 640 is the smallest count with all three in the interval.
+# Substeps of the coarsest run over a horizon of half a Lyapunov time. A
+# scan fixed the counts before the test was written (T = 0.5 / 1 Lyapunov
+# times, n = 20 ... 320, and up to 1280 for S2). Each is the smallest count
+# in the scan table for which the coarsest self-difference is below 1e-3 and
+# the three observed orders are in the asymptotic range. The acceptance
+# interval [3.8, 4.2] did not change.
+# S1 has a new specification (new lambda, so new attractor states), and a
+# second scan fixed its count again (n = 160 gave orders 4.08, 4.43, 3.75.
+# 320 gave 4.04, 4.30, 3.88. 640 gives 4.02, 4.18, 3.94. 1280 gives 4.01,
+# 4.10, 3.97). 640 is the smallest count with all three in the interval.
 COARSE_SUBSTEPS = {
     "rossler_hyper": 640,
     "lorenz63_r166": 640,
     "rossler_z": 160,
-    # S4 to S6: the smallest count of the scan (n = 80 ... 1280, T = 0.5 LT) with
-    # all three observed orders in [3.8, 4.2], fixed before the test was written
-    # (S4: n = 80 gave 4.60, 3.88, 3.92, n = 160 gives 3.97, 3.94, 3.96; S5: 160
-    # gave 4.09, 3.78, 3.73, 320 gives 4.05, 3.90, 3.89; S6: 80 gives 3.96,
-    # 3.98, 4.04). Premise window met: e2 above 1e-11 and e1 below 1e-3.
+    # S4 to S6: the smallest count of the scan (n = 80 ... 1280, T = 0.5 LT)
+    # with all three observed orders in [3.8, 4.2], fixed before the test was
+    # written. S4: n = 80 gave 4.60, 3.88, 3.92, and n = 160 gives 3.97,
+    # 3.94, 3.96. S5: 160 gave 4.09, 3.78, 3.73, and 320 gives 4.05, 3.90,
+    # 3.89. S6: 80 gives 3.96, 3.98, 4.04. The premise window is met: e2
+    # above 1e-11 and e1 below 1e-3.
     "hindmarsh_rose": 160,
     "hyper_jha": 320,
     "lorenz96_4": 80,
@@ -643,16 +659,16 @@ COARSE_SUBSTEPS = {
 
 @pytest.mark.parametrize("name", EXTENSION)
 def test_rk4_observed_order_is_four(name: str) -> None:
-    """A3: RK4 on the new field has observed order 4 (Richardson).
+    """Make sure that RK4 on the new field has observed order 4 (Richardson).
 
     Reference: self-convergence. With the same horizon ``T = 0.5 / lambda``
     and ``n``, ``2n``, ``4n`` substeps, ``e1 = |x_n - x_2n|`` and ``e2 =
     |x_2n - x_4n|`` (max norm over the state), and the observed order
     ``log2(e1 / e2)`` (``e1 / e2 = 2^p`` for a leading error ``C h^p``). No
-    closed-form solution exists, so no other reference is available (WU-0005.1
-    uses the same method).
+    closed-form solution exists, so no other reference is available. The
+    integrator tests of the frozen systems use the same method.
 
-    Tolerance: the observed order in [3.8, 4.2] (plan A3), at every one of 3
+    Tolerance: the observed order in [3.8, 4.2] of the plan, at every one of 3
     attractor states. Premise asserted: ``e2 > 1e-11`` (above round-off, about
     1e-13 for O(10) states over a few hundred steps) and ``e1 < 1e-3`` (so the
     leading term dominates).
@@ -662,6 +678,7 @@ def test_rk4_observed_order_is_four(name: str) -> None:
     states = jnp.asarray(np.stack(_attractor_states(name, 3)))
 
     def final(n: int) -> np.ndarray:
+        """Return the states after one horizon with ``n`` substeps."""
         # max_dt slightly above horizon / n so that ceil(horizon / max_dt) = n.
         tiny = dataclasses.replace(spec, max_dt=horizon / n * (1.0 + 1e-9))
         step = make_flow_step(tiny, spec.params, horizon)
@@ -677,19 +694,21 @@ def test_rk4_observed_order_is_four(name: str) -> None:
     assert np.all((order >= 3.8) & (order <= 4.2)), order
 
 
-# ------------------------------------------------------------- A4 V6
+# Step halving (check V6).
 
 
 @pytest.mark.parametrize("name", EXTENSION)
 def test_integrator_step_halving_meets_v6(name: str) -> None:
-    """A4: halving ``max_dt`` changes x by less than 1e-3 sigma_x over 1 LT.
+    """Make sure that a halved ``max_dt`` moves x by under 1e-3 sigma_x in 1 LT.
 
-    Reference: the criterion of v3 section 6 (V6), not a computed value: over
-    20 attractor states and 30 observation steps (1 Lyapunov time, the
-    interval being ``1 / (30 lambda)``), ``max |x_h - x_{h/2}| / sigma_x <
-    1e-3`` for the spec's ``max_dt`` h. The two flows are built with
-    ``make_flow_step`` (the code's substep rule) and iterated with a scan
-    written in this test.
+    LT is a Lyapunov time.
+
+    Reference: the criterion V6 of v3 section 6, not a computed value. Over 20
+    attractor states and 30 observation steps (1 LT, with the interval ``1 /
+    (30 lambda)``), ``max |x_h - x_{h/2}| / sigma_x < 1e-3`` for the
+    ``max_dt`` h of the spec. The two flows are built with ``make_flow_step``
+    (the substep rule of the code) and iterated with a scan written in this
+    test.
 
     Tolerance: the criterion 1e-3 itself, unchanged. The specification note
     measured 1.1e-6 (S1), 1.7e-5 (S2) and 1.2e-4 (S3) on its own states.
@@ -703,7 +722,9 @@ def test_integrator_step_halving_meets_v6(name: str) -> None:
     )
 
     def path(step, state):
+        """Return the observed coordinate over 30 steps from ``state``."""
         def body(s, _):
+            """Take one step and return the new state and its observation."""
             nxt = step(s)
             return nxt, nxt[spec.observed_index]
 
@@ -716,19 +737,21 @@ def test_integrator_step_halving_meets_v6(name: str) -> None:
     assert statistic < 1e-3, statistic
 
 
-# ------------------------------------------------------------ A5 guard
+# The orbit guard.
 
 
 @pytest.mark.parametrize("name", EXTENSION)
 def test_guard_accepts_the_bound_and_refuses_above_it_and_nan(name: str) -> None:
-    """A5: ``guard_orbit`` accepts |x| = B, refuses B(1 + 1e-9) and NaN.
+    """Make sure that ``guard_orbit`` accepts |x| = B and refuses more or NaN.
 
-    Reference: the guard's definition (closed bound, finite values), written
-    out here with hand-built arrays. ``|x| = B`` is exactly representable, and
-    ``B (1 + 1e-9)`` exceeds it by 1e-9 relative, 4e6 eps. Also checked: the
-    positive and the negative side, a real orbit of 20 000 steps is accepted
-    with its maximum below B (an exact comparison), and ``checked_bound``
-    returns the spec's bound.
+    It refuses B(1 + 1e-9) and NaN.
+
+    Reference: the definition of the guard (closed bound, finite values),
+    written out here with hand-built arrays. ``|x| = B`` is exactly
+    representable, and ``B (1 + 1e-9)`` exceeds it by 1e-9 relative, 4e6 eps.
+    Also checked: the positive and the negative side, a real orbit of 20 000
+    steps is accepted with its maximum below B (an exact comparison), and
+    ``checked_bound`` returns the bound of the spec.
     """
     spec = SYSTEMS[name]
     bound = spec.orbit_bound
@@ -757,12 +780,13 @@ def test_guard_accepts_the_bound_and_refuses_above_it_and_nan(name: str) -> None
 
 
 def test_s3_keeps_the_observed_index_refusal() -> None:
-    """S3 is a permuted-state spec: ``observed_index`` is 0 and 2 is refused.
+    """Make sure that S3 observes index 0 and that index 2 is refused.
 
-    Reference: the ratified guard (DEC-0017 Q1, DEC-0026): the bound is on
-    coordinate 0 only. S3 observes the Rossler z as its coordinate 0, so no
-    exception is needed, and a spec with ``observed_index = 2`` is still
-    refused.
+    S3 is a spec with a permuted state.
+
+    Reference: the ratified guard, with the bound on coordinate 0 only. S3
+    observes the Rossler z as its coordinate 0, so no exception is needed, and
+    a spec with ``observed_index = 2`` is still refused.
     """
     spec = SYSTEMS["rossler_z"]
     assert spec.observed_index == 0
@@ -770,7 +794,7 @@ def test_s3_keeps_the_observed_index_refusal() -> None:
         checked_bound(dataclasses.replace(spec, observed_index=2))
 
 
-# ------------------------------------------------ the S2 bound (analytic)
+# The S2 bound (analytic).
 
 
 def trapping_radius(sigma: float, rho: float, beta: float) -> float:
@@ -782,8 +806,9 @@ def trapping_radius(sigma: float, rho: float, beta: float) -> float:
     ``sigma x^2 + y^2 + beta u^2 <= beta c^2 / 4`` with ``u = z - c/2``. The
     ball ``V <= max_E V`` is forward invariant, and ``x^2 <= V``. On E, for
     ``sigma > 1`` the maximum of ``V`` at a given ``u`` has ``x = 0`` and
-    ``y^2 = beta (c^2/4 - u^2)``, so ``V(u) = beta (c^2/4 - u^2) + (u - c/2)^2``,
-    a concave parabola (``beta > 1``) with its maximum at
+    ``y^2 = beta (c^2/4 - u^2)``, so
+    ``V(u) = beta (c^2/4 - u^2) + (u - c/2)^2``, a concave parabola
+    (``beta > 1``) with its maximum at
     ``u = -c / (2 (beta - 1))``.
     """
     assert sigma > 1.0 and beta > 1.0
@@ -828,20 +853,22 @@ def test_lorenz_trapping_identity_and_the_s2_bound() -> None:
     assert trapping_radius(sigma, 28.0, beta) < SYSTEMS["lorenz63"].orbit_bound
 
 
-# ------------------------------------------- Lyapunov reference rows (R11)
+# Lyapunov reference rows.
 
 
 def test_lyapunov_references_cover_every_registry_system() -> None:
-    """R11: every registry system has a row; S1 has the published one.
+    """Make sure that every registry system has a Lyapunov reference row.
 
-    Reference: the specification note section 1.1 and section 7 R11,
-    typed here: S1 0.1121 (Ramasubramanian and Sriram 1999, Table 1, standard
-    method), tolerance 3%; S2 and S3 have no confirmed published value (empty
-    list). The table builder compares the cached S1 value 0.11220509 with
-    0.1121: the relative difference ``0.11220509 / 0.1121 - 1 = 0.000937`` is
-    computed here by hand and must print as ``+0.09%`` and PASS (3% > 0.09%).
+    S1 has the published one.
 
-    Tolerance: none for the keys and constants; the printed text is exact.
+    Reference: the specification note, sections 1.1 and 7, typed here: S1
+    0.1121 (Ramasubramanian and Sriram 1999, Table 1, standard method),
+    tolerance 3%. S2 and S3 have no confirmed published value (empty list). The
+    table builder compares the cached S1 value 0.11220509 with 0.1121: the
+    relative difference ``0.11220509 / 0.1121 - 1 = 0.000937`` is computed here
+    by hand and must print as ``+0.09%`` and PASS (3% > 0.09%).
+
+    Tolerance: none for the keys and constants. The printed text is exact.
     """
     from lpcstudy import report
 
@@ -867,12 +894,12 @@ def test_lyapunov_references_cover_every_registry_system() -> None:
 
 
 def test_lyapunov_rows_of_s4_to_s6_have_no_published_value() -> None:
-    """S4 to S6 have empty reference lists and print the no-value row.
+    """Make sure that S4 to S6 have empty reference lists and the no-value row.
 
-    Reference: specification note 2 section 6 (no published lambda for any of
-    the three; the Dysts Lyapunov fields are not references) and the main
-    session's brief: S6 is Lorenz-96 at N = 4, F = 20, and published Lorenz-96
-    spectra for other N and F are not this system. Exact substring checks.
+    Reference: specification note 2, section 6 (no published lambda for any of
+    the three, and the Dysts Lyapunov fields are not references). S6 is
+    Lorenz-96 at N = 4, F = 20, and published Lorenz-96 spectra for other N and
+    F are not this system. Exact substring checks.
     """
     from lpcstudy import report
 
@@ -909,12 +936,14 @@ def _linear_spec(rates: tuple[float, ...]) -> systems.SystemSpec:
 
 
 def test_spectrum_of_a_linear_system_is_its_rates() -> None:
-    """The spectrum of ``x' = diag(r) x`` is ``r`` (sorted, largest first).
+    """Make sure that the spectrum of ``x' = diag(r) x`` is ``r``.
 
-    Reference: the exact solution (exponents are the rates). Tolerance 1e-7:
-    RK4 over one substep of 0.05 has relative growth error ``(r dt)^5 / 120``
-    (about 8e-11 for r = 0.5), divided by dt, so 2e-9; the QR round-off is
-    near 1e-13. 1e-7 is 50 times the discretization error.
+    The spectrum is sorted, largest first.
+
+    Reference: the exact solution (the exponents are the rates). Tolerance
+    1e-7: RK4 over one substep of 0.05 has relative growth error ``(r dt)^5 /
+    120`` (about 8e-11 for r = 0.5), divided by dt, so 2e-9. The QR round-off
+    is near 1e-13. So 1e-7 is 50 times the discretization error.
     """
     rates = (0.1, -0.2, -0.5)
     got = systems.lyapunov_spectrum(_linear_spec(rates), 0.5, 200, 10)
@@ -923,14 +952,16 @@ def test_spectrum_of_a_linear_system_is_its_rates() -> None:
 
 
 def test_spectrum_of_lorenz63_sums_to_minus_trace() -> None:
-    """The Lorenz-63 exponents sum to ``-(sigma + 1 + beta)`` (Liouville).
+    """Make sure that the Lorenz-63 exponents sum to ``-(sigma + 1 + beta)``.
+
+    The sum follows from the Liouville theorem.
 
     Reference: the constant divergence of the field, ``-(10 + 1 + 8/3)``,
-    computed here by hand. Tolerance 1e-3: the sum is a property of the
-    flow; the RK4 map's determinant differs from it by ``O(dt^4)`` with
-    dt = 0.005 (about 1e-9 per unit time times a constant under 10 ^ 4),
-    and the finite average adds only round-off since the sum of log-growths
-    is exact per step. The bound is 1e-3, fixed before the run.
+    computed here by hand. Tolerance 1e-3: the sum is a property of the flow.
+    The determinant of the RK4 map differs from it by ``O(dt^4)`` with dt =
+    0.005 (about 1e-9 per unit time times a constant under 10 ^ 4). The finite
+    average adds only round-off, because the sum of log-growths is exact per
+    step. The bound is 1e-3, fixed before the run.
     """
     spec = systems.SYSTEMS["lorenz63"]
     got = systems.lyapunov_spectrum(spec, 20 * spec.max_dt, 3000, 500)
@@ -939,7 +970,7 @@ def test_spectrum_of_lorenz63_sums_to_minus_trace() -> None:
 
 
 def test_spectrum_refuses_a_diverging_orbit() -> None:
-    """A growing linear system past the bound raises (PRIME.4).
+    """Make sure that a growing linear system past the bound raises.
 
     Reference: ``e^(r T)`` with r = 1, T = 100 is 2.7e43, above the bound.
     """
@@ -948,12 +979,12 @@ def test_spectrum_refuses_a_diverging_orbit() -> None:
 
 
 def test_kaplan_yorke_values() -> None:
-    """Kaplan-Yorke dimension against hand arithmetic.
+    """Make sure that the Kaplan-Yorke dimension equals hand arithmetic.
 
     Reference: the Lorenz-63 literature spectrum (0.9056, 0, -14.5723) gives
-    2 + 0.9056 / 14.5723 = 2.06215; the quoted four-exponent spectrum of the
-    researcher note gives 3 + 0.131 / 25.188; edge cases by definition.
-    Tolerance 1e-12 (a few operations in float64).
+    2 + 0.9056 / 14.5723 = 2.06215. The quoted four-exponent spectrum of the
+    researcher note gives 3 + 0.131 / 25.188. The edge cases follow from the
+    definition. Tolerance 1e-12 (a few operations in float64).
     """
     lorenz = np.array([0.9056, 0.0, -14.5723])
     assert systems.kaplan_yorke(lorenz) == pytest.approx(
