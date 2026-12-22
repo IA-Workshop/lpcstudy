@@ -1,160 +1,215 @@
 #!/usr/bin/env python3
 """Build and check the preliminary findings document (WU-0020).
 
-The study asks whether four local predictability conditions decide how to
-blend an analog forecaster (CP) with a physics-based forecaster (PLP). When
-the sealed confirmatory run finishes, the owner and the student need one
-short, honest document that says what came out. This tool writes that
-document from the stored results and then proves that it says nothing else.
+The study design is docs/study/proposal_and_methods_v3.md (v3). The study
+asks whether four local predictability conditions decide how to blend an
+analog forecaster (CP) with a physics-based forecaster (PLP). When the
+sealed confirmatory run finishes, the owner and the student need one short,
+honest document that says what came out. This tool writes that document
+from the stored results. Then it proves that the document says nothing
+else.
 
-Two commands:
+Terms. The *official run* is the CPU run of the sealed seed. The
+*cross-check* is a GPU run of the same seed. A *leaf* is one value of a
+results file, found by its ``/``-separated path in the JSON tree. The
+*trace* file has one row for each value that the document quotes, with its
+source, leaf path and position. The ``compare_runs`` text compares the two
+runs. Its *TD report* gives, for each primary part, a z value from the
+difference of the two estimates. A *verdict word* is a stored string such
+as "pass", "supported" or a reading. The *validation gate* is the set of
+validation checks of a system. Its stored result is ``gate_pass``.
 
-* ``render`` reads the official ``results.json`` (with the ``RESULTS.md`` next
-  to it), the cross-check ``results.json`` and the ``compare_runs`` text. It
-  fills the template ``tools/findings/preliminary.template.md`` and writes
-  the document, a trace file (one row per quoted value, with its source and
-  leaf path), a ``sources.json`` (paths, SHA-256 hashes, manifest hashes and
-  the release reference) and three figures (F1 primary forest plot, F2
-  secondary forest plot, F3 cross-check).
-* ``check`` re-reads the sources, verifies their hashes, and renders the
-  document again from scratch. The new text must equal the document byte for
-  byte, except in two free slots: the body of section 11 (the student's
-  words) and dated lines appended to section 9 (``- YYYY-MM-DD: text``, a
-  real date not before the run ended). Rendering is deterministic, so any
-  other edit, including an edited sentence or a swapped figure, fails.
-  The rules for the free slots (threat model: accidental misstatement by a
-  student, not a hostile author; the owner reads every claim in them, and
-  so does the WU-0020.8 reviewer). Every line is normalized once before the checks:
-  NFKC, and ``*``, ``_`` and the backtick are cut before words, stems and
-  brackets are matched, so ``__CONFIRMATORY__``, ``PRO*MOTED*`` and
-  ``un_promoted`` are found; leading ``>`` and list marks are cut before the
-  heading tests. A line is refused if it has an invisible format character
-  (Unicode category Cf), an HTML entity ``&...;``, an HTML tag or comment, or
-  a letter outside the Latin script (Rössler passes; a Cyrillic look-alike
-  does not). There is no numeric character of any kind (write numbers as
-  words; only the 14 hypothesis names such as H2a are allowed). There is no
-  heading (a ``#`` line, or a line underlined by a line of only ``=`` or
-  ``-``, also inside a quote or a list item), no bracketed capitalized token
-  ``[...]`` with any inner text (fullwidth brackets included), and no dated
-  line later than the day ``check`` runs (``date.today()``) or earlier than
-  the end of the official run. There is none of the words in
-  ``banned_phrases`` and ``free_slot_refused`` (whole words,
-  case-insensitive: promoted, pre-registered, provisional, verified, gate and
-  others) and no word that begins with one of the stems in
-  ``free_slot_stems`` of ``design_constants.json``: prove, provin, confirm,
-  signific, demonstrat, breakthrough, gate, gating, provision, promot,
-  unpromot, verif, unverif, pre-regist, preregist, developm, preliminar (so
-  proved, confirmed, significantly, gates, provisionally and promotion are
-  refused). Number words ("forty-two"), words split by a hyphen or a space
-  ("pro-moted"), mid-word forms ("unconfirmed", "disproved") and claims
-  phrased in other words cannot be detected, and a real date is a small
-  number channel. False positives a student will hit, each refused with a
-  message that names the rule: "provenance", "province", "proverb", "proven",
-  "gateway", "gated", "development", "verify", "verification", "confirm",
-  "demonstrates", "preliminary", "promote", "significant"; a Markdown link
-  with a capitalized label such as ``[Lorenz attractor](...)``; a checked task
-  box ``[X]``; a line followed by a line of a single ``-``; a letter that is
-  not Latin (Greek mu). Reword, or ask the owner.
+The tool has four commands:
 
-The tool only reads and formats. It computes no statistic and no verdict: a
-verdict word in the document is the string stored in the results file, and no
-interval is compared with a band. Figures draw the stored estimates and
-interval endpoints as they are. Constants of the v3 design (bands, levels,
-bars) come from ``tools/findings/design_constants.json``, each with its v3
-section. Nothing in ``lpcstudy/`` is imported or changed.
+* ``render`` reads the official ``results.json`` (with the ``RESULTS.md``
+  next to it), the cross-check ``results.json`` and the ``compare_runs``
+  text. It fills the template ``tools/findings/preliminary.template.md``.
+  It writes the document, the trace file, a ``sources.json`` file and three
+  figures. ``sources.json`` holds the paths, the SHA-256 hashes, the
+  manifest hashes and the release reference. The figures are F1 (forest
+  plot of the primary parts), F2 (forest plot of the secondary parts) and
+  F3 (cross-check).
+* ``check`` reads the sources again, checks their hashes, and renders the
+  document again from the start. Rendering is deterministic, so the new
+  text must equal the document byte for byte. Any other edit fails, also
+  an edited sentence or a swapped figure. The exceptions are the two *free
+  slots*: the body of section 11 (the words of the student), and dated
+  lines appended to section 9 (``- YYYY-MM-DD: text``, a real date not
+  before the end of the run).
+* ``appendix`` writes the development appendix as its own document.
+* ``promote`` writes a copy of the document without the pre-promotion
+  labels.
 
-Release guard (an owner checkpoint). A results file is either a development
-run (``seed_kind`` development, ``seed_id`` starting ``DEV-``, no
-CONFIRMATORY in the label) or a confirmatory one (``seed_kind``
-confirmatory, ``seed_id`` starting ``CONF-``). Any other mix is refused. A
-confirmatory build needs ``--release-ref`` of the form ``ledger-seq-<n>``, the
-SHA-256 manifest hashes of the three files, and a commit equal to
-``git rev-parse freeze-1^{commit}``. A ``--development`` file must be a
-development run. The cross-check must be another file than the official one.
-For confirmatory builds only (a development run is built whatever it
-recorded), the official run must be complete, clean, a CPU run with
-``LPC_THREADS`` 8, and the cross-check complete, clean and a GPU run; the
-cross-check's commit may differ from the official commit and is printed with
-"same as official: yes/no". The ``compare_runs`` text must name the official
-run as REF and the cross-check as NEW and every differing leaf it lists must
-exist in both files with the printed values; the z values themselves are not
-recomputed, so an altered z in a text with the right paths is not detected.
-A ``compare_runs`` text whose leaf list is empty or deleted is bound to the
-two results files only by its REF and NEW paths: the owner must rerun
-``compare_runs`` on the released directories and diff the result with the
-committed text (a step of WU-0020.8).
+Free-slot rules. The threat model is an accidental misstatement by a
+student, not a hostile author. The owner reads every claim in the free
+slots, and so does the reviewer of the sealed-run document (WU-0020.8 in
+ROADMAP.md). The tool normalizes each line once before the checks. It
+applies NFKC. It cuts ``*``, ``_`` and the backtick before it matches
+words, stems and brackets, so it finds ``__CONFIRMATORY__``,
+``PRO*MOTED*`` and ``un_promoted``. It cuts a leading ``>`` and list marks
+before the heading tests. It refuses a line that holds one of these:
 
-Working directory (N3). In a confirmatory build ``--official``,
-``--crosscheck`` and ``--td`` must be absolute paths (relative ones are
-refused), they are resolved with realpath, the REF and NEW lines must be
-absolute and are bound by realpath only, and ``sources.json`` stores the
-resolved absolute paths, so ``check`` gives the same answer from any
-directory. In a development build a REF or NEW path may be relative (it is
-read against the working directory of the build, stored in ``sources.json``
-as ``cwd``) and may also be bound by its last two path components; the
-document then says "(development mode only)".
+* an invisible format character (Unicode category Cf), an HTML entity
+  ``&...;``, or an HTML tag or comment.
+* a letter outside the Latin script ("Rössler" passes, a Cyrillic
+  look-alike does not).
+* a numeric character of any kind. Write numbers as words. Only the 14
+  hypothesis names such as H2a are allowed.
+* a heading: a ``#`` line, or a line underlined by a line of only ``=`` or
+  ``-``, also inside a quote or a list item.
+* a bracketed capitalized token ``[...]`` with any inner text, fullwidth
+  brackets included.
+* a dated line later than the day ``check`` runs (``date.today()``), or
+  earlier than the end of the official run.
+* a word of ``banned_phrases`` or ``free_slot_refused`` (whole words, case
+  ignored: promoted, pre-registered, provisional, verified, gate and
+  others).
+* a word that begins with a stem of ``free_slot_stems`` in
+  ``design_constants.json``: prove, provin, confirm, signific, demonstrat,
+  breakthrough, gate, gating, provision, promot, unpromot, verif, unverif,
+  pre-regist, preregist, developm, preliminar. Thus the tool refuses
+  proved, confirmed, significantly, gates, provisionally and promotion.
 
-Cross-check commit (N2). It may differ from the official commit. In a
-confirmatory build the tool then runs the read-only command ``git diff
---name-only <official>..<cross-check>`` and refuses unless every changed path
-is under ``docs/agent/records/`` or is ``docs/agent/governance/ledger.jsonl``
-(and refuses when git cannot answer). The command uses ``--no-renames``, so a
-move out of ``lpcstudy/`` into the records lists both paths and is refused;
-a path that is not valid UTF-8 or has a ``..`` component is refused. Beyond that check the tool does not
-verify the commit difference: it does not look at what the changed records
-say, and it needs both commits in the repository that holds the tool.
+Limits of the free-slot rules. Number words ("forty-two"), words split by
+a hyphen or a space ("pro-moted"), mid-word forms ("unconfirmed",
+"disproved") and claims in other words cannot be detected. A real date is
+a small channel for a number. A student will hit these false positives,
+and each refusal message names its rule:
 
-What the tool cannot verify: it does not read the ledger, so it cannot tell
-that the release reference exists; and it does not read the manifest, so it
-only checks that the hashes typed on the command line equal the files' hashes
-(an operator who types hashes taken from the wrong file passes). The owner or
-the main session must compare both with the committed manifest row and the
-ledger entry.
+* the words "provenance", "province", "proverb", "proven", "gateway",
+  "gated", "development", "verify", "verification", "confirm",
+  "demonstrates", "preliminary", "promote" and "significant".
+* a Markdown link with a capitalized label, such as
+  ``[Lorenz attractor](...)``.
+* a checked task box ``[X]``.
+* a line followed by a line of a single ``-``.
+* a letter that is not Latin (Greek mu).
 
-Appendix A from several development runs (WU-0025.1). ``--development`` may
-be given once (the appendix of the sealed build, source ``dev``) or several
-times (the ensemble: each file lists the three systems of v3 and has its own
-seed id), and ``--extension`` any number of times (development runs of
-systems outside v3, none of which may be a v3 system). With more than one
-``--development`` or any ``--extension`` the sources are ``dev:<seed id>`` and
-``ext:<system names joined by +>``, valid in the [DEVELOPMENT] section only
-and ordered by name, not by the command line. Appendix A.1 shows the ensemble
-side by side by seed and A.2 the extension systems per system. The appendix
-shows stored leaves only: run provenance and completeness, the stored gate
-flags (a system whose stored ``gate_pass`` is not true is marked PROVISIONAL
-on every line), reported values, the stored per-system verdict words, and in
-A.1 the primary-part estimates. It never quotes an overall verdict
-(``verdicts/<id>/verdict``), forms no aggregate across runs and compares
-nothing with the official run. Every table is headed by "Development
-context: not a hypothesis test", the seed ids and "development seeds,
-exploratory, not confirmatory" (A.2 adds "per-system only, no overall
-verdict"). A file is refused if it is not a complete development run, if it
-is named twice (realpath or SHA-256, also against the official and
-cross-check files), if two ensemble runs share a seed id, if an ensemble run
-does not list the three v3 systems, or if an extension run is empty, holds a
-v3 system or shares a system with another extension run. Without these
-arguments the output is byte-identical to the build before WU-0025.1.
+Reword the line, or ask the owner.
 
-Standalone appendix (WU-0025.7). ``appendix --development ... --extension ...
---out DIR --stem NAME`` writes the development appendix as its own document
-with its own trace and ``sources.json`` (``"kind": "appendix"``): the banner
-and title "Development appendix: not a hypothesis test", one [DEVELOPMENT]
-section and the trace section. It has no host document, no official or
-cross-check file, no decision rule and no figure. ``check`` detects the kind
-from ``sources.json``, re-renders from the hashed files, requires byte
-equality, and applies the appendix rules, the banned wording to every line
-and a refusal of any source but ``dev:``, ``ext:``, constants and meta.
+The tool only reads and formats. It computes no statistic and no verdict.
+A verdict word in the document is the string stored in the results file,
+and the tool compares no interval with a band. The figures draw the stored
+estimates and interval endpoints as they are. Constants of the v3 design
+(bands, levels, bars) come from ``tools/findings/design_constants.json``,
+each with its v3 section. The tool imports and changes nothing in
+``lpcstudy/``.
 
-The cross-check section also lists the stored verdict words that differ
-between the two results files (``differing_words``, a string comparison of
-stored leaves; nothing is recomputed). It needs the official word beside the
-GPU word, so the official file is also known as the source ``official_words``,
-which only a [CROSS-CHECK] section may quote; the source ``official`` stays
-refused there (WU-0020.8, plan amendment of 2026-10-20).
+Release guard (an owner checkpoint). A results file is a development run
+(``seed_kind`` development, ``seed_id`` starting ``DEV-``, no CONFIRMATORY
+in the label) or a confirmatory run (``seed_kind`` confirmatory,
+``seed_id`` starting ``CONF-``). The tool refuses any other mix. A
+confirmatory build needs these:
 
-Placeholders in the template look like ``{{official:systems/chua/H3c/ci|ci:.3g}}``:
-a source name, a leaf path and an optional format. Standard library plus
-matplotlib (already pinned).
+* ``--release-ref`` of the form ``ledger-seq-<n>``.
+* the SHA-256 manifest hashes of the three files.
+* a commit equal to ``git rev-parse freeze-1^{commit}``.
+
+A ``--development`` file must be a development run. The cross-check must
+be a different file from the official one. Only a confirmatory build
+checks the run conditions, and a development run is built whatever it
+recorded. The official run must be complete, clean, and a CPU run with
+``LPC_THREADS`` 8. The cross-check must be complete, clean and a GPU run.
+The commit of the cross-check can differ from the official commit. The
+document prints it with "same as official: yes/no". The ``compare_runs``
+text must name the official run as REF and the cross-check as NEW. Each
+differing leaf that it lists must exist in both files with the printed
+values. The tool does not compute the z values again, so it does not
+detect an altered z in a text with the correct paths. A ``compare_runs``
+text whose leaf list is empty or deleted is bound to the two results files
+only by its REF and NEW paths. Thus the owner must rerun ``compare_runs``
+on the released directories and diff the result with the committed text.
+This is a step of the review of the sealed-run document (WU-0020.8).
+
+Working directory. In a confirmatory build, ``--official``,
+``--crosscheck`` and ``--td`` must be absolute paths, and the tool refuses
+relative ones. It resolves them with realpath. The REF and NEW lines must
+be absolute paths too, and are bound by realpath only. ``sources.json``
+stores the resolved absolute paths, so ``check`` gives the same answer
+from any directory. In a development build, a REF or NEW path can be
+relative. The tool reads it against the working directory of the build,
+which ``sources.json`` stores as ``cwd``. Such a path can also be bound by
+its last two path components, and the document then says "(development
+mode only)".
+
+Cross-check commit. The commit of the cross-check can differ from the
+official commit. In a confirmatory build the tool then runs the read-only
+command ``git diff --name-only <official>..<cross-check>``. It refuses the
+build unless each changed path is under ``docs/agent/records/`` or is
+``docs/agent/governance/ledger.jsonl``. It also refuses the build when git
+cannot answer. The command uses ``--no-renames``, so a move out of
+``lpcstudy/`` into the records lists both paths and is refused. A path
+that is not valid UTF-8 or has a ``..`` component is refused. Beyond that
+check the tool does not verify the commit difference. It does not look at
+what the changed records say, and it needs both commits in the repository
+that holds the tool.
+
+What the tool cannot verify. It does not read the ledger, so it cannot
+tell that the release reference exists. It does not read the manifest, so
+it only checks that the hashes typed on the command line equal the hashes
+of the files. An operator who types hashes taken from the wrong file
+passes. The owner or the main session must compare both with the
+committed manifest row and the ledger entry.
+
+Appendix A from several development runs. ``--development`` can be given
+once: the appendix of the sealed build, source ``dev``. It can also be
+given several times for the *ensemble*: each file lists the three systems
+of v3 and has its own seed id. ``--extension`` can be given any number of
+times, for development runs of systems outside v3 (none of them a v3
+system). With more than one ``--development``, or any ``--extension``, the
+sources are ``dev:<seed id>`` and ``ext:<system names joined by +>``. They
+are valid in the [DEVELOPMENT] section only, and the tool orders them by
+name, not by the command line. Appendix A.1 shows the ensemble side by
+side by seed. A.2 shows the extension systems, system by system. The
+appendix shows stored leaves only:
+
+* run provenance and completeness.
+* the stored gate flags (a system whose stored ``gate_pass`` is not true is
+  marked PROVISIONAL on every line).
+* reported values and the stored verdict words of each system.
+* in A.1, the estimates of the primary parts.
+
+The appendix never quotes an overall verdict (``verdicts/<id>/verdict``).
+It forms no aggregate across runs and compares nothing with the official
+run. Each table has a heading line with "Development context: not a
+hypothesis test", the seed ids and "development seeds, exploratory, not
+confirmatory". A.2 adds "per-system only, no overall verdict". The tool
+refuses a file in these cases:
+
+* it is not a complete development run.
+* it is named twice (by realpath or SHA-256, also against the official and
+  cross-check files).
+* two ensemble runs share a seed id.
+* an ensemble run does not list the three v3 systems.
+* an extension run is empty, holds a v3 system, or shares a system with
+  another extension run.
+
+Without these arguments, the appendix text is that of the sealed build,
+the same byte for byte.
+
+Standalone appendix. ``appendix --development ... --extension ... --out
+DIR --stem NAME`` writes the development appendix as its own document. It
+has its own trace and ``sources.json`` (``"kind": "appendix"``). It holds
+the banner and title "Development appendix: not a hypothesis test", one
+[DEVELOPMENT] section and the trace section. It has no host document, no
+official or cross-check file, no decision rule and no figure. ``check``
+finds the kind in ``sources.json``. It renders the appendix again from the
+hashed files and requires byte equality. It applies the appendix rules and
+the banned wording to every line. It refuses each source other than
+``dev:``, ``ext:``, constants and meta.
+
+Verdict words of the cross-check. The cross-check section also lists the
+stored verdict words that differ between the two results files
+(``differing_words``). This is a string comparison of stored leaves, and
+the tool computes nothing again. The section needs the official word
+beside the GPU word. Thus the official file is also available as the
+source ``official_words``, which only a [CROSS-CHECK] section can quote.
+The source ``official`` stays refused in that section.
+
+Placeholders in the template look like
+``{{official:systems/chua/H3c/ci|ci:.3g}}``: a source name, a leaf path
+and an optional format. The tool uses the standard library and matplotlib
+(already pinned).
 
 Exit codes: 0 success, 1 a failed check, 2 a usage or input error.
 """
@@ -181,26 +236,37 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import MaxNLocator  # noqa: E402
 
+# Directory of this tool.
 HERE = Path(__file__).resolve().parent
+# Template of the preliminary findings document.
 TEMPLATE_PATH = HERE / "findings" / "preliminary.template.md"
+# Constants of the v3 design, each with its v3 section.
 CONSTANTS_PATH = HERE / "findings" / "design_constants.json"
+# Line 2 of the document and the second line of each figure title.
 PRELIMINARY_LINE = (
     "PRELIMINARY: internal to the owner and the student until promotion "
     "(QA.11, LPC.PC.13)."
 )
+# Trace value of a leaf that is not in its source.
 MISSING = "<missing>"
+# Document text for a leaf that is not in its source.
 NOT_RECORDED = "not recorded"
+# Document text for a leaf that is null.
 NOT_COMPUTED = "not computed"
+# Document text when a TD report has no count of differing leaves.
 NONE_LISTED = (
     "none listed (compare_runs prints this line only when the count is "
     "nonzero)"
 )
+# Document text when the compare_runs text is not a TD report.
 NOT_AVAILABLE = "not available (the compare_runs text is not a TD report)"
+# A template placeholder: {{kind:argument|format}}.
 PLACEHOLDER = re.compile(r"\{\{(\w+)(?::([^}|]*))?(?:\|([^}]*))?\}\}")
+# Marker of a quoted value during assembly: \x00 index \x01 text \x02.
 MARK = re.compile("\x00(\\d+)\x01(.*?)\x02", re.S)
-# A digit may stay in untraced text only inside an identifier of the study
-# (a hypothesis, a check, a decision, a work unit, a section mark). Every
-# other digit is a number the trace does not explain.
+# A digit can stay in untraced text only inside an identifier of the
+# study: a hypothesis, a check, a decision, a work unit or a section mark.
+# Each other digit is a number that the trace does not explain.
 IDENTIFIER = re.compile(
     r"§\s*M?\d+(?:\.\d+)?(?![\d%])"
     r"|^#{1,6} \d+\."
@@ -227,21 +293,37 @@ IDENTIFIER = re.compile(
     r"|\brho-(?:0\.5|1|2|5)%"
     r"|\bclosed_form_floor_a4o?\b"
 )
+# A dated line of section 9: ``- YYYY-MM-DD: text``.
 DATED_LINE = re.compile(r"^- (\d{4}-\d{2}-\d{2}): ")
+# A hypothesis name such as H2a.
 HYPOTHESIS_ID = re.compile(r"\bH[1-3][a-e]\b")
+# A bracketed token that starts with a capital letter.
 BRACKET_CAPITAL = re.compile(r"\[\s*[A-Z][^\]]*\]")
+# A line of only ``=`` or only ``-``, which makes the line above a heading.
 SETEXT_UNDERLINE = re.compile(r"(?:=+|-+)\s*")
+# Leading quote marks ``>`` and list marks of a line.
 LEADING_MARKS = re.compile(r"(?:\s*>|\s*[-*+]\s)*\s*")
+# Markdown emphasis and code marks, cut before words are matched.
 MARKDOWN_NOISE = re.compile(r"[*_`]")
+# An HTML entity such as ``&amp;``.
 HTML_ENTITY = re.compile(r"&[#A-Za-z0-9]+;")
+# The start of an HTML tag or comment.
 HTML_TAG = re.compile(r"<[!/?A-Za-z]")
+# A full git commit hash (40 hex digits).
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
+# Paths that a later cross-check commit can change: the records directory
+# and the ledger.
 RECORDS_PREFIX = "docs/agent/records/"
 LEDGER_PATH = "docs/agent/governance/ledger.jsonl"
+# A section heading of level 2 or 3.
 HEADING = re.compile(r"^(#{2,3}) ")
+# The source tag at the end of a heading, such as ``[CROSS-CHECK]``.
 TAG = re.compile(r"\[([A-Z][A-Z-]+)(?::[^\]]*)?\]\s*$")
+# Form of the release reference of a confirmatory build.
 RELEASE_REF = re.compile(r"^ledger-seq-\d+$")
+# A SHA-256 hash as 64 hex digits.
 SHA_HEX = re.compile(r"^[0-9a-f]{64}$")
+# Source names that a placeholder can quote directly.
 SOURCES = (
     "official",
     "official_words",
@@ -252,13 +334,13 @@ SOURCES = (
     "const",
     "meta",
 )
-# Which sources each section tag may quote (A6). Untagged sections may quote
+# Sources that each section tag can quote. An untagged section can quote
 # the official run, the cross-check file and the constants (provenance).
-# ``official_words`` is the official results file under a second name. Only a
-# [CROSS-CHECK] section may quote it. It is meant for verdict words, readings
-# and the H3a regime count (the official value beside the GPU value); the
-# restriction is by section, not by leaf. The source name
-# ``official`` stays refused in that section (WU-0020.8, plan amendment).
+# ``official_words`` is the official results file under a second name, and
+# only a [CROSS-CHECK] section can quote it. It is for the verdict words,
+# the readings and the H3a regime count: the official value beside the GPU
+# value. The restriction is by section, not by leaf. The source name
+# ``official`` stays refused in that section.
 ALLOWED = {
     "PRE-REGISTERED": {"official", "official_md", "const", "meta"},
     "DIAGNOSTIC": {"official", "const", "meta"},
@@ -267,22 +349,29 @@ ALLOWED = {
     "STUDENT": set(),
     "": {"official", "official_md", "crosscheck", "const", "meta"},
 }
-# Appendix A in appendix mode (WU-0025.1). The sources ``dev:<seed id>`` and
-# ``ext:<system names joined by +>`` are the development runs of the ensemble
-# and the extension runs. Both are valid in a [DEVELOPMENT] section only.
+# Kinds of appendix source. ``dev:<seed id>`` is a development run of the
+# ensemble, ``ext:<system names joined by +>`` an extension run. Both are
+# valid in a [DEVELOPMENT] section only.
 APPENDIX_KINDS = ("dev", "ext")
+# Words that head each appendix table.
 APPENDIX_LABEL = "Development context: not a hypothesis test."
+# Words that each appendix table heading must hold.
 APPENDIX_WORDS = "development seeds, exploratory, not confirmatory"
+# More words for the heading of an extension table.
 APPENDIX_EXT_WORDS = (
     "systems outside the v3 design; exploratory readings pre-specified in "
     "WU-0021.2"
 )
+# Last words for the heading of an extension table.
 APPENDIX_PER_SYSTEM = "per-system only, no overall verdict"
+# Path of an overall verdict, which the appendix never quotes.
 APPENDIX_OVERALL = re.compile(r"verdicts/[^/]+/verdict")
+# Leaf paths that name a system: per-system leaves and verdicts.
 APPENDIX_SYSTEM = re.compile(
     r"systems/([^/]+)/|verdicts/[^/]+/by_system/([^/]+)$"
 )
-# Reported values per run and system: (column, leaf under systems/<s>/, format)
+# Reported values of each run and system: (column, leaf under
+# systems/<s>/, format).
 APPENDIX_REPORTED = [
     ("lambda_max (stored)", "context/lambda_max", ".4g"),
     (
@@ -292,6 +381,9 @@ APPENDIX_REPORTED = [
     ),
     ("V7 median slope", "V7/median_slope", ".4f"),
 ]
+# Patterns of the TD report of compare_runs: a row for each part, the
+# totals line, the count of differing leaves, the result, the tier, the REF
+# and NEW paths, and one listed leaf (path: old value -> new value).
 TD_ROW = re.compile(
     r"^\s+(\w+)\s+(H\d[a-z]\S*(?: (?:zero|interior))?)"
     r"\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$"
@@ -310,31 +402,32 @@ TD_LEAF = re.compile(r"^      (\S+): (.+) -> (.+)$")
 
 
 class ToolError(Exception):
-    """An unreadable input or a usage error (exit code 2)."""
+    """Signal an unreadable input or a usage error (exit code 2)."""
 
 
 class FigureLabelError(Exception):
-    """A pre-promotion label word in a promoted figure (a failed check)."""
+    """Signal a pre-promotion label word in a promoted figure (exit code 1)."""
 
 
 class Missing(KeyError):
-    """A leaf path that is not in a source."""
+    """Signal a leaf path that is not in a source."""
 
 
 @dataclass
 class Row:
-    """One quoted value: where it came from and how it was written.
+    """Hold one quoted value: its source and the text written for it.
 
     Attributes
     ----------
     source, path, spec : str
         The source name, the leaf path and the format.
     raw, rendered : str
-        ``repr`` of the leaf and the string written into the document.
+        ``repr`` of the leaf, and the string written into the document.
     tag : str
         The source tag of the section that holds the value.
     line, col : int
-        Position of the rendered string in the document (line from 1).
+        Position of the rendered string in the document. Lines count from
+        1, columns from 0.
     """
 
     source: str
@@ -347,22 +440,30 @@ class Row:
     col: int = 0
 
 
-# --- reading leaves and formatting them ---------------------------------
+# Read leaves and format them.
 def is_appendix_source(name: str) -> bool:
-    """Return True for ``dev:<seed id>`` and ``ext:<systems>`` (WU-0025.1)."""
+    """Return True for the names ``dev:<seed id>`` and ``ext:<systems>``."""
     kind, colon, rest = name.partition(":")
     return bool(colon and rest and kind in APPENDIX_KINDS)
 
 
 def source_allowed(tag: str, source: str) -> bool:
-    """Return True if a section with this tag may quote this source (A6)."""
+    """Return True if a section with this tag can quote this source."""
     if source in ALLOWED.get(tag, set()):
         return True
     return tag == "DEVELOPMENT" and is_appendix_source(source)
 
 
 def walk(tree: object, path: str) -> object:
-    """Return the leaf at a ``/``-separated path (list items by index)."""
+    """Return the leaf at a ``/``-separated path.
+
+    A path part selects a list item by its index, also a negative index.
+
+    Raises
+    ------
+    Missing
+        If the path is not in the tree.
+    """
     node = tree
     for part in path.split("/"):
         if isinstance(node, dict) and part in node:
@@ -379,7 +480,14 @@ def walk(tree: object, path: str) -> object:
 
 
 def number_text(value: object, spec: str) -> str:
-    """Format one number with a Python format spec; refuse non-numbers."""
+    """Format one number with a Python format spec.
+
+    Raises
+    ------
+    ToolError
+        If ``value`` is not a number (a boolean is not a number), or if
+        the format cannot write it.
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ToolError(f"format {spec!r} needs a number, got {value!r}")
     try:
@@ -391,11 +499,21 @@ def number_text(value: object, spec: str) -> str:
 def fmt(value: object, spec: str) -> str:
     """Write a leaf as text, deterministically.
 
-    ``""`` copies a string or integer, ``yn`` writes a boolean as yes or no,
-    ``verdict`` copies a verdict word and adds the required "(preliminary,
-    unpromoted)" to "supported", ``ci:<spec>`` writes a two-number interval,
-    and any other spec is a Python number format such as ``.3g``. A null leaf
-    is written "not computed".
+    The format ``spec`` is one of these:
+
+    * ``""`` copies a string or an integer.
+    * ``yn`` writes a boolean as yes or no.
+    * ``verdict`` copies a verdict word. It adds the required
+      "(preliminary, unpromoted)" to "supported".
+    * ``ci:<spec>`` writes an interval of two numbers.
+    * Any other spec is a Python number format, such as ``.3g``.
+
+    A null leaf is written "not computed".
+
+    Raises
+    ------
+    ToolError
+        If the leaf does not have the type that the format needs.
     """
     if value is None:
         return NOT_COMPUTED
@@ -423,7 +541,13 @@ def sha256_of(path: Path) -> str:
 
 
 def read_json(path: Path) -> dict:
-    """Read a JSON file or raise ``ToolError``."""
+    """Read a JSON file.
+
+    Raises
+    ------
+    ToolError
+        If the file cannot be read or is not valid JSON.
+    """
     try:
         return json.loads(path.read_text())
     except (OSError, ValueError) as exc:
@@ -438,10 +562,10 @@ def split_cells(line: str) -> list[str]:
 def parse_results_md(path: Path) -> dict:
     """Read the banner, interval labels and clip cells of ``RESULTS.md``.
 
-    These three are copied verbatim into the document, so the tool never
-    rebuilds them: ``banner`` is the label line of ``report.header_lines``,
-    ``label[id]`` is the line of the interval-label list, ``clip[id]`` is the
-    last cell of the verdict-table row.
+    The document copies these three verbatim, so the tool never builds
+    them again. ``banner`` is the label line of ``report.header_lines``.
+    ``label[id]`` is the line of the interval-label list. ``clip[id]`` is
+    the last cell of the row of the verdict table.
     """
     out: dict = {"banner": None, "label": {}, "clip": {}}
     lines = path.read_text().splitlines()
@@ -470,11 +594,16 @@ def parse_results_md(path: Path) -> dict:
 def parse_td(path: Path) -> dict:
     """Read the TD table of a ``compare_runs`` text as printed strings.
 
-    Every number stays the string that ``compare_runs`` printed, so the
-    document copies it exactly (A10). ``compare_runs`` prints the count of
-    differing verdict-type leaves only when it is nonzero, so an absent line
-    is written as text, never as a number: "none listed" for a TD report and
-    "not available" for any other text.
+    Each number stays the string that ``compare_runs`` printed, so the
+    document copies it exactly. ``compare_runs`` prints the count of
+    differing verdict-type leaves only when it is nonzero. Thus an absent
+    line is written as text, never as a number: "none listed" for a TD
+    report and "not available" for any other text.
+
+    Raises
+    ------
+    ToolError
+        If the text has no TD totals line, or no REF and NEW lines.
     """
     out: dict = {"parts": {}, "total": {}, "leaves": []}
     tier = None
@@ -530,7 +659,13 @@ def parse_td(path: Path) -> dict:
 
 
 def const_citation(tree: dict, path: str) -> str | None:
-    """Return the ``v3`` citation of the deepest entry on a constant path."""
+    """Return the ``v3`` citation of the deepest entry on a constant path.
+
+    Raises
+    ------
+    Missing
+        If the path is not in the constants.
+    """
     node, found = tree, None
     for part in path.split("/"):
         node = walk(node, part)
@@ -542,9 +677,10 @@ def const_citation(tree: dict, path: str) -> str | None:
 def is_word_key(key: str) -> bool:
     """Return True if a string leaf with this key holds a verdict word.
 
-    The rule of ``tools/compare_runs.py`` for a verdict-type string leaf, typed
-    again here (a test compares the two): ``verdict``, ``verdict_2L``,
-    ``part_i_verdict``, ``reading`` and ``status``.
+    This is the rule of ``tools/compare_runs.py`` for a verdict-type string
+    leaf, typed again here. A test compares the two. Examples are
+    ``verdict``, ``verdict_2L``, ``part_i_verdict``, ``reading`` and
+    ``status``.
     """
     return (
         key.startswith("verdict")
@@ -554,7 +690,7 @@ def is_word_key(key: str) -> bool:
 
 
 def string_leaves(tree: object, prefix: tuple = ()) -> list[tuple]:
-    """Return ``(path, text)`` for every string leaf of a nested dict or list."""
+    """Return ``(path, text)`` for each string leaf of a nested dict or list."""
     if isinstance(tree, dict):
         return [
             leaf
@@ -575,13 +711,18 @@ def differing_words(
 ) -> tuple[list[tuple], list[tuple]]:
     """List the stored verdict words that differ between two results files.
 
-    A string comparison of stored leaves and nothing else (A3): the words
-    are those under ``verdicts`` and the string leaves of ``systems`` whose
-    key ``is_word_key``. A word that exists in one file only counts as
-    different. Returns ``(overall, per_system)`` as lists of path tuples. The
-    overall list holds the paths under ``verdicts``, the primary hypotheses
-    first. The per-system list is ordered by system, then primary parts (the
-    blocks of the primary rows) before the rest, then by path.
+    This is a string comparison of stored leaves and nothing else. The
+    words are those under ``verdicts``, and the string leaves of
+    ``systems`` whose key passes ``is_word_key``. A word that exists in one
+    file only counts as different.
+
+    Returns
+    -------
+    overall, per_system : list of tuple
+        Leaf paths as tuples. ``overall`` holds the paths under
+        ``verdicts``, the primary hypotheses first. ``per_system`` is in
+        the order of the systems. In a system, the primary parts (the
+        blocks of the primary rows) come first, then the order is by path.
     """
     seen: dict[tuple, list] = {}
     for side, tree in enumerate((official, cross)):
@@ -598,6 +739,7 @@ def differing_words(
     systems = list(constants["systems"])
 
     def overall_rank(path: tuple) -> tuple:
+        """Return the sort key of an overall path: primary first."""
         key = path[1] if len(path) > 1 else ""
         return (
             0 if key in primary else 1,
@@ -606,6 +748,7 @@ def differing_words(
         )
 
     def system_rank(path: tuple) -> tuple:
+        """Return the sort key of a per-system path: system, then part."""
         system = path[1] if len(path) > 1 else ""
         block = path[2] if len(path) > 2 else ""
         return (
@@ -624,16 +767,16 @@ def differing_words(
     return overall, per_system
 
 
-# --- the document builder ---------------------------------------------
+# The document builder.
 class Builder:
-    """Fill the template and keep the trace of every quoted value.
+    """Fill the template and keep the trace of each quoted value.
 
-    A quoted value is written as a marker (``\\x00id\\x01text\\x02``) while the
-    text is assembled. ``finalize`` removes the markers and records each
-    value's position, so the trace says exactly where every number sits.
-    The systems are the three of v3 (a constant); a system that is absent
-    from the results reads "not recorded" everywhere and counts as failing
-    the gate, so no table shrinks silently.
+    During assembly, a quoted value is a marker
+    (``\\x00id\\x01text\\x02``). ``finalize`` removes the markers and
+    records the position of each value, so the trace gives the exact place
+    of each number. The systems are the three of v3, a constant. A system
+    that is absent from the results reads "not recorded" everywhere and
+    counts as a failed gate, so no table becomes smaller without notice.
     """
 
     def __init__(
@@ -645,7 +788,26 @@ class Builder:
         title: str | None = None,
         figures_dir: Path | None = None,
     ):
-        self.title = title  # a promoted figure title (WU-0034), else None
+        """Store the sources and constants of one document.
+
+        Parameters
+        ----------
+        sources : dict
+            The source trees by source name, with the ``meta`` values.
+        constants : dict
+            The constants of the v3 design.
+        directory : Path
+            Output directory. The figures go under it, unless
+            ``figures_dir`` is given.
+        stem : str
+            Stem of the output file names.
+        title : str or None
+            Title of the promoted figures, or None for the preliminary
+            title.
+        figures_dir : Path or None
+            Directory of the figures, or None for ``<stem>.figures``.
+        """
+        self.title = title
         self.figures_dir = figures_dir
         self.sources = sources
         self.meta = sources["meta"]
@@ -662,7 +824,7 @@ class Builder:
         }
 
     def gate_state(self, source: str, system: str) -> object:
-        """Return the stored ``gate_pass`` of a system (None if absent)."""
+        """Return the stored ``gate_pass`` of a system, or None if absent."""
         try:
             return walk(
                 self.sources[source],
@@ -672,7 +834,10 @@ class Builder:
             return None
 
     def ref(self, source: str, path: str, spec: str = "") -> str:
-        """Quote one leaf and record it; a missing leaf is "not recorded"."""
+        """Quote one leaf and record it in the trace.
+
+        A missing leaf is written "not recorded".
+        """
         try:
             value = walk(self.sources[source], path)
             raw, text = repr(value), fmt(value, spec)
@@ -690,7 +855,10 @@ class Builder:
         return self.ref("meta", key)
 
     def const(self, path: str) -> str:
-        """Quote a design constant (a bare name means ``constants/<name>``)."""
+        """Quote a design constant.
+
+        A bare name means ``constants/<name>/text``.
+        """
         if "/" not in path:
             path = f"constants/{path}/text"
         return self.ref("const", path)
@@ -703,16 +871,22 @@ class Builder:
         """Return the PROVISIONAL mark of a system whose gate did not pass."""
         return " PROVISIONAL" if self.provisional[system] else ""
 
-    # --- tables -------------------------------------------------------
+    # Tables.
     def table(self, name: str) -> str:
-        """Return the generated block called ``name``."""
+        """Return the generated block called ``name``.
+
+        Raises
+        ------
+        ToolError
+            If the template names an unknown table.
+        """
         maker = getattr(self, f"table_{name}", None)
         if maker is None:
             raise ToolError(f"unknown table {name!r} in the template")
         return "\n".join(maker())
 
     def table_provenance(self) -> list[str]:
-        """Provenance of both runs, from the stored provenance blocks."""
+        """Return the provenance table of both runs, from the stored blocks."""
         rows = [
             ("Seed id", "official", "provenance/seed_id", ""),
             ("Seed kind", "official", "provenance/seed_kind", ""),
@@ -761,7 +935,10 @@ class Builder:
         ]
 
     def table_gate(self) -> list[str]:
-        """Gate V1 to V7 per system with each statistic and the pass flag."""
+        """Return the gate checks V1 to V7 of each system.
+
+        Each row has a statistic, its bar and the stored pass flag.
+        """
         out = [
             "| System | Check | Statistic | Value | Bar | Pass |",
             "|---|---|---|---|---|---|",
@@ -788,7 +965,7 @@ class Builder:
         return out
 
     def table_verdicts(self) -> list[str]:
-        """The 14 identifier rows: per-system verdict, overall, clip text."""
+        """Return the 14 identifier rows: words by system, overall, clip."""
         out = [
             "| ID | Role | " + " | ".join(self.systems) + " | Overall | clip |",
             "|---|---|" + "---|" * (len(self.systems) + 2),
@@ -797,8 +974,8 @@ class Builder:
             key = item["key"]
             overall = self.ref("official", f"verdicts/{key}/verdict", "verdict")
             if key == "Q-N":
-                # v3 section 2 and 7 read the two parts separately; the stored
-                # overall word is built from the logit part alone (R1).
+                # v3, sections 2 and 7, read the two parts separately. The
+                # stored overall word comes from the logit part alone.
                 cells = [self.qn_cell(s) + self.mark(s) for s in self.systems]
                 overall += (
                     "; the stored per-system words are the logit part only"
@@ -818,7 +995,7 @@ class Builder:
         return out
 
     def qn_cell(self, system: str) -> str:
-        """Both stored Q-N readings of a system: the logit and the indicator."""
+        """Return both stored Q-N readings of a system: logit and indicator."""
         logit, indicator = self.constants["qn_parts"][:2]
         return (
             f"logit: {self.official(system, logit['verdict'])}; "
@@ -828,11 +1005,21 @@ class Builder:
     def parts_rows(
         self, parts_key: str, default_level: str, notes: bool
     ) -> list[str]:
-        """Rows of a parts table: estimate, interval, level, band, verdict.
+        """Return a parts table: estimate, interval, level, band, verdict.
 
-        The level is the stored leaf where the results have one. Otherwise it
-        is the design level of v3 section 7, written with the words "design
-        value, not stored", and those cells are counted under the table.
+        The level is the stored leaf where the results have one. Otherwise
+        it is the design level of v3, section 7, with the words "design
+        value, not stored". A line under the table gives the count of
+        these cells.
+
+        Parameters
+        ----------
+        parts_key : str
+            Key of the list of parts in the constants.
+        default_level : str
+            Name of the design level constant.
+        notes : bool
+            True to add the notes column and the note on iterative error.
         """
         head = ["System", "Part", "Estimate", "Interval", "Level", "Band"]
         head += ["Verdict"] + (["Notes"] if notes else [])
@@ -890,19 +1077,23 @@ class Builder:
             return False
 
     def table_primary(self) -> list[str]:
-        """The 18 primary parts (6 parts times 3 systems)."""
+        """Return the 18 primary parts (6 parts times 3 systems)."""
         return self.parts_rows("primary_parts", "primary_level", True)
 
     def table_secondary(self) -> list[str]:
-        """Secondary parts with their intervals."""
+        """Return the secondary parts with their intervals."""
         return self.parts_rows("secondary_parts", "standard_level", False)
 
     def table_qn(self) -> list[str]:
-        """Q-N parts: the interval of the gain in R squared and its reading."""
+        """Return the Q-N parts: the interval of the gain in R^2, reading."""
         return self.parts_rows("qn_parts", "standard_level", False)
 
     def table_h3a(self) -> list[str]:
-        """H3a states, events and censored states per regime, and p-values."""
+        """Return the H3a counts of each regime, and the pair p-values.
+
+        The counts are states, events and censored states. The p-values
+        are those of the log-rank test, raw and Holm-adjusted.
+        """
         out = [
             "| System | Regime | States | Events | Censored |",
             "|---|---|---|---|---|",
@@ -937,7 +1128,10 @@ class Builder:
         return out + pairs
 
     def length(self, path: str) -> int:
-        """Return the length of a stored list (0 if absent, and count it)."""
+        """Return the length of a stored list.
+
+        An absent list has length 0 and goes in the list of missing leaves.
+        """
         try:
             return len(walk(self.sources["official"], path))
         except Missing:
@@ -945,7 +1139,7 @@ class Builder:
             return 0
 
     def table_counts(self) -> list[str]:
-        """Say how many cells so far are "not recorded" or "not computed"."""
+        """Return the count of "not recorded" and "not computed" cells."""
         self.counter += 1
         missing = self.meta_ref(
             f"missing_{self.counter}", str(len(self.missing))
@@ -958,7 +1152,10 @@ class Builder:
         ]
 
     def table_gain(self) -> list[str]:
-        """The reported hybrid horizon gain against the P1 bound."""
+        """Return the reported horizon gain of the blend against its bound.
+
+        The bound is that of Theorem P1, proposal_and_methods_v3.md.
+        """
         leaves = (
             ("fraction_within_bound", ".3f"),
             ("n_states", "d"),
@@ -978,7 +1175,7 @@ class Builder:
         return out
 
     def table_handling(self) -> list[str]:
-        """Every handling counter: run total and per-system counts."""
+        """Return each handling counter: the run total and each system."""
         totals = walk(self.sources["official"], "handling/totals")
         out = [
             "| Counter | Total | " + " | ".join(self.systems) + " |",
@@ -1003,7 +1200,7 @@ class Builder:
         ]
 
     def table_resultcounts(self) -> list[str]:
-        """Counts of floors, exclusions and screen-outs, from their leaves."""
+        """Return the counts of floors, exclusions and screen-outs."""
         out = [
             "| Result count (leaf of each system) | "
             + " | ".join(self.systems)
@@ -1018,7 +1215,7 @@ class Builder:
         return out
 
     def table_reported(self) -> list[str]:
-        """Reported quantities with no verdict (R6), one row per system."""
+        """Return the reported quantities, which have no verdict."""
         out = [
             "| System | Quantity | Value | Interval |",
             "|---|---|---|---|",
@@ -1038,7 +1235,7 @@ class Builder:
         return out
 
     def table_crosscheck(self) -> list[str]:
-        """The TD table of the cross-check and its totals."""
+        """Return the TD table of the cross-check and its totals."""
         out = [
             "| System | Part | d | z_sym (information) | z_away (governs) | "
             "hw ratio | Status |",
@@ -1062,13 +1259,14 @@ class Builder:
         return out
 
     def table_crossverdicts(self) -> list[str]:
-        """Stored verdict words that differ between the two runs (R2).
+        """Return the stored verdict words that differ between the runs.
 
-        A string comparison of the stored words of the two results files
-        (``differing_words``); no verdict is recomputed. Overall words come
-        first, then the words of each system with the primary parts first.
-        The regimes of H3a per system follow, because with a different
-        number of regimes some H3a leaves exist in one run only.
+        This is a string comparison of the stored words of the two results
+        files (``differing_words``). No verdict is computed again. The
+        overall words come first. Then come the words of each system, with
+        the primary parts first. The H3a regime count of each system comes
+        last. With a different number of regimes, some H3a leaves exist in
+        one run only.
         """
         overall, per_system = differing_words(
             self.sources["official"],
@@ -1135,25 +1333,25 @@ class Builder:
         return out
 
     def table_labels(self) -> list[str]:
-        """Interval labels copied from RESULTS.md, one per identifier."""
+        """Return the interval labels of RESULTS.md, one per identifier."""
         return [
             "- " + self.ref("official_md", f"label/{item['key']}")
             for item in self.constants["identifiers"]
         ]
 
-    # --- text blocks --------------------------------------------------
+    # Text blocks.
     def stored_word(self, source: str, path: str) -> object:
-        """Return the stored leaf (None if it is absent or null)."""
+        """Return the stored leaf, or None if it is absent or null."""
         try:
             return walk(self.sources[source], path)
         except Missing:
             return None
 
     def overall_bullet(self, key: str, label: str) -> str:
-        """One bullet: the stored overall word and the wording for that word.
+        """Return one bullet: the stored overall word and its sentence.
 
-        The sentence is picked by looking the stored word up (a table of
-        sentences); nothing is compared with a band.
+        The sentence comes from a table of sentences, by the stored word.
+        Nothing is compared with a band.
         """
         wording = self.constants["wording"]
         path = f"verdicts/{key}/verdict"
@@ -1171,8 +1369,9 @@ class Builder:
     def failed_parts(self, row: str) -> str:
         """Name, per system, the parts of a row whose stored word is fail.
 
-        A part whose leaf is absent or null is named too (with the words
-        "not recorded" or "not computed"), because its word is not known.
+        The list also names a part whose leaf is absent or null, with the
+        words "not recorded" or "not computed", because its word is not
+        known.
         """
         out = []
         for s in self.systems:
@@ -1190,7 +1389,7 @@ class Builder:
         return "; ".join(out)
 
     def wording_primary(self) -> str:
-        """Bullets of the three primary rows (R7)."""
+        """Return the bullets of the three primary rows."""
         lines = ["Primary hypotheses, stored overall words:"]
         lines += [
             self.overall_bullet(key, key) for key in ("H2a", "H2b", "H3c")
@@ -1198,7 +1397,7 @@ class Builder:
         return "\n".join(lines)
 
     def wording_secondary(self) -> str:
-        """Bullets of the secondary rows that are poster highlights (R8)."""
+        """Return the bullets of the secondary rows that the poster shows."""
         intro = self.constants["wording"]["secondary_intro"].format(
             level=self.const("standard_level_pct")
         )
@@ -1210,7 +1409,7 @@ class Builder:
         return "\n".join(lines)
 
     def wording_qn(self) -> str:
-        """The Q-N sentence: two parts, and the stored overall word (R1)."""
+        """Return the Q-N sentence: two parts, and the stored overall word."""
         words = ", ".join(
             f"{s} {self.ref('official', f'verdicts/Q-N/by_system/{s}')}"
             f"{self.mark(s)}"
@@ -1226,7 +1425,10 @@ class Builder:
         )
 
     def wording_h2c_label(self) -> str:
-        """Explain the H2c label "A4 - A1" (stored best_single) (R6)."""
+        """Return the text that explains the H2c label "A4 - A1".
+
+        The text names the stored ``best_single`` of each system.
+        """
         best = ", ".join(
             f"{s}{self.mark(s)} {self.official(s, 'H2c/best_single')}"
             for s in self.systems
@@ -1238,13 +1440,14 @@ class Builder:
         )
 
     def wording_gpu(self) -> str:
-        """One sentence per cross-check condition, each as stored (R3).
+        """Return one sentence for each cross-check condition, as stored.
 
         The conditions are the largest z against the bound, the number of
-        differing verdict-type leaves and the GPU gate of each system. The
-        sentence of a condition is picked by a string comparison of the
-        stored token (failing parts "0" or not; gate_pass true or not); an
-        unavailable count is printed as such and cannot read as agreement.
+        differing verdict-type leaves and the GPU gate of each system. A
+        string comparison of the stored token selects the sentence of a
+        condition: failing parts "0" or not, and gate_pass true or not. An
+        unavailable count is printed as such, so it cannot read as
+        agreement.
         """
         wording = self.constants["wording"]
         total = self.sources["td"]["total"]
@@ -1287,17 +1490,18 @@ class Builder:
         )
 
     def gate_box(self) -> str:
-        """The boxed gate sentence: failure branch or all-clear branch."""
+        """Return the boxed gate sentence: the failure or the all-clear."""
         wording = self.constants["wording"]
         failed = any(self.provisional.values())
         return "> " + wording["gate_failure" if failed else "gate_ok"]
 
     def dev_appendix(self) -> str:
-        """The development appendix: verdict words of a development run.
+        """Return the development appendix.
 
-        With ``dev:`` or ``ext:`` sources (several development runs or
-        extension runs) the appendix of WU-0025.1 is written; with the single
-        source ``dev`` or none, the text of the sealed build (unchanged).
+        With ``dev:`` or ``ext:`` sources (several development runs, or
+        extension runs), it is the appendix A of ``app_text``. With the
+        single source ``dev``, it is a table of the verdict words of that
+        run. With no development source, it is a sentence that says so.
         """
         if any(is_appendix_source(name) for name in self.sources):
             return self.app_text()
@@ -1325,11 +1529,11 @@ class Builder:
             out.append(f"| {key} | {cells} |")
         return "\n".join(out)
 
-    # --- appendix A, several runs (WU-0025.1) ---------------------------
-    # Everything below copies stored leaves. It makes no aggregate across
-    # runs and no verdict, and it imports nothing that computes one.
+    # Appendix A from several runs. Each method below copies stored leaves.
+    # It makes no aggregate across runs and no verdict, and it imports
+    # nothing that computes one.
     def app_sources(self, kind: str) -> list[str]:
-        """Return the sources of a kind in a fixed order (not the command line's)."""
+        """Return the sources of a kind, sorted by name."""
         return sorted(n for n in self.sources if n.startswith(f"{kind}:"))
 
     def app_systems(self, source: str) -> list[str]:
@@ -1337,19 +1541,23 @@ class Builder:
         return list(walk(self.sources[source], "config/core_systems"))
 
     def app_mark(self, source: str, system: str) -> str:
-        """Return the PROVISIONAL mark if the stored ``gate_pass`` is not true."""
+        """Return the PROVISIONAL mark if the stored gate did not pass."""
         return (
             " PROVISIONAL" if self.gate_state(source, system) is not True else ""
         )
 
     def app_system(self, source: str, index: int, system: str) -> str:
-        """Quote the system name (a traced leaf) and add the mark."""
+        """Quote the system name, a traced leaf, and add its mark."""
         return self.ref(source, f"config/core_systems/{index}") + self.app_mark(
             source, system
         )
 
     def app_pairs(self, kind: str) -> list[tuple[str, int, str]]:
-        """Return ``(source, index, system)``: system-major for the ensemble."""
+        """Return the ``(source, index, system)`` rows of a kind.
+
+        For the ensemble, the rows go system by system, then seed by seed.
+        For the extension, they go run by run.
+        """
         sources = self.app_sources(kind)
         if kind == "dev":
             return [
@@ -1364,7 +1572,7 @@ class Builder:
         ]
 
     def app_seeds(self, kind: str) -> str:
-        """Quote the seed ids of a kind (a builder string, saved in meta)."""
+        """Quote the sorted seed ids of a kind, saved as a meta value."""
         seen: list[str] = []
         for src in self.app_sources(kind):
             seed = str(walk(self.sources[src], "provenance/seed_id"))
@@ -1373,7 +1581,7 @@ class Builder:
         return self.meta_ref(f"seeds_{kind}", ", ".join(sorted(seen)))
 
     def app_lead(self, kind: str, title: str) -> str:
-        """The label line that heads a table: label, seeds, words."""
+        """Return the line that heads a table: label, seeds, words."""
         line = (
             f"{APPENDIX_LABEL} Seeds: {self.app_seeds(kind)}; "
             f"{APPENDIX_WORDS}"
@@ -1385,7 +1593,19 @@ class Builder:
     def app_table(
         self, kind: str, title: str, head: list[str], cells
     ) -> list[str]:
-        """One labeled table with a row per (run, system); ``cells`` fills it."""
+        """Return a table with a heading line and a row per run and system.
+
+        Parameters
+        ----------
+        kind : str
+            Kind of appendix source, ``dev`` or ``ext``.
+        title : str
+            Title at the end of the heading line.
+        head : list of str
+            Column names after the system and the seed.
+        cells : callable
+            ``cells(source, system)`` returns the other cells of a row.
+        """
         out = [
             self.app_lead(kind, title),
             "",
@@ -1401,7 +1621,7 @@ class Builder:
         return out
 
     def app_runs(self, kind: str) -> list[str]:
-        """The run table: provenance and completeness of every run (WU-0026.2)."""
+        """Return the run table: provenance and completeness of each run."""
         head = [
             "Seed", "Systems", "Label", "Preset", "Commit", "Backend",
             "Complete", "Dirty", "Wall seconds", "Start (UTC)", "End (UTC)",
@@ -1437,7 +1657,7 @@ class Builder:
         return out
 
     def app_flags(self) -> dict[str, str]:
-        """The gate checks that carry a stored pass flag, with their leaf."""
+        """Return the gate checks that have a stored pass flag, by leaf."""
         return {
             g["check"]: g["pass"]
             for g in self.constants["gate_rows"]
@@ -1469,11 +1689,12 @@ class Builder:
         return self.meta_ref(f"provisional_{kind}", "; ".join(items) or "none")
 
     def app_gate(self, kind: str) -> list[str]:
-        """Stored gate flags, reported values and the PROVISIONAL remark."""
+        """Return the gate flags, reported values and PROVISIONAL list."""
         flags = self.app_flags()
         head = list(flags) + ["gate_pass"]
 
         def gate_cells(src: str, s: str) -> list[str]:
+            """Return the stored pass flags and ``gate_pass`` of a row."""
             leaves = [
                 self.ref(src, f"systems/{s}/{leaf}", "yn")
                 for leaf in flags.values()
@@ -1483,6 +1704,7 @@ class Builder:
             ]
 
         def reported_cells(src: str, s: str) -> list[str]:
+            """Return the reported values of a row."""
             return [
                 self.ref(src, f"systems/{s}/{leaf}", spec)
                 for _, leaf, spec in APPENDIX_REPORTED
@@ -1508,7 +1730,7 @@ class Builder:
         return out
 
     def app_words(self, kind: str) -> list[str]:
-        """Stored per-system verdict words: primary, secondary, Q-N readings."""
+        """Return the stored verdict words of each system, and Q-N readings."""
         ids = self.constants["identifiers"]
         groups = (
             ("Stored per-system verdict words, primary hypotheses.", "primary"),
@@ -1542,7 +1764,7 @@ class Builder:
         return out
 
     def app_parts(self) -> list[str]:
-        """The primary-part estimates of the ensemble, seed by seed (A.1)."""
+        """Return the primary-part estimates of the ensemble, seed by seed."""
         head = ["System", "Seed", "Part", "Estimate", "Interval", "Level"]
         head += ["Band", "Verdict"]
         out = [
@@ -1596,7 +1818,7 @@ class Builder:
         return out + ["", f"Level cells that show a design value: {count}."]
 
     def app_text(self) -> str:
-        """The appendix of WU-0025.1: A.1 the ensemble, A.2 the extension."""
+        """Return appendix A: A.1 the ensemble, A.2 the extension systems."""
         out = [
             f"{APPENDIX_LABEL} This appendix holds {APPENDIX_WORDS}. Every "
             "value in it is a stored leaf of a development "
@@ -1654,7 +1876,13 @@ class Builder:
         return "\n".join(out).rstrip("\n")
 
     def figure(self, name: str) -> str:
-        """Draw figure ``name`` (F1 to F3) and return its Markdown block."""
+        """Draw figure ``name`` (F1 to F3) and return its Markdown block.
+
+        Raises
+        ------
+        FigureLabelError
+            If a promoted figure holds a pre-promotion label word.
+        """
         figures = self.figures_dir or self.directory / f"{self.stem}.figures"
         figures.mkdir(parents=True, exist_ok=True)
         label = walk(self.sources["official"], "provenance/label")
@@ -1698,7 +1926,10 @@ class Builder:
         return f"![{name}]({link})\n\n*{self.const('caption_' + name)}*"
 
     def missing_note(self) -> str:
-        """Count and list the leaves that were not found (PRIME.4)."""
+        """Return the count and the list of leaves that were not found.
+
+        The rules forbid silent handling, so each missing leaf is listed.
+        """
         unique = sorted(set(self.missing))
         self.meta["missing_paths"] = unique
         count = self.meta_ref("missing_total", str(len(unique)))
@@ -1714,13 +1945,20 @@ class Builder:
         return "\n".join(text)
 
     def expand(self, template: str) -> str:
-        """Replace every placeholder of the template, in order."""
+        """Replace each placeholder of the template, in order.
+
+        Raises
+        ------
+        ToolError
+            If the template has an unknown placeholder.
+        """
         simple = {
             "gate_box": self.gate_box,
             "dev_appendix": self.dev_appendix,
         }
 
         def replace(match: re.Match) -> str:
+            """Return the text of one placeholder."""
             kind, arg, spec = match.group(1), match.group(2), match.group(3)
             if kind == "const":
                 return self.const(arg)
@@ -1745,7 +1983,7 @@ class Builder:
         return PLACEHOLDER.sub(replace, template)
 
     def finalize(self, text: str) -> str:
-        """Remove the markers, record the positions and the section tags."""
+        """Remove the markers, and record the positions and section tags."""
         out, pos, line, col = [], 0, 1, 0
         for match in MARK.finditer(text):
             piece = text[pos : match.start()]
@@ -1770,7 +2008,11 @@ class Builder:
 
 
 def section_tags(text: str) -> list[str]:
-    """Return the source tag of each line (from the nearest ``##`` heading)."""
+    """Return the source tag of each line, from the heading above it.
+
+    A level-2 heading without a tag sets the empty tag. A level-3 heading
+    without a tag keeps the tag of its section.
+    """
     tags, current = [], ""
     for line in text.split("\n"):
         head = HEADING.match(line)
@@ -1784,10 +2026,14 @@ def section_tags(text: str) -> list[str]:
     return tags
 
 
-# --- figures ----------------------------------------------------------
+# Figures.
+# Okabe-Ito colors of the verdict words, and the color for any other word.
+# Marker shape and text also show the verdict.
 OKABE = {"pass": "#009E73", "fail": "#D55E00", "inconclusive": "#0072B2"}
 OKABE_OTHER = "#CC79A7"
+# Color of the target band.
 BAND_COLOR = "#56B4E9"
+# Marker of each verdict word.
 MARKERS = {"pass": "o", "fail": "X", "inconclusive": "D"}
 
 
@@ -1796,13 +2042,18 @@ def panel_data(
 ) -> list[dict]:
     """Collect the stored estimate, interval and verdict of each panel.
 
-    Returns one dict per panel with ``name``, ``experiment``, ``band``,
-    ``lines`` (reference lines, drawn instead of a band), ``level`` (text),
-    ``systems`` and ``points`` (one entry per system: ``(est, lo, hi, label)``,
-    or the text "not recorded" or "not computed"). A part marked ``own_axis``
-    gets one panel per system, because the systems' scales differ too much to
-    share an axis. The numbers are the leaves as stored: nothing is
-    recomputed.
+    A part marked ``own_axis`` gets one panel for each system, because the
+    scales of the systems differ too much for one axis. The numbers are the
+    leaves as stored, and nothing is computed again.
+
+    Returns
+    -------
+    list of dict
+        One dict for each panel, with the keys ``name``, ``experiment``,
+        ``band``, ``lines`` (reference lines, drawn instead of a band),
+        ``level`` (text), ``systems`` and ``points``. ``points`` has one
+        entry for each system: ``(est, lo, hi, label)``, or the text "not
+        recorded" or "not computed".
     """
     panels = []
     for part in parts:
@@ -1868,10 +2119,11 @@ def draw_panels(
 ) -> plt.Figure:
     """Draw one small panel per part: markers, interval bars and band.
 
-    Marker shape and text carry the verdict, so color is never the only cue.
-    A system that failed the validation gate is named PROVISIONAL on its
-    row of every panel. A part with reference lines (Q-N) gets dashed lines
-    at the reading edges and no shaded band, since a reading is not a pass.
+    Marker shape and text show the verdict, so color is never the only
+    cue. A system that failed the validation gate is named PROVISIONAL on
+    its row of each panel. A part with reference lines (Q-N) gets dashed
+    lines at the reading edges and no shaded band, because a reading is
+    not a pass.
     """
     rows = -(-len(panels) // columns)
     fig, axes = plt.subplots(
@@ -1925,8 +2177,8 @@ def draw_panels(
             [n + (" PROVISIONAL" if provisional[n] else "") for n in names],
             fontsize=7,
         )
-        # Few ticks and a shared power of ten: panels with a tiny range
-        # (differences of 1e-5) printed overlapping labels (R9).
+        # Few ticks and a shared power of ten. Without them, a panel with
+        # a very small range (differences of 1e-5) has overlapping labels.
         ax.xaxis.set_major_locator(MaxNLocator(nbins=4))
         ax.ticklabel_format(
             axis="x", style="sci", scilimits=(-2, 3), useOffset=False
@@ -1964,9 +2216,9 @@ def draw_crosscheck(
 ) -> plt.Figure:
     """Draw the cross-check z values, in gray, with the bound line.
 
-    Each row names its system's PROVISIONAL status, and a system whose GPU
-    validation gate failed (or is not recorded) is named in the row and in
-    the footer.
+    Each row names the PROVISIONAL status of its system. A system whose
+    GPU validation gate failed, or is not recorded, is named in the row and
+    in the footer.
     """
     points = crosscheck_points(td, constants)
     fig, ax = plt.subplots(figsize=(7.0, 0.3 * len(points) + 2.0))
@@ -1997,22 +2249,24 @@ def draw_crosscheck(
 
 
 def save_figure(fig: plt.Figure, path: Path) -> None:
-    """Save a PNG with no timestamp or software tag (byte-identical reruns)."""
+    """Save a PNG with no software tag, so a rerun gives the same bytes."""
     fig.savefig(path, dpi=130, metadata={"Software": None})
     plt.close(fig)
 
 
+# Pre-promotion label words that a promoted figure must not hold.
 BANNED_FIGURE_WORDS = re.compile(r"unpromoted|preliminary|confirmatory", re.I)
 
 
 def promoted_title(seed_id: str) -> str:
-    """Return the two-line figure title of the promoted copy (WU-0034).
+    """Return the two-line figure title of the promoted copy.
 
-    Same number of lines and font size as the preliminary title, so the layout
-    of the figure is unchanged; no pre-promotion label. Line 1 is in capitals
-    because the preliminary line 1 has no descender: matplotlib sizes a text
-    line from its glyphs, and a descender (a "g") makes the title 0.56 px
-    taller, which moves every panel (found while writing WU-0034).
+    The title has no pre-promotion label. It has the same number of lines
+    and font size as the preliminary title, so the layout of the figure
+    does not change. Line 1 is in capitals because the preliminary line 1
+    has no descender. Matplotlib sets the height of a text line from its
+    glyphs, and a descender (a "g") makes the title 0.56 px taller. That
+    moves each panel.
     """
     return (
         f"FINDINGS FOR SEED {seed_id}\n"
@@ -2022,6 +2276,7 @@ def promoted_title(seed_id: str) -> str:
 
 def banned_figure_text(fig: plt.Figure) -> list[str]:
     """Return the texts of a figure that hold a pre-promotion label word."""
+    # Import here: only the check of a promoted figure uses this class.
     from matplotlib.text import Text
 
     found = [
@@ -2032,9 +2287,9 @@ def banned_figure_text(fig: plt.Figure) -> list[str]:
     return found
 
 
-# --- sources, guard and render -------------------------------------------
+# Sources, release guard and render.
 def banner_rule(provenance: dict) -> str:
-    """Return the label line as ``report.header_lines`` writes it (A1)."""
+    """Return the label line as ``report.header_lines`` writes it."""
     label = provenance["label"]
     return (
         f"**{label}**"
@@ -2044,7 +2299,13 @@ def banner_rule(provenance: dict) -> str:
 
 
 def git_freeze_commit(root: Path) -> str:
-    """Return ``git rev-parse freeze-1^{commit}`` or raise ``ToolError``."""
+    """Return the output of ``git rev-parse freeze-1^{commit}``.
+
+    Raises
+    ------
+    ToolError
+        If git cannot resolve ``freeze-1``.
+    """
     done = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "freeze-1^{commit}"],
         capture_output=True,
@@ -2058,12 +2319,17 @@ def git_freeze_commit(root: Path) -> str:
 def git_changed_paths(root: Path, old: str, new: str) -> list[str]:
     """Return the paths changed from ``old`` to ``new`` (read-only git).
 
-    Runs ``git diff --no-renames --no-ext-diff --no-textconv --name-only -z
-    old..new``. ``--no-renames`` matters: with renames detected (git's
-    default) ``--name-only`` lists only the destination of a moved file, so a
-    move out of ``lpcstudy/`` into the records would look like a records
-    change. Raises ``ToolError`` when git cannot answer (a missing commit, no
-    repository, no git) or prints a path that is not valid UTF-8.
+    The command is ``git diff --no-renames --no-ext-diff --no-textconv
+    --name-only -z old..new``. ``--no-renames`` is necessary. By default
+    git detects renames, and then ``--name-only`` lists only the
+    destination of a moved file. A move out of ``lpcstudy/`` into the
+    records would then look like a change of the records only.
+
+    Raises
+    ------
+    ToolError
+        If git cannot answer (a missing commit, no repository, no git), or
+        if it prints a path that is not valid UTF-8.
     """
     try:
         done = subprocess.run(
@@ -2100,14 +2366,23 @@ def git_changed_paths(root: Path, old: str, new: str) -> list[str]:
 
 
 def check_later_commit(root: Path, official: object, cross: object) -> str:
-    """Refuse a cross-check commit that changes more than records (N2).
+    """Refuse a cross-check commit that changes more than the records.
 
-    Both commits must be 40 hex digits. Every path that
-    ``git diff --no-renames --name-only <official>..<cross-check>`` lists
-    (the old and the new path of a move) must lie under
-    ``docs/agent/records/`` or be ``docs/agent/governance/ledger.jsonl``, and
-    none may contain a ``..`` component. Returns the sentence for the
-    document; raises ``ToolError`` otherwise.
+    Both commits must be 40 hex digits. Each path that ``git diff
+    --no-renames --name-only <official>..<cross-check>`` lists must be
+    under ``docs/agent/records/`` or be
+    ``docs/agent/governance/ledger.jsonl``. For a move, the list has the
+    old and the new path. No path can have a ``..`` component.
+
+    Returns
+    -------
+    str
+        The sentence for the document.
+
+    Raises
+    ------
+    ToolError
+        If a commit is not 40 hex digits, or a path breaks a rule.
     """
     for commit in (official, cross):
         if not FULL_COMMIT.fullmatch(str(commit)):
@@ -2139,13 +2414,18 @@ def check_later_commit(root: Path, official: object, cross: object) -> str:
 
 
 def classify(provenance: dict, what: str) -> str:
-    """Return "development" or "confirmatory"; refuse any other mix.
+    """Return "development" or "confirmatory" for the provenance of a run.
 
-    A development run has ``seed_kind`` development, a ``seed_id`` that starts
-    with ``DEV-`` and a label without CONFIRMATORY. A confirmatory run has
-    ``seed_kind`` confirmatory and a ``seed_id`` that starts with ``CONF-``.
-    A file that is neither (for example seed id CONF-1 with kind development)
-    is refused, never treated as development.
+    A development run has ``seed_kind`` development, a ``seed_id`` that
+    starts with ``DEV-`` and a label without CONFIRMATORY. A confirmatory
+    run has ``seed_kind`` confirmatory and a ``seed_id`` that starts with
+    ``CONF-``.
+
+    Raises
+    ------
+    ToolError
+        If the run is neither, for example seed id CONF-1 with kind
+        development. Such a run is never treated as development.
     """
     kind = provenance.get("seed_kind")
     seed = str(provenance.get("seed_id"))
@@ -2167,13 +2447,19 @@ def classify(provenance: dict, what: str) -> str:
 def check_appendix_sources(
     sources: dict, paths: dict[str, Path], constants: dict
 ) -> None:
-    """Refuse an appendix run that does not fit its role (WU-0025.1, E-5).
+    """Refuse an appendix run that does not fit its role.
 
-    Applies to the sources ``dev:<seed>`` and ``ext:<systems>`` only. Each
-    must be a complete development run. An ensemble run lists exactly the
-    three systems of v3. An extension run lists at least one system and none
-    of v3, and no two extension runs share a system. No file may be named
-    twice, nor be the official or cross-check file (realpath).
+    The rules apply to the sources ``dev:<seed>`` and ``ext:<systems>``
+    only. Each must be a complete development run. An ensemble run lists
+    exactly the three systems of v3. An extension run lists at least one
+    system and no v3 system, and no two extension runs share a system. No
+    file can be named twice, or be the official or the cross-check file
+    (by realpath).
+
+    Raises
+    ------
+    ToolError
+        If a run breaks one of these rules.
     """
     names = [n for n in sources if is_appendix_source(n)]
     seen: dict[Path, str] = {}
@@ -2228,15 +2514,21 @@ def check_appendix_sources(
 def read_sources(
     paths: dict[str, Path], constants: dict, base: Path | None = None
 ) -> dict:
-    """Load every source file; refuse a results file that lacks a system.
+    """Load each source file and apply the source guards.
 
-    ``paths`` holds ``official``, ``official_md``, ``crosscheck``, ``td`` and
-    optionally ``dev``. The official results must list exactly the three
-    systems of v3 in ``config.core_systems``. ``base`` is the directory that
-    a relative REF or NEW path of the ``compare_runs`` text is read against
-    in a development build (default: the working directory); a confirmatory
-    build needs absolute ``official``, ``crosscheck`` and ``td`` paths and
-    absolute REF and NEW paths, and binds by realpath only (N3).
+    ``paths`` holds ``official``, ``official_md``, ``crosscheck``, ``td``
+    and, as an option, ``dev`` or the appendix sources. ``base`` is the
+    directory for a relative REF or NEW path of the ``compare_runs`` text
+    in a development build. The default is the working directory. A
+    confirmatory build needs absolute ``official``, ``crosscheck`` and
+    ``td`` paths and absolute REF and NEW paths. It binds them by realpath
+    only.
+
+    Raises
+    ------
+    ToolError
+        If the official results do not list exactly the three systems of
+        v3 in ``config.core_systems``, or if another guard fails.
     """
     sources = {
         "official": read_json(paths["official"]),
@@ -2285,15 +2577,21 @@ def read_sources(
 def same_run(
     text_path: str, results: Path, base: Path, strict: bool = False
 ) -> str | None:
-    """Say how a path printed by ``compare_runs`` matches a results file.
+    """Return how a path printed by ``compare_runs`` matches a results file.
 
-    Returns "realpath" if both name the same directory. In a development
-    build (``strict`` False) a relative printed path is read against
-    ``base`` and, if only the last two path components agree (the text may
-    have been made with another prefix), the answer is "trailing two path
-    components (development mode only)". In a confirmatory build (``strict``)
-    a relative printed path is refused and only realpath binds. Otherwise
-    None.
+    The answer is "realpath" if both name the same directory. In a
+    development build (``strict`` False), a relative printed path is read
+    against ``base``. If only the last two path components agree, the
+    answer is "trailing two path components (development mode only)". It
+    is possible that the text was made with another prefix. In a
+    confirmatory build (``strict`` True), only realpath binds. Otherwise
+    the answer is None.
+
+    Raises
+    ------
+    ToolError
+        In a confirmatory build, if the printed path is relative or is not
+        its own realpath.
     """
     printed = Path(text_path)
     if not printed.is_absolute():
@@ -2322,17 +2620,23 @@ def same_run(
 def bind_td(
     sources: dict, paths: dict[str, Path], base: Path, strict: bool = False
 ) -> str:
-    """Tie the ``compare_runs`` text to the two results files (R17, N3).
+    """Bind the ``compare_runs`` text to the two results files.
 
-    The text's REF line must be the official run and its NEW line the
-    cross-check, by realpath or, in a development build only, failing that,
-    by the last two path components (the tool cannot know the prefix the
-    text was made under). A relative path is read against ``base``.
-    Every differing verdict-type leaf that the text lists must exist in both
-    results files with the printed values. No z value or verdict is
-    recomputed, so a text with the right paths and leaves but altered z
-    values is not detected; the owner compares the text with a rerun of
-    ``compare_runs``. Returns the sentence for the document.
+    The REF line must name the official run, and the NEW line the
+    cross-check. They bind by realpath. In a development build only, the
+    last two path components can bind them if realpath does not, because
+    the tool cannot know the prefix of the text. A relative path is read
+    against ``base``. Each differing verdict-type leaf that the text lists
+    must exist in both results files with the printed values. No z value
+    or verdict is computed again. Thus the tool does not detect altered z
+    values in a text with the correct paths and leaves. The owner compares
+    the text with a rerun of ``compare_runs``. Returns the sentence for the
+    document.
+
+    Raises
+    ------
+    ToolError
+        If the paths or a listed leaf do not match.
     """
     total = sources["td"]["total"]
     ref = same_run(total["ref"], paths["official"], base, strict)
@@ -2373,7 +2677,18 @@ def bind_td(
 
 
 def manifest_text(name: str, sha: str, given: str | None, needed: bool) -> str:
-    """Compare a file hash with the hash given for the manifest row."""
+    """Compare a file hash with the hash given for the manifest row.
+
+    Returns
+    -------
+    str
+        "given" if a hash was given and is equal, else "none given".
+
+    Raises
+    ------
+    ToolError
+        If a needed hash is absent, is not 64 hex digits, or differs.
+    """
     if given is None:
         if needed:
             raise ToolError(
@@ -2388,13 +2703,20 @@ def manifest_text(name: str, sha: str, given: str | None, needed: bool) -> str:
 
 
 def require_frozen_run(prov: dict, what: str, backend: str) -> None:
-    """Refuse a confirmatory run that is not the frozen kind (A9, R16).
+    """Refuse a confirmatory run that is not of the frozen kind.
 
-    Both runs must be complete and clean. The official run must be a CPU run
-    with ``LPC_THREADS`` 8 (v3 section 9 items 2 and 3); the cross-check must
-    be a GPU run. Applied to confirmatory builds only: development runs, such
-    as the DEV-2 pair, are built whatever they recorded. The cross-check's
-    commit may differ from the official one; it is printed, not refused.
+    Both runs must be complete and clean. The official run must be a CPU
+    run with ``LPC_THREADS`` 8 (v3, section 9, items 2 and 3). The
+    cross-check must be a GPU run. The caller applies this to
+    confirmatory builds only. Development runs, such as the DEV-2 pair,
+    are built whatever they recorded. The commit of the cross-check can
+    differ from the official commit. The document prints it, and the tool
+    does not refuse it.
+
+    Raises
+    ------
+    ToolError
+        If a recorded condition differs from the required one.
     """
     wanted = {"complete": True, "dirty": False}
     if what == "official":
@@ -2428,8 +2750,12 @@ def make_meta(
 ) -> dict:
     """Apply the release guard and return the builder's ``meta`` values.
 
-    The checks are listed in the module docstring, with what they cannot
-    verify. Raises ``ToolError`` when a check fails.
+    The module docstring lists the checks and what they cannot verify.
+
+    Raises
+    ------
+    ToolError
+        If a check fails.
     """
     official = sources["official"].get("provenance") or {}
     cross = sources["crosscheck"].get("provenance") or {}
@@ -2443,7 +2769,8 @@ def make_meta(
         if classify(dev, "--development file") != "development":
             raise ToolError("--development must be a development run: refused")
     appendix = sorted(n for n in sources if is_appendix_source(n))
-    # official against cross-check is refused further down, with its own text
+    # A later check refuses an official file equal to the cross-check file,
+    # with its own message.
     hashed: dict[str, str] = {
         shas["official"]: "official",
         shas["crosscheck"]: "crosscheck",
@@ -2533,14 +2860,14 @@ def make_meta(
 def build_document(
     sources: dict, constants: dict, directory: Path, stem: str
 ) -> tuple[str, Builder]:
-    """Fill the template; write the figures under ``directory``."""
+    """Fill the template, and write the figures under ``directory``."""
     builder = Builder(sources, constants, directory, stem)
     text = builder.finalize(builder.expand(TEMPLATE_PATH.read_text()))
     return text, builder
 
 
 def write_trace(rows: list[Row], path: Path) -> None:
-    """Write the trace file: one row per quoted value."""
+    """Write the trace file: one row for each quoted value."""
     with path.open("w", newline="") as handle:
         writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(TRACE_COLUMNS)
@@ -2560,6 +2887,7 @@ def write_trace(rows: list[Row], path: Path) -> None:
             )
 
 
+# Columns of the trace file.
 TRACE_COLUMNS = [
     "id",
     "tag",
@@ -2576,9 +2904,14 @@ TRACE_COLUMNS = [
 def appendix_paths(development: list, extension: list) -> dict[str, Path]:
     """Name the appendix files: ``dev:<seed id>`` and ``ext:<systems>``.
 
-    The name is read from the file (its ``provenance.seed_id`` or its
-    ``config.core_systems``). Raises ``ToolError`` for a missing file, a
-    nameless file, the same file twice, and two files with one name.
+    The name comes from the file: its ``provenance.seed_id`` or its
+    ``config.core_systems``.
+
+    Raises
+    ------
+    ToolError
+        For a missing file, a file with no name, the same file twice, or
+        two files with one name.
     """
     paths: dict[str, Path] = {}
     for flag, given in (("development", development), ("extension", extension)):
@@ -2616,7 +2949,13 @@ def appendix_paths(development: list, extension: list) -> dict[str, Path]:
 
 
 def paths_of(args: argparse.Namespace) -> dict[str, Path]:
-    """Return the source files named on the command line."""
+    """Return the source files named on the command line.
+
+    Raises
+    ------
+    ToolError
+        If a file is not found.
+    """
     official = Path(args.official)
     official = official / "results.json" if official.is_dir() else official
     cross = Path(args.crosscheck)
@@ -2634,7 +2973,7 @@ def paths_of(args: argparse.Namespace) -> dict[str, Path]:
     if isinstance(extension, str):
         extension = [extension]
     if len(development) == 1 and not extension:
-        # the sealed build's appendix: one run, source name ``dev``
+        # The appendix of the sealed build: one run, source name ``dev``.
         dev = Path(development[0])
         paths["dev"] = dev / "results.json" if dev.is_dir() else dev
     else:
@@ -2646,7 +2985,13 @@ def paths_of(args: argparse.Namespace) -> dict[str, Path]:
 
 
 def render(args: argparse.Namespace) -> int:
-    """Write the document, trace, sources file and figures; then check."""
+    """Write the document, trace, sources file and figures, then check them.
+
+    Returns
+    -------
+    int
+        The exit code of ``run_check``.
+    """
     constants = read_json(CONSTANTS_PATH)
     paths = paths_of(args)
     sources = read_sources(paths, constants)
@@ -2683,10 +3028,13 @@ def render(args: argparse.Namespace) -> int:
     return run_check(out, args.stem, {})
 
 
-# --- standalone development appendix (WU-0025.7) -----------------------------
+# Standalone development appendix.
+# Line 1 and line 3 of a standalone appendix.
 STANDALONE_BANNER = "**DEVELOPMENT APPENDIX: not a hypothesis test**"
 STANDALONE_TITLE = "# Development appendix: not a hypothesis test"
+# Words of the host document that a standalone appendix must not hold.
 STANDALONE_FORBIDDEN = ("Preliminary findings", "PRE-REGISTERED", "until promotion")
+# Template of the standalone development appendix.
 STANDALONE_TEMPLATE = (
     STANDALONE_BANNER
     + """
@@ -2711,9 +3059,10 @@ Every number quoted above is listed with its source and leaf path in `{{meta:tra
 
 
 class AppendixBuilder(Builder):
-    """The builder of the standalone appendix: development sources only."""
+    """Fill the standalone appendix from development sources only."""
 
     def __init__(self, sources: dict, constants: dict, stem: str):
+        """Store the sources, constants and file stem of the appendix."""
         self.title = None
         self.figures_dir = None
         self.sources = sources
@@ -2730,7 +3079,13 @@ class AppendixBuilder(Builder):
 
 
 def read_appendix_sources(paths: dict[str, Path], constants: dict) -> dict:
-    """Load the development files of a standalone appendix and apply the guards."""
+    """Load the files of a standalone appendix and apply the guards.
+
+    Raises
+    ------
+    ToolError
+        If no run is given, or a guard of ``check_appendix_sources`` fails.
+    """
     if not paths:
         raise ToolError(
             "no --development or --extension run given: refused"
@@ -2742,7 +3097,15 @@ def read_appendix_sources(paths: dict[str, Path], constants: dict) -> dict:
 
 
 def make_appendix_meta(sources: dict, shas: dict, stem: str) -> dict:
-    """Return the ``meta`` values of a standalone appendix (hashes, trace name)."""
+    """Return the ``meta`` values of a standalone appendix.
+
+    The values are the hashes and the name of the trace file.
+
+    Raises
+    ------
+    ToolError
+        If two files have the same SHA-256.
+    """
     names = sorted(n for n in sources if is_appendix_source(n))
     seen: dict[str, str] = {}
     for name in names:
@@ -2765,7 +3128,13 @@ def build_appendix(sources: dict, constants: dict, stem: str) -> tuple[str, Buil
 
 
 def appendix(args: argparse.Namespace) -> int:
-    """Write the standalone appendix, its trace and sources file; then check."""
+    """Write the standalone appendix, trace and sources file, then check.
+
+    Returns
+    -------
+    int
+        The exit code of ``run_check``.
+    """
     constants = read_json(CONSTANTS_PATH)
     development = getattr(args, "development", None) or []
     extension = getattr(args, "extension", None) or []
@@ -2798,7 +3167,13 @@ def appendix(args: argparse.Namespace) -> int:
 def load_appendix_sources(
     directory: Path, stem: str, override: dict
 ) -> tuple[dict, dict]:
-    """Read ``sources.json`` of a standalone appendix, hash-check, read again."""
+    """Read the sources of a standalone appendix again, after a hash check.
+
+    Raises
+    ------
+    ToolError
+        If a file changed since the build, or a guard fails.
+    """
     record = read_json(directory / f"{stem}.sources.json")
     constants = read_json(CONSTANTS_PATH)
     paths = {
@@ -2816,10 +3191,11 @@ def load_appendix_sources(
 def check_appendix_document(
     lines: list[str], sources: dict, rows: list[dict]
 ) -> list[str]:
-    """Independent checks of a standalone appendix on its text and rows.
+    """Return the problems of a standalone appendix, from text and rows.
 
-    No host content, only development, constant and meta sources, the banner
-    and title, the banned wording over every line, and ``check_appendix``.
+    The checks are independent of the render. They are: no host wording,
+    only development, constant and meta sources, the banner and the title,
+    the banned wording on each line, and ``check_appendix``.
     """
     problems = []
     if not lines or lines[0] != STANDALONE_BANNER:
@@ -2844,7 +3220,7 @@ def check_appendix_document(
 
 
 def run_appendix_check(directory: Path, stem: str, override: dict) -> int:
-    """Check a standalone appendix; print problems; return 0 or 1."""
+    """Check a standalone appendix, print the problems, and return 0 or 1."""
     sources, _ = load_appendix_sources(directory, stem, override)
     record = read_json(directory / f"{stem}.sources.json")
     actual = (directory / f"{stem}.md").read_text()
@@ -2879,9 +3255,12 @@ def run_appendix_check(directory: Path, stem: str, override: dict) -> int:
     return 1 if problems else 0
 
 
-# --- check ------------------------------------------------------------
+# Check.
 def split_sections(text: str) -> list[tuple[str, list[str]]]:
-    """Split a document at its ``## `` headings (the first part has none)."""
+    """Split a document at its ``## `` headings.
+
+    The first part has the empty heading.
+    """
     sections: list[tuple[str, list[str]]] = [("", [])]
     for line in text.split("\n"):
         if line.startswith("## "):
@@ -2896,12 +3275,20 @@ def merge_free_slots(
 ) -> tuple[str, list[tuple[int, str, bool]], list[str]]:
     """Put a fresh render's text into the two free slots of the document.
 
-    The body of section 11 may differ, and section 9 may carry extra lines
-    after the rendered ones. Returns ``(text, free, problems)``: the document
-    with those slots replaced by the fresh text (so that line positions match
-    the trace again); the lines taken out of the slots as ``(document line,
-    text, dated)`` (``dated`` is True for section 9), to be checked by
-    ``check_free_slots``; and a problem if the headings differ.
+    The body of section 11 can differ, and section 9 can have extra lines
+    after the rendered ones.
+
+    Returns
+    -------
+    text : str
+        The document with the fresh text in those slots, so that the line
+        positions agree with the trace again.
+    free : list of tuple
+        The lines taken out of the slots, as ``(document line, text,
+        dated)``. ``dated`` is True for section 9. ``check_free_slots``
+        checks them.
+    problems : list of str
+        A problem if the headings differ.
     """
     want, have = split_sections(expected), split_sections(actual)
     if [h for h, _ in want] != [h for h, _ in have]:
@@ -2934,12 +3321,12 @@ def merge_free_slots(
 
 
 def hidden_text(text: str) -> list[str]:
-    """Name what in a free-slot line can hide or disguise a word (V2 to V5).
+    """Name each feature of a free-slot line that can hide a word.
 
-    A line is refused if it holds an invisible format character (Unicode
-    category Cf), an HTML entity ``&...;``, an HTML tag or comment ``<...``,
-    or after NFKC a letter outside the Latin script (so a Cyrillic look-alike
-    is refused and "Rössler" is not).
+    The features are an invisible format character (Unicode category Cf),
+    an HTML entity ``&...;``, an HTML tag or comment ``<...``, and, after
+    NFKC, a letter outside the Latin script. Thus a Cyrillic look-alike is
+    refused, and "Rössler" is not.
     """
     norm = unicodedata.normalize("NFKC", text)
     out = []
@@ -2959,8 +3346,8 @@ def hidden_text(text: str) -> list[str]:
 def line_core(text: str) -> str:
     """Return a line with NFKC applied and leading ``>`` and list marks cut.
 
-    Used by the heading tests, so a heading inside a quote or a list item is
-    found as a heading.
+    The heading tests use it, so they find a heading inside a quote or a
+    list item.
     """
     norm = unicodedata.normalize("NFKC", text)
     return norm[LEADING_MARKS.match(norm).end() :]
@@ -2972,33 +3359,28 @@ def check_free_slots(
     floor: date | None,
     today: date | None = None,
 ) -> list[str]:
-    """Check the text of the two free slots (R18, R19, V2 to V5).
+    """Return the problems of the text of the two free slots.
 
-    Free text may say what the student thinks, and nothing that looks like
-    a number, a status or a section. The threat model is accidental
-    misstatement, not a hostile author: the owner and the WU-0020.8 reviewer
-    read every claim in the free slots. In section 11 and in the dated lines
-    of section 9 (``- YYYY-MM-DD: text``, a real calendar date not before the
-    official run ended and not after ``today``, default ``date.today()``):
+    Free text can say what the student thinks, but nothing that looks like
+    a number, a status or a section. The module docstring gives the threat
+    model and the limits. The slots are section 11 and
+    the dated lines of section 9. A date must be a real calendar date, not
+    before ``floor`` (the end of the official run) and not after
+    ``today`` (default ``date.today()``). NFKC makes fullwidth and
+    mathematical letters plain. Each line must pass these:
 
-    * Every line is first checked by ``hidden_text``: no invisible format
-      character, no HTML entity or tag, no letter outside the Latin script.
-    * Then it is normalized: NFKC (fullwidth and mathematical letters become
-      plain ones) and ``*``, ``_`` and the backtick are cut before words,
-      stems and brackets are matched, so ``__CONFIRMATORY__``, ``PRO*MOTED*``
-      and ``un_promoted`` are found.
-    * No numeric character of any kind (the Unicode categories Nd, Nl and No,
-      and any character with a numeric value), except the 14 hypothesis
-      names such as H2a.
-    * No heading line, after cutting leading ``>`` and list marks: a ``#``
-      line, or a line followed by a line of only ``=`` or ``-``.
-    * No bracketed capitalized token ``[...]`` with any inner text.
-    * None of the words banned in PRE-REGISTERED sections or listed as
-      ``free_slot_refused`` (case-insensitive, whole words), and no word that
-      begins with a stem of ``free_slot_stems`` (proved, confirmed,
-      significantly, gates, provisionally, promotion and others).
+    * ``hidden_text`` finds nothing.
+    * With ``*``, ``_`` and the backtick cut, the line has no numeric
+      character (Unicode categories Nd, Nl and No, or any numeric value).
+      The 14 hypothesis names such as H2a are allowed.
+    * After NFKC and the cut of leading ``>`` and list marks, it is not a
+      heading: a ``#`` line, or a line underlined by ``=`` or ``-``.
+    * After NFKC and the cut of ``*``, ``_`` and the backtick, it has no
+      bracketed capitalized token ``[...]``. It has no word of
+      ``banned_phrases`` or ``free_slot_refused`` (whole words, case
+      ignored), and no word that begins with a stem of ``free_slot_stems``.
 
-    Problems name the document line.
+    Each problem names its document line.
     """
     ids = {
         i["key"]
@@ -3082,7 +3464,7 @@ def check_free_slots(
 
 
 def run_end_date(official: dict) -> date | None:
-    """Return the date the official run ended (None if not stored)."""
+    """Return the date the official run ended, or None if not stored."""
     try:
         return date.fromisoformat(official["provenance"]["end_utc"][:10])
     except (KeyError, TypeError, ValueError):
@@ -3109,7 +3491,12 @@ def diff_sections(expected: str, actual: str) -> list[str]:
 
 
 def check_rows(rows: list[dict], lines: list[str], sources: dict) -> list[str]:
-    """Re-resolve every trace row and compare it with the document."""
+    """Resolve each trace row again, and compare it with the document.
+
+    Each row must name a known source that its section can quote. Its leaf
+    must give the traced text, at the traced position. A constant must
+    have a v3 citation. Returns the problems.
+    """
     problems = []
     constants = sources["const"]
     for r in rows:
@@ -3152,12 +3539,13 @@ def check_rows(rows: list[dict], lines: list[str], sources: dict) -> list[str]:
 
 
 def untraced_numbers(lines: list[str], rows: list[dict]) -> list[str]:
-    """Return lines that hold a digit the trace and the identifiers do not.
+    """Return the lines with a digit that is not traced or an identifier.
 
-    Traced spans are blanked, then the identifier shapes of the study
-    (``IDENTIFIER``), then any remaining digit is a number nobody traced.
-    Dated lines appended to section 9 lose their date first. Number words
-    ("forty-two") cannot be detected.
+    The function blanks the traced spans, then the identifier shapes of
+    the study (``IDENTIFIER``). Each digit that remains is a number that
+    the trace does not explain. The dated lines of section 9 are not in
+    ``lines``, because ``merge_free_slots`` replaced them first. Number
+    words ("forty-two") cannot be detected.
     """
     masked = list(lines)
     for r in rows:
@@ -3179,7 +3567,12 @@ def untraced_numbers(lines: list[str], rows: list[dict]) -> list[str]:
 
 
 def check_text(lines: list[str], sources: dict, rows: list[dict]) -> list[str]:
-    """Banner, language, required phrases, completeness and PROVISIONAL."""
+    """Return the problems of the document text, apart from the render.
+
+    The checks are the banner, the banned and required phrases, the
+    limitation words, the completeness of the tables, the PROVISIONAL
+    marks and ``check_appendix``.
+    """
     problems = []
     constants = sources["const"]
     official = sources["official"]
@@ -3253,24 +3646,23 @@ def check_text(lines: list[str], sources: dict, rows: list[dict]) -> list[str]:
 
 
 def check_appendix(lines: list[str], sources: dict, rows: list[dict]) -> list[str]:
-    """Check appendix A (appendix mode) on the text, apart from the re-render.
+    """Return the problems of appendix A, apart from the render.
 
-    Rules, each read from the text, the trace rows and the stored flags, not
-    from the builder:
+    Each rule reads the text, the trace rows and the stored flags, not the
+    builder. With no ``dev:`` or ``ext:`` source, there are no problems.
 
-    * every table is headed by the development label and the words
-      ``development seeds, exploratory, not confirmatory``; its part is read
-      from the ``dev:`` or ``ext:`` trace rows inside the table (exactly one
-      kind), and the seed ids after ``Seeds: `` must be the sorted seed ids
-      of that kind's sources; an extension table also needs the extension
-      words and ``per-system only, no overall verdict``;
-    * no row quotes an overall verdict (``verdicts/<id>/verdict``);
-    * a line that quotes a system whose stored ``gate_pass`` is not true
-      carries PROVISIONAL, and a system name of ``config/core_systems`` has
-      the mark right after it exactly when its gate did not pass;
-    * a row of a ``dev:`` or ``ext:`` source lies in a [DEVELOPMENT] section.
-
-    Does nothing when the build has no such source.
+    * Each table has a heading line with the development label and
+      ``development seeds, exploratory, not confirmatory``. The trace rows
+      in the table give its kind, ``dev:`` or ``ext:``, and there is
+      exactly one. The seed ids after ``Seeds: `` are the sorted seed ids
+      of the sources of that kind. An extension table also needs the
+      extension words and ``per-system only, no overall verdict``.
+    * No row quotes an overall verdict (``verdicts/<id>/verdict``).
+    * A line that quotes a system with a stored ``gate_pass`` that is not
+      true has PROVISIONAL. A system name from ``config/core_systems`` has
+      the mark right after it if and only if its gate did not pass.
+    * Each row of a ``dev:`` or ``ext:`` source is in a [DEVELOPMENT]
+      section.
     """
     names = [n for n in sources if is_appendix_source(n)]
     if not names:
@@ -3374,10 +3766,18 @@ def check_appendix(lines: list[str], sources: dict, rows: list[dict]) -> list[st
 def load_sources(
     directory: Path, stem: str, override: dict
 ) -> tuple[dict, dict, dict]:
-    """Read ``sources.json``, hash-check the sources and read them again.
+    """Read ``sources.json``, check the hashes, and read the sources again.
 
-    Returns ``(record, constants, sources)`` as ``run_check`` and the promoted
-    figures need them.
+    Returns
+    -------
+    record, constants, sources : dict
+        As ``run_check`` and the promoted figures need them.
+
+    Raises
+    ------
+    ToolError
+        If a file changed since the build, ``sources.json`` has no
+        ``cwd``, or a guard fails.
     """
     record = read_json(directory / f"{stem}.sources.json")
     constants = read_json(CONSTANTS_PATH)
@@ -3403,12 +3803,14 @@ def load_sources(
 
 
 def run_check(directory: Path, stem: str, override: dict) -> int:
-    """Check the document in ``directory``; print problems; return 0 or 1.
+    """Check the document in ``directory``, print problems, return 0 or 1.
 
-    Order: hash every source, apply the release guard again, render a fresh
-    copy (with figures) in a temporary directory, and compare it with the
-    document, the trace and the three PNG files; then run the independent
-    checks on the document text.
+    The steps are these:
+
+    1. Check the hash of each source and apply the release guard again.
+    2. Render a fresh copy with figures in a temporary directory.
+    3. Compare it with the document, the trace and the three PNG files.
+    4. Run the independent checks on the document text.
     """
     if read_json(directory / f"{stem}.sources.json").get("kind") == "appendix":
         return run_appendix_check(directory, stem, override)
@@ -3461,13 +3863,16 @@ def run_check(directory: Path, stem: str, override: dict) -> int:
     return 1 if problems else 0
 
 
-# --- promoted copy (WU-0033, WU-0034) --------------------------------------
-# The exact list of pre-promotion labels and pointers (plans: docs/agent/
-# records/work/WU-0033-promoted-copy.md and WU-0034-promoted-figures.md). This
-# mode only writes a copy for the owner to place after the promotion entry;
-# nothing is removed automatically.
+# Promoted copy. The constants below are the exact list of pre-promotion
+# labels and pointers. The plans are WU-0033-promoted-copy.md and
+# WU-0034-promoted-figures.md in docs/agent/records/work/. This mode only
+# writes a copy for the owner to place after the promotion entry. It
+# removes nothing automatically.
+# Line 1 of the preliminary document of the sealed run.
 BANNER_LINE = "**CONFIRMATORY: UNPROMOTED**"
+# Header lines that the promoted copy deletes.
 HEADER_LINES = [BANNER_LINE, PRELIMINARY_LINE, ""]
+# Substitutions of the promoted copy: (rule name, old text, new text).
 LABEL_RULES = [
     ("R-TITLE", "# Preliminary findings for seed ", "# Findings for seed "),
     (
@@ -3479,6 +3884,7 @@ LABEL_RULES = [
     ("R-WORD", "supported (preliminary, unpromoted)", "supported"),
     ("R-RUN", " in this preliminary, unpromoted run", " in this run"),
 ]
+# Appendix C sentence of the promoted copy.
 TRACE_SENTENCE_NEW = (
     "Every number quoted above is listed with its source and leaf path in "
     "the trace file of the source document (the version before promotion), "
@@ -3488,7 +3894,9 @@ TRACE_SENTENCE_NEW = (
     "copy, whose only differences from it are the removed labels, the "
     "three figure links and this sentence."
 )
+# The provenance row that keeps its label in the promoted copy.
 KEPT_LABEL_ROW = "| Label | CONFIRMATORY: UNPROMOTED |"
+# A label word that must not remain in the promoted copy.
 RESIDUAL_LABEL = re.compile(r"preliminary|unpromoted", re.I)
 
 
@@ -3503,7 +3911,10 @@ def trace_sentence_old(stem: str) -> str:
 
 
 def promote_rules(src_stem: str | None, dst_stem: str | None) -> list:
-    """Return the substitutions (name, old, new); pointers need both stems."""
+    """Return the substitutions ``(name, old, new)`` of the promoted copy.
+
+    The two pointer substitutions need both stems.
+    """
     rules = list(LABEL_RULES)
     if src_stem is not None and dst_stem is not None:
         rules.append(
@@ -3524,9 +3935,12 @@ def promote_lines(
 ) -> tuple[list[str], dict[str, int]]:
     """Return the promoted lines and the lines changed by each rule.
 
-    Raises ``ToolError`` if the header lines are missing, a rule matches
-    nowhere, or a label (or, with stems, a pointer to the preliminary
-    figures or trace) that the list does not know remains.
+    Raises
+    ------
+    ToolError
+        If the header lines are missing, or a rule matches nowhere. Also
+        if a label that the list does not know remains, or, with stems, a
+        pointer to the preliminary figures or trace.
     """
     lines = text.split("\n")
     if lines[: len(HEADER_LINES)] != HEADER_LINES:
@@ -3578,9 +3992,9 @@ def promote_text(
     return "\n".join(promote_lines(text, src_stem, dst_stem)[0])
 
 
-# The independent check: a table of allowed character-level edits that is
-# written apart from LABEL_RULES and a line alignment by difflib. It does not
-# call promote_lines or promote_text.
+# The independent check of the promoted copy has two parts: a table of
+# allowed character-level edits, written apart from LABEL_RULES, and a line
+# alignment by difflib. It does not call promote_lines or promote_text.
 ALLOWED_EDITS = [
     (' A "supported" verdict is always written "supported (preliminary, '
      'unpromoted)".', ""),
@@ -3593,8 +4007,9 @@ ALLOWED_EDITS = [
 def allowed_edits(src_stem: str | None, dst_stem: str | None) -> list:
     """Return the allowed edits, with the pointer edits when stems are given.
 
-    The two pointer edits are written out here as their own literals, not
-    taken from the substitution's constants (WU-0034 review R4).
+    The two pointer edits are written here as their own literals. They do
+    not come from the constants of the substitution, so the check stays
+    independent.
     """
     edits = list(ALLOWED_EDITS)
     if src_stem is not None and dst_stem is not None:
@@ -3626,14 +4041,19 @@ def verify_label_diff(
 ) -> list[str]:
     """Return the problems of a promoted text against its preliminary one.
 
-    The line alignment of the two texts (difflib) may hold only: the deletion
-    of the three header lines; lines that are equal; and replaced runs of
-    equal length in which each new line is the old line with edits of
-    ``allowed_edits`` only. A label outside the kept provenance row must be
-    gone, and (with stems) no pointer to the preliminary figures or trace may
-    remain. Everything else (a digit, a verdict word, an inserted or deleted
-    line, a label left or restored elsewhere) is a problem.
+    The line alignment of the two texts (difflib) can hold only these:
+
+    * the deletion of the three header lines.
+    * equal lines.
+    * replaced runs of equal length, in which each new line is the old
+      line with edits of ``allowed_edits`` only.
+
+    A label outside the kept provenance row must be gone. With stems, no
+    pointer to the preliminary figures or trace can remain. Each other
+    change is a problem: a digit, a verdict word, an inserted or deleted
+    line, or a label left or put back elsewhere.
     """
+    # Import here: only this check uses difflib.
     import difflib
 
     old = preliminary.split("\n")
@@ -3674,16 +4094,24 @@ def verify_label_diff(
     return problems
 
 
-TITLE_LINES = 2  # the title has two lines (one run of ink rows each)
+# Number of lines of a figure title. Each line is one run of rows with ink.
+TITLE_LINES = 2
 
 
 def title_band_end(image) -> int:
     """Return the number of top rows that hold the title of a figure image.
 
-    The band runs from row 0 to the end of the second run of rows that hold
-    ink (a non-white pixel), the two lines of the title. Measured on the
-    committed figures: F1 rows 16 to 47, F2 34 to 65, F3 21 to 52.
+    The band goes from row 0 to the end of the second run of rows with ink
+    (a pixel that is not white). These runs are the two lines of the
+    title. On the committed figures, the bands are F1 rows 16 to 47, F2 34
+    to 65 and F3 21 to 52.
+
+    Returns
+    -------
+    int
+        The row after the band, or 0 if the image has no title band.
     """
+    # Import here: only the check of the promoted figures uses NumPy.
     import numpy as np
 
     ink = ~(image[..., :3] == 1.0).all(axis=-1).all(axis=-1)
@@ -3701,10 +4129,12 @@ def title_band_end(image) -> int:
 def verify_title_only(original_png: Path, promoted_png: Path) -> list[str]:
     """Return problems unless two figure PNGs differ only in the title band.
 
-    Reads both files as arrays (matplotlib ``imread``). The band is taken
-    from the original image (``title_band_end``). Outside the band the pixel
-    arrays must be exactly equal (tolerance zero); inside they must differ.
+    The function reads both files as arrays (matplotlib ``imread``). The
+    band comes from the original image (``title_band_end``). Outside the
+    band, the pixel arrays must be exactly equal (tolerance zero). Inside
+    the band, they must differ.
     """
+    # Import here: only the check of the promoted figures uses these.
     import numpy as np
     from matplotlib import image as mpimg
 
@@ -3725,6 +4155,7 @@ def verify_title_only(original_png: Path, promoted_png: Path) -> list[str]:
     return problems
 
 
+# File names of the figures F1 to F3, without the extension.
 FIGURE_FILES = ["F1_primary", "F2_secondary", "F3_crosscheck"]
 
 
@@ -3733,9 +4164,15 @@ def render_promoted_figures(
 ) -> list[Path]:
     """Render F1 to F3 with the promoted title into ``out_dir``.
 
-    The sources are those of the preliminary build (hash-checked through its
-    ``sources.json``); only the title differs. Raises ``ToolError`` on any
-    problem, including a pre-promotion word in a figure text.
+    The sources are those of the preliminary build, with the hashes of its
+    ``sources.json`` checked. Only the title differs.
+
+    Raises
+    ------
+    ToolError
+        If a source check fails.
+    FigureLabelError
+        If a figure text holds a pre-promotion word.
     """
     record, constants, sources = load_sources(directory, stem, override)
     seed_id = walk(sources["official"], "provenance/seed_id")
@@ -3756,12 +4193,22 @@ def render_promoted_figures(
 def promote(args: argparse.Namespace) -> int:
     """Write the promoted copy of a document and check the difference.
 
-    With figures (the default when the document has image links) the three
-    findings figures are re-rendered with the promoted title into
-    ``<out stem>.figures`` next to ``--out``. Exit codes: 0 success; 1 a
-    machine check failed (nothing is left behind); 2 an input or usage
-    error (nothing written).
+    With figures (the default when the document has image links), the
+    tool renders the three findings figures again with the promoted title,
+    into ``<out stem>.figures`` next to ``--out``.
+
+    Returns
+    -------
+    int
+        0 for success, or 1 if a machine check failed (nothing is left
+        behind).
+
+    Raises
+    ------
+    ToolError
+        For an input or usage error (exit code 2, nothing written).
     """
+    # Import here: only this command moves and deletes directories.
     import shutil
 
     src, dst = Path(args.document), Path(args.out)
@@ -3798,8 +4245,8 @@ def promote(args: argparse.Namespace) -> int:
     }
     created: list[Path] = []
     try:
-        # the temporary directory is beside the output, so the final move is
-        # a rename on one filesystem (review R2)
+        # The temporary directory is beside the output, so the final move
+        # is a rename on one filesystem.
         with tempfile.TemporaryDirectory(dir=dst.parent) as tmp:
             problems: list[str] = []
             if with_figures:
@@ -3818,14 +4265,17 @@ def promote(args: argparse.Namespace) -> int:
                     else:
                         problems += verify_title_only(original, png)
             if not problems:
-                with dst.open("x") as handle:  # O_EXCL: never follows a link
+                # Mode "x" opens with O_EXCL, which never follows a link.
+                with dst.open("x") as handle:
                     handle.write("\n".join(lines))
                 created.append(dst)
                 problems += verify_label_diff(
                     pre, dst.read_text(), src_stem, dst_stem
                 )
             if not problems and with_figures:
-                created.append(figures_dst)  # cleaned up if the move fails
+                # Added before the move, so the cleanup removes it if the
+                # move fails.
+                created.append(figures_dst)
                 shutil.move(str(new_dir), str(figures_dst))
     except BaseException:
         for path in created:
@@ -3843,7 +4293,8 @@ def promote(args: argparse.Namespace) -> int:
         )
         return 1
     after = {p: p.read_bytes() for p in before}
-    if after != before:  # cannot happen: nothing here writes to them
+    # This cannot occur, because nothing here writes to these files.
+    if after != before:
         raise ToolError("a preliminary file changed")
     kept = sum(1 for line in lines if RESIDUAL_LABEL.search(line))
     print(

@@ -1,79 +1,126 @@
 #!/usr/bin/env python3
-"""Rehearsal diagnostics D1 to D6 from ``results.json`` and the per-state dump
-(WU-0003.8).
+"""Print the rehearsal diagnostics D1 to D6 of a finished development run.
 
-Before the final run the study must choose a bootstrap block length and a number
-of Monte Carlo draws M. This tool gives the numbers behind those choices. It
-reads a finished rehearsal run (a ``results.json`` plus the per-state arrays
-that the run saved, called the "dump") and prints six diagnostics, D1 to D6,
-plus the Levenberg-Marquardt readings of C4. It is DEVELOPMENT only: it is
-conditional on one realization, it never touches the sealed seed, and it is not
-a hypothesis test. **It needs owner review before freeze** because it feeds the
-block-length and M decisions.
+Before the final run, the study chooses a bootstrap block length and a
+number M of Monte Carlo noise draws. The study design is
+docs/study/proposal_and_methods_v3.md (v3). This tool gives the numbers
+behind the two choices. It reads a finished *rehearsal* run: a
+``results.json`` and the per-state arrays that the run saved (the *dump*).
+It prints six diagnostics, D1 to D6, and the Levenberg-Marquardt (LM) fit
+readings of report section C4. The tool is for development only. Its
+numbers come from one realization, it never reads the sealed seed, and it
+is not a hypothesis test. The owner reviews it before the freeze, because
+it supports the block-length and M decisions.
 
-The tool is read-only on run directories and is not imported by the package.
-``tools/rehearsal_common.py`` supplies the shared report, dump reader and
-seed-id helpers; ``tools/rehearsal_report.py`` is its sibling. The tests are in
-``tests/unit/test_tools_rehearsal_diagnostics.py``. Usage::
+The tool only reads run directories, and the package does not import it.
+``tools/rehearsal_common.py`` holds the report, dump reader and seed-id
+code that this tool shares with ``tools/rehearsal_report.py``. The tests
+are in ``tests/unit/test_tools_rehearsal_diagnostics.py``. Usage::
 
     .venv/bin/python -I tools/rehearsal_diagnostics.py RUN [--states DIR]
         [--systems S ...] [--json OUT] [--seed N] [--resamples B]
         [--permutations P]
 
-``RUN`` is a ``results.json`` or the directory that holds it. The dump of each
-system is ``<dir>/states/<system>.npz`` (schema ``lpcstudy.states/1``; see the
-module docstring of ``lpcstudy/dump.py``; ``--states`` overrides the folder).
-Every recorded seed id (``config.seed_id``, ``provenance.seed_id``,
-``provenance.seed_kind == "development"`` and each dump's ``meta/seed_id``) must
-be present, must agree, and must be a development seed ``DEV-n``; otherwise the
-run is refused (exit 2).
+``RUN`` is a ``results.json`` or the directory that holds it. The dump of
+each system is ``<dir>/states/<system>.npz``, schema ``lpcstudy.states/1``
+(the module docstring of ``lpcstudy/dump.py`` gives the schema).
+``--states`` sets a different folder. The tool refuses the run (exit 2)
+unless every recorded seed id is present, all agree, and each is a
+development seed ``DEV-n``. The recorded seed ids are ``config.seed_id``,
+``provenance.seed_id``, ``provenance.seed_kind == "development"`` and the
+``meta/seed_id`` of each dump.
 
-What it computes (plan amendment 2, B1 item 7 as amended; mathematics check
-``docs/agent/notes/2026-10-14-math-wu0003.md``, M3 to M5):
+The definitions come from the rehearsal plan,
+docs/agent/records/work/WU-0003-dev-rehearsal.md, and from sections M3 to
+M6 of the mathematics note, docs/agent/notes/2026-10-14-math-wu0003.md.
+The *influence series* of a criterion has one number per test state, in
+time order: the first-order change of the statistic from that state.
+*CP* is the analog forecaster (context parroting). It copies the future
+of the nearest past delay vector. *PLP* is the physics-based forecaster
+(latent-state propagation). It estimates the hidden state, then integrates
+the known equations. ``e_C`` and ``e_P`` are their forecast errors against
+the noise-free truth. The *best weight* on CP, ``w*``, is ``clip(u, 0, 1)``,
+with ``u`` the unclipped minimizer. It minimizes the mean squared error of
+``w e_C + (1 - w) e_P`` over the noise draws (Theorem P1, v3).
 
-* **D1.** The influence series of every criterion (one number per test state
-  that says how hard that state pulls on the statistic), its autocorrelation at
-  lags 1 to 10 (how much neighboring states in time resemble each other) and
-  what that implies for the coverage of the intervals.
-* **D2.** The exact moving-block variance ``V*(b)`` of each series for block
-  lengths 5, 10 and 20, the A5 rule on their ratios, the acf-implied factor
-  beta5, and a pooled permutation test. By owner ruling OF-3 (2026-10-17) the
-  pooled permutation reading alone decides whether "block length 5 is a design
-  question". A report-only "block-sensitive" label shows which primary verdicts
-  would change if each interval were widened for a longer block.
-* **D3.** The spread (log-SD) of the per-state evaluation MSE for the rules A1
-  to A5, projected to E = 4 evaluation draws.
-* **D4.** Split-half reliability of the unclipped optimal weight, and the
-  resulting attenuation of the H2a(ii) partial correlation.
-* **D5.** The finite-M bias of the H2a(i) median range, by split-half Richardson
-  extrapolation, and the V4 three-level check.
-* **D6.** The same extrapolation for H2b(ii), and ``f_b``, the share of states
-  whose optimum lies near a clip bound.
-* **C4.** Levenberg-Marquardt (LM) fit readings against the bands of note M6. A
-  value outside its band is a FINDING and never a failure.
+* **D1.** The influence series of each criterion, its autocorrelation
+  function (acf) at lags 1 to 10, and the interval coverage that the acf
+  implies. The acf says how much neighboring states in time resemble each
+  other.
+* **D2.** The exact moving-block variance ``V*(b)`` of each series for
+  block lengths 5, 10 and 20, the ratio rule on these variances (printed
+  as "A5 rule"), the factor beta5 from the acf, and a pooled permutation
+  test. By owner ruling, only the pooled permutation reading decides if
+  "block length 5 is a design question". See DEC-0030 item 8 (block-length
+  rulings) in docs/agent/records/decisions.md. A *block-sensitive* label,
+  for the report only, shows the primary verdicts that change if each
+  interval is widened for a longer block.
+* **D3.** The spread (log-SD) of the per-state evaluation mean squared
+  error (MSE) of the allocation rules A1 to A5 (v3, section 5), projected
+  to E = 4 evaluation draws.
+* **D4.** The split-half reliability of the unclipped best weight, and the
+  attenuation of the H2a(ii) partial correlation that follows from it.
+* **D5.** The bias from finite M of the H2a(i) median range, by
+  split-half Richardson extrapolation, and the three-level check of
+  validation V4 (v3, section 6: w* is converged at M = 200).
+* **D6.** The same extrapolation for H2b(ii), and ``f_b``, the fraction
+  of states with a best weight near a clip bound.
+* **C4.** The LM fit readings against the bands of section M6 of the
+  mathematics note. A value outside its band is a FINDING, never a failure.
 
-A missing array, a schema other than ``lpcstudy.states/1``, ``/2`` or ``/3``, a
-non-finite half-width, a series that cannot be formed, or an unexpected
-exception (an "INTERNAL ERROR" line that names the place) prints ``not
-computable: <what>: <why>``. Nothing is skipped or replaced, and the rest of the
-report is still computed. Where the results file holds the statistic that a
-series is the influence of, the tool recomputes it from the dump and prints
-MATCH or MISMATCH; a mismatch is a defect of the dump or of this tool.
+The hypotheses are those of v3, section 2. H2a is "separation: once the
+seeds are fixed, w* does not depend on horizon or instability". Its part
+(i) is the median range of w* over horizons, part (ii) the partial
+correlation with the instability. H2b is "w* rises with noise level, and
+with library size below saturation". Its part (i) is the rank correlation
+with the noise level, part (ii) the change from library size 10^3 to 10^4.
+H3c is "a few regimes cost almost nothing against the closed form". H1a
+is "the analog seed shrinks with library size as nearest-neighbor theory
+predicts". The other v3 titles are:
+
+* H1b: "PLP error = seed x amplifier".
+* H1c: "horizon law: horizon grows with log tolerance at rate 1/Lambda".
+* H1d: "deployable estimates of recurrence, observability and instability
+  track their exact values".
+* H2c: "the closed-form allocator beats a global weight and the better
+  single forecaster".
+* H2d: "the closed form is within 10% of a learned allocator".
+* H2e: "noise matching: CP and PLP errors become correlated as the library
+  grows".
+* Q-N: "how much does N (noise sensitivity) add to the other three?".
+
+Some inputs give the line ``not computable: <what>: <why>``:
+
+* a missing array
+* a schema other than ``lpcstudy.states/1``, ``/2`` or ``/3``
+* a half-width that is not finite
+* a series that the tool cannot form
+* an unexpected exception (an "INTERNAL ERROR" line that names the place).
+
+The tool skips and replaces nothing, and it computes the rest of the report.
+Where the results file holds the statistic of a series, the tool computes
+the statistic again from the dump and prints MATCH or MISMATCH. A mismatch
+is a defect of the dump or of this tool.
 
 The bootstrap and permutation generators are ``make_rng(--seed, system,
-label)``. The default seed (``TOOL_SEED``) is a literal scratch seed, not a
-development or confirmatory seed, so a report is reproducible. The run's own
-seed is never read. Rerunning with another ``--seed``, ``--resamples`` or
-``--permutations`` to change a reading is not allowed; that is an owner
-question, and the report prints the options it used.
+label)``. The default seed ``TOOL_SEED`` is a literal scratch seed, not a
+development or confirmatory seed, so a report is reproducible. The tool
+never reads the seed of the run. Do not run the tool again with a
+different ``--seed``, ``--resamples`` or ``--permutations`` to change a
+reading. That is a question for the owner, and the report prints the
+options that it used.
 
-Exit codes: 0 if everything was computed and nothing mismatched; 1 for at least
-one MISMATCH (this takes precedence); 2 for unreadable input, a usage error, a
-refused run, an internal error, or at least one "not computable". The
-block-sensitive label's "block sensitivity not computable" rows are
-informational and do not count toward exit 2, but a part whose series could not
-be built is in the exit-2 list through the series. The report is always printed
-in full.
+Exit codes:
+
+* 0: the tool computed everything, and nothing mismatched.
+* 1: at least one MISMATCH. This code takes precedence.
+* 2: unreadable input, a usage error, a refused run, an internal error, or
+  at least one "not computable".
+
+The rows "block sensitivity not computable" of the block-sensitive label
+are information, and they do not count toward exit 2. But a part with a
+series that the tool cannot build is in the exit-2 list through that
+series. The tool always prints the full report.
 """
 
 from __future__ import annotations
@@ -99,7 +146,7 @@ if str(ROOT) not in sys.path:
 
 from lpcstudy.config import (
     PRESETS,
-)  # noqa: E402  (after the path line; no jax import)
+)  # noqa: E402  (after the path line, with no jax import)
 from lpcstudy.statistics import (
     block_resample_indices,
     criterion_verdict,
@@ -108,7 +155,7 @@ from lpcstudy.statistics import (
 common = sys.modules.get("rehearsal_common")
 if (
     common is None
-):  # the shared code of the two rehearsal tools (WU-0003.10), loaded by path
+):  # The code shared by the two rehearsal tools, loaded by its path.
     _SPEC = importlib.util.spec_from_file_location(
         "rehearsal_common", Path(__file__).with_name("rehearsal_common.py")
     )
@@ -120,8 +167,10 @@ if (
 EXIT_MISMATCH = common.EXIT_MISMATCH
 EXIT_INCOMPLETE = common.EXIT_INCOMPLETE
 SCHEMAS = common.SCHEMAS
-"""Accepted schema versions. ``/2`` adds the ``h1a/`` and ``h1c/`` groups and
-keeps every key of ``/1`` (the keys this tool reads are the same).
+"""Accepted dump schema versions.
+
+Version ``/2`` adds the groups ``h1a/`` and ``h1c/`` and keeps every key of
+``/1``. The keys that this tool reads are the same in both.
 """
 PRIMARY_LEVEL = common.PRIMARY_LEVEL
 DEFAULT_RESAMPLES, DEFAULT_PERMUTATIONS = 2000, 1000
@@ -137,22 +186,27 @@ COVERAGE = {
     "H2e": ((0.9427, 0.9782), (0.9311, 0.9736)),
     "H1d": ((0.9470, 0.9794), (0.9439, 0.9800)),
 }
-"""WU-0006 reference coverage at pilot n, per criterion: ``((phi = 0 at 95%, at
-1 - 0.05/3), (phi = 0.3 at 95%, at 1 - 0.05/3))``. Here phi is the latent
-serial correlation of the simulation (plan amendment 5, E2: cases C3, C7, C8,
-C4, C2, C5, C9, C6).
+"""Simulated reference coverage of each criterion at the pilot size.
+
+Each value is ``((phi = 0 at 95%, at 1 - 0.05/3), (phi = 0.3 at 95%, at
+1 - 0.05/3))`` (dimensionless). Here phi is the latent serial correlation
+of the simulation. The values are cases C3, C7, C8, C8, C4, C2, C5, C9 and
+C6 of the coverage study, docs/agent/notes/2026-10-11-math-wu0006.md.
 """
 TOOL_SEED = 20261018
-"""Default seed of the tool's own bootstrap and permutations (a literal scratch
-seed).
+"""Default seed of the bootstrap and permutations of this tool.
+
+It is a literal scratch seed.
 """
 LAGS = 10
-"""Largest autocorrelation lag printed."""
+"""Largest autocorrelation lag that the tool prints."""
 BLOCKS = (5, 10, 20)
-"""Block lengths of the moving-block variance ``V*(b)``."""
+"""Block lengths of the moving-block variance ``V*(b)``, in test states."""
 ACF_SMALL, ACF_LARGE = 0.15, 0.11
-"""``|acf(1)|`` thresholds for n <= 500 and n > 500 (M4: 3.4 standard errors at
-n = 500 and at n = 1000).
+"""Thresholds on ``|acf(1)|`` for n <= 500 and for n > 500 (dimensionless).
+
+Each is 3.4 standard errors, at n = 500 and at n = 1000. See section M4 of
+the mathematics note.
 """
 CASE_VALUE = {
     "H2b(i)": 0.30,
@@ -165,21 +219,27 @@ CASE_VALUE = {
     "H2a(ii)": 0.09,
     "H1d": 0.09,
 }
-"""Lag-1 autocorrelation of the influence series at a latent phi = 0.3, by
-criterion (M4.2, WU-0006 M2).
+"""Lag-1 autocorrelation of the influence series at a latent phi = 0.3.
+
+The value depends on the type of statistic of the criterion
+(dimensionless). See section M4.2 of the mathematics note.
 """
 RATIO_RULE = (1.1, 1.15)
-"""The A5 rule: it fires if ``V*(10)/V*(5)`` is above the first number or
+"""Thresholds of the ratio rule on the block variances (dimensionless).
+
+The rule fires if ``V*(10)/V*(5)`` is above the first number or
 ``V*(20)/V*(5)`` is above the second.
 """
 BETA_STRESS = 0.8685
-"""beta_5(0.3): the stress case already in the budget."""
+"""beta_5(0.3), the stress case in the uncertainty budget (dimensionless)."""
 UNION_NULL = {300: 0.210, 500: 0.164, 1000: 0.094}
-"""P(``V*(10)/V*(5) > 1.1`` or ``V*(20)/V*(5) > 1.15``) per series when there is
-no dependence, by series length (``m5_d5split.log``).
+"""Probability that the ratio rule fires on one series with no dependence.
+
+The probability is that of ``V*(10)/V*(5) > 1.1`` or
+``V*(20)/V*(5) > 1.15``, by series length (``m5_d5split.log``).
 """
 UNION_STRESS = {300: 0.401, 500: 0.425, 1000: 0.400}
-"""The same probability at phi = 0.3 (power)."""
+"""The same probability at phi = 0.3, which is the power of the rule."""
 VERDICT_RULES = {
     "H2a(i)": ((-math.inf, 0.1), (True, False)),
     "H2a(ii)": ((-0.1, 0.1), (False, False)),
@@ -188,20 +248,30 @@ VERDICT_RULES = {
     "H3c": ((-math.inf, 1.05), (True, True)),
     "H1a": ((0.75, 1.25), (True, True)),
 }
-"""Band and closed edges of each primary part's verdict. These are copies of the
-rules in ``lpcstudy.analysis`` (``H2A_RANGE_BAND`` with closed edges ``(True,
-False)``, ``H2A_PARTIAL_BAND`` ``(False, False)``, the one-sided ``(0, inf)``
-with ``(False, True)`` of H2b, ``H3C_BOUND`` and ``H1A_BAND``). That module
-is not imported because it needs the whole pipeline; a test compares the
-copies with it.
+"""Band and closed edges of the verdict of each primary part.
+
+These values are copies of the rules in ``lpcstudy.analysis``:
+
+* ``H2A_RANGE_BAND`` with closed edges ``(True, False)``
+* ``H2A_PARTIAL_BAND`` with ``(False, False)``
+* the one-sided band ``(0, inf)`` of H2b with ``(False, True)``
+* ``H3C_BOUND`` and ``H1A_BAND``.
+
+The tool does not import that module, because it needs the full pipeline.
+A test compares the copies with the module.
 """
 LOGSD_RULE = 1.5
-"""D3 reading: above this log-SD the C2h/C4h rows apply."""
+"""D3 reading: above this log-SD, the C2h and C4h rows apply."""
 PRIMARY_LEVEL_FACTOR = 1.014
-"""E hw(B = 2000)/E hw(B = 500) at 1 - 0.05/3 (M3, ``m3_bfactor.log``)."""
+"""Ratio of the mean half-width at B = 2000 to that at B = 500.
+
+The level is 1 - 0.05/3 (dimensionless). See section M3 of the
+mathematics note and ``m3_bfactor.log``.
+"""
 RICHARDSON = 1.0 / (math.sqrt(2.0) - 1.0)
-"""1/(2^(1/2) - 1) = 2.4142: the order-1/2 Richardson factor from M = 100 to M =
-200.
+"""Richardson factor of order 1/2 from M = 100 to M = 200 (dimensionless).
+
+The value is 1/(2^(1/2) - 1) = 2.4142.
 """
 WEIGHT_BINS = (
     ("w=0", 0.0, 0.0, True, True),
@@ -210,46 +280,49 @@ WEIGHT_BINS = (
     ("0.9<w<1", 0.9, 1.0, False, False),
     ("w=1", 1.0, 1.0, True, True),
 )
-"""Bins of ``w`` for ``f_b``: label, edges and whether each edge is included."""
+"""Bins of ``w`` for ``f_b``: a label, two edges, and if each edge is in."""
 H2B_LIBRARY = (1_000, 10_000)
-"""The two library sizes whose weights H2b(ii) compares."""
+"""The two library sizes with the weights that H2b(ii) compares."""
 H2E_LIBRARY = (1_000, 100_000)
-"""The two library sizes whose errors H2e compares."""
+"""The two library sizes with the errors that H2e compares."""
 QN_TARGETS = ("logit_w_interior", "w_zero_indicator", "log_horizon")
-"""The Q-N targets, in the order of the dump."""
+"""The targets of Q-N, in the order of the dump."""
 RULES_LOGSD = ("A1", "A2", "A3", "A4", "A5")
-"""The forecasting rules whose per-state MSE spread D3 reports."""
+"""The allocation rules with the per-state MSE spread that D3 reports."""
 NOT_TABULATED = {
     "H1a": "coverage not tabulated (no WU-0006 case for H1a); "
     "phi = 0 reading only",
     "H1c": "coverage not tabulated; phi = 0 reading only",
 }
-"""Coverage text for criteria that WU-0006 did not tabulate."""
+"""Coverage text for the criteria that the coverage study did not tabulate."""
 PRIMARY_CRITERIA = ("H2a(i)", "H2a(ii)", "H2b(i)", "H2b(ii)", "H3c", "H1a")
-"""The familywise set (F3): the 18 primaries plus H1a, 24 series at the pilot.
+"""The familywise set: the 18 primary series plus H1a.
+
+At the pilot, the set has 24 series.
 """
 NAMED_WHEN_MISSING = ("H1a", "H1c")
-"""Criteria named in the summary when they are not computable (plan amendment 5,
-E1).
-"""
+"""Criteria that the summary names when the tool cannot compute them."""
 H1A_BOUNDS = (0.01, 10.0)
 """Bounds of the fitted exponent ``2/d`` in the production H1a fit."""
 H1A_BOUND_TOL = 1e-6
-"""How close to a bound an exponent counts as being at the bound."""
+"""Largest distance of an exponent from a bound that counts as "at it"."""
 H1A_LO = np.array([-50.0, H1A_BOUNDS[0], -60.0])
 """Lower bounds of the three fit parameters, as in production."""
 H1A_HI = np.array([50.0, H1A_BOUNDS[1], 10.0])
 """Upper bounds of the three fit parameters, as in production."""
 HALL_SHEATHER = 1.96 ** (2.0 / 3.0) * (1.5 / (2.0 * math.pi)) ** (1.0 / 3.0)
-"""0.97157: the Hall-Sheather bandwidth constant, ``h = HALL_SHEATHER n^(-1/3)``
-(MA-1 section 5).
+"""Hall-Sheather bandwidth constant, 0.97157 (dimensionless).
+
+The bandwidth is ``h = HALL_SHEATHER n^(-1/3)``. See section 5 of the H1a
+influence note, docs/agent/notes/2026-10-14-math-wu0003-ma1.md.
 """
 REFIT_TOLERANCE = 4e-5
-"""The a-priori bound on the production fit's stopping noise, as a fraction of
-the interval scale.
+"""Prior bound on the stopping noise of the production fit.
+
+The bound is a fraction of the interval scale (dimensionless).
 """
 HESSIAN_COND_MAX = 1e8
-"""Largest condition number of the fit Hessian that is still trusted."""
+"""Largest condition number of the fit Hessian that the tool trusts."""
 H1A_MIN_STATES = 8
 """Fewest states for which the density bandwidth is defined."""
 H1D_ROWS = (
@@ -258,16 +331,16 @@ H1D_ROWS = (
     ("growth", 2, "Lambda_bar"),
     ("nhat", 3, "N"),
 )
-"""H1d pairs: name, column of ``core/profile`` and the dumped oracle array. Each
-column is a strictly increasing transform of the proxy of the first
-evaluation draw (``log(x/rho)``, ``log(x/rho)``, ``x steps_per_lyapunov``,
-``log(x + c)``); Spearman correlation ignores such transforms.
+"""H1d pairs: a name, a column of ``core/profile``, a dumped oracle array.
+
+Each column is a strictly increasing transform of the proxy of the first
+evaluation draw: ``log(x/rho)``, ``log(x/rho)``, ``x steps_per_lyapunov``
+and ``log(x + c)``. The Spearman correlation does not change under such
+transforms.
 """
 
 
-# ----------------------------------------------------------------------------
-# errors and the report
-# ----------------------------------------------------------------------------
+# Errors and the report.
 NotComputable = common.NotComputable
 Missing = common.Missing
 Refused = common.Refused
@@ -275,21 +348,23 @@ Refused = common.Refused
 
 @dataclass
 class Report(common.Report):
-    """The shared report plus this tool's own records.
+    """Hold the shared report and the records of this tool.
 
-    The shared part holds the lines, the "not computable" and mismatch lists,
-    and the numbers for ``--json``.
+    The shared part holds the lines, the lists of "not computable" items and
+    mismatches, and the numbers for ``--json``.
     """
 
     findings: list[str] = field(default_factory=list)
-    """Readings outside a band (C4): information, no effect on the exit code."""
-    uncomputed: list[tuple[str, bool]] = field(default_factory=list)
-    """``(name, primary)`` of every series or criterion that was not computed
-    (R13, plan E1).
+    """Readings outside a band (C4). They are information only.
+
+    They have no effect on the exit code.
     """
+    uncomputed: list[tuple[str, bool]] = field(default_factory=list)
+    """``(name, primary)`` of each series or criterion not computed."""
     series_log: list[dict] = field(default_factory=list)
-    """One entry per series with an acf (and its A5 trigger), for the run-level
-    D1/D2 lines (R7).
+    """One entry for each series with an acf, and its ratio-rule trigger.
+
+    The run-level D1 and D2 lines use these entries.
     """
 
 
@@ -299,21 +374,19 @@ dig = common.dig
 fmt = common.fmt
 
 
-# ----------------------------------------------------------------------------
-# numerics: autocorrelation, block variances, beta_5, trigamma
-# ----------------------------------------------------------------------------
+# Numerics: autocorrelation, block variances, beta_5 and trigamma.
 def acf(values: np.ndarray, max_lag: int = LAGS) -> np.ndarray:
-    """Sample autocorrelation at lags 1 to ``max_lag`` (centered, divided by the
-    lag-0 sum).
+    """Return the sample autocorrelation at lags 1 to ``max_lag``.
 
-    The autocorrelation at lag k says how strongly the series at time t
-    resembles the series at time t + k.
+    The series is centered, and each lag sum is divided by the lag-0 sum.
+    The autocorrelation at lag k says how much the series at time t is
+    similar to the series at time t + k.
 
     Raises
     ------
     NotComputable
-        If the series is constant, has an infinite or NaN entry, or has at most
-        ``max_lag`` entries.
+        If the series is constant, has an infinite or NaN entry, or has at
+        most ``max_lag`` entries.
     """
     x = np.asarray(values, dtype=float)
     if x.size <= max_lag:
@@ -333,13 +406,17 @@ def acf(values: np.ndarray, max_lag: int = LAGS) -> np.ndarray:
 
 
 def block_variance(values: np.ndarray, block: int) -> float:
-    """``V*(b) = b * var`` (ddof 0) of the ``n - b + 1`` overlapping block
-    means.
+    """Return ``V*(b) = b * var`` of the ``n - b + 1`` overlapping block means.
 
-    This is the exact moving-block bootstrap variance of the mean (no resampling
-    noise). D2 reads the ratios of it across ``b``: if longer blocks give a
-    larger variance, neighboring states are dependent and block length 5 may be
-    too short.
+    The variance uses ddof 0. ``V*(b)`` is the exact moving-block bootstrap
+    variance of the mean, with no resampling noise. D2 reads its ratios
+    across ``b``. If longer blocks give a larger variance, neighboring states
+    are dependent, and it is possible that block length 5 is too short.
+
+    Raises
+    ------
+    NotComputable
+        If ``block`` is less than 1 or more than the series length.
     """
     x = np.asarray(values, dtype=float)
     if block < 1 or block > x.size:
@@ -351,8 +428,9 @@ def block_variance(values: np.ndarray, block: int) -> float:
 
 
 def block_variances(matrix: np.ndarray, block: int) -> np.ndarray:
-    """``V*(b)`` of every row of a matrix (the permutation null), by cumulative
-    sums.
+    """Return ``V*(b)`` of each row of a matrix, from cumulative sums.
+
+    The rows are the permutations of the null distribution.
     """
     x = np.asarray(matrix, dtype=float)
     x = x - x.mean(axis=1, keepdims=True)
@@ -363,40 +441,43 @@ def block_variances(matrix: np.ndarray, block: int) -> np.ndarray:
 
 
 def _beta_poly(phi: float) -> float:
-    """The AR(1) polynomial ``1 + 2 sum_{k<5} (1 - k/5) phi^k`` shared by beta5
-    and its slope.
+    """Return the AR(1) polynomial ``1 + 2 sum_{k<5} (1 - k/5) phi^k``.
+
+    ``beta_five`` and ``beta_five_slope`` use it.
     """
     return 1.0 + 2.0 * sum((1.0 - k / 5.0) * phi**k for k in range(1, 5))
 
 
 def beta_five(phi: float) -> float:
-    """Block-5 variance factor for an AR(1) series with correlation ``phi``.
+    """Return the block-5 variance factor of an AR(1) series.
 
-    The factor is ``[1 + 2 sum_{k<5} (1 - k/5) phi^k] (1 - phi)/(1 + phi)``. It
-    is how much a block of length 5 underestimates the long-run variance.
+    The factor is ``[1 + 2 sum_{k<5} (1 - k/5) phi^k] (1 - phi)/(1 + phi)``,
+    with ``phi`` the lag-1 correlation. It is the fraction of the long-run
+    variance that a block of length 5 gives (dimensionless).
     """
     return _beta_poly(phi) * (1.0 - phi) / (1.0 + phi)
 
 
 def beta_five_slope(phi: float) -> float:
-    """Derivative of ``beta_five`` in phi (analytic)."""
+    """Return the analytic derivative of ``beta_five`` with respect to phi."""
     poly = _beta_poly(phi)
     dpoly = 2.0 * sum(k * (1.0 - k / 5.0) * phi ** (k - 1) for k in range(1, 5))
     return dpoly * (1.0 - phi) / (1.0 + phi) - 2.0 * poly / (1.0 + phi) ** 2
 
 
 def trigamma(z: float) -> float:
-    """``psi'(z)``, the trigamma function (scipy's polygamma of order 1)."""
+    """Return ``psi'(z)``, the trigamma function (polygamma of order 1)."""
     return float(special.polygamma(1, z))
 
 
-# ----------------------------------------------------------------------------
-# influence series (M4.1); each is the influence at z_i, 0 outside the domain
-# ----------------------------------------------------------------------------
+# Influence series (section M4.1 of the mathematics note). Each series is
+# the influence at the state z_i, and 0 outside the domain.
 def _domain(
     values: np.ndarray, domain: np.ndarray | None
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Check ``values`` against an optional boolean ``domain`` mask.
+    """Make sure that ``values`` agree with an optional boolean ``domain``.
+
+    Returns the values as floats and the mask (all True if None).
 
     Raises
     ------
@@ -425,13 +506,13 @@ def _domain(
 def psi_sign(
     values: np.ndarray, domain: np.ndarray | None = None
 ) -> np.ndarray:
-    """Rank score of a median: ``1{v < m} + 1/2 1{v = m} - 1/2`` inside the
-    domain, 0 outside.
+    """Return the rank score of a median, ``1{v < m} + 1/2 1{v = m} - 1/2``.
 
-    Here ``m`` is the median of the domain values; the mid-rank rule handles
-    ties and the atom at 0. The score is minus the influence of the median times
-    the density at ``m``. The autocorrelation and the variance ratios do not
-    depend on that factor or its sign. The score sums to 0.
+    The score is 0 outside the domain. Here ``m`` is the median of the
+    values in the domain. The mid-rank rule handles ties and the atom at 0.
+    The score is minus the influence of the median, times the density at
+    ``m``. The autocorrelation and the variance ratios do not depend on that
+    factor or its sign. The score sums to 0.
     """
     v, dom = _domain(values, domain)
     m = float(np.median(v[dom]))
@@ -444,7 +525,7 @@ def psi_sign(
 def psi_mean(
     values: np.ndarray, domain: np.ndarray | None = None
 ) -> np.ndarray:
-    """Influence of a mean: ``v_i - mean`` inside the domain, 0 outside."""
+    """Return the influence of a mean: ``v_i - mean`` in the domain, else 0."""
     v, dom = _domain(values, domain)
     out = np.zeros(v.shape)
     out[dom] = v[dom] - v[dom].mean()
@@ -456,7 +537,9 @@ def psi_ratio(
     denominator: np.ndarray,
     domain: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Influence of ``mean(a)/mean(b)``: ``(a_i - R b_i)/mean(b)`` (H3c, H2d).
+    """Return the influence of the ratio of means ``R = mean(a)/mean(b)``.
+
+    The influence is ``(a_i - R b_i)/mean(b)``. H3c and H2d use this form.
 
     Raises
     ------
@@ -475,7 +558,7 @@ def psi_ratio(
 
 
 def residuals(values: np.ndarray, controls: np.ndarray) -> np.ndarray:
-    """Least-squares residuals of ``values`` on ``[1, controls]``."""
+    """Return the least-squares residuals of ``values`` on ``[1, controls]``."""
     design = np.column_stack([np.ones(len(values)), controls])
     return values - design @ np.linalg.lstsq(design, values, rcond=None)[0]
 
@@ -486,18 +569,18 @@ def psi_partial_corr(
     controls: np.ndarray,
     domain: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float]:
-    """Influence of the partial correlation given ``[1, controls]`` (H2a(ii)),
-    and its value.
+    """Return the influence and value of a partial correlation (H2a(ii)).
 
-    The formula is ``psi_i = e_y e_x/(s_y s_x) - (r/2)(e_y^2/s_y^2 +
-    e_x^2/s_x^2)``. Here ``e`` are the residuals of ``y`` and ``x`` on ``[1,
-    Q]`` and ``s^2`` their second moments over the domain; the series is 0
-    outside the domain.
+    The correlation is given ``[1, controls]``. The formula is
+    ``psi_i = e_y e_x/(s_y s_x) - (r/2)(e_y^2/s_y^2 + e_x^2/s_x^2)``. Here
+    ``e_y`` and ``e_x`` are the residuals of ``y`` and ``x`` on
+    ``[1, Q]``, and ``s^2`` are their second moments over the domain. The
+    series is 0 outside the domain.
 
     Raises
     ------
     NotComputable
-        If too few states are in the domain or the target or variable is
+        If the domain has too few states, or the target or variable is
         constant.
     """
     y, dom = _domain(target, domain)
@@ -523,8 +606,15 @@ def psi_partial_corr(
 def psi_slope(
     x: np.ndarray, y: np.ndarray, domain: np.ndarray | None = None
 ) -> np.ndarray:
-    """Influence of the OLS slope: ``(x_i - xbar)(y_i - a - b x_i)/S_xx``
-    (``S_xx`` a mean).
+    """Return the influence of the ordinary least-squares slope.
+
+    The influence is ``(x_i - xbar)(y_i - a - b x_i)/S_xx``, with ``S_xx``
+    the mean of ``(x - xbar)^2``.
+
+    Raises
+    ------
+    NotComputable
+        If the regressor is constant.
     """
     xv, dom = _domain(x, domain)
     yv, _ = _domain(y, dom)
@@ -544,12 +634,16 @@ def psi_delta_r2(
     pred_four: np.ndarray,
     domain: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float]:
-    """Influence of ``R^2(F4) - R^2(F3)`` with the models held fixed, and its
-    value (Q-N).
+    """Return the influence and value of ``R^2(F4) - R^2(F3)`` (Q-N).
 
-    Inside the domain, ``psi_i = [(y - f3)^2 - (y - f4)^2 - Delta (y - ybar)^2]
-    / mean (y - ybar)^2``, where ``Delta`` is the difference of the two R^2
-    values.
+    The two models stay fixed. In the domain, ``psi_i = [(y - f3)^2 -
+    (y - f4)^2 - Delta (y - ybar)^2] / mean (y - ybar)^2``. Here ``Delta``
+    is the difference of the two R^2 values.
+
+    Raises
+    ------
+    NotComputable
+        If the target is constant.
     """
     yv, dom = _domain(y, domain)
     f3, _ = _domain(pred_three, dom)
@@ -568,24 +662,21 @@ def psi_delta_r2(
 def psi_spearman(
     x: np.ndarray, y: np.ndarray, domain: np.ndarray | None = None
 ) -> tuple[np.ndarray, float]:
-    """Influence of the Spearman correlation at the empirical measure, and its
-    value (H1d).
+    """Return the influence and value of the Spearman correlation (H1d).
 
-    Let ``a_j = F(x_j) = (#{x < x_j} + #{x = x_j}/2)/n`` and ``b_j = G(y_j)`` be
-    the mid-distribution functions (affine functions of the average ranks). Then
-    ``rho = (T - 1/4)/sqrt((S_F - 1/4)(S_G - 1/4))`` with ``T = mean(ab)``,
-    ``S_F = mean(a^2)`` and ``S_G = mean(b^2)``; the means of ``a`` and ``b``
-    are exactly 1/2. The Gateaux derivative at the point ``i`` (the response to
-    adding weight at that point), which includes the change of the ranks
-    themselves, is
+    The influence is at the empirical measure, and 0 outside the domain.
+    The mid-distribution values ``a_j = (#{x < x_j} + #{x = x_j}/2)/n``
+    and ``b_j`` (the same for ``y``) are affine in the average ranks.
+    Their means are exactly 1/2. Then
+    ``rho = (T - 1/4)/D``, ``D = sqrt((S_F - 1/4)(S_G - 1/4))``, with
+    ``T = mean(ab)``, ``S_F = mean(a^2)`` and ``S_G = mean(b^2)``. The
+    Gateaux derivative at state ``i`` includes the change of the ranks:
 
-    ``dT = a_i b_i + mean_j(c^x_ij b_j) + mean_j(a_j c^y_ij) - 3 T``, ``dS_F =
-    a_i^2 + 2 mean_j(c^x_ij a_j) - 3 S_F`` (likewise ``dS_G``), ``psi_i = dT/D -
-    (rho/2)(dS_F/(S_F - 1/4) + dS_G/(S_G - 1/4))``,
+    * ``dT = a_i b_i + mean_j(c^x_ij b_j) + mean_j(a_j c^y_ij) - 3 T``
+    * ``dS_F = a_i^2 + 2 mean_j(c^x_ij a_j) - 3 S_F``, and ``dS_G`` the same
+    * ``psi_i = dT/D - (rho/2)(dS_F/(S_F - 1/4) + dS_G/(S_G - 1/4))``.
 
-    with ``c^x_ij = 1{x_i < x_j} + 1{x_i = x_j}/2`` and ``D`` the denominator.
-    The cost is O(n^2). The series is 0 outside the domain. Spearman is
-    invariant to strictly increasing transforms of ``x`` and ``y``.
+    Here ``c^x_ij = 1{x_i < x_j} + 1{x_i = x_j}/2``. The cost is O(n^2).
 
     Raises
     ------
@@ -627,11 +718,11 @@ def psi_spearman(
 def per_state_spearman(
     levels: np.ndarray, values: np.ndarray
 ) -> tuple[np.ndarray, int]:
-    """Spearman correlation of each row of ``values`` with ``levels`` (average
-    ranks).
+    """Return the Spearman correlation of each row of ``values`` and ``levels``.
 
-    A constant row scores 0 by convention. Returns the correlations and the
-    number of rows scored 0 by that convention (H2b(i)).
+    The ranks are average ranks. A constant row scores 0 by convention.
+    Returns the correlations and the number of rows that score 0 by that
+    convention (H2b(i)).
     """
     ranks = sps.rankdata(values, axis=1)
     lev = sps.rankdata(levels)
@@ -644,8 +735,9 @@ def per_state_spearman(
 
 
 def _spread(weights: np.ndarray, leading: np.ndarray) -> np.ndarray:
-    """Largest minus smallest weight over the flagged (leading) horizons of each
-    state.
+    """Return the largest minus the smallest weight over the leading horizons.
+
+    The result has one value for each state (row).
     """
     high = np.where(leading, weights, -np.inf).max(axis=1)
     low = np.where(leading, weights, np.inf).min(axis=1)
@@ -655,10 +747,12 @@ def _spread(weights: np.ndarray, leading: np.ndarray) -> np.ndarray:
 def leading_ranges(
     weights: np.ndarray, small: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """H2a(i): range of ``w`` over the leading small-error horizons.
+    """Return the range of ``w`` over the leading small-error horizons (H2a(i)).
 
-    A state is eligible when at least two leading horizons exist. Returns
-    ``(range with NaN for ineligible states, eligible mask, leading mask)``.
+    The *leading* horizons of a state are the horizons before the first
+    horizon with a large error. A state is eligible if it has at least two
+    leading horizons. Returns the range (NaN for an ineligible state), the
+    eligible mask and the leading mask.
     """
     leading = np.cumprod(np.asarray(small, dtype=bool), axis=1).astype(bool)
     length = leading.sum(axis=1)
@@ -671,15 +765,18 @@ def leading_ranges(
 
 
 def segment_ranges(weights: np.ndarray, leading: np.ndarray) -> np.ndarray:
-    """Range of ``w`` over a fixed set of leading horizons (the 200-draw
-    segments); NaN if the set is empty.
+    """Return the range of ``w`` over a fixed set of leading horizons.
+
+    The weights come from the 200-draw segments. The range is NaN if the set
+    is empty.
     """
     return np.where(leading.any(axis=1), _spread(weights, leading), np.nan)
 
 
 def quadratic_controls(seeds: np.ndarray) -> np.ndarray:
-    """``[x1, x2, x1^2, x2^2, x1 x2]`` of the log seed ratios, centered on the
-    sample mean.
+    """Return ``[x1, x2, x1^2, x2^2, x1 x2]`` of the log seed ratios.
+
+    The ratios are centered on their sample mean before the products.
     """
     x = np.asarray(seeds, dtype=float)
     x = x - x.mean(axis=0)
@@ -691,8 +788,12 @@ def quadratic_controls(seeds: np.ndarray) -> np.ndarray:
 def weight_from_moments(
     e_c: np.ndarray, e_p: np.ndarray, cross: np.ndarray
 ) -> np.ndarray:
-    """The clipped oracle weight ``(E_P - C)/max(E_C + E_P - 2C, 1e-300)`` (as
-    the package).
+    """Return the clipped oracle weight ``(E_P - C)/max(kappa, 1e-300)``.
+
+    ``E_C``, ``E_P`` and ``C`` are ``E[e_C^2]``, ``E[e_P^2]`` and
+    ``E[e_C e_P]`` over the noise draws (squared error units). The curvature
+    is ``kappa = E_C + E_P - 2C``. The arithmetic is that of the package
+    (Theorem P1, v3).
     """
     curv = e_c + e_p - 2.0 * cross
     return np.clip((e_p - cross) / np.maximum(curv, 1e-300), 0.0, 1.0)
@@ -701,11 +802,10 @@ def weight_from_moments(
 def unclipped_optimum(
     e_c: np.ndarray, e_p: np.ndarray, cross: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """The unclipped optimal weight ``u = (E_P - C)/c`` with ``c = E_C + E_P -
-    2C``.
+    """Return the unclipped best weight ``u = (E_P - C)/c`` and ``c``.
 
-    ``u`` is NaN where ``c <= 0`` (callers count those states). Returns ``(u,
-    c)``.
+    Here ``c = E_C + E_P - 2C`` is the curvature (Theorem P1, v3). ``u`` is
+    NaN where ``c <= 0``, and the callers count those states.
     """
     curv = e_c + e_p - 2.0 * cross
     good = curv > 0
@@ -715,26 +815,26 @@ def unclipped_optimum(
     )
 
 
-# ----------------------------------------------------------------------------
-# D1 and D2 readings
-# ----------------------------------------------------------------------------
+# D1 and D2 readings.
 def acf_threshold(n: int) -> float:
-    """The ``|acf(1)|`` threshold: 0.15 for n <= 500 and 0.11 above (M4: the
-    same 3.4 standard errors).
+    """Return the ``|acf(1)|`` threshold: 0.15 for n <= 500, else 0.11.
+
+    Both are 3.4 standard errors (section M4 of the mathematics note).
     """
     return ACF_SMALL if n <= 500 else ACF_LARGE
 
 
 def coverage_at(criterion: str, lag1: float) -> dict | None:
-    """The D1 coverage rule (plan amendments 5 E2 and 9 I1), or None where none
-    is tabulated.
+    """Return the D1 coverage of a criterion, or None if none is tabulated.
 
-    The coverage at lag-1 autocorrelation ``l`` is ``cov(l) = cov0 + (cov0.3* -
-    cov0) min(1, max(0, l / l_c))``, at 95% and at 1 - 0.05/3. It is
-    interpolated from ``l = 0`` (not from the threshold) with the anchor
-    ``cov0.3* = min(cov0, cov0.3)``, so that the printed coverage never rises
-    with ``l`` (only H1d at 98.3% has ``cov0.3 > cov0``). Above the case value
-    ``l_c`` there is no extrapolation: the coverage is "at most cov0.3*".
+    At lag-1 autocorrelation ``l``, the coverage is ``cov(l) = cov0 +
+    (cov0.3* - cov0) min(1, max(0, l / l_c))``, at 95% and at 1 - 0.05/3.
+    The interpolation starts at ``l = 0``, not at the threshold. The anchor
+    is ``cov0.3* = min(cov0, cov0.3)``, so the printed coverage never rises
+    with ``l``. Only H1d at 98.3% has ``cov0.3 > cov0``. Above the case
+    value ``l_c``, the rule does not extrapolate: the coverage is "at most
+    cov0.3*". The rule is in the rehearsal plan, amendments 5 (item E2) and
+    9 (item I1).
     """
     case, table = CASE_VALUE.get(criterion), COVERAGE.get(criterion)
     if case is None or table is None:
@@ -742,7 +842,7 @@ def coverage_at(criterion: str, lag1: float) -> dict | None:
     (c0_95, c0_98), (c3_95, c3_98) = table
     c3_95, c3_98 = min(c0_95, c3_95), min(
         c0_98, c3_98
-    )  # amendment 9, I1: never above cov0
+    )  # The anchor at phi = 0.3 is never above cov0.
     frac = min(1.0, max(0.0, lag1 / case))
     return {
         "fraction": frac,
@@ -755,11 +855,11 @@ def coverage_at(criterion: str, lag1: float) -> dict | None:
 
 
 def acf_reading(criterion: str, lag1: float, n: int) -> tuple[str, dict | None]:
-    """The C9 reading of ``acf(1)`` with the E2 coverage (95% and 1 - 0.05/3).
+    """Return the reading of ``acf(1)`` and its coverage at the two levels.
 
-    Returns ``(text, coverage)`` where ``coverage`` is the result of
-    ``coverage_at`` (None means "coverage not tabulated": the phi = 0 reading
-    only).
+    The levels are 95% and 1 - 0.05/3. Returns ``(text, coverage)``, with
+    ``coverage`` the result of ``coverage_at``. None means "coverage not
+    tabulated", with the phi = 0 reading only.
     """
     thr = acf_threshold(n)
     case = CASE_VALUE.get(criterion)
@@ -807,16 +907,26 @@ def acf_reading(criterion: str, lag1: float, n: int) -> tuple[str, dict | None]:
 
 
 def lag_zero_false_trigger(n: int) -> float:
-    """Predicted P(``|acf1|`` > threshold) under no dependence: ``2 (1 - Phi(thr
-    sqrt(n)))``.
+    """Return the predicted P(``|acf1|`` > threshold) with no dependence.
+
+    The value is ``2 (1 - Phi(thr sqrt(n)))``, with ``Phi`` the standard
+    normal distribution function.
     """
     return math.erfc(acf_threshold(n) * math.sqrt(n) / math.sqrt(2.0))
 
 
 @dataclass
 class Series:
-    """One influence series: ``values`` over the states of its split, in time
-    order.
+    """Hold one influence series over the states of its split, in time order.
+
+    Attributes
+    ----------
+    system, criterion, part : str
+        The system, the criterion and the part of the criterion.
+    values : np.ndarray
+        The series, one value for each state of the split.
+    primary : bool
+        True if the series is in the familywise set.
     """
 
     system: str
@@ -825,26 +935,37 @@ class Series:
     values: np.ndarray
     primary: bool
     domain: int
-    """States inside the criterion's domain (the series is 0 outside it)."""
+    """Number of states in the domain of the criterion.
+
+    The series is 0 outside the domain.
+    """
     n_rate: int | None = None
-    """Length at which the predicted D2 rate is looked up (None: the series
-    length).
+    """Length for the lookup of the predicted D2 rate.
+
+    None means the series length.
     """
 
     @property
     def name(self) -> str:
-        """Criterion and part."""
+        """Return the criterion and the part, as one name."""
         return f"{self.criterion} {self.part}".strip()
 
     @property
     def n(self) -> int:
-        """Series length (states of the split)."""
+        """Return the series length (the number of states of the split)."""
         return int(self.values.size)
 
 
 def variance_summary(values: np.ndarray) -> dict:
-    """``V*(5)``, ``V*(10)``, ``V*(20)``, the two ratios and the A5 trigger of
-    one series.
+    """Return the block variances, their two ratios and the ratio-rule result.
+
+    The block variances are ``V*(5)``, ``V*(10)`` and ``V*(20)`` of one
+    series.
+
+    Raises
+    ------
+    NotComputable
+        If ``V*(5)`` is not positive and finite.
     """
     v5, v10, v20 = (block_variance(values, b) for b in BLOCKS)
     if not (v5 > 0.0 and math.isfinite(v5)):
@@ -861,11 +982,12 @@ def variance_summary(values: np.ndarray) -> dict:
 
 
 def beta_reading(lags: np.ndarray, n: int) -> dict:
-    """The acf-implied block-5 factor and whether it says "design question".
+    """Return the block-5 factor from the acf and its "design question" flag.
 
-    The reading is used only if ``acf(2..10)`` lies within ``2.5/sqrt(n)`` of
-    ``acf(1)**k`` (that is, the series looks AR(1)); otherwise ``used`` is False
-    and ``fires`` is False. The premise failing is reported, not hidden.
+    The tool uses the reading only if each ``acf(k)``, ``k = 2..10``, is in
+    ``2.5/sqrt(n)`` of ``acf(1)**k``, so the series looks AR(1). Otherwise
+    ``used`` and ``fires`` are False. A failed premise is reported, not
+    hidden.
     """
     phi = float(lags[0])
     beta = beta_five(phi)
@@ -886,14 +1008,14 @@ def beta_reading(lags: np.ndarray, n: int) -> dict:
 def permutation_null(
     series: Sequence[np.ndarray], n_perm: int, rng: np.random.Generator
 ) -> tuple[float, np.ndarray]:
-    """Pooled ``mean log V*(10)/V*(5)`` of a system's primary series and its
-    permutation null.
+    """Return the pooled ``mean log V*(10)/V*(5)`` and its permutation null.
 
-    Each series is over the first ``n_i`` test states. A permutation draws one
-    random key per state; the order of the first ``n_i`` states under it is
-    applied to series ``i``, so every series of the system is permuted by the
-    same permutation. This keeps the cross-series dependence and the tails and
-    removes the serial dependence.
+    The pool is the primary series of one system. Series ``i`` covers the
+    first ``n_i`` test states. A permutation draws one random key for each
+    state. The order of the first ``n_i`` keys sorts series ``i``, so the
+    same permutation sorts all series of the system. This keeps the
+    dependence between series and the tails, and removes the serial
+    dependence.
 
     Returns
     -------
@@ -925,12 +1047,17 @@ def permutation_null(
     return float(np.mean(obs)), null / len(series)
 
 
-# ----------------------------------------------------------------------------
-# D3 to D6: the numerics
-# ----------------------------------------------------------------------------
+# D3 to D6: the numerics.
 def log_sd(values: np.ndarray) -> tuple[float, int]:
-    """SD (ddof 1) of ``log`` of the positive entries, and the number of
-    non-positive ones.
+    """Return the SD of the log of the positive entries, and the other count.
+
+    The SD uses ddof 1. The count is the number of entries that are not
+    positive.
+
+    Raises
+    ------
+    NotComputable
+        If fewer than two entries are positive.
     """
     v = np.asarray(values, dtype=float)
     pos = v > 0
@@ -940,13 +1067,13 @@ def log_sd(values: np.ndarray) -> tuple[float, int]:
 
 
 def logsd_at_draws(sigma: float, n_draws: int, target: int = 4) -> float | None:
-    """Projection of a log-SD from ``n_draws`` to ``target`` evaluation draws,
-    or None.
+    """Project a log-SD from ``n_draws`` to ``target`` evaluation draws.
 
-    The formula is ``sigma'^2 = sigma^2 - psi'(E/2) + psi'(target/2)``. A
-    Gaussian hybrid error has ``a_i = V_i chi^2_E / E``, whose log has the extra
-    variance ``psi'(E/2)``. The result is None if the value is not positive (the
-    projection is not defined).
+    The formula is ``sigma'^2 = sigma^2 - psi'(E/2) + psi'(target/2)``, with
+    ``E = n_draws``. A Gaussian hybrid error has ``a_i = V_i chi^2_E / E``,
+    and its log has the extra variance ``psi'(E/2)``. Returns None if
+    ``sigma'^2`` is not positive, because then the projection is not
+    defined.
     """
     value = sigma**2 - trigamma(n_draws / 2.0) + trigamma(target / 2.0)
     return math.sqrt(value) if value > 0 else None
@@ -958,8 +1085,10 @@ def hybrid_state_mse(
     e_p: np.ndarray,
     cross: np.ndarray,
 ) -> np.ndarray:
-    """The draw-free per-state MSE ``w^2 E_C + (1 - w)^2 E_P + 2 w (1 - w) C``
-    (mean over draws).
+    """Return the per-state MSE with no draw noise, as a mean over the draws.
+
+    The MSE is ``w^2 E_C + (1 - w)^2 E_P + 2 w (1 - w) C`` (squared error
+    units). A 2-D ``weight`` has one column for each draw.
     """
     w = np.asarray(weight, dtype=float)
     if w.ndim == 2:
@@ -969,22 +1098,26 @@ def hybrid_state_mse(
 
 
 def split_half_shift(stat_a: float, stat_b: float, stat_full: float) -> float:
-    """``Delta_sh = (s_A + s_B)/2 - s_200``: the shift of a statistic between
-    100 and 200 draws.
+    """Return ``Delta_sh = (s_A + s_B)/2 - s_200``.
+
+    ``Delta_sh`` is the shift of a statistic from 100 draws (the halves A
+    and B) to 200 draws.
     """
     return 0.5 * (stat_a + stat_b) - stat_full
 
 
 def three_way_reading(bias: float, se: float, limit: float) -> str:
-    """ "below 10%", "not below 10%" or "not determined" (``limit`` is ``0.1
-    hw_full``).
+    """Return "below 10%", "not below 10%" or "not determined".
+
+    The reading compares ``|bias| +- 2 se`` with ``limit``, which is
+    ``0.1 hw_full``.
 
     Raises
     ------
     NotComputable
-        If any input is not finite. An infinite half-width (failed resamples put
-        the interval at ``(-inf, inf)``) would otherwise read "below 10%", the
-        favorable direction (R1).
+        If an input is not finite. Failed resamples put the interval at
+        ``(-inf, inf)``. Without this check, the infinite half-width reads
+        "below 10%", the favorable direction.
     """
     if not all(math.isfinite(v) for v in (bias, se, limit)):
         raise NotComputable(
@@ -1001,12 +1134,11 @@ def three_way_reading(bias: float, se: float, limit: float) -> str:
 def v4_order(
     m_small: float, m_mid: float, ratio: float = 4.0
 ) -> tuple[float | None, str]:
-    """Observed order ``p = log_r[(m(M1) - m(M2))/m(M2)]`` of the V4 median
-    shifts.
+    """Return the observed order ``p = log_r[(m(M1) - m(M2))/m(M2)]`` of V4.
 
-    Here ``m(M) = med r_M - med r_Mmax`` with ``M2/M1 = Mmax/M2 = r``. Returns
-    ``(p, note)``; ``p`` is None ("order not determined") if either shift is not
-    positive or p is outside [0.3, 1.5].
+    Here ``m(M) = med r_M - med r_Mmax`` is the shift of the V4 median, with
+    ``M2/M1 = Mmax/M2 = r``. Returns ``(p, note)``. ``p`` is None ("order not
+    determined") if a shift is not positive or if p is outside [0.3, 1.5].
     """
     if not (m_mid > 0.0 and m_small - m_mid > 0.0):
         return None, "order not determined (a shift is not positive)"
@@ -1022,18 +1154,18 @@ def v4_order(
 def near_clip(
     u_full: np.ndarray, half_sd: np.ndarray, factor: float = 2.0
 ) -> np.ndarray:
-    """States near a clip bound: ``min(|u|, |1 - u|) <= factor * s`` (plan
-    amendment 5, E6).
+    """Return the mask of states near a clip bound.
 
-    A state whose unclipped optimum lies far outside [0, 1] (``u = -0.3`` with a
-    small ``s``) is not near: its clipped weight does not move with the draw
-    noise.
+    A state is near if ``min(|u|, |1 - u|) <= factor * s``. A state with an
+    unclipped best weight far outside [0, 1] (``u = -0.3`` with a small
+    ``s``) is not near, because the draw noise does not move its clipped
+    weight.
     """
     return np.minimum(np.abs(u_full), np.abs(1.0 - u_full)) <= factor * half_sd
 
 
 def logit(w: np.ndarray) -> np.ndarray:
-    """``log(w/(1 - w))`` (callers pass interior weights)."""
+    """Return ``log(w/(1 - w))``. The callers give only interior weights."""
     return np.log(w / (1.0 - w))
 
 
@@ -1045,26 +1177,25 @@ def interior_attenuation(
     lam: np.ndarray,
     width: float = 3.0,
 ) -> dict:
-    """D4, H2a(ii) interior: delta-method attenuation ``A`` from the split
-    halves of ``u``.
+    """Return the attenuation ``A`` of the H2a(ii) interior part (D4).
 
-    Attenuation means how much measurement noise in the weights shrinks the
-    partial correlation toward zero. The steps are:
+    The *attenuation* is the factor by which noise in the weights shrinks the
+    partial correlation toward zero. It uses the delta method on the split
+    halves of ``u``:
 
-    * ``v_i = ((u_A - u_B)/2)^2/[w_i (1 - w_i)]^2`` on the interior states (``0
-      < w_i < 1`` with ``w_i`` the 200-draw weight), restricted to the
-      delta-valid ones (``w_i +- width s_i`` inside (0, 1), ``s_i = |u_A -
-      u_B|/2``).
-    * ``A = sqrt(1 - mean(v)/var(y~))`` with ``y~`` the Q-residualized logit of
-      ``w`` (residualized on the interior domain). The variance is taken over
-      the delta-valid states, the stricter of the two denominators; the
-      all-interior value is returned as ``A_all``.
-    * The Spearman-Brown reliability uses the states where ``u_A`` and ``u_B``
-      are both in (0, 1).
+    * ``v_i = ((u_A - u_B)/2)^2/[w_i (1 - w_i)]^2`` on the interior states
+      (``0 < w_i < 1``, ``w_i`` the 200-draw weight). Only the delta-valid
+      states count: ``w_i +- width s_i`` in (0, 1), ``s_i = |u_A - u_B|/2``.
+    * ``A = sqrt(1 - mean(v)/var(y~))``, with ``y~`` the logit of ``w``
+      residualized on the controls ``Q`` over the interior domain. The
+      variance is over the delta-valid states, the stricter denominator.
+      ``A_all`` uses all interior states.
+    * The Spearman-Brown reliability uses the states with ``u_A`` and
+      ``u_B`` both in (0, 1).
 
-    The excluded near-clip states are the noisiest, so both values overstate the
-    reliability. The function also returns the partial Spearman correlation of
-    ``v`` with ``lam`` given ``[1, Q]``.
+    The excluded states near a clip bound are the noisiest, so both values
+    overstate the reliability. Also returns the partial Spearman correlation
+    of ``v`` with ``lam`` given ``[1, Q]``.
 
     Raises
     ------
@@ -1092,6 +1223,7 @@ def interior_attenuation(
     mean_v = float(v[valid].mean())
 
     def attenuation(var: float) -> dict:
+        """Return the reliability and attenuation for one denominator."""
         rel = 1.0 - mean_v / var if var > 0 else float("nan")
         return {"reliability": rel, "A": math.sqrt(rel) if rel > 0 else None}
 
@@ -1143,12 +1275,14 @@ def interior_attenuation(
 def zero_reliability(
     w_a: np.ndarray, w_b: np.ndarray, w_full: np.ndarray
 ) -> dict:
-    """D4, H2a(ii) zero: indicator reliability from the split-half covariance.
+    """Return the reliability of the H2a(ii) zero indicator (D4).
 
-    ``r_100 = Cov(1{w_A = 0}, 1{w_B = 0}) / Var(1{w_200 = 0})`` (population
-    moments, all states). The Spearman-Brown value for 200 draws is ``2 r/(1 +
-    r)`` and the attenuation is its square root. The Pearson correlation of the
-    two half indicators and its Spearman-Brown value are returned beside it.
+    The reliability comes from the split-half covariance:
+    ``r_100 = Cov(1{w_A = 0}, 1{w_B = 0}) / Var(1{w_200 = 0})``, with
+    population moments over all states. The Spearman-Brown value for 200
+    draws is ``2 r/(1 + r)``, and the attenuation is its square root. The
+    result also has the Pearson correlation of the two half indicators and
+    its Spearman-Brown value.
 
     Raises
     ------
@@ -1183,12 +1317,13 @@ def zero_reliability(
 
 
 def full_halfwidth(hw: float, cfg: dict, size_key: str) -> tuple[float, str]:
-    """Half-width at the full preset: observed on a full run, else the R1
-    projection (M3).
+    """Return the half-width at the full preset, and a note on its source.
 
-    The projection is ``hw sqrt(n_run/n_full)`` times 1.014 when the run's B is
-    500 and the full preset's is 2000 (the B factor of M3 at 1 - 0.05/3). With
-    another B the factor is 1 and the note says so.
+    On a full run, the half-width is the observed value. Otherwise it is the
+    projection of section M3 of the mathematics note: ``hw
+    sqrt(n_run/n_full)``, times 1.014 if the run has B = 500 resamples and
+    the full preset has B = 2000. The factor 1.014 is that of M3 at level
+    1 - 0.05/3. With a different B, the factor is 1, and the note says so.
 
     Raises
     ------
@@ -1221,11 +1356,11 @@ def bootstrap_se(
     block: int,
     rng: np.random.Generator,
 ) -> tuple[float, int]:
-    """SE (ddof 1) of a statistic over production moving-block resamples, and
-    the failed count.
+    """Return the SE of a statistic over moving-block resamples, and a count.
 
-    A resample on which the statistic is not finite is counted (``n_failed``)
-    and never dropped silently.
+    The SE uses ddof 1. The resamples are those of production. The count is
+    the number of resamples on which the statistic is not finite. The
+    function counts these resamples and never drops them silently.
 
     Raises
     ------
@@ -1244,13 +1379,21 @@ def bootstrap_se(
     return float(np.std(values[ok], ddof=1)), int((~ok).sum())
 
 
-# ----------------------------------------------------------------------------
-# series of the criteria (M4.1)
-# ----------------------------------------------------------------------------
+# Influence series of the criteria (section M4.1 of the mathematics note).
 @dataclass
 class Context:
-    """Everything a diagnostic of one system reads: the dump, the results tree
-    and the options.
+    """Hold all that a diagnostic of one system reads.
+
+    Attributes
+    ----------
+    system : str
+        The name of the system.
+    dump, res, cfg : Dump, dict, dict
+        The dump, the results tree and the run configuration.
+    rep : Report
+        The report that the diagnostics write to.
+    seed, resamples, permutations : int
+        The seed and the counts of this tool (the command-line options).
     """
 
     system: str
@@ -1262,34 +1405,37 @@ class Context:
     resamples: int
     permutations: int
     stack: dict | None = None
-    """``compare_stack`` of the analysis stack against the run's provenance
-    (None: no comparison, read as a different stack).
+    """``compare_stack`` of the analysis stack against the run provenance.
+
+    None means that no comparison was made. The tool reads None as a
+    different stack.
     """
 
     @property
     def lt(self) -> int:
-        """Steps per Lyapunov time."""
+        """Return the number of steps in one Lyapunov time."""
         return int(self.dump.scalar("meta/steps_per_lyapunov"))
 
     @property
     def ref(self) -> int:
-        """Column of H_ref in the core arrays."""
+        """Return the column of the reference horizon H_ref in core arrays."""
         return int(self.dump.scalar("core/ref_index"))
 
     def rng(self, label: str) -> np.random.Generator:
-        """``make_rng(seed, system, label)`` (imported on use: the package
-        module needs jax).
-        """
+        """Return ``make_rng(seed, system, label)``."""
+        # Import here: lpcstudy.data needs jax, so the tool loads it only on
+        # use.
         from lpcstudy.data import make_rng
 
         return make_rng(self.seed, self.system, label)
 
     def option_flag(self, kind: str) -> str:
-        """A " [non-default option: ...]" note for a reading that an option
-        changes (plan amendment 5, E8).
+        """Return a " [non-default option: ...]" note for a changed reading.
 
-        The seed affects every bootstrap and permutation reading,
-        ``--resamples`` the D5 and D6 ones, and ``--permutations`` the D2 one.
+        The seed changes each bootstrap and permutation reading.
+        ``--resamples`` changes the D5 and D6 readings, and
+        ``--permutations`` changes the D2 reading. The note is empty if all
+        options that apply to ``kind`` have their default values.
         """
         changed = []
         if self.seed != TOOL_SEED:
@@ -1301,18 +1447,19 @@ class Context:
         return f" [non-default option: {', '.join(changed)}]" if changed else ""
 
     def group(self, rho: float, n_lib: int) -> str:
-        """The sweep group prefix of a cell."""
+        """Return the dump group prefix of a sweep cell."""
         return f"sweep/rho={rho:g}|n_lib={n_lib}"
 
     def skip(self, label: str, why: str, primary: bool) -> None:
-        """Record a series or criterion that could not be computed, by name
-        (R13, plan E1).
-        """
+        """Record, by name, a series or criterion that is not computable."""
         self.rep.nc(f"{self.system} {label}", why)
         self.rep.uncomputed.append((f"{self.system} {label}", primary))
 
     def seed_controls(self) -> np.ndarray:
-        """The quadratic controls of the log seed ratios (H2a(ii) and D4)."""
+        """Return the quadratic controls of the log seed ratios.
+
+        H2a(ii) and D4 use these controls.
+        """
         d = self.dump
         rho = float(dig(self.cfg, "core_noise"))
         return quadratic_controls(
@@ -1325,8 +1472,9 @@ class Context:
 def results_leaf(
     ctx: Context, label: str, path: tuple[str, ...]
 ) -> float | None:
-    """The results leaf at ``path`` as a float; None (a counted "not
-    computable") if absent.
+    """Return the results leaf at ``path`` as a float.
+
+    If the leaf is absent, record a "not computable" item and return None.
     """
     try:
         return float(dig(ctx.res, *path))
@@ -1344,26 +1492,25 @@ def check(
     offset: float = 0.0,
     scale: float = 0.0,
 ) -> None:
-    """Compare a recomputed statistic with the results leaf; a MISMATCH is a
-    defect.
+    """Compare a statistic from the dump with its results leaf.
 
-    The bound is ``|mine - leaf| <= tol max(|leaf|, scale)``.
+    The check passes (MATCH) if ``|mine - leaf| <= tol max(|leaf|, scale)``.
+    A MISMATCH is a defect.
 
-    * ``scale`` is the natural size of the terms of the statistic (for example
-      ``mean |terms|`` of a mean, ``max(|R^2_3|, |R^2_4|)`` for a difference of
-      two R^2, 1 for a correlation). It is the scale at which a different order
-      of the same additions rounds. Without it, a statistic near 0 that is a
-      difference of larger numbers gets a false MISMATCH on correct code (R4: a
-      Delta R^2 of 7e-5 differs from production by about 2e-14 absolute, 3e-10
-      relative).
-    * ``tol`` is a multiple of the round-off of the terms: 1e-12 is about 10^3
-      additions of unit round-off times a margin of 10, and 1e-9 is used where a
-      least-squares fit or a logarithm intervenes.
-    * With ``scale = 0`` and ``tol = 0`` the comparison is exact.
-    * ``offset`` is added to ``mine`` first (H2d is a ratio minus 1).
+    * ``scale`` is the natural size of the terms: ``mean |terms|`` of a
+      mean, the largest R^2 term of a difference of two R^2, 1 for a
+      correlation. A different order of the same additions rounds at this
+      scale. Without it, a statistic near 0 that is a difference of larger
+      numbers gives a false MISMATCH. Example: a Delta R^2 of 7e-5 differs
+      from production by about 2e-14 absolute, 3e-10 relative.
+    * ``tol`` is a multiple of the round-off of the terms. 1e-12 is about
+      10^3 additions of unit round-off, times a margin of 10. 1e-9 applies
+      where a least-squares fit or a logarithm is in the computation.
+    * With ``scale = 0`` and ``tol = 0``, the comparison is exact.
+    * The check adds ``offset`` to ``mine`` first (H2d is a ratio minus 1).
 
-    The floor ``tol x scale`` is at most 1e-9 of a natural scale, six orders
-    below any real mismatch (a mutation test perturbs by 1e-6).
+    The floor ``tol x scale`` is at most 1e-9 of a natural scale. This is
+    six orders below a real mismatch (a mutation test perturbs by 1e-6).
     """
     leaf = results_leaf(ctx, label, path)
     if leaf is None:
@@ -1385,8 +1532,16 @@ def check(
 
 
 def h2a_inputs(ctx: Context) -> dict:
-    """The H2a(i) inputs from the dump: weights at the long horizons and the
-    small-error flags.
+    """Return the H2a(i) inputs from the dump.
+
+    The inputs are the weights at the horizons of at least 1 Lyapunov time
+    and the small-error flags. An error is small if the root mean square
+    (RMS) errors of CP and PLP are both at most ``linear_regime_rms``.
+
+    Raises
+    ------
+    NotComputable
+        If fewer than two horizons are at least 1 Lyapunov time.
     """
     d, lt = ctx.dump, ctx.lt
     horizons = d["core/horizons"]
@@ -1410,8 +1565,10 @@ def h2a_inputs(ctx: Context) -> dict:
 
 
 def series_h2a_i(ctx: Context) -> list[Series]:
-    """H2a(i): sign-type series of the median range of ``w`` over the leading
-    horizons.
+    """Return the H2a(i) series: the median range of ``w`` over horizons.
+
+    The series is the rank score of the median (``psi_sign``) of the range
+    over the leading horizons.
     """
     inp = h2a_inputs(ctx)
     ranges, eligible, _ = leading_ranges(inp["w"], inp["small"])
@@ -1427,8 +1584,9 @@ def series_h2a_i(ctx: Context) -> list[Series]:
 
 
 def series_h2a_ii(ctx: Context) -> list[Series]:
-    """H2a(ii): partial-correlation series for the zero, interior and (if
-    triggered) one parts.
+    """Return the H2a(ii) partial-correlation series of each part.
+
+    The parts are "zero", "interior" and, if triggered, "one".
     """
     d = ctx.dump
     w_ref = d["core/w_star"][:, ctx.ref]
@@ -1449,7 +1607,7 @@ def series_h2a_ii(ctx: Context) -> list[Series]:
     }
     if (
         20 * int(one.sum()) > n
-    ):  # strictly more than 5% of the states: the production rule
+    ):  # The production rule: strictly more than 5% of the states.
         parts["one"] = (one.astype(float), np.ones(n, bool))
     out = []
     for name, (target, dom) in parts.items():
@@ -1473,8 +1631,10 @@ def series_h2a_ii(ctx: Context) -> list[Series]:
 
 
 def series_h2b_i(ctx: Context) -> list[Series]:
-    """H2b(i): mean-influence series of the per-state Spearman correlation of
-    ``w`` with the noise level.
+    """Return the H2b(i) series.
+
+    The series is the influence of the mean of the per-state Spearman
+    correlation of ``w`` with the noise level.
     """
     levels = np.array(sorted(float(r) for r in dig(ctx.cfg, "noise_levels")))
     library = int(dig(ctx.cfg, "core_library"))
@@ -1501,8 +1661,10 @@ def series_h2b_i(ctx: Context) -> list[Series]:
 
 
 def series_h2b_ii(ctx: Context) -> list[Series]:
-    """H2b(ii): mean-influence series of the paired change of ``w`` between the
-    two library sizes.
+    """Return the H2b(ii) series.
+
+    The series is the influence of the mean of the paired change of ``w``
+    between the two library sizes.
     """
     rho = float(dig(ctx.cfg, "core_noise"))
     low, high = (
@@ -1521,7 +1683,7 @@ def series_h2b_ii(ctx: Context) -> list[Series]:
 
 
 def series_h3c(ctx: Context) -> list[Series]:
-    """H3c: ratio-influence series of the A5 over A4 per-state MSE."""
+    """Return the H3c series: the ratio influence of the A5 over A4 MSE."""
     a5, a4 = (ctx.dump[f"core/state_mse/{r}"][:, ctx.ref] for r in ("A5", "A4"))
     check(
         ctx,
@@ -1534,8 +1696,10 @@ def series_h3c(ctx: Context) -> list[Series]:
 
 
 def series_h2c(ctx: Context) -> list[Series]:
-    """H2c: mean-influence series of the A4 minus A2 and A4 minus best-single
-    per-state MSE.
+    """Return the H2c series of the per-state MSE differences.
+
+    The differences are A4 minus A2, and A4 minus the better single
+    forecaster. Each series is the influence of the mean.
     """
     mse = {
         r: ctx.dump[f"core/state_mse/{r}"][:, ctx.ref]
@@ -1576,7 +1740,7 @@ def series_h2c(ctx: Context) -> list[Series]:
 
 
 def series_h2d(ctx: Context) -> list[Series]:
-    """H2d: ratio-influence series of the A4 over A3 per-state MSE."""
+    """Return the H2d series: the ratio influence of the A4 over A3 MSE."""
     a4, a3 = (ctx.dump[f"core/state_mse/{r}"][:, ctx.ref] for r in ("A4", "A3"))
     check(
         ctx,
@@ -1591,8 +1755,10 @@ def series_h2d(ctx: Context) -> list[Series]:
 
 
 def series_h2e(ctx: Context) -> list[Series]:
-    """H2e: sign-type series of the change in corrected error between the two
-    library sizes, per noise level.
+    """Return the H2e series, one for each noise level.
+
+    Each series is the rank score of the median change of the error
+    correlation between the two library sizes.
     """
     out = []
     for rho in dig(ctx.cfg, "library_sweep_noises"):
@@ -1623,8 +1789,10 @@ def series_h2e(ctx: Context) -> list[Series]:
 
 
 def series_qn(ctx: Context) -> list[Series]:
-    """Q-N: influence series of the gain in R^2 of the fixed models, per kind
-    and target.
+    """Return the Q-N series of the gain in R^2 of the fixed models.
+
+    The function gives one series for each kind (oracle, deployable) and
+    target.
     """
     out = []
     for kind in ("oracle", "deployable"):
@@ -1644,11 +1812,9 @@ def series_qn(ctx: Context) -> list[Series]:
             ss3, ss4 = (
                 float(np.sum((yd - p[dom]) ** 2)) / sst for p in (p3, p4)
             )
-            # the terms of R^2_4 - R^2_3 = (1 - ss4) - (1 - ss3) are ss3 and ss4
-            # (fractions of
-            # SST) and 1: their round-off is of the size ss/SST even when both
-            # R^2 are near 0
-            # (R15); the scale is the largest of them
+            # The terms of R^2_4 - R^2_3 = (1 - ss4) - (1 - ss3) are ss3, ss4
+            # (fractions of SST) and 1. Their round-off has the size ss/SST,
+            # also when both R^2 are near 0. The scale is the largest term.
             r2_size = max(abs(1.0 - ss3), abs(1.0 - ss4), ss3, ss4)
             check(
                 ctx,
@@ -1674,12 +1840,12 @@ def series_qn(ctx: Context) -> list[Series]:
 def spearman_tiebreak_interval(
     x: np.ndarray, y: np.ndarray
 ) -> tuple[float, float]:
-    """The range of Spearman(x, y) over all ways of breaking the ties of ``x``.
+    """Return the range of Spearman(x, y) over all tie-breaks of ``x``.
 
-    The extreme orders sort each tied group of ``x`` by ``y``, ascending for the
-    maximum and descending for the minimum (the rearrangement inequality: the
-    correlation of the ranks is largest when equal ``x`` are ordered like
-    ``y``). The ties of ``y`` are real and keep mid-ranks.
+    The extreme orders sort each tied group of ``x`` by ``y``: ascending for
+    the maximum, descending for the minimum. By the rearrangement
+    inequality, the rank correlation is largest when equal ``x`` have the
+    order of ``y``. The ties of ``y`` are real, and they keep mid-ranks.
     """
     out = []
     for sign in (-1.0, 1.0):
@@ -1696,11 +1862,11 @@ def h1d_reproduction(
     interval: tuple[float, float] | None,
     allowed: float,
 ) -> str:
-    """Classify an H1d reproduction: ``match``, ``tie_bound`` or ``mismatch``.
+    """Classify an H1d reproduction as ``match``, ``tie_bound`` or ``mismatch``.
 
-    ``match`` means ``|rho - leaf| <= allowed``. ``tie_bound`` means it differs,
-    but the stored column has ties and the leaf lies inside the tie-break
-    interval. Anything else is ``mismatch``.
+    ``match`` means ``|rho - leaf| <= allowed``. ``tie_bound`` means that
+    the values differ, but the stored column has ties and the leaf is in
+    the tie-break interval. All other cases are ``mismatch``.
     """
     if abs(rho - leaf) <= allowed:
         return "match"
@@ -1718,15 +1884,15 @@ def check_spearman_ties(
     path: tuple[str, ...],
     scale: float,
 ) -> None:
-    """The H1d reproduction check with the tie rule of the R1 finding (fix round
-    5).
+    """Compare an H1d Spearman correlation with its leaf, with a rule for ties.
 
-    A profile transform such as ``log(N-hat + c)`` can create ties that the raw
-    array of production does not have, so the stored column cannot reproduce the
-    leaf exactly. If the exact comparison fails and the stored column has ties,
-    the leaf is compared with the Spearman interval over all tie-breaks. Inside
-    the interval is "not computable exactly" (exit 2, never a pass); outside is
-    a MISMATCH. With no ties the comparison is exact, as before.
+    A profile transform such as ``log(N-hat + c)`` can make ties that the
+    raw production array does not have. Then the stored column cannot give
+    the leaf exactly. If the exact comparison fails and the stored column
+    has ties, the leaf is compared with the Spearman interval over all
+    tie-breaks. A leaf in the interval is "not computable exactly" (exit 2,
+    never a pass). A leaf outside it is a MISMATCH. With no ties, the
+    comparison is exact.
     """
     leaf = results_leaf(ctx, label, path)
     if leaf is None:
@@ -1766,16 +1932,16 @@ def check_spearman_ties(
 
 
 def series_h1d(ctx: Context) -> list[Series]:
-    """H1d: Spearman of each deployable proxy (first evaluation draw) with its
-    oracle.
+    """Return the H1d series: the Spearman correlation of each proxy.
 
-    The proxies enter ``core/profile[:, 0, k]`` through strictly increasing
-    transforms (``log(x/rho)`` for the two seeds, ``x steps_per_lyapunov`` for
-    the growth, ``log(x + c)`` for N-hat). These leave every rank, tie and
-    Spearman correlation unchanged. A proxy that is finite but maps to a
-    non-finite profile entry (``log 0``) is excluded here and not in production.
-    The exclusion counts are compared with the results, so that case is a
-    MISMATCH, never silent.
+    Each deployable proxy, on the first evaluation draw, is compared with
+    its oracle value. The proxies are in ``core/profile[:, 0, k]`` through
+    strictly increasing transforms: ``log(x/rho)`` for the two seeds,
+    ``x steps_per_lyapunov`` for the growth, ``log(x + c)`` for N-hat. These
+    transforms keep each rank, tie and Spearman correlation. A finite proxy
+    with a profile entry that is not finite (``log 0``) is excluded here,
+    but not in production. The tool compares the exclusion counts with the
+    results, so that case is a MISMATCH, never silent.
 
     Raises
     ------
@@ -1818,8 +1984,11 @@ def series_h1d(ctx: Context) -> list[Series]:
 
 
 def series_h1b(ctx: Context) -> list[Series]:
-    """H1b: slope-influence series of the PLP log-error on the log (gain x seed
-    error).
+    """Return the H1b series: the slope influence of the PLP log-error.
+
+    The regressor is the log of the gain times the seed error. The function
+    floors ``E_P`` at 1e-12 before the log, and the results count the
+    floored states.
     """
     d = ctx.dump
     gain, seed_err, e_p = (
@@ -1859,25 +2028,27 @@ def series_h1b(ctx: Context) -> list[Series]:
     return [Series(ctx.system, "H1b", "PLP", psi, False, int(keep.sum()))]
 
 
-# ----------------------------------------------------------------------------
-# the analysis stack against the run's provenance (plan amendment 10, J2)
-# ----------------------------------------------------------------------------
+# The analysis stack against the provenance of the run. The *stack* is the
+# Python version, packages, CPU, BLAS library, NumPy SIMD features and
+# environment variables that can change the bits of a fit.
 STACK_ENV = ("OPENBLAS_CORETYPE", "NPY_DISABLE_CPU_FEATURES")
-"""Environment variables that are compared between the run and this process."""
+"""Environment variables that the tool compares between the run and itself."""
 
 
 def stack_record() -> dict:
-    """The stack fields of this process, from the same ``lpcstudy.provenance``
-    functions the run used.
+    """Return the stack fields of this process.
 
-    This imports jax (through ``lpcstudy.provenance``), so it is done only here.
+    The fields come from the same ``lpcstudy.provenance`` functions that the
+    run used.
     """
+    # Import here: lpcstudy.provenance imports jax, and only this record
+    # needs it. The standard modules are local to this function too.
     import os
     import platform
 
     from lpcstudy import (
         provenance as pv,
-    )  # imports jax: needed only for this record
+    )  # This import loads jax.
 
     return {
         "python": platform.python_version(),
@@ -1890,10 +2061,7 @@ def stack_record() -> dict:
 
 
 def _usable(block: object, *path: str) -> tuple[object, bool]:
-    """A provenance field and whether it is usable: present and not null.
-
-    The second element is False for a missing or null field.
-    """
+    """Return a provenance field, and True if it is present and not null."""
     node = block
     for key in path:
         if not isinstance(node, dict) or key not in node:
@@ -1903,7 +2071,10 @@ def _usable(block: object, *path: str) -> tuple[object, bool]:
 
 
 def _stack_fields(prov: dict) -> dict[str, tuple[object, bool]]:
-    """Compared fields of one provenance block: ``{name: (value, usable)}``."""
+    """Return the compared fields of a provenance block.
+
+    The result is ``{name: (value, usable)}``.
+    """
     out: dict[str, tuple[object, bool]] = {}
     out["python"] = _usable(prov, "python")
     for pkg in ("numpy", "scipy"):
@@ -1947,20 +2118,20 @@ def _stack_fields(prov: dict) -> dict[str, tuple[object, bool]]:
         name
     ) in (
         STACK_ENV
-    ):  # an unset variable is recorded as null: present and null is a value
+    ):  # The run records an unset variable as null, so null is a value.
         present = isinstance(env, dict) and name in env
         out[f"env.{name}"] = (env.get(name) if present else None, present)
     return out
 
 
 def compare_stack(run_prov: dict, own: dict) -> dict:
-    """Compare the analysis stack with the run's provenance field by field
-    (amendment 10, J2).
+    """Compare the analysis stack with the provenance of the run, by field.
 
-    A field that is missing, null, or recorded with a non-null ``error`` on
-    either side counts as different (an environment variable recorded as null is
-    a value: unset). Returns ``{"same": bool, "rows": [(field, run value, own
-    value, status)]}`` with status ``same``, ``different`` or ``unusable``.
+    A field that is missing, null, or has a non-null ``error`` on one side
+    is not the same. An environment variable recorded as null is a value
+    (unset). Returns ``{"same": bool, "rows": [(field, run value, own
+    value, status)]}``. The status is ``same``, ``different`` or
+    ``unusable``.
     """
     a, b = _stack_fields(run_prov), _stack_fields(own)
     rows = []
@@ -1976,14 +2147,13 @@ def compare_stack(run_prov: dict, own: dict) -> dict:
 
 
 def fit_rule(mine: float, leaf: float, same_stack: bool, scale: float) -> str:
-    """The three branches for a fit-derived leaf: ``match``, ``mismatch`` or
-    ``needs_stack``.
+    """Return ``match``, ``mismatch`` or ``needs_stack`` for a leaf from a fit.
 
-    On the same stack the comparison is bitwise. On a different stack, a
-    difference within ``4e-5 scale`` (the a-priori bound for a pair of correct
-    fits, the constant ``REFIT_TOLERANCE``) means the bitwise reproduction
-    cannot be judged (``needs_stack``: never a pass); beyond it, a MISMATCH. The
-    bound is inclusive.
+    On the same stack, the comparison is bitwise. On a different stack, a
+    difference of at most ``4e-5 scale`` gives ``needs_stack``: the tool
+    cannot judge the bitwise reproduction, and the result is never a pass.
+    The bound ``REFIT_TOLERANCE`` is the prior bound for two correct fits.
+    A larger difference is a MISMATCH.
     """
     if same_stack:
         return (
@@ -1999,9 +2169,7 @@ def fit_rule(mine: float, leaf: float, same_stack: bool, scale: float) -> str:
 def check_fit(
     ctx: Context, label: str, mine: float, path: tuple[str, ...], scale: float
 ) -> None:
-    """Reproduce a leaf that comes from the production fit, by ``fit_rule``
-    (J2).
-    """
+    """Compare a leaf from the production fit with the dump, by ``fit_rule``."""
     leaf = results_leaf(ctx, label, path)
     if leaf is None:
         return
@@ -2039,14 +2207,15 @@ def check_fit(
         )
 
 
-# ----------------------------------------------------------------------------
-# H1a and H1c (row .8c; plan amendment 6 F1, F2; MA-1)
-# ----------------------------------------------------------------------------
+# H1a and H1c influence series. The H1a series is in the H1a influence
+# note, docs/agent/notes/2026-10-14-math-wu0003-ma1.md. The rehearsal plan,
+# amendment 6 (items F1 and F2), states the readings.
 def production_model(
     log_n: np.ndarray, log_c2: float, exponent: float, log_f2: float
 ) -> np.ndarray:
-    """``log(c^2 n^-b + f^2)``: the floor power law of
-    ``analysis._floor_power_law``, verbatim.
+    """Return ``log(c^2 n^-b + f^2)``, the power law with a floor.
+
+    The code is a copy of ``analysis._floor_power_law``.
     """
     return np.log(
         np.exp(log_c2) * np.exp(log_n) ** (-exponent) + np.exp(log_f2)
@@ -2054,15 +2223,16 @@ def production_model(
 
 
 def production_fit(sizes: np.ndarray, medians: np.ndarray) -> np.ndarray:
-    """The production H1a fit, returning all three parameters.
+    """Return the three parameters of the production H1a fit.
 
-    This repeats ``analysis._fit_seed_law``: ``curve_fit``, the TRF method,
-    default tolerances, a 2-point Jacobian, and the same guess and bounds.
+    The fit is a copy of ``analysis._fit_seed_law``: ``curve_fit``, the
+    trust-region reflective (TRF) method, default tolerances, a 2-point
+    Jacobian, and the same initial guess and bounds.
 
     Raises
     ------
     NotComputable
-        If the fit does not converge or meets a non-finite residual.
+        If the fit does not converge or has a residual that is not finite.
     """
     log_n = np.log(sizes)
     guess = (
@@ -2087,12 +2257,12 @@ def production_fit(sizes: np.ndarray, medians: np.ndarray) -> np.ndarray:
 
 
 def h1a_fraction(log_n: np.ndarray, theta: np.ndarray) -> np.ndarray:
-    """Share ``p`` of the power-law term: ``e^(a-bx)/(e^(a-bx) + e^c)``."""
+    """Return the power-law fraction ``p = e^(a-bx)/(e^(a-bx) + e^c)``."""
     return 1.0 / (1.0 + np.exp(theta[2] - (theta[0] - theta[1] * log_n)))
 
 
 def h1a_jacobian(log_n: np.ndarray, theta: np.ndarray) -> np.ndarray:
-    """Jacobian of ``g = log(e^(a - b x) + e^c)``: ``(p, -x p, 1 - p)``."""
+    """Return the Jacobian ``(p, -x p, 1 - p)`` of ``log(e^(a-bx) + e^c)``."""
     p = h1a_fraction(log_n, theta)
     return np.column_stack([p, -log_n * p, 1.0 - p])
 
@@ -2100,18 +2270,19 @@ def h1a_jacobian(log_n: np.ndarray, theta: np.ndarray) -> np.ndarray:
 def h1a_residual(
     log_n: np.ndarray, y: np.ndarray, theta: np.ndarray
 ) -> np.ndarray:
-    """``g(x; theta) - y`` computed stably (``logaddexp``)."""
+    """Return the residual ``g(x; theta) - y``, stable through ``logaddexp``."""
     return np.logaddexp(theta[0] - theta[1] * log_n, theta[2]) - y
 
 
 def h1a_hessian(
     log_n: np.ndarray, y: np.ndarray, theta: np.ndarray, curvature: bool = True
 ) -> np.ndarray:
-    """The exact Hessian of ``F = 1/2 sum (g_j - y_j)^2``.
+    """Return the exact Hessian of ``F = 1/2 sum (g_j - y_j)^2``.
 
-    It is ``J^T J + sum r_j p_j (1 - p_j) v_j v_j^T`` with ``v = (1, -x, -1)``.
-    ``curvature=False`` drops the second term (the Gauss-Newton form, 24% wrong
-    on a pilot cell); it exists only for the mutation test a5.
+    The Hessian is ``J^T J + sum r_j p_j (1 - p_j) v_j v_j^T``, with
+    ``v = (1, -x, -1)`` and ``r_j`` the residuals. ``curvature=False`` drops
+    the second term. That is the Gauss-Newton form, which is 24% wrong on a
+    pilot cell. Only a mutation test uses it.
     """
     jac = h1a_jacobian(log_n, theta)
     hess = jac.T @ jac
@@ -2129,11 +2300,11 @@ def h1a_hessian(
 def h1a_fit_tight(
     log_n: np.ndarray, y: np.ndarray, x0: np.ndarray
 ) -> np.ndarray:
-    """The minimizer to machine precision.
+    """Return the minimizer of the H1a fit to machine precision.
 
-    First TRF with the analytic Jacobian (tolerances 1e-15), then Newton steps
-    on the gradient with the exact Hessian until the step is below 1e-15
-    relative.
+    The fit starts with TRF and the analytic Jacobian (tolerances 1e-15).
+    Then Newton steps with the exact Hessian continue until the relative
+    step is below 1e-15.
 
     Raises
     ------
@@ -2171,13 +2342,17 @@ def h1a_fit_tight(
 def h1a_fit_weights(
     sizes: np.ndarray, medians: np.ndarray, theta: np.ndarray
 ) -> dict:
-    """``A_j = (1/2) [H^-1 J^T]_{b, j}``: the response of ``1/d_fit = b/2`` to
-    ``log m_j``.
+    """Return the weights ``A_j = (1/2) [H^-1 J^T]_{b, j}`` of the H1a fit.
+
+    ``A_j`` is the response of ``1/d_fit = b/2`` to ``log m_j``, with
+    ``m_j`` the median of column ``j``. The result also has the condition
+    number and the smallest eigenvalue of ``H``.
 
     Raises
     ------
     NotComputable
-        If ``lambda_min(H) <= 0`` or ``cond(H) > 1e8`` (hypothesis H-d of MA-1).
+        If ``lambda_min(H) <= 0`` or ``cond(H) > 1e8``. These conditions are
+        hypothesis H-d of the H1a influence note.
     """
     log_n, y = np.log(sizes), np.log(medians)
     hess = h1a_hessian(log_n, y, theta)
@@ -2196,17 +2371,17 @@ def h1a_fit_weights(
 
 
 def sbg_density(log_values: np.ndarray) -> float:
-    """Siddiqui-Bloch-Gastwirth density of the values at their median,
-    Hall-Sheather bandwidth.
+    """Return the Siddiqui-Bloch-Gastwirth density of the values at the median.
 
-    ``h = 0.97157 n^(-1/3)`` and ``1/g = (Q(1/2 + h) - Q(1/2 - h))/(2h)`` with
-    numpy's default quantile.
+    The bandwidth is the Hall-Sheather value ``h = 0.97157 n^(-1/3)``. The
+    density ``g`` is ``1/g = (Q(1/2 + h) - Q(1/2 - h))/(2h)``, with ``Q``
+    the default NumPy quantile.
 
     Raises
     ------
     NotComputable
-        If there are fewer than ``H1A_MIN_STATES`` values (``1/2 +- h`` must
-        stay inside (0, 1)) or the spread is not positive.
+        If there are fewer than ``H1A_MIN_STATES`` values, or the spread is
+        not positive. ``1/2 +- h`` must stay in (0, 1).
     """
     n = len(log_values)
     if n < H1A_MIN_STATES:
@@ -2222,8 +2397,10 @@ def sbg_density(log_values: np.ndarray) -> float:
 
 
 def sign_type(x: np.ndarray, m: np.ndarray) -> np.ndarray:
-    """``1/2 - 1{x < m} - 1/2 1{x = m}``: the influence of a median up to
-    ``1/f`` (+1/2 above).
+    """Return ``1/2 - 1{x < m} - 1/2 1{x = m}``.
+
+    This is the influence of a median, times the density ``f`` at the
+    median. The value above the median is +1/2.
     """
     return 0.5 - (x < m) - 0.5 * (x == m)
 
@@ -2237,8 +2414,10 @@ def h1a_psi(
     density: np.ndarray,
     ratio: float,
 ) -> np.ndarray:
-    """``psi_i = [sum_j A_j s_ij/g_j - R (v_i - mu)]/mu`` (MA-1 section 0); rows
-    are the kept states.
+    """Return the H1a influence series of the kept states.
+
+    The influence is ``psi_i = [sum_j A_j s_ij/g_j - R (v_i - mu)]/mu``.
+    The formula is in section 0 of the H1a influence note.
     """
     return (
         sign_type(seed_sq, medians[None, :]) @ (weights / density)
@@ -2254,14 +2433,22 @@ def h1a_cell(
     at_bound_leaf: int | None = 0,
     production: Callable = production_fit,
 ) -> dict:
-    """The H1a series of one rho on the compacted kept states.
+    """Return the H1a series of one noise level on the kept states.
 
-    It raises ``NotComputable`` with the reason when a condition of plan
-    amendment 6 (F1) fails: the exponent is at a bound (the leaf flag or the
-    recomputed fit); the tight refit differs from the production fit by more
-    than ``4e-5 ci_scale`` (``max(|lo|, |hi|)`` of ``ci_inverse_dim``; the
-    difference is printed in the reason); ``lambda_min(H) <= 0`` or ``cond(H) >
-    1e8``; a zero density spread; or too few states.
+    The kept states are compacted (the excluded states are removed).
+
+    Raises
+    ------
+    NotComputable
+        With the reason, if one of these holds:
+
+        * the exponent is at a bound (the leaf flag or the new fit)
+        * the tight refit differs from the production fit by more than
+          ``4e-5 ci_scale``, with ``ci_scale = max(|lo|, |hi|)`` of
+          ``ci_inverse_dim`` (the reason gives the difference)
+        * ``lambda_min(H) <= 0`` or ``cond(H) > 1e8``
+        * a density spread is zero, or there are too few states
+        * a column median is not positive and finite.
     """
     medians = np.median(seed_sq, axis=0)
     if not np.all(np.isfinite(medians) & (medians > 0)):
@@ -2304,8 +2491,10 @@ def h1a_cell(
 
 
 def series_h1a(ctx: Context) -> list[Series]:
-    """H1a per rho: reproduction checks, then the influence series (primary: F3
-    counts it).
+    """Return the H1a series, one for each noise level.
+
+    The reproduction checks come first. The H1a series are primary, because
+    the familywise set includes them.
     """
     d, rep = ctx.dump, ctx.rep
     levels, sizes, inverse_all = (
@@ -2338,7 +2527,7 @@ def series_h1a(ctx: Context) -> list[Series]:
     )
     if (
         len(rep.defects) > shared_before
-    ):  # a shared input is not reproduced: no H1a reading
+    ):  # A shared input does not reproduce, so no H1a reading is made.
         for rho in raw:
             rep.uncomputed.append((f"{ctx.system} H1a rho={rho:g}", True))
         rep.say(
@@ -2386,8 +2575,16 @@ def series_h1a(ctx: Context) -> list[Series]:
 def _h1a_one(
     ctx: Context, g: str, sq: np.ndarray, inverse: np.ndarray, sizes: np.ndarray
 ) -> dict:
-    """H1a for one rho: the cell, the fit checks and the SE comparison line;
-    returns the cell.
+    """Return the H1a cell of one noise level after its checks.
+
+    The function also prints the fit checks and a line that compares the
+    standard errors.
+
+    Raises
+    ------
+    NotComputable
+        If ``ci_inverse_dim`` is not finite and nonzero, or ``h1a_cell``
+        raises.
     """
     ci = dig(ctx.res, "H1a", "by_noise", g, "ci_inverse_dim")
     ci_scale = max(abs(float(ci[0])), abs(float(ci[1])))
@@ -2432,8 +2629,10 @@ def _h1a_one(
 
 
 def series_h1c(ctx: Context) -> list[Series]:
-    """H1c, PLP and CP: the sign-type series of the eligible, finite ratios in
-    time order (compacted).
+    """Return the H1c series of PLP and of CP.
+
+    Each series is the rank score of the median of the eligible, finite
+    ratios, in time order and compacted.
     """
     d, out = ctx.dump, []
     for name in ("PLP", "CP"):
@@ -2500,16 +2699,14 @@ SERIES_BUILDERS: tuple[tuple[str, Callable[[Context], list[Series]]], ...] = (
     ("H1a", series_h1a),
     ("H1c", series_h1c),
 )
-"""Every criterion and the function that builds its influence series."""
+"""Each criterion and the function that builds its influence series."""
 
 
-# ----------------------------------------------------------------------------
-# the sections
-# ----------------------------------------------------------------------------
+# The sections of the report.
 def _d1_lines(ctx: Context, series: list[Series]) -> tuple[dict, list[Series]]:
-    """D1 for one system: the acf of every series and its reading.
+    """Print D1 for one system: the acf of each series and its reading.
 
-    Returns the per-series rows and the primary series that have one.
+    Returns the rows of each series and the primary series that have a row.
     """
     rep = ctx.rep
     rep.say(
@@ -2573,11 +2770,10 @@ def _d1_lines(ctx: Context, series: list[Series]) -> tuple[dict, list[Series]]:
 def _d2_lines(
     ctx: Context, series: list[Series], rows: dict, primaries: list[Series]
 ) -> tuple[list[Series], int, int]:
-    """D2 for one system: the block-variance ratios and the beta5 reading of
-    every series.
+    """Print D2 for one system: the variance ratios and beta5 of each series.
 
-    Returns the primary series that were computed and how many of them the A5
-    rule and the beta5 reading fired on.
+    Returns the computed primary series, and the counts of them on which
+    the ratio rule and the beta5 reading fired.
     """
     rep = ctx.rep
     rep.say(
@@ -2667,8 +2863,10 @@ def _owner_flag_text(
     beta_fires: int,
     perm: dict | None,
 ) -> str:
-    """The D2 owner-flag sentence. Only the pooled permutation reading governs
-    (OF-3).
+    """Return the sentence of the D2 owner flag.
+
+    Only the pooled permutation reading decides the flag. The ratio rule
+    and beta5 are information.
     """
     rep = ctx.rep
     governing = None if perm is None else bool(perm["fires"])
@@ -2714,46 +2912,26 @@ def _owner_flag_text(
 
 
 def section_d1_d2(ctx: Context) -> list[Series]:
-    """D1 and D2 for one system; returns its series.
+    """Print D1, D2 and the block-sensitive label of one system.
 
-    * **D1.** The influence series of every criterion over all states of its
-      split, in time order, 0 outside the criterion's domain. They are sign
-      types for the medians (H2a(i), H2e), the influence of the partial
-      correlation (H2a(ii) zero, interior and, when triggered, one), of an OLS
-      slope (H1b), of a ratio of means (H3c, H2d), of a difference of means
-      (H2c, H2b(ii), H2b(i) through the per-state Spearman) and of the Q-N gain
-      ``Delta R^2``. The report prints the autocorrelation at lags 1 to 10 and
-      applies the rule: ``|acf(1)| <= 0.15`` (n <= 500) or ``0.11`` (n > 500)
-      means the phi = 0 rows apply; ``acf(1)`` at least the case value (0.30 for
-      H2b(i), H2b(ii), H2c; 0.19 for H2a(i), H2e; 0.16 for H3c, H2d; 0.09 for
-      H2a(ii), H1d) means the phi = 0.3 rows are realistic and govern. The
-      coverage (95% and 1 - 0.05/3) is ``cov0 + (cov0.3* - cov0) min(1, max(0,
-      l/l_c))`` from the WU-0006 table, with the anchor ``cov0.3* = min(cov0,
-      cov0.3)`` (amendment 9, I1), interpolated from l = 0 (plan amendment 5,
-      E2). Above the case value it is "at most cov0.3* (beyond the tabulated
-      stress)", and Q-N and H1b have "coverage not tabulated".
-    * **D2.** ``V*(b)`` and the ratios ``V*(10)/V*(5)`` and ``V*(20)/V*(5)``.
-      The A5 rule fires above 1.1 or above 1.15 on a primary series; its
-      predicted trigger rate under no dependence is printed beside it (0.21,
-      0.164, 0.094 at n = 300, 500, 1000, and the at-least-one-of-k rate). Then
-      the acf-implied block-5 factor beta_5 with its delta-method SE ("design
-      question" when ``beta_5 + 2 SE < 0.8685``, used only when ``acf(2..10)``
-      is within ``2.5/sqrt(n)`` of ``acf(1)**k``). Finally the pooled per-system
-      mean of ``log V*(10)/V*(5)`` is compared with a permutation null (one
-      permutation of the test states per draw, applied to all the system's
-      primary series; trigger at the 0.99 quantile). **Owner ruling OF-3
-      (2026-10-17, amendments note 31): the pooled permutation reading governs
-      the D2 verdict.** The per-system line "D2 owner flag" says "block length 5
-      is a design question" exactly when that reading fires; the A5 rule and
-      beta_5 stay printed, with their predicted rates, as information. The block
-      length stays 5.
-    * **Block-sensitive label** (owner ruling of 2026-10-17; report-only). For
-      every primary part (the 24 parts of F3), the interval of ``results.json``
-      is widened on each side about its point estimate by ``sqrt(max(1,
-      V*(10)/V*(5)))`` of the part's own series. The part's production verdict
-      rule is applied to the widened interval; if the verdict changes, the part
-      is labeled "BLOCK-SENSITIVE". The label changes no criterion, verdict,
-      number or exit code.
+    Returns the influence series of the system. The series of each
+    criterion covers all states of its split, in time order, and is 0
+    outside its domain. Its form follows the statistic: a rank score for a
+    median (H2a(i), H2e), and the influence of a partial correlation
+    (H2a(ii)), a least-squares slope (H1b), a ratio of means (H3c, H2d), a
+    difference of means (H2c, H2b(ii), H2b(i)) or the Q-N gain. D1 reads
+    ``acf(1)`` against the threshold and the case value. D2 reads the ratio
+    rule, beta_5 and the pooled permutation test, with a trigger at the
+    0.99 quantile of the null. Only the permutation reading decides the
+    line "D2 owner flag". The block length stays 5. See DEC-0030 item 8
+    (block-length rulings) in docs/agent/records/decisions.md.
+
+    The block-sensitive label is for the report only. For each primary part,
+    the interval in ``results.json`` is widened about its point estimate by
+    ``sqrt(max(1, V*(10)/V*(5)))`` of the series of that part. If the
+    production verdict rule gives a different verdict for the widened
+    interval, the part is "BLOCK-SENSITIVE". The label changes no
+    criterion, verdict, number or exit code.
     """
     rep = ctx.rep
     series: list[Series] = []
@@ -2781,6 +2959,8 @@ def section_d1_d2(ctx: Context) -> list[Series]:
     any_fire = bool(fires or beta_fires or (perm and perm["fires"]))
     governing = None if perm is None else bool(perm["fires"])
     rep.data.setdefault(ctx.system, {})["D2_any_reading_fired"] = any_fire
+    # OF-3 in this output text is the owner ruling, DEC-0030 item 8
+    # (block-length rulings) in docs/agent/records/decisions.md.
     rep.data[ctx.system]["D2_governing_reading"] = "pooled permutation (OF-3)"
     rep.data[ctx.system]["D2_design_question"] = governing
     text = _owner_flag_text(ctx, prim, fires, beta_fires, perm)
@@ -2799,8 +2979,14 @@ def section_d1_d2(ctx: Context) -> list[Series]:
 
 
 def _permutation_reading(ctx: Context, primaries: list[Series]) -> dict:
-    """The pooled permutation reading of D2 for one system (the governing one,
-    OF-3).
+    """Return the pooled permutation reading of D2 for one system.
+
+    This reading decides the D2 owner flag.
+
+    Raises
+    ------
+    NotComputable
+        If no primary series is usable, or a block variance is not positive.
     """
     rep = ctx.rep
     usable = []
@@ -2836,8 +3022,9 @@ def _permutation_reading(ctx: Context, primaries: list[Series]) -> dict:
 def verdict_leaves(
     s: Series,
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    """Results paths of the point estimate, the interval and the recorded
-    verdict of a primary part.
+    """Return the results paths of the point, interval and verdict of a part.
+
+    The part is a primary part with a verdict rule.
 
     Raises
     ------
@@ -2873,31 +3060,31 @@ def verdict_leaves(
 def widen_interval(
     point: float, lower: float, upper: float, factor: float
 ) -> tuple[float, float]:
-    """Each side of an interval scaled about its point estimate: ``point -+
-    factor x (side length)``.
+    """Scale each side of an interval about its point estimate.
+
+    Returns ``point -+ factor x (side length)``.
     """
     return point - factor * (point - lower), point + factor * (upper - point)
 
 
 def block_sensitivity(ctx: Context, s: Series) -> dict:
-    """Would widening the half-width by ``sqrt(max(1, V*(10)/V*(5)))`` change
-    the part's verdict?
+    """Find if a wider half-width changes the verdict of a primary part.
 
-    This is a first-order argument: the half-width of a block-bootstrap interval
-    of an asymptotically linear statistic goes as ``sqrt(V*(b))`` of its own
-    influence series. The verdict of the recorded interval is recomputed with
-    the production rule and must equal the recorded one. The widened interval is
-    then read with the same rule and the same ``n_states`` (the part's domain).
-    The function is report-only: nothing here changes a number, a verdict or the
-    exit code.
+    The factor is ``sqrt(max(1, V*(10)/V*(5)))``. The argument is first
+    order: the half-width of a block-bootstrap interval of an
+    asymptotically linear statistic goes as ``sqrt(V*(b))`` of its
+    influence series. The production rule gives the verdict of the
+    recorded interval again, and it must equal the recorded verdict. The
+    same rule, with the same ``n_states`` (the domain of the part), then
+    reads the widened interval. The result is for the report only.
 
     Raises
     ------
     NotComputable
-        If a leaf is absent or not finite, V*(5) is not positive, the part has
-        no verdict rule, the point estimate lies outside its interval, the
-        recomputed baseline verdict differs from the recorded one, or the
-        widened verdict is neither the baseline nor inconclusive.
+        If a leaf is absent or not finite, V*(5) is not positive, the part
+        has no verdict rule, the point is outside its interval, the
+        recomputed verdict differs from the recorded one, or the widened
+        verdict is neither the recorded verdict nor inconclusive.
     """
     rule = VERDICT_RULES.get(s.criterion)
     if rule is None:
@@ -2927,7 +3114,7 @@ def block_sensitivity(ctx: Context, s: Series) -> dict:
         )
     if (
         not lower <= point <= upper
-    ):  # a percentile interval can exclude the point (skewed bootstrap)
+    ):  # A percentile interval can exclude the point (skewed bootstrap).
         raise NotComputable(
             f"the point estimate {point!r} lies outside its interval "
             f"[{lower!r}, "
@@ -2950,7 +3137,7 @@ def block_sensitivity(ctx: Context, s: Series) -> dict:
     if wide not in (
         base,
         "inconclusive",
-    ):  # more variance cannot improve a verdict or flip pass/fail
+    ):  # More variance cannot improve a verdict or change pass to fail.
         raise NotComputable(
             f"the widened verdict ({wide}) is neither the baseline ({base}) "
             "nor "
@@ -2970,8 +3157,9 @@ def block_sensitivity(ctx: Context, s: Series) -> dict:
 
 
 def _block_sensitivity_lines(ctx: Context, series: list[Series]) -> None:
-    """The report-only block-sensitive label of every primary part of one
-    system.
+    """Print the block-sensitive label of each primary part of one system.
+
+    The label is for the report only.
     """
     rep = ctx.rep
     rep.say(
@@ -3050,12 +3238,12 @@ def _block_sensitivity_lines(ctx: Context, series: list[Series]) -> None:
 
 
 def section_d3(ctx: Context) -> None:
-    """D3: log-SD of the per-state evaluation MSE and of its draw-free state
-    part, for each rule.
+    """Print D3: the log-SD of the per-state evaluation MSE of each rule.
 
-    The reading is that a log-SD above 1.5 means the C2h/C4h rows apply. Each
-    rule's value is projected to E = 4 evaluation draws, and the draw-free state
-    part ``V_i(w)`` comes from the oracle moments.
+    D3 also gives the log-SD of the state part ``V_i(w)``, with no draw
+    noise, from the oracle moments. The value of each rule is projected to
+    E = 4 evaluation draws. A log-SD above 1.5 means that the C2h and C4h
+    rows apply. These rows are the heavy-tail cases of the coverage study.
     """
     rep, d = ctx.rep, ctx.dump
     n_draws = int(d.scalar("meta/n_eval_draws"))
@@ -3084,7 +3272,16 @@ def section_d3(ctx: Context) -> None:
 
 
 def _d3_rule(ctx: Context, rule: str, n_draws: int, e_c, e_p, cross) -> dict:
-    """D3 for one rule: log-SD, its projection to E = 4, and the state part."""
+    """Print and return D3 for one rule.
+
+    The values are the log-SD, its projection to E = 4, and the log-SD of
+    the state part.
+
+    Raises
+    ------
+    NotComputable
+        If fewer than two per-state MSE values are positive.
+    """
     rep, d = ctx.rep, ctx.dump
     sigma, n_bad = log_sd(d[f"core/state_mse/{rule}"][:, ctx.ref])
     proj = logsd_at_draws(sigma, n_draws)
@@ -3129,8 +3326,9 @@ def _d3_rule(ctx: Context, rule: str, n_draws: int, e_c, e_p, cross) -> dict:
 
 
 def _half_arrays(ctx: Context) -> dict:
-    """Unclipped optima of the two halves and the full 200 draws at H_ref, with
-    the weights.
+    """Return the unclipped best weights and the weights at H_ref.
+
+    The values are for the two halves of the draws and for all 200 draws.
     """
     d, ref = ctx.dump, ctx.ref
     mom = {
@@ -3149,14 +3347,16 @@ def _half_arrays(ctx: Context) -> dict:
 
 
 def section_d4(ctx: Context) -> None:
-    """D4: split-half reliability of the unclipped optimum and the attenuation
-    of H2a(ii).
+    """Print D4: the split-half reliability of ``u``, and the attenuation.
 
-    The unclipped optimum is ``u = (E_P - C)/c`` from draws 1 to 100 against
-    draws 101 to 200. The report gives the delta-method attenuation ``A`` of
-    H2a(ii) interior (on delta-valid states, with the excluded count) with the
-    Spearman-Brown value beside it (both overstate reliability), the indicator
-    reliability of the zero part, and Spearman(v, Lambda_tilde | Q).
+    The unclipped best weight is ``u = (E_P - C)/c``, from draws 1 to 100
+    against draws 101 to 200. The report gives:
+
+    * the delta-method attenuation ``A`` of the H2a(ii) interior part, on
+      the delta-valid states, with the excluded count
+    * the Spearman-Brown value beside it (both overstate the reliability)
+    * the indicator reliability of the zero part
+    * Spearman(v, Lambda_tilde | Q).
     """
     rep, d = ctx.rep, ctx.dump
     rep.say(
@@ -3236,8 +3436,10 @@ def section_d4(ctx: Context) -> None:
 
 
 def _v4_flag_line(ctx: Context) -> str:
-    """A sentence on ``v4/extra_href_equal``: did the second V4 forecast
-    reproduce the H_ref column?
+    """Return a sentence on ``v4/extra_href_equal``.
+
+    The flag is True if the second V4 forecast gave the H_ref column of
+    production again, bit for bit.
     """
     d = ctx.dump
     if not d.has("v4/extra_href_equal"):
@@ -3265,8 +3467,10 @@ def _v4_flag_line(ctx: Context) -> str:
 
 
 def _v4_flag_short(ctx: Context) -> str:
-    """``extra_href_equal`` in a few words, printed beside a reading that uses
-    the 2 and 4 LT columns.
+    """Return ``extra_href_equal`` in a few words.
+
+    The report prints these words beside each reading that uses the 2 and 4
+    LT columns.
     """
     if not ctx.dump.has("v4/extra_href_equal"):
         return "extra_href_equal not in the dump"
@@ -3278,17 +3482,22 @@ def _v4_flag_short(ctx: Context) -> str:
 
 
 def section_d5(ctx: Context) -> None:
-    """D5: the finite-M bias of the H2a(i) median range, and the V4 check.
+    """Print D5: the finite-M bias of the H2a(i) median range, and the V4 check.
 
-    ``Delta_sh = (med r_A + med r_B)/2 - med r_200`` over all eligible test
-    states, and ``B(200) = Delta_sh/(sqrt 2 - 1)`` (order 1/2; order 1 is
-    printed beside it). The SE comes from the production moving-block bootstrap
-    (blocks of 5). The reading compares the bias with ``0.1 hw_full``: "below
-    10%" exactly when ``|B| + 2 SE < 0.1 hw_full``; "not below 10%" exactly when
-    ``|B| - 2 SE >= 0.1 hw_full``; otherwise "not determined", which budget row
-    1 treats as "not below 10%" (PF-5). The A5 point reading and the V4
-    three-level check (observed order, ``2 m(200)``, signed mean deviation at
-    H_ref) are also printed.
+    ``Delta_sh = (med r_A + med r_B)/2 - med r_200`` is over all eligible
+    test states, and ``B(200) = Delta_sh/(sqrt 2 - 1)`` (order 1/2). The
+    order-1 value is printed beside it. The SE comes from the production
+    moving-block bootstrap (blocks of 5). The reading compares the bias
+    with ``0.1 hw_full``:
+
+    * "below 10%" if and only if ``|B| + 2 SE < 0.1 hw_full``
+    * "not below 10%" if and only if ``|B| - 2 SE >= 0.1 hw_full``
+    * otherwise "not determined". Row 1 of the uncertainty budget treats it
+      as "not below 10%".
+
+    The report also prints the point reading ``|B| > 0.1 hw_full`` and the
+    V4 three-level check: the observed order, ``2 m(200)`` and the signed
+    mean deviation at H_ref.
     """
     rep = ctx.rep
     rep.say(
@@ -3315,14 +3524,14 @@ def section_d5(ctx: Context) -> None:
 
 
 def failure_threshold(n_boot: int, level: float = PRIMARY_LEVEL) -> int:
-    """Failed resamples from which the production interval at ``level`` is
-    infinite.
+    """Return the failed-resample count that makes the interval infinite.
 
-    It is ``floor((B - 1) a) + 1`` with ``a = (1 - level)/2``
-    (``statistics.percentile_interval``): 5 of 500 and 17 of 2000 at 1 - 0.05/3.
-    A bootstrap SE with that many failures is not used for a reading either: the
-    resampling distribution it comes from is no longer the one whose interval
-    the criterion itself would still call usable.
+    The count is ``floor((B - 1) a) + 1``, with ``a = (1 - level)/2``, as in
+    ``statistics.percentile_interval``. At 1 - 0.05/3, it is 5 of 500 and 17
+    of 2000. A failed resample goes to the unfavorable tail. The tool does
+    not use a bootstrap SE with that many failures for a reading. Its
+    resampling distribution is then not one with an interval that the
+    criterion calls usable.
     """
     return int(math.floor((n_boot - 1) * (1.0 - level) / 2.0)) + 1
 
@@ -3330,12 +3539,12 @@ def failure_threshold(n_boot: int, level: float = PRIMARY_LEVEL) -> int:
 def block_bootstrap_se(
     ctx: Context, tag: str, statistic: Callable[[np.ndarray], float], n: int
 ) -> tuple[int | None, float | None, int | None]:
-    """The run's block length, then the bootstrap SE of ``statistic`` and its
-    failed count.
+    """Return the block length of the run, the bootstrap SE and the failures.
 
-    ``tag`` is ``"D5"`` or ``"D6"``. It names the "not computable" lines and the
-    random stream (``make_rng(seed, system, "d5-bootstrap")``). Any part that
-    cannot be computed is None and was counted by ``attempt``.
+    ``tag`` is ``"D5"`` or ``"D6"``. It names the "not computable" lines and
+    the random stream, for example ``make_rng(seed, system,
+    "d5-bootstrap")``. A part that is not computable is None, and
+    ``attempt`` has counted it.
     """
     rep = ctx.rep
     block = attempt(
@@ -3370,16 +3579,18 @@ def budget_reading(
     size_key: str,
     kind: str,
 ) -> dict:
-    """The three-way reading of a finite-M bias against ``0.1 hw_full`` (D5 and
-    D6).
+    """Print and return the reading of a finite-M bias against ``0.1 hw_full``.
+
+    D5 and D6 use this reading. It has three values: "below 10%", "not
+    below 10%" and "not determined".
 
     Raises
     ------
     NotComputable
         If the SE is not available, the failed resamples reach
-        ``failure_threshold`` (R16), or the interval of the criterion is absent
-        or not finite (an interval at ``(-inf, inf)`` from failed resamples must
-        never read "below 10%", R1).
+        ``failure_threshold``, or the interval of the criterion is absent or
+        not finite. An interval at ``(-inf, inf)`` from failed resamples
+        must never read "below 10%".
     """
     if se is None or failed is None:
         raise NotComputable(
@@ -3429,8 +3640,9 @@ def budget_reading(
 
 
 def _d5_primary(ctx: Context, r_full, r_a, r_b, eligible) -> dict:
-    """D5 for the H2a(i) median range: the split-half shift, its bootstrap SE
-    and the reading.
+    """Print and return D5 for the H2a(i) median range.
+
+    The values are the split-half shift, its bootstrap SE and the reading.
     """
     rep = ctx.rep
     n = len(r_full)
@@ -3450,6 +3662,7 @@ def _d5_primary(ctx: Context, r_full, r_a, r_b, eligible) -> dict:
     )
 
     def stat(idx: np.ndarray) -> float:
+        """Return the order-1/2 bias on one resample of the state indices."""
         rows = idx[eligible[idx]]
         if rows.size == 0:
             return float("nan")
@@ -3491,12 +3704,12 @@ def _d5_primary(ctx: Context, r_full, r_a, r_b, eligible) -> dict:
 
 
 def _d5_v4(ctx: Context) -> dict:
-    """The V4 three-level check on the first states of the test split, at 1, 2
-    and 4 LT.
+    """Print and return the V4 three-level check at 1, 2 and 4 LT.
 
-    (LT is a Lyapunov time.) It reports the signed mean deviation and the median
-    half-width by M, and the observed order of the shifts when three draw counts
-    form a ratio-4 chain.
+    The check uses the first states of the test split. LT is one Lyapunov
+    time (30 steps). The check reports, for each M, the signed mean
+    deviation and the median half-width. If three draw counts make a chain
+    with ratio 4, it also reports the observed order of the shifts.
 
     Raises
     ------
@@ -3623,7 +3836,10 @@ def _d5_v4(ctx: Context) -> dict:
 def weight_bin_mask(
     w: np.ndarray, lo: float, hi: float, lo_closed: bool, hi_closed: bool
 ) -> np.ndarray:
-    """States of ``w`` in the bin with the given edges and closure."""
+    """Return the mask of the states of ``w`` in one bin.
+
+    ``lo_closed`` and ``hi_closed`` say if each edge is in the bin.
+    """
     return ((w >= lo) if lo_closed else (w > lo)) & (
         (w <= hi) if hi_closed else (w < hi)
     )
@@ -3632,18 +3848,19 @@ def weight_bin_mask(
 def f_b_by_bin(
     w: np.ndarray, u: np.ndarray, u_a: np.ndarray, u_b: np.ndarray
 ) -> dict:
-    """``f_b`` and the WU-0008 bound of one cell (plan amendment 5, E6).
+    """Return ``f_b`` and the clip-bias bound of one cell.
 
-    ``u`` is the unclipped optimum of the 200 draws, ``s_i = |u_A - u_B|/2``
-    comes from the halves, and ``w`` is the clipped weight that sets the bin
-    (five bins). A state is near a bound if ``min(|u|, |1 - u|) <= 2 s``. Two
-    forms are computed, per bin and per cell: with each state's own ``s_i``, and
-    with the pooled ``s_bin = sqrt(mean(s_i^2))`` of the state's bin. **The
-    larger ``f_b`` governs.** The bound ``|bias| <= 0.40 (1/n) sum_near s``
-    (``n`` the states with a defined ``u`` and ``s``, the smaller and so
-    stricter denominator) is computed for both forms and the larger is reported
-    (``s_bin`` in the pooled form). States with an undefined (NaN) optimum are
-    excluded from every share and counted (``n_undefined``).
+    The report prints the bound as "WU-0008 bound". ``u`` is the unclipped
+    best weight of the 200 draws, ``s_i = |u_A - u_B|/2`` comes from the
+    halves, and the clipped weight ``w`` selects one of five bins. A state
+    is near a bound if ``min(|u|, |1 - u|) <= 2 s``. There are two forms,
+    for each bin and for the cell: with the ``s_i`` of each state, and with
+    ``s_bin = sqrt(mean(s_i^2))`` of the bin of the state. The larger
+    ``f_b`` governs. The bound is ``|bias| <= 0.40 (1/n) sum_near s``, with
+    ``n`` the states with a defined ``u`` and ``s`` (the smaller, so
+    stricter, denominator). The result has the larger bound of the two
+    forms. States with an undefined (NaN) ``u`` are excluded from each
+    fraction and counted (``n_undefined``).
 
     Raises
     ------
@@ -3703,8 +3920,10 @@ def f_b_by_bin(
 
 
 def _d6_cells(ctx: Context, rho: float) -> dict:
-    """The unclipped optima and weights of the two H2b(ii) library cells,
-    rebuilt from the dumped moments.
+    """Return the unclipped best weights and weights of the two H2b(ii) cells.
+
+    The function computes them again from the dumped moments. A rebuilt
+    weight that differs from ``w_star_href`` is a defect.
     """
     d, cells = ctx.dump, {}
     for n_lib in H2B_LIBRARY:
@@ -3733,8 +3952,11 @@ def _d6_cells(ctx: Context, rho: float) -> dict:
 
 
 def section_d6(ctx: Context) -> None:
-    """D6: the H2b(ii) bias by split-half Richardson on the paired change, and
-    f_b.
+    """Print D6: the H2b(ii) bias, and ``f_b`` of the two library cells.
+
+    The bias comes from split-half Richardson extrapolation on the paired
+    change. The bound for the paired change is the sum of the bounds of the
+    two cells, with no credit for cancellation.
     """
     rep = ctx.rep
     rep.say(
@@ -3856,11 +4078,9 @@ def section_d6(ctx: Context) -> None:
         )
 
 
-# ----------------------------------------------------------------------------
-# C4: the Levenberg-Marquardt readings (row .8b; B1 item 9; note section M6)
-# ----------------------------------------------------------------------------
+# C4: the Levenberg-Marquardt readings (section M6 of the mathematics note).
 def _band(above, late, nodec, iters) -> dict:
-    """One C4 band: the four ranges of a system and noise level."""
+    """Return one C4 band: the four ranges of a system and noise level."""
     return {"above": above, "late": late, "nodec": nodec, "iters": iters}
 
 
@@ -3884,26 +4104,29 @@ LM_BANDS: dict[str, dict[float, dict]] = {
         0.05: _band((0.0059, 0.029), (0.026, 0.113), 1e-4, (5, 7)),
     },
 }
-"""Pilot bands of the oracle kind by system and rho (note M6, "Pilot bands").
-``fraction_above_chi2`` and ``fraction_late_progress`` are ``(lo, hi)``,
-``fraction_no_decrease`` is an upper end, and ``median_iterations`` is ``(lo,
-hi)``.
+"""Pilot bands of the oracle kind, by system and noise level rho.
+
+The bands are in section M6 of the mathematics note, "Pilot bands".
+``fraction_above_chi2`` and ``fraction_late_progress`` are ``(lo, hi)``.
+``fraction_no_decrease`` is an upper end. ``median_iterations`` is
+``(lo, hi)``.
 """
 CHI2_REFERENCE_TAIL = 0.001
-"""The chi-square tail beyond ``fraction_above_chi2``'s threshold under the
-reference law.
+"""Chi-square tail beyond the threshold of ``fraction_above_chi2``.
+
+The tail is that of the reference law (dimensionless).
 """
 POISSON_LEVEL = 0.99
-"""Level of the Poisson interval used for counts in the eval kind."""
+"""Level of the Poisson interval for the counts of the eval kind."""
 
 
 def lm_band_for(system: str, rho: float, preset: str) -> dict:
-    """The band of a system and rho for a pilot or a full-preset run (M6; B1
-    item 9).
+    """Return the band of a system and rho for a pilot or full-preset run.
 
-    For the full preset the upper ends are as the pilot; the lower ends are
-    0.0005 (``fraction_above_chi2``) and 0 (``fraction_late_progress``); and
-    ``median_iterations`` is at most pilot + 1 (no lower end).
+    For the full preset, the upper ends are those of the pilot. The lower
+    ends are 0.0005 (``fraction_above_chi2``) and 0
+    (``fraction_late_progress``). ``median_iterations`` is at most the pilot
+    value + 1, with no lower end.
 
     Raises
     ------
@@ -3932,12 +4155,13 @@ def lm_band_for(system: str, rho: float, preset: str) -> dict:
 def poisson_count_interval(
     n: int, lo: float, hi: float, level: float = POISSON_LEVEL
 ) -> tuple[float, float]:
-    """The 99% Poisson interval of a count whose fraction lies in ``[lo, hi]``
-    of ``n``.
+    """Return the 99% Poisson interval of a count out of ``n``.
 
-    It is ``[ppf((1 - level)/2, n lo), ppf((1 + level)/2, n hi)]`` (``0`` when
-    ``lo`` is 0).
+    The fraction of the count is in ``[lo, hi]``. The interval is
+    ``[ppf((1 - level)/2, n lo), ppf((1 + level)/2, n hi)]``. The lower
+    end is 0 if ``lo`` is 0.
     """
+    # Import here: only this function uses it.
     from scipy.stats import poisson
 
     low = 0.0 if lo <= 0 else float(poisson.ppf((1.0 - level) / 2.0, n * lo))
@@ -3947,17 +4171,18 @@ def poisson_count_interval(
 def chi2_relation(
     median_over_rho2: float, f_above: float, n: int, dof: int = 4
 ) -> dict:
-    """Check ``|median c/rho^2 - Q| <= 4 SE_iid``.
+    """Check if ``|median c/rho^2 - Q| <= 4 SE_iid``.
 
     Here ``Q = chi2.ppf(0.5/(1 - (f - 0.001)), dof)`` and ``SE_iid =
-    sqrt(0.25/n)/chi2.pdf(Q, dof)`` (note M6; a share ``f - 0.001`` lies above
-    the law).
+    sqrt(0.25/n)/chi2.pdf(Q, dof)``. The fraction ``f - 0.001`` is above the
+    law. See section M6 of the mathematics note.
 
     Raises
     ------
     NotComputable
-        If the share above the law is not below 1/2.
+        If the fraction above the law is not below 1/2.
     """
+    # Import here: only this function uses it.
     from scipy.stats import chi2
 
     pi = f_above - CHI2_REFERENCE_TAIL
@@ -3981,18 +4206,18 @@ def chi2_relation(
 
 
 def _bits(x: object) -> object:
-    """A float as its IEEE bit pattern (so 0.0 and -0.0 differ and NaN equals
-    NaN).
+    """Return a float as its IEEE bit pattern, and other values unchanged.
+
+    With bit patterns, 0.0 and -0.0 differ, and NaN equals NaN.
     """
+    # Import here: only this function uses it.
     import struct
 
     return struct.pack(">d", x) if isinstance(x, float) else x
 
 
 def lm_leaves(node: object, prefix: str = "") -> dict[str, object]:
-    """Flatten an ``lm`` summary to ``{path: leaf}`` with floats as bit
-    patterns.
-    """
+    """Flatten an ``lm`` summary to ``{path: leaf}``, floats as bit patterns."""
     if isinstance(node, dict):
         out: dict[str, object] = {}
         for key, value in node.items():
@@ -4002,14 +4227,15 @@ def lm_leaves(node: object, prefix: str = "") -> dict[str, object]:
 
 
 def nlib_exact_check(cells: dict) -> tuple[list[str], list[str]]:
-    """The library-sweep cells at one rho have bitwise equal ``lm`` summaries
-    across N_lib.
+    """Make sure that the library-sweep cells of one rho have equal summaries.
 
-    The LM fit reads the observation, not the library, so these cells
-    (``base|rho=<g>|n_lib=<n>|sweep``) must agree exactly. Returns ``(checked
-    groups, defects)``; a defect names the rho, the two sizes and the first
-    differing path.
+    The ``lm`` summaries must be bitwise equal across N_lib. The LM fit
+    reads the observation, not the library, so these cells
+    (``base|rho=<g>|n_lib=<n>|sweep``) must agree exactly. Returns
+    ``(checked groups, defects)``. A defect names the rho, the two sizes
+    and the first path that differs.
     """
+    # Import here: only this function uses it.
     import re
 
     groups: dict[str, list[tuple[int, dict]]] = {}
@@ -4022,7 +4248,7 @@ def nlib_exact_check(cells: dict) -> tuple[list[str], list[str]]:
     checked, defects = [], []
     for rho, members in sorted(groups.items()):
         if len(members) < 2:
-            continue  # a single library size has nothing to be compared with
+            continue  # One library size has nothing to compare with.
         members.sort(key=lambda item: item[0])
         ref_n, ref = members[0]
         ref_leaves = lm_leaves(ref)
@@ -4049,16 +4275,18 @@ def nlib_exact_check(cells: dict) -> tuple[list[str], list[str]]:
 
 
 def nlib_expected_cells(cells: dict, cfg: dict) -> tuple[list[str], list[str]]:
-    """The library-sweep cells that the configuration promises and the results
-    lack (R18).
+    """Return the library-sweep cells that the configuration expects and lacks.
 
     The expected cells are ``base|rho=<g>|n_lib=<n>|sweep`` for
-    ``library_sweep_noises`` x ``library_sizes``, except ``(core noise, core
-    library)``, which is the core cell (it pools three splits and the eval
-    draws, so it is not compared). Returns ``(absent, by_design)``: a sentence
-    per expected cell that is missing or has no ``lm`` summary, and the rho
-    values that have fewer than two expected library sizes (nothing to compare,
-    stated rather than skipped).
+    ``library_sweep_noises`` x ``library_sizes``. The exception is
+    ``(core noise, core library)``, the core cell. It pools three splits
+    and the eval draws, so the check does not compare it. Returns
+    ``(absent, by_design)``:
+
+    * one sentence for each expected cell that is missing or has no ``lm``
+      summary
+    * the rho values with fewer than two expected library sizes. These have
+      nothing to compare, and the report states them, not skips them.
     """
     core_noise, core_library = float(dig(cfg, "core_noise")), int(
         dig(cfg, "core_library")
@@ -4082,11 +4310,13 @@ def nlib_expected_cells(cells: dict, cfg: dict) -> tuple[list[str], list[str]]:
 
 
 def section_c4(rep: Report, system: str, sysres: dict, cfg: dict) -> None:
-    """C4: the LM readings of one system against the M6 bands, the chi-square
-    relation, and the N_lib check.
+    """Print C4: the LM readings of one system.
 
-    Findings (outside a band or the relation) are reported and never a failure.
-    The N_lib bitwise check is a DEFECT line (exit 1) if it fails.
+    The readings are the bands of section M6 of the mathematics note, the
+    chi-square relation, and the N_lib check. A *finding* is a value
+    outside a band or the relation. The report gives findings, and they are
+    never a failure. If the bitwise N_lib check fails, it gives a DEFECT
+    line (exit 1).
     """
     rep.say(
         f"C4 Levenberg-Marquardt readings, {system} (bands of note M6; a value "
@@ -4204,8 +4434,11 @@ def section_c4(rep: Report, system: str, sysres: dict, cfg: dict) -> None:
 def _c4_cell(
     rep: Report, system: str, key: str, kind: str, lm: dict, band: dict
 ) -> dict:
-    """C4 for one cell and kind: the band readings and the chi-square relation;
-    returns the numbers.
+    """Print and return C4 for one cell and kind.
+
+    The values are the band readings and the chi-square relation. For the
+    eval kind, the fractions other than the iterations are read as counts
+    against a 99% Poisson interval.
     """
     n, rho = int(lm["n_estimates"]), float(lm["noise"])
     median_c = float(lm["median_residual"]) / rho**2
@@ -4273,19 +4506,18 @@ def _c4_cell(
     }
 
 
-# ----------------------------------------------------------------------------
-# driver
-# ----------------------------------------------------------------------------
+# The driver.
 def run_level_lines(rep: Report) -> None:
-    """D1 and D2 over the whole run (B1 7.D1: every |acf(1)|; 7.D2: at least one
-    of the primaries).
+    """Print D1 and D2 over the whole run.
 
-    The predicted probability of at least one A5 trigger under no dependence is
-    ``1 - prod(1 - r_i)`` over the primary series with the tabulated per-series
-    rates (n = 300, 500, 1000). It is 0.97 for the pilot's 18 primaries and 0.83
-    for the full preset's. Every sentence is about the **computed** series only:
-    whatever was not computed is named, and no sentence reads "every series" or
-    "none fired" over a set that has gaps (R13).
+    D1 reads ``|acf(1)|`` of each series. D2 reads if the ratio rule fired
+    on at least one primary series. With no dependence, the predicted
+    probability of at least one trigger is ``1 - prod(1 - r_i)`` over the
+    primary series, with the tabulated rates for n = 300, 500 and 1000. It
+    is 0.97 for the 18 primary series of the pilot, and 0.83 for the full
+    preset. Each sentence is about the computed series only. The report
+    names each series that it did not compute. No sentence says "every
+    series" or "none fired" about a set with gaps.
     """
     log = rep.series_log
     rep.say("Run level (all systems)")
@@ -4385,8 +4617,9 @@ def run_level_lines(rep: Report) -> None:
 
 
 def governing_line(rep: Report) -> None:
-    """The run-level line of the governing D2 reading (OF-3): the pooled
-    permutation, per system.
+    """Print the run-level line of the D2 reading that decides the flag.
+
+    That reading is the pooled permutation test of each system.
     """
     perms = {
         k: v["D2_permutation"]
@@ -4433,8 +4666,9 @@ def governing_line(rep: Report) -> None:
 
 
 def block_sensitive_line(rep: Report) -> None:
-    """The run-level line of the report-only block-sensitive label (no effect on
-    the exit code).
+    """Print the run-level line of the block-sensitive label.
+
+    The label is for the report only, and it has no effect on the exit code.
     """
     log = [
         (system, name, row["sensitive"])
@@ -4467,17 +4701,17 @@ def block_sensitive_line(rep: Report) -> None:
 
 
 def check_provenance(ctx: Context, seed_id: str) -> None:
-    """The dump must belong to this run.
+    """Make sure that the dump belongs to this run.
 
-    ``meta/seed_id`` must be present, agree with the run's id and be ``DEV-n``
-    (otherwise the run is refused, R8). A ``meta/system`` or ``meta/preset``
-    that differs from the results is a MISMATCH.
+    ``meta/seed_id`` must be present, agree with the id of the run, and be
+    ``DEV-n``. Otherwise the tool refuses the run. A ``meta/system`` or
+    ``meta/preset`` that differs from the results is a defect (MISMATCH).
 
     Raises
     ------
     Refused
-        If the dump's seed id is missing, differs from the run's, or is not a
-        development id.
+        If the seed id of the dump is missing, differs from that of the run,
+        or is not a development id.
     """
     for key, expected in (
         ("meta/system", ctx.system),
@@ -4508,8 +4742,8 @@ def check_provenance(ctx: Context, seed_id: str) -> None:
         )
 
 
-# Names re-exported from the shared module; test_tools_rehearsal_common.py
-# checks that each one is the shared object.
+# Names from the shared module, exported again here. The test file
+# test_tools_rehearsal_common.py checks that each one is the shared object.
 is_dev_id = common.is_dev_id
 run_seed_id = common.run_seed_id
 make_label = common.make_label
@@ -4526,10 +4760,10 @@ def run(
     permutations: int = DEFAULT_PERMUTATIONS,
     rep: Report | None = None,
 ) -> Report:
-    """Build the whole report for one run.
+    """Build the full report of one run.
 
-    The report goes into ``rep`` if one is given, so that a caller keeps it even
-    after a crash.
+    If the caller gives ``rep``, the report goes into it, so the caller
+    keeps the report also after a crash.
 
     Raises
     ------
@@ -4655,7 +4889,7 @@ def run(
             rep.nc(f"{system} (D1 to D6)", str(exc))
         except (
             Exception
-        ) as exc:  # noqa: BLE001  (a corrupt archive and the like: exit 2, R6)
+        ) as exc:  # noqa: BLE001  (for example a corrupt archive: exit 2)
             rep.internal(f"{system} (D1 to D6)", exc)
         finally:
             if dump is not None:
@@ -4710,7 +4944,7 @@ _json_ready = common.json_ready
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Command-line entry point; returns the exit code."""
+    """Run the command-line tool and return the exit code."""
     ap = argparse.ArgumentParser(
         description="Rehearsal diagnostics D1 to D6 from ``results.json`` and "
         "the per-state dump (WU-0003.8)."
@@ -4767,11 +5001,11 @@ def main(argv: list[str] | None = None) -> int:
         )
     except (
         NotComputable
-    ) as exc:  # unreadable input or a refused run: nothing else is trusted
+    ) as exc:  # Unreadable input or a refused run: trust nothing more.
         print(f"rehearsal_diagnostics: error: {exc}", file=sys.stderr)
         return EXIT_INCOMPLETE
     except Exception as exc:  # noqa: BLE001
-        # R6: keep the report and exit 2, never the MISMATCH code.
+        # Keep the report and exit 2, never with the MISMATCH code.
         rep.internal("run", exc)
         rep.say("INTERNAL ERROR: the report above is partial; exit 2")
     print("\n".join(rep.lines))
@@ -4783,7 +5017,7 @@ def main(argv: list[str] | None = None) -> int:
             OSError,
             TypeError,
             ValueError,
-        ) as exc:  # R14: not the MISMATCH code
+        ) as exc:  # Exit 2, unless a MISMATCH already gives exit 1.
             print(
                 f"rehearsal_diagnostics: error: cannot write {args.json}: "
                 f"{type(exc).__name__}: {exc}",

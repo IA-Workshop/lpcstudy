@@ -1,38 +1,60 @@
 #!/usr/bin/env bash
-# Run the study's tests for one tier, safely: a thin wrapper around pytest.
+# Run the tests of one tier through pytest, with safety limits.
 #
-# Why this script exists: the tests share one machine with long study runs and one GPU.
-# So every test run goes through here. The script limits the threads, keeps quick tiers off
-# the GPU, applies a time limit per tier, takes the GPU lock for the gpu tier, and refuses
-# requests that would run the whole suite by accident (DEVELOPMENT_WORKFLOW.md section 4.5).
+# The tests share one machine with long study runs and one GPU, so each test
+# run goes through this script. The script:
+#   - sets a limit on the threads;
+#   - keeps the quick tiers off the GPU;
+#   - applies a time limit to each tier;
+#   - takes the GPU lock for the gpu tier;
+#   - refuses a request that can run the whole suite by accident
+#     (DEVELOPMENT_WORKFLOW.md, section 4.5).
 #
-# Usage: tools/run_tests.sh <tier> [--lf] [--tb=long] [--durations=N] [--background] <path>...
+# Usage:
+#   tools/run_tests.sh <tier> [--lf] [--tb=long] [--durations=N] \
+#       [--background] <path>...
 #
 #   tier   unit | integration | slow | gpu
-#   path   a file or folder under tests/<tier>, optionally with a ::test id.
-#          Relative paths are read from the caller's folder.
+#   path   a file or folder under tests/<tier>, with an optional ::test id.
+#          A relative path is relative to the folder of the caller.
 #
-# Refusals (exit 64, one line on stderr): an unknown tier, a missing or wrong-tier path,
-# no path, a whole-suite path (tests, tests/, .), any other flag (-n, -s, -v, ...), a bad
-# LPC_THREADS (not 1..99) or LPC_GPU_WAIT (not 0..30). The wrapper is its own whole-suite guard,
-# because the hook .claude/hooks/test_gate.py does not see inside it. A gate runs one call
-# per tier: LPC_GATE=merge tools/run_tests.sh unit tests/unit
+# Refusals (exit 64, one line on stderr):
+#   - an unknown tier;
+#   - a missing path, or a path of a different tier;
+#   - no path;
+#   - a whole-suite path (tests, tests/, .);
+#   - any other flag (-n, -s, -v, ...);
+#   - a bad LPC_THREADS (not 1..99) or LPC_GPU_WAIT (not 0..30);
+#   - a set PYTEST_ADDOPTS or PYTEST_PLUGINS.
+# The script is its own whole-suite guard, because the hook
+# .claude/hooks/test_gate.py cannot see inside it. A gate runs one call for
+# each tier: LPC_GATE=merge tools/run_tests.sh unit tests/unit
 #
-# Environment (set here, overriding what is inherited): JAX_PLATFORMS=cpu (cuda,cpu for gpu),
-# XLA_PYTHON_CLIENT_PREALLOCATE=false, OMP/MKL/OPENBLAS_NUM_THREADS=$LPC_THREADS (default 4) and
-# PJRT_NPROC=NPROC=$LPC_THREADS (the XLA CPU thread pools). XLA_FLAGS is never set or altered.
-# LPC_PYTHON selects the interpreter (else <root>/.venv/bin/python, else python3).
-# LPC_GPU_LOCK is the lock file (default /tmp/lpcstudy-gpu.lock); LPC_GPU_WAIT shortens the wait.
-# Shared machine: when `jobpool` is on PATH (and LPC_JOBPOOL is not 0), pytest runs under
-# `jobpool run --cpus LPC_THREADS --`, so it holds one CPU slot of the pool per thread.
+# Environment. The script sets these, and replaces inherited values:
+#   - JAX_PLATFORMS=cpu (cuda,cpu for the gpu tier);
+#   - XLA_PYTHON_CLIENT_PREALLOCATE=false;
+#   - OMP/MKL/OPENBLAS_NUM_THREADS=$LPC_THREADS (default 4);
+#   - PJRT_NPROC=NPROC=$LPC_THREADS (the XLA CPU thread pools).
+# The script never sets or changes XLA_FLAGS.
+# LPC_PYTHON selects the interpreter (else <root>/.venv/bin/python, else
+# python3). LPC_GPU_LOCK is the lock file (default /tmp/lpcstudy-gpu.lock).
+# LPC_GPU_WAIT makes the lock wait shorter (s).
+# Shared machine: if `jobpool` is on PATH and LPC_JOBPOOL is not 0, pytest
+# runs under `jobpool run --cpus LPC_THREADS --`. Thus it holds one CPU slot
+# of the pool for each thread.
 #
-# Time limits (section 4.5): unit 300 s, integration 900 s, slow 3600 s, gpu 1800 s, then
-# SIGKILL (a forced stop) after 30 s more.
-# Exit codes: 64 usage or refusal, 75 GPU lock busy, 124 timeout (137 if it had to be killed),
-# otherwise pytest's code. PYTEST_ADDOPTS and PYTEST_PLUGINS must be unset (64).
+# Time limits (section 4.5): unit 300 s, integration 900 s, slow 3600 s,
+# gpu 1800 s. After 30 s more, SIGKILL (a forced stop).
 #
-# --background (for slow and gpu): runs detached, logs to runs/tests/<tier>-<UTC stamp>.log and
-# writes the exit code to <log>.exit; prints "pid=... log=..." and exits 0.
+# Exit codes:
+#   64   usage error or refusal;
+#   75   the GPU lock is busy;
+#   124  timeout (137 if the script had to kill pytest);
+#   else the exit code of pytest.
+#
+# --background (for slow and gpu): run detached. The log goes to
+# runs/tests/<tier>-<UTC stamp>.log, and the exit code to <log>.exit. The
+# script prints "pid=... log=..." and exits 0.
 
 set -u
 
@@ -56,7 +78,8 @@ case "$tier" in
     *) refuse "unknown tier '$tier' (unit, integration, slow or gpu)" ;;
 esac
 
-# pytest also reads options and plugins from the environment, past the argument whitelist below.
+# pytest also reads options and plugins from the environment, so they can
+# pass the argument whitelist below.
 [ -z "${PYTEST_ADDOPTS:-}" ] || refuse "PYTEST_ADDOPTS is set; unset it (options are whitelisted, 4.6)"
 [ -z "${PYTEST_PLUGINS:-}" ] || refuse "PYTEST_PLUGINS is set; unset it (no extra plugins, 4.6)"
 
@@ -117,12 +140,15 @@ else
 fi
 
 export OMP_NUM_THREADS="$threads" MKL_NUM_THREADS="$threads" OPENBLAS_NUM_THREADS="$threads"
-# LPC_THREADS itself is exported too: the run provenance records it, and compare_runs needs it
-# to tell tier T0 from T1 (a shell without it gave tier "undetermined").
+# Export LPC_THREADS too. The run provenance records it, and compare_runs
+# needs it to tell reproduction tier T0 from T1. Without it, compare_runs
+# gives the tier "undetermined".
 export LPC_THREADS="$threads"
-# XLA's CPU client sizes its thread pools from PJRT_NPROC, then NPROC (plain environment variables
-# read by getenv, not XLA flags, so they cannot abort XLA); unset it uses every schedulable CPU.
-# Verified for jaxlib 0.11.2 in WU-0012.4. Never put a thread cap in XLA_FLAGS: an unknown entry aborts.
+# The XLA CPU client sizes its thread pools from PJRT_NPROC, then NPROC.
+# These are plain environment variables that XLA reads with getenv. They are
+# not XLA flags, so they cannot stop XLA. If both are unset, XLA uses each
+# schedulable CPU. This was checked for jaxlib 0.11.2. Never put a thread
+# limit in XLA_FLAGS: an unknown entry stops XLA.
 export PJRT_NPROC="$threads" NPROC="$threads"
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 if [ "$tier" = gpu ]; then

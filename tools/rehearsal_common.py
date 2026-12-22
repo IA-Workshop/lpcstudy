@@ -1,33 +1,33 @@
-"""DEVELOPMENT: code shared by ``tools/rehearsal_report.py`` and
-``tools/rehearsal_diagnostics.py``.
+"""Hold the code that the two rehearsal tools share (development use only).
 
-The two rehearsal tools read the saved results of a development run and print
-reports that help the owner choose the sample sizes and block lengths of the
-full study. Both need the same small building blocks: a way to open a run and
-check that it uses a development seed (never the sealed one), a way to read the
-per-state arrays that a run dumps, a collector for report lines, and a rule that
-a number that cannot be computed is said so and is never replaced by a guess.
-This module holds those blocks once so that the two tools cannot drift apart
-(WU-0003.10, plan amendment 7, G4). It draws no random numbers and imports
-nothing from ``lpcstudy``. Needs owner review before freeze (statistics code).
+The tools are ``tools/rehearsal_report.py`` and
+``tools/rehearsal_diagnostics.py``. A *rehearsal* is a development run that
+rehearses the full study. The tools read its saved results and print reports
+that help the owner choose the sample sizes and block lengths of the full
+study. A *development seed* has an ID of the form ``DEV-n``. The tools never
+read a run of the sealed confirmatory seed.
 
-What lives here: the three exception classes, the ``Report`` collector and
-``attempt``, the dump reader ``Dump``, the results-tree access ``dig`` and
-``fmt``, the seed and file helpers (``is_dev_id``, ``run_seed_id``,
-``make_label``, ``find_results``, ``load_results``), the JSON converter
-``json_ready``, and the exit-code and schema constants. The move changed no
-behavior: the reports of both tools are byte-identical to the golden files in
-``tests/unit/fixtures/golden_rehearsal/``.
+This module holds the parts that the two tools must not change apart:
 
-What does not live here: ``block_variance`` (a variance estimate for resampling
-in blocks) and the builders of the influence series. They differ in substance
-between the two tools. For example, the report tool's ``block_variance`` refuses
-a non-finite entry and has a default block length, while the diagnostics tool's
-does neither. They stay in their own tools until the owner or the planner rules
-which behavior governs (unit Log, WU-0003.10).
+* the three exception classes, the ``Report`` collector and ``attempt``,
+* the dump reader ``Dump``, and ``dig`` and ``fmt`` for the results tree,
+* the seed and file helpers ``is_dev_id``, ``run_seed_id``, ``make_label``,
+  ``find_results`` and ``load_results``,
+* the JSON converter ``json_ready``, and the exit-code and schema constants.
 
-Exit codes of both tools: 0 when everything was computed and reproduced, 1 for a
-MISMATCH (this wins over 2), 2 when anything was not computable.
+A number that the tools cannot compute is reported as "not computable". It is
+never replaced by a guess. The module draws no random numbers and imports
+nothing from ``lpcstudy``. The reports of both tools match the golden files
+in ``tests/unit/fixtures/golden_rehearsal/`` byte for byte.
+
+Each tool keeps its own ``block_variance`` (a variance estimate for resampling
+in blocks) and its own builders of the influence series, because the two
+versions differ in substance. For example, the version in the report tool
+refuses a non-finite entry and has a default block length. The version in the
+diagnostics tool does neither. No decision yet fixes which behavior governs.
+
+Exit codes of both tools: 0 if everything was computed and reproduced, 1 for
+a MISMATCH (1 wins over 2), and 2 if anything was not computable.
 """
 
 from __future__ import annotations
@@ -40,35 +40,40 @@ from pathlib import Path
 
 import numpy as np
 
+# Exit code for a MISMATCH: a recomputed value that does not reproduce its
+# saved value.
 EXIT_MISMATCH = 1
+# Exit code if a quantity is not computable.
 EXIT_INCOMPLETE = 2
+# Accepted schema names of the per-state dump (see lpcstudy/dump.py).
 SCHEMAS = ("lpcstudy.states/1", "lpcstudy.states/2", "lpcstudy.states/3")
+# Interval level of the three primary hypotheses: 0.05 split over three
+# (Bonferroni), v3, section 7 of docs/study/proposal_and_methods_v3.md
+# (dimensionless).
 PRIMARY_LEVEL = 1.0 - 0.05 / 3.0
 
 
-# ------------------------------------------------------------------------------
-# errors and the report
-# ------------------------------------------------------------------------------
 class NotComputable(Exception):
-    """A quantity cannot be formed from the data given (it is never replaced by
-    a number).
+    """Signal that a quantity cannot be formed from the given data.
+
+    The tools never replace such a quantity by a number.
     """
 
 
 class Missing(NotComputable):
-    """A value or array that the computation needs is not in the file."""
+    """Signal that a value or array for the computation is not in the file."""
 
 
 class Refused(NotComputable):
-    """The run is refused: its seed id is not a development id, or the ids
-    disagree.
+    """Signal that the run is refused.
+
+    Its seed ID is not a development ID, or its seed IDs disagree.
     """
 
 
 @dataclass
 class Report:
-    """Collects the report lines, the problems found, and the numbers behind the
-    report.
+    """Hold the report lines, the problems found, and the numbers of a report.
 
     Attributes
     ----------
@@ -93,9 +98,7 @@ class Report:
         self.lines.append(text)
 
     def nc(self, where: str, why: str) -> None:
-        """Record and print a quantity that cannot be computed (counts toward
-        exit 2).
-        """
+        """Record and print a quantity that is not computable (exit 2)."""
         line = f"not computable: {where}: {why}"
         self.incomplete.append(line)
         self.lines.append("  " + line)
@@ -103,9 +106,10 @@ class Report:
     def internal(self, where: str, exc: Exception) -> None:
         """Record and print an unexpected exception.
 
-        It is counted toward exit 2, never lost, and never mistaken for a
-        MISMATCH.
+        The exception counts toward exit 2. It is never lost, and it never
+        counts as a MISMATCH.
         """
+        # Import here: only this error path needs the module.
         import traceback
 
         frame = traceback.extract_tb(exc.__traceback__)[-1]
@@ -117,15 +121,17 @@ class Report:
         self.lines.append("  " + line)
 
     def defect(self, text: str, label: str = "MISMATCH") -> None:
-        """Record and print a mismatch, or with ``label`` another kind of
-        defect.
-        """
+        """Record and print a mismatch, or another defect named by ``label``."""
         self.defects.append(text)
         self.lines.append(f"  {label}: " + text)
 
     def exit_code(self) -> int:
-        """Return 1 on a mismatch, else 2 if anything was not computable, else
-        0.
+        """Return 1 for a mismatch, else 2 if a quantity is not computable.
+
+        Returns
+        -------
+        int
+            The exit code: 1, 2, or 0 if neither applies.
         """
         return (
             EXIT_MISMATCH
@@ -135,21 +141,25 @@ class Report:
 
 
 def attempt(rep: Report, where: str, fn: Callable, *args, **kwargs):
-    """Call ``fn``; if it fails, record why and return ``None``.
+    """Call ``fn``, and if it fails, record the cause and return None.
 
     A ``NotComputable`` is recorded under ``where`` as "not computable". Any
-    other exception is recorded as an INTERNAL ERROR (exit 2) and also returns
-    ``None``, so the rest of the report is still computed. A ``Refused`` is
-    never caught: a refused run must stop.
+    other exception is recorded as an INTERNAL ERROR (exit 2). In both cases
+    the function returns None, so the rest of the report is still computed.
 
     Parameters
     ----------
     rep : Report
-        Where problems are recorded.
+        The report that records the problems.
     where : str
         A short name of the step, printed with the problem.
     fn : callable
         The function to call, with ``*args`` and ``**kwargs``.
+
+    Raises
+    ------
+    Refused
+        If ``fn`` raises it. A refused run must stop.
     """
     try:
         return fn(*args, **kwargs)
@@ -164,21 +174,26 @@ def attempt(rep: Report, where: str, fn: Callable, *args, **kwargs):
 
 
 class Dump:
-    """One system's ``states/<system>.npz`` archive (or a dict with the same
-    keys).
+    """Hold the per-state arrays of one system, from ``states/<system>.npz``.
 
-    A run can dump per-state arrays, such as the errors of each forecaster at
-    each test state. This class reads them by key and turns a missing key into a
-    clear ``Missing`` error. The dict form lets tests build small dumps by hand.
+    A run can dump per-state arrays, for example the errors of each
+    forecaster at each test state. This class reads them by key. A dict with
+    the same keys also works, so tests can build small dumps by hand.
+
+    Attributes
+    ----------
+    source : str
+        The file name or other origin, for error messages.
     """
 
     def __init__(self, arrays, source: str) -> None:
+        """Store the archive or dict ``arrays`` and its ``source`` name."""
         self._arrays = arrays
         self.source = source
 
     @classmethod
     def load(cls, path: Path) -> Dump:
-        """Open an archive from disk (never allowing pickled Python objects)."""
+        """Open an archive from disk, with pickled Python objects refused."""
         return cls(np.load(path, allow_pickle=False), str(path))
 
     def close(self) -> None:
@@ -187,24 +202,40 @@ class Dump:
             self._arrays.close()
 
     def has(self, key: str) -> bool:
-        """Return whether the key is present."""
+        """Return True if the key is present."""
         return key in self._arrays
 
     def __getitem__(self, key: str) -> np.ndarray:
+        """Return the array of ``key``.
+
+        Raises
+        ------
+        Missing
+            If the key is absent.
+        """
         if key not in self._arrays:
             raise Missing(f"array {key!r} is not in {self.source}")
         return np.asarray(self._arrays[key])
 
     def scalar(self, key: str):
-        """Return a 0-dimensional array as a plain Python number or string."""
+        """Return a 0-dimensional array as a plain Python number or string.
+
+        Raises
+        ------
+        Missing
+            If the key is absent.
+        """
         return self[key].item()
 
 
 def dig(tree: dict, *path: str):
-    """Return a leaf of the results tree, or raise ``Missing``.
+    """Return the leaf at ``path`` in the results tree.
 
-    ``Missing`` is raised if any key on the path is absent, a step is not a
-    dictionary, or the leaf is ``None`` (a number that was not computed).
+    Raises
+    ------
+    Missing
+        If a key on the path is absent, a step is not a dict, or the leaf
+        is None (a number that was not computed).
     """
     node = tree
     for key in path:
@@ -219,20 +250,15 @@ def dig(tree: dict, *path: str):
 def fmt(x: float | None, digits: int = 4) -> str:
     """Format a number for a report line with ``digits`` significant digits.
 
-    ``None`` prints as ``n/a``.
+    None prints as ``n/a``.
     """
     if x is None:
         return "n/a"
     return f"{x:.{digits}g}"
 
 
-# ------------------------------------------------------------------------------
-# seeds and files
-# ------------------------------------------------------------------------------
 def is_dev_id(seed_id: object) -> bool:
-    """Return whether a recorded seed id is a development id of the form
-    ``DEV-n``.
-    """
+    """Return True if a recorded seed ID has the development form ``DEV-n``."""
     return (
         isinstance(seed_id, str)
         and seed_id.startswith("DEV-")
@@ -241,12 +267,14 @@ def is_dev_id(seed_id: object) -> bool:
 
 
 def run_seed_id(results: dict) -> str:
-    """Return the seed id of a run, or refuse the run.
+    """Return the seed ID of a run, or refuse the run.
 
-    The run is accepted only if ``config.seed_id`` and ``provenance.seed_id``
-    are both present, agree with each other and look like ``DEV-n``, and a
-    recorded ``provenance.seed_kind`` is ``development``. This is how the tools
-    make sure they never read a run made with the sealed confirmatory seed.
+    This check makes sure that the tools never read a run of the sealed
+    confirmatory seed. The run is accepted if and only if:
+
+    * ``config.seed_id`` and ``provenance.seed_id`` are both present,
+    * they agree and have the form ``DEV-n``,
+    * ``provenance.seed_kind`` is ``development``.
 
     Raises
     ------
@@ -279,7 +307,7 @@ def run_seed_id(results: dict) -> str:
 
 
 def make_label(seed_id: str | None) -> str:
-    """Return the DEVELOPMENT label line, with the seed id the run recorded."""
+    """Return the DEVELOPMENT label line, with the seed ID of the run."""
     return (
         f"DEVELOPMENT ({seed_id}): conditional on one realization; "
         "not a hypothesis test"
@@ -287,7 +315,13 @@ def make_label(seed_id: str | None) -> str:
 
 
 def find_results(path: Path) -> Path:
-    """Return the ``results.json`` of a run, given the file or the directory."""
+    """Return the ``results.json`` of a run, given the file or the directory.
+
+    Raises
+    ------
+    NotComputable
+        If the file does not exist.
+    """
     target = path / "results.json" if path.is_dir() else path
     if not target.is_file():
         raise NotComputable(f"no results.json at {path}")
@@ -295,7 +329,15 @@ def find_results(path: Path) -> Path:
 
 
 def load_results(path: Path) -> tuple[Path, dict, str]:
-    """Read a run and return the file, the tree and its checked seed id."""
+    """Read a run and return the file, the tree and its checked seed ID.
+
+    Raises
+    ------
+    NotComputable
+        If the file is absent, unreadable, or not a JSON object.
+    Refused
+        If the seed IDs fail the check of ``run_seed_id``.
+    """
     target = find_results(path)
     try:
         results = json.loads(target.read_text())
@@ -307,10 +349,10 @@ def load_results(path: Path) -> tuple[Path, dict, str]:
 
 
 def json_ready(obj):
-    """Return ``obj`` with numpy values and non-finite floats made JSON-safe.
+    """Return ``obj`` with NumPy values and non-finite floats made JSON-safe.
 
-    NaN and infinity become ``None`` (JSON null), numpy arrays become lists, and
-    numpy numbers become Python numbers.
+    NaN and infinity become None (JSON null). NumPy arrays become lists, and
+    NumPy numbers become Python numbers.
     """
     if isinstance(obj, dict):
         return {str(k): json_ready(v) for k, v in obj.items()}

@@ -1,23 +1,28 @@
-"""Figures F1 to F9 of the RQ5 report (RQ5-21), from stored held-out outputs.
+"""Draw figures F1 to F9 of the RQ5 report from the stored held-out outputs.
 
-Plots values already stored under ``runs/dev/rq5/heldout`` and the per-seed
-stores ``runs/dev/rq5/DEV-10`` to ``DEV-14``. It runs no held-out stage and
-changes no reading. The one derived quantity is the per-class F1 and the
-confusion counts of F6, formed from the stored ``t5b_predictions.npz`` labels;
-the macro-F1 so formed is checked against the stored ``f1_lpc`` and ``f1_emp``
-and the tool stops if they differ by more than 1e-9.
+The report is docs/agent/notes/rq5/report.md, and its section "Terms used"
+defines the quantities. The tool plots only stored values: the held-out
+outputs under ``runs/dev/rq5/heldout``, and the stores of the seeds
+``runs/dev/rq5/DEV-10`` to ``DEV-14``. It runs no held-out stage and
+changes no reading.
 
-Every figure carries ``LABEL``: the ``contribution.LABEL`` text for DEV-10 to DEV-14 and
-"provisional thresholds".
+The one derived quantity is the per-class F1 and the confusion counts of
+F6. The tool forms them from the stored labels in ``t5b_predictions.npz``.
+It compares the mean per-class F1 (the macro-F1) with the stored
+``f1_lpc`` and ``f1_emp``, and stops if they differ by more than 1e-9.
+
+Each figure has the label ``LABEL``: the ``contribution.LABEL`` text for
+DEV-10 to DEV-14, plus "provisional thresholds".
 
 Usage::
 
     .venv/bin/python tools/rq5_report_figures.py [--out docs/agent/notes/rq5/figures]
 
-Figures not built as the outline specifies (reasons in the report, section 10):
-F7 (mean |phi| per LPC per seed: not stored) and F9 (predicted against oracle
-dw*: per-state predictions not stored) are replaced by plots of stored
-aggregates and are named ``F7_substitute`` and ``F9_substitute``.
+Two figures are not as the report outline gives them. Section 10 of the
+report gives the reasons. F7 (mean |phi| for each local predictability
+condition and seed) and F9 (predicted against oracle dw*) need values that
+are not stored. Plots of stored aggregates replace them, with the names
+``F7_substitute`` and ``F9_substitute``.
 """
 
 from __future__ import annotations
@@ -48,16 +53,25 @@ from lpcstudy.rq5.diagnosis import (  # noqa: E402
 )
 from lpcstudy.rq5.interventions import CATEGORIES  # noqa: E402
 
+# Directory of the held-out analysis outputs.
 HELD = ROOT / "runs/dev/rq5/heldout"
+# Directory of the stores of each seed.
 STORE = ROOT / "runs/dev/rq5"
+# The five held-out development seeds.
 SEEDS = tuple(f"DEV-{n}" for n in range(10, 15))
+# The three core systems, in panel order.
 SYSTEMS = ("lorenz63", "rossler", "chua")
+# Display name of each system.
 NAMES = {"lorenz63": "Lorenz-63", "rossler": "Rössler", "chua": "Chua"}
+# Okabe-Ito colors.
 BLUE, ORANGE, GREEN, PINK, VERMILION = (
     "#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00",
 )
+# Label under each figure.
 LABEL = contribution.LABEL.format(seed_id="DEV-10 to DEV-14") + "; provisional thresholds"
+# Steps in one Lyapunov time (steps).
 LT = 30.0
+# Legend name of each model.
 DISPLAY = {"constant": "constant model", "empirical": "empirical model", "lpc": "LPC model",
            "oracle": "oracle"}
 
@@ -90,7 +104,7 @@ def stamp_label(fig: plt.Figure) -> None:
 
 
 def save_figure(fig: plt.Figure, out: Path, name: str) -> None:
-    """Stamp, save as PNG (150 dpi) and close a figure.
+    """Write the label on a figure, save it as PNG (150 dpi) and close it.
 
     Parameters
     ----------
@@ -121,9 +135,11 @@ def style_axes(ax: plt.Axes) -> None:
 
 
 def fig_horizon(out: Path, supporting: dict[str, Any]) -> None:
-    """F1 and F2: NMSE(h) and Q(h) to 4 LT.
+    """Draw F1 and F2: NMSE(h) and Q(h) up to 4 LT.
 
-    Source: ``t5a_supporting.json`` keys ``systems.<s>.S1``.
+    NMSE is the normalized mean squared error. Q is NMSE(A5) / NMSE(NGRC),
+    with A5 the LPC hybrid and NGRC the next-generation reservoir computer.
+    The source is ``t5a_supporting.json``, keys ``systems.<s>.S1``.
 
     Parameters
     ----------
@@ -168,10 +184,12 @@ def fig_horizon(out: Path, supporting: dict[str, Any]) -> None:
 
 
 def fig_sweeps(out: Path, supporting: dict[str, Any]) -> None:
-    """F3 (RMST), F4 (noise), F5 (library).
+    """Draw F3 (RMST), F4 (NMSE against noise), F5 (against library size).
 
-    Source: ``t5a_supporting.json`` keys ``systems.<s>.sweep``. F3 uses the
-    ``realized`` S2 row (horizon against the noisy observation, the primary row).
+    RMST is the restricted mean of the valid prediction time up to 4 LT.
+    The source is ``t5a_supporting.json``, keys ``systems.<s>.sweep``.
+    F3 uses the primary ``realized`` row of S2, with the horizon measured
+    against the noisy observation.
 
     Parameters
     ----------
@@ -225,7 +243,10 @@ def fig_sweeps(out: Path, supporting: dict[str, Any]) -> None:
 
 
 def stored_predictions(system: str) -> dict[str, np.ndarray]:
-    """Pool labels and predictions over the held-out seeds (origin level).
+    """Pool the labels and predictions of the held-out seeds, by origin.
+
+    An *origin* is a (test state, noise draw) pair. Only the origins with a
+    primary prediction count.
 
     Parameters
     ----------
@@ -235,7 +256,8 @@ def stored_predictions(system: str) -> dict[str, np.ndarray]:
     Returns
     -------
     dict[str, np.ndarray]
-        Category letters under ``y`` (label), ``lpc`` and ``emp`` (predictions).
+        Category letters: ``y`` the labels, ``lpc`` and ``emp`` the
+        predictions.
     """
     cols: dict[str, list] = {"y": [], "lpc": [], "emp": []}
     for seed in SEEDS:
@@ -247,9 +269,10 @@ def stored_predictions(system: str) -> dict[str, np.ndarray]:
 
 
 def class_table(system: str, analysis: dict[str, Any]) -> dict[str, Any]:
-    """Confusion counts and per-class F1 over the system's categories.
+    """Return the confusion counts and per-class F1 of one system.
 
-    The mean per-class F1 is checked against the stored macro-F1 to 1e-9.
+    The function compares the mean per-class F1 with the stored macro-F1,
+    to 1e-9.
 
     Parameters
     ----------
@@ -261,7 +284,8 @@ def class_table(system: str, analysis: dict[str, Any]) -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        ``categories``, ``true`` counts and, per model, ``confusion``, ``f1`` and ``predicted``.
+        ``categories``, the ``true`` counts and, for each model,
+        ``confusion``, ``f1`` and ``predicted``.
 
     Raises
     ------
@@ -286,7 +310,7 @@ def class_table(system: str, analysis: dict[str, Any]) -> dict[str, Any]:
 
 
 def fig_confusion(out: Path, analysis: dict[str, Any]) -> None:
-    """F6: row-normalized confusion matrices, pooled over the five seeds.
+    """Draw F6: row-normalized confusion matrices, pooled over the seeds.
 
     Parameters
     ----------
@@ -298,7 +322,8 @@ def fig_confusion(out: Path, analysis: dict[str, Any]) -> None:
     Raises
     ------
     RuntimeError
-        If a class has no origins (a row sum of zero).
+        If a class has no origins (a row sum of zero), or if
+        ``class_table`` raises.
     """
     systems = [s for s in SYSTEMS if analysis["systems"][s].get("estimable")]
     fig, axes = plt.subplots(len(systems), 2, figsize=(7.0, 3.6 * len(systems)))
@@ -327,7 +352,9 @@ def fig_confusion(out: Path, analysis: dict[str, Any]) -> None:
 
 
 def fig_t5d(out: Path, t5d: dict[str, Any]) -> None:
-    """F7 substitute: fidelity and deletion rate with 95% intervals, per system.
+    """Draw the F7 substitute: fidelity and deletion rate, by system.
+
+    Each point has its stored 95% interval.
 
     Parameters
     ----------
@@ -358,7 +385,7 @@ def fig_t5d(out: Path, t5d: dict[str, Any]) -> None:
 
 
 def fig_budget(out: Path, t5e: dict[str, Any]) -> None:
-    """F8: mean relative reduction against the action budget, per system.
+    """Draw F8: mean relative reduction against the action budget.
 
     Parameters
     ----------
@@ -387,9 +414,10 @@ def fig_budget(out: Path, t5e: dict[str, Any]) -> None:
 
 
 def fig_direction(out: Path) -> None:
-    """F9 substitute: direction accuracy at 1 LT, per model, one point per seed.
+    """Draw the F9 substitute: direction accuracy at 1 LT for each model.
 
-    Source: per-seed ``t5c_analysis.json``.
+    Each point is one seed. The source is ``t5c_analysis.json`` of each
+    seed.
 
     Parameters
     ----------
@@ -416,7 +444,7 @@ def fig_direction(out: Path) -> None:
 
 
 def main(argv: list[str]) -> int:
-    """Build all figures.
+    """Draw all the figures.
 
     Parameters
     ----------
