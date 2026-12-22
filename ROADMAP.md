@@ -1,18 +1,60 @@
-# ROADMAP: LPC study research code, from now to promotion
+# Roadmap: the plan of the LPC study, from the first commit to promotion and the follow-on studies
 
-**Status:** Draft, proposed by planner (Fable) 2026-10-10 for the human owner's adoption. **Relation to other files:** this file is the plan; `docs/agent/records/work/queue.md` is the live status and stays authoritative for what is open, in progress or done. Where this file and the governance (`docs/agent/governance/`) differ, the governance governs. Unit files under `docs/agent/records/work/` hold each unit's plan, log, review and audit; this file only summarizes them and adds the sub-task breakdown. The test tiers, markers and the blast-radius mechanism named below are defined in `DEVELOPMENT_WORKFLOW.md`.
+<!-- techlint: ste flavored -->
 
-## 0. How to read this file
+This file is the plan of the research code of the local predictability conditions (LPC) study. The study compares two forecasters of chaotic systems:
 
-- **Identifiers.** WU-0001 to WU-0008 keep their identifiers and are broken into sub-tasks `WU-nnnn.k`. New work starts at WU-0009. Sub-tasks are the unit of planning, implementation and review; a sub-task MAY be executed as its own branch and commit series under the parent unit's file.
-- **Owner.** The agent role that executes the task (`planner`, `developer`, `applied-mathematician`, `researcher`, `reviewer`, `critical-elite-auditor`, or `main session` for orchestration), or `human owner` for acts the governance reserves.
-- **Class.** CSQ3 development or CSQ2 confirmatory (LPC.PC.5).
-- **Serves.** The governance or NVVUQ provision, Methods v2 §M15 item, v3 difference, or defect the task traces to. Nothing here adds study design (LPC.PC.1).
-- **Radius.** The blast-radius test set the task needs, in the post-split layout of WU-0010 (`tests/unit/test_<module>.py`, `tests/integration/`, `tests/slow/`, `tests/gpu/`). Until WU-0010 lands, every unit-tier radius means `tests/test_core.py` (14 tests, about 5 s). `smoke` means the smoke preset on CPU on DEV-0 or DEV-3.
-- **Effort.** S: under about one hour of agent time. M: up to half a day. L: about a day. No sub-task is planned above M, so the four-hour bound of LPC.PC.10 is checkable per sub-task.
-- **Acceptance criteria are fixed now** (VV.3, LPC.AI.6). Where a tolerance says "confirmed by the applied-mathematician", that confirmation happens in the unit's plan before execution and may only tighten the number stated here; it never loosens it after a result is seen (PRIME.2).
+- *CP*: the analog forecaster (context parroting). It copies the future of the nearest past delay vector.
+- *PLP*: the physics-based forecaster (latent-state propagation). It estimates the hidden state, then integrates the known equations.
+
+It tests whether four local predictability conditions (recurrence, observability, instability and noise sensitivity) decide how to blend the two forecasts, on Lorenz-63, Rössler and Chua's circuit.
+
+The plan has historical sections and one current section:
+
+- Sections 1 to 7 plan the first confirmatory study, phases A to G. That study ended with the promotion of the CONF-1 result.
+- Section 8 (phase H) and section 9 (phase I) plan extensions to more chaotic systems.
+- Section 10 (phase J) plans the study of which conditions carry information, and its confirmatory round.
+- Section 11 records the RQ5 Central Fair campaign.
+
+Read the [Current status](#current-status-2026-12-22) first. The [registers and glossaries](#appendix-a-registers-of-cited-records) at the end give the meaning of each identifier, term and symbol.
+
+**Status of this file.** The planner (Fable) proposed this file on 2026-10-10 for adoption by the human owner. This file is the plan. `docs/agent/records/work/queue.md` is the live status, and it has priority for what is open, in progress or done. Where this file and the governance (`docs/agent/governance/`) differ, the governance has priority. The *governance* is the set of rules of the project. The unit files under `docs/agent/records/work/` hold the plan, log, review and audit of each unit of work. This file only summarizes them and adds the breakdown into sub-tasks. `DEVELOPMENT_WORKFLOW.md` defines the test tiers, the markers and the blast-radius rule that this file names. Since 2026-12-22, the ledger no longer tracks the hash of this file. Git history records its changes (ledger seq 74, the owner: "if git can track it, that's sufficient").
+
+## Current status (2026-12-22)
+
+The source of this status is the last block of `docs/agent/records/work/queue.md` (2026-12-22).
+
+| Work | Status |
+| --- | --- |
+| First confirmatory study, phases A to G (sections 1 to 7) | **Done.** The CONF-1 result was promoted on 2026-10-23 (ledger seq 40). The close-out unit WU-0019 (retention and governance review) is held by the owner |
+| Phase H, extension systems (section 8) | Development runs done. The results are exploratory and labeled DEVELOPMENT |
+| Phase I, follow-on confirmatory study of the extension systems (section 9) | **Paused.** Stages P3 to P6 wait behind phase J |
+| Phase J, which conditions carry information (section 10) | **Done.** The confirmatory round on the sealed seeds CONF-5 to CONF-9 was promoted on 2026-10-28 (ledger seq 69) |
+| RQ5 Central Fair campaign (section 11) | **Done** as development work. Merged to `main` on 2026-12-01 (ledger seq 73) |
+
+These decisions are open for the owner:
+
+| Decision | Options | Waiting work |
+| --- | --- | --- |
+| Resume or retire phase I | (a) Resume stages P3 to P6 (section 9). (b) Retire phase I | Phase I units WU-0040 to WU-0043 |
+| Run a confirmatory round on the T5c library-direction result of RQ5 | (a) Plan a pre-registered confirmatory round on new sealed seeds. (b) No round. Section 11 says that no round is planned unless the owner asks for one | None planned |
+| Close out the first study | WU-0019: retention of the records and a review of the governance | Nothing else waits for it |
+
+The *T5c library-direction result* is the RQ5 development reading that, when the library grows, the LPC model predicts the direction of the change of the best blend weight better than the empirical and constant models, on 5 of 5 seeds and all three systems (`docs/agent/notes/rq5/report.md`, section 8). It is a development reading with provisional thresholds, not a hypothesis test.
+
+## 0. How to read the tables
+
+- **Identifiers.** Each unit of work has an identifier `WU-nnnn`. A *unit of work* is a task with its own definition of done and acceptance criteria, recorded in a unit file. The units WU-0001 to WU-0008 keep their identifiers and are broken into sub-tasks `WU-nnnn.k`. New work starts at WU-0009. Sub-tasks are the unit of planning, implementation and review. A sub-task MAY be executed as its own branch and commit series under the file of its parent unit.
+- **Owner.** The agent role that executes the task: `planner`, `developer`, `applied-mathematician`, `researcher`, `reviewer`, `critical-elite-auditor`, or `main session` for the control of the other agents. The value `human owner` marks acts that the governance reserves for the owner.
+- **Class.** The *consequence class* of the work (LPC.PC.5, component classes). CSQ3 is development work: its outputs are relied upon only by the project team and are never reported as hypothesis tests. CSQ2 is the confirmatory pipeline: the frozen code, the confirmatory run and its reported results.
+- **Serves.** The provision, Methods v2 §M15 item, v3 difference or defect that the task comes from. [Appendix A](#appendix-a-registers-of-cited-records) gives the descriptor and the file of each identifier. Nothing in this file adds study design (LPC.PC.1, scope).
+- **Radius.** The blast-radius test set that the task needs, in the layout after the split of WU-0010 (`tests/unit/test_<module>.py`, `tests/integration/`, `tests/slow/`, `tests/gpu/`). The *blast radius* of a change is the set of tests that the change can affect (`DEVELOPMENT_WORKFLOW.md`, section 4.2). Until WU-0010 was done, every unit-tier radius meant `tests/test_core.py` (14 tests, about 5 s). `smoke` means the smoke preset on the CPU on DEV-0 or DEV-3.
+- **Effort.** S: under about one hour of agent time. M: up to half a day. L: about a day. No sub-task is planned above M, so the four-hour bound of the stopping rule (LPC.PC.10) can be checked for each sub-task.
+- **Acceptance criteria are fixed now** (VV.3, acceptance criteria fixed in advance; LPC.AI.6, units of work). Some tolerances say "confirmed by the applied-mathematician". That confirmation happens in the plan of the unit, before execution, and it can only make the number here tighter. It never makes it looser after a result is seen (PRIME.2, honest evidence).
 
 ## 1. Phases and gates
+
+The first study had seven phases, A to G. Each phase has an entry condition, an exit gate and an owner checkpoint. All seven phases are done, except the close-out unit WU-0019 ([Current status](#current-status-2026-12-22)).
 
 | Phase | Content | Entry | Exit gate | Owner checkpoint |
 | --- | --- | --- | --- | --- |
@@ -24,11 +66,15 @@
 | F. Confirmatory run and regeneration | WU-0015 confirmatory run; WU-0016 regeneration by another actor (QA.9) | E | Both runs recorded in the manifest; agreement within the declared tolerance | Per-action authorizations (LPC.AUTH.6) |
 | G. Reporting and promotion | WU-0017 v3 report and figures; WU-0018 pre-promotion audit and promotion; WU-0019 close-out | F | Promotion ledger entry; retention done | Promotion; governance review (LPC.PC.25) |
 
-**Timeline.** The proposal and methods are due 2026-10-30 and need no results. Phases A and B run in parallel with the writing. The freeze follows the rehearsal (phase D), and the confirmatory run follows the freeze. No calendar dates are fixed for D to G; the compute limits of LPC.AUTH.3 (one run at a time, under 12 h each, 60 GPU-hours per week, development seeds only) bound phase D.
+**Timeline (as planned on 2026-10-10).** The proposal and methods were due on 2026-10-30, and they needed no results. Phases A and B ran in parallel with the writing. The freeze followed the rehearsal (phase D), and the confirmatory run followed the freeze. No calendar dates were fixed for phases D to G. The development compute limits (LPC.AUTH.3, development compute) bounded phase D: one run at a time, under 12 h each, 60 GPU-hours each week, development seeds only.
 
 ## 2. Tasks
 
+Each phase has two tables. The first table lists the sub-tasks, with their owner, dependencies, class, source, test radius and effort. The second table gives the definition of done and the acceptance criteria of each sub-task. The acceptance criteria were fixed before execution. They are kept here as they were written, with the dated amendments in place.
+
 ### Phase A. Foundations
+
+**In plain words.** Phase A set up the base for all later work: the first git commit of the code as the v1 baseline, the software environment, a reference smoke run, and the test tiers. It built the tool that selects the tests a change can affect (`tools/test_impact.py`) and the run wrappers that limit threads, time and GPU use. It audited the 14 original tests for independent references (DEF-0007, tests not yet audited). It exported the v3 design to `docs/study/proposal_and_methods_v3.md` and compared it, row by row, with Methods v2 and the code (the concordance).
 
 | Id | Title | Owner | Depends on | Class | Serves | Radius | Effort |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -73,6 +119,8 @@
 | WU-0014.3 | No open discrepancy without a WU item or a referral | List of discrepancies with their disposition; referrals use the LPC.AI.13 form. |
 
 ### Phase B. v3 code changes
+
+**In plain words.** Phase B changed the code to implement the v3 design. WU-0001 added the seed registry, the guard that refuses the confirmatory seed without its commitment, and a provenance block in every output. WU-0002 removed the experiments that v3 dropped, put the v3 hypothesis identifiers in one table, corrected the statistics and the verdict logic to v3 section 7, and counted every special-value replacement. A pilot run on DEV-0 then compared the new code with the old pilot results.
 
 | Id | Title | Owner | Depends on | Class | Serves | Radius | Effort |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -124,6 +172,8 @@
 
 ### Phase C. NVVUQ verification
 
+**In plain words.** Phase C closed the gaps in numerical verification, validation and uncertainty quantification (NVVUQ, `docs/agent/governance/NVVUQ-instantiation-LPC.md`). WU-0005 tested the numerical parts against independent references: the order of the fourth-order Runge–Kutta (RK4) integrator, the nearest-neighbor search, the Levina–Bickel dimension estimator, the Levenberg–Marquardt residuals and the Theorem P2 bound. WU-0006 measured the coverage and size of the statistical procedures by simulation. WU-0007 compared the Lyapunov exponents with published values. WU-0008 added the uncertainty budget and the interval labels to the report.
+
 | Id | Title | Owner | Depends on | Class | Serves | Radius | Effort |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | WU-0005.1 | RK4 observed-order test on a linear ODE with an exact solution | applied-mathematician (reference, tolerance), developer | WU-0010.2 | CSQ3 | NVVUQ.5; LPC.NV.1; instantiation row "RK4" | `test_systems` | S |
@@ -170,6 +220,8 @@
 
 ### Phase D. Rehearsal and precision
 
+**In plain words.** Phase D rehearsed the confirmatory run on development seeds. It ran the pilot preset on DEV-1 on the GPU, projected the interval widths to the full sample size (the precision report), and measured how much the results change between runs and devices. From this evidence, the owner decided the sample size and the reproducibility tolerance.
+
 | Id | Title | Owner | Depends on | Class | Serves | Radius | Effort |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | WU-0003.1 | GPU environment check: CUDA device visible, x64 on, `XLA_PYTHON_CLIENT_PREALLOCATE=false` honored, smoke preset on GPU through the wrapper | developer | WU-0009.2, WU-0012.2 | CSQ3 | LPC.PC.18, LPC.AUTH.3 | smoke (gpu) | S |
@@ -192,6 +244,8 @@
 
 ### Phase E. Freeze (owner act)
 
+**In plain words.** Phase E fixed the code, the design and the configuration before the confirmatory run. The steps were a checklist, the full test suite, a pre-freeze audit and the reviews of the owner. Then the owner drew the sealed seed CONF-1, recorded only its hash commitment in the ledger, and made the freeze entry with the git tag `freeze-1`.
+
 | Id | Title | Owner | Depends on | Class | Serves | Radius | Effort |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | WU-0004.1 | Freeze checklist via `/freeze-checklist`, each item with evidence | main session | WU-0003.6, WU-0005.6, WU-0006.4, WU-0007.3, WU-0008.5, WU-0013.2, WU-0014.3 | CSQ3 | LPC.PC.6 (freeze row), LPC.PC.8 | none | S |
@@ -206,6 +260,8 @@
 **Definition of done and acceptance criteria, phase E.** WU-0004.1: every checklist item of the `freeze-checklist` skill is marked done with evidence, or the owner waives it by ledger entry. WU-0004.2: all tiers pass once; the `slow` tier runs once and its coverage numbers are pasted; no test is rerun. WU-0004.4: the audit file lists zero open blockers. WU-0004.5: the owner's review is recorded in each unit's `## Review` under their name. WU-0004.6: `tools/ledger.py verify` passes and the entry has `seed_id: CONF-1` and a 64-hex digest; the owner confirms the seed and salt are stored outside the repository; an agent later checks that no log, unit file or output echoes an `LPC_CONF_SEED` or `LPC_CONF_SALT` value. WU-0004.7: `python3 tools/ledger.py status` shows every governed file adopted and unchanged; the tag points at the committed hash in the entry.
 
 ### Phase F. Confirmatory run and regeneration (owner-authorized)
+
+**In plain words.** Phase F ran the frozen code one time on the sealed seed CONF-1, on the CPU, as the official run. A GPU run of the same seed was a cross-check for information only. A second CPU run at the same commit (the regeneration) checked that the results are reproducible.
 
 | Id | Title | Owner | Depends on | Class | Serves | Radius | Effort |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -223,6 +279,8 @@
 
 ### Phase G. Reporting and promotion
 
+**In plain words.** Phase G wrote the v3 report and its figures from the confirmatory results, audited the report against `results.json` and the decision rules, and promoted the result by an owner entry in the ledger. The close-out unit WU-0019 (retention and governance review) is held by the owner.
+
 | Id | Title | Owner | Depends on | Class | Serves | Radius | Effort |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | WU-0017.1 | v3 report: `RESULTS.md` from the confirmatory `results.json` by `--report-only`, with v3 identifiers, verdicts per §M11, budget tables (WU-0008) with confirmatory numbers, QoI table, interval labels, V&V status per QoI, known limitations (DEF-0008, DEF-0009, §M13), `UNPROMOTED` header | developer | WU-0015.4, WU-0016.4 | CSQ2 | NVVUQ.22, VV.5, LPC.PC.13, INTPR.10 | `test_report` (CPU, no recomputation) | M |
@@ -238,7 +296,7 @@
 
 ## 3. Dependency and critical-path view
 
-The critical path, in order. Everything not listed runs in parallel off the path.
+The *critical path* is the sequence of tasks that set the earliest date of the confirmatory run. The table gives it in order. All other tasks ran in parallel, off the path.
 
 | Step | Task | Why it is on the path |
 | --- | --- | --- |
@@ -257,9 +315,11 @@ The critical path, in order. Everything not listed runs in parallel off the path
 
 **Off the critical path, with their latest start.** WU-0011 and WU-0012 (tooling): before the first `pilot` run (WU-0002.12). WU-0013 (DEF-0007): before the freeze checklist. WU-0014 (v3 export and concordance): the concordance must close before WU-0002.13's owner review, since it is the check that the code implements v3 and not only the stated differences. WU-0005 and WU-0007: any time after WU-0010; they feed WU-0008.2 and the freeze checklist. WU-0008.1 to .4: after WU-0002.9 and WU-0005.4, before WU-0003.2 so the rehearsal report carries budget tables.
 
-**Parallel lanes for several agents.** Lane 1: WU-0001 then WU-0002.1–.3. Lane 2: WU-0010 then WU-0011 then WU-0012. Lane 3: WU-0005 and WU-0007 (researcher dispatch), then WU-0013. WU-0002.4–.11 split across lanes once WU-0002.2 has merged, since they touch disjoint functions of `analysis.py`; merge conflicts in `analysis.py` and `report.py` are expected and resolved by the main session, never by history rewrite. Each lane is a git worktree (DEVELOPMENT_WORKFLOW §3).
+**Parallel lanes for several agents.** A *lane* is a sequence of tasks that one agent does in its own git worktree. Lane 1: WU-0001 then WU-0002.1–.3. Lane 2: WU-0010 then WU-0011 then WU-0012. Lane 3: WU-0005 and WU-0007 (researcher dispatch), then WU-0013. WU-0002.4–.11 split across lanes once WU-0002.2 has merged, since they touch disjoint functions of `analysis.py`; merge conflicts in `analysis.py` and `report.py` are expected and resolved by the main session, never by history rewrite. Each lane is a git worktree (DEVELOPMENT_WORKFLOW §3).
 
 ## 4. Owner checkpoints
+
+The table lists the acts that only the owner can do in phases A to G. The Provision column gives the governance rule that reserves each act (Appendix A).
 
 | When | What the owner does | Provision |
 | --- | --- | --- |
@@ -276,7 +336,7 @@ The critical path, in order. Everything not listed runs in parallel off the path
 
 ## 5. Out of scope
 
-Refused or spun off under LPC.PC.1 and LPC.AI.11; an agent that finds one necessary records a note and refers:
+The items below were out of scope for the first study. The governance refuses them, or moves them to a separate study (LPC.PC.1, scope; LPC.AI.11, scope of agent work). An agent that finds one of them necessary records a note and refers it to the owner. Phases H, I and J later added scoped exceptions for some of them (sections 8 to 10).
 
 - Lorenz-96 and transfer experiments (dropped by D3; WU-0002.1 removes the code);
 - a misspecified-model forecaster arm (future work, Methods v2 §M16; the ±5% and ±10% perturbation stays as the E6 robustness variant);
@@ -287,6 +347,8 @@ Refused or spun off under LPC.PC.1 and LPC.AI.11; an agent that finds one necess
 - changes to governance or `.claude/` by agents (proposals only).
 
 ## 6. Risks and open items
+
+These are the risks of the plan of 2026-10-10. Each risk has an identifier R1 to R6 in this file only.
 
 | Id | Risk | Mitigation in this plan |
 | --- | --- | --- |
@@ -299,13 +361,21 @@ Refused or spun off under LPC.PC.1 and LPC.AI.11; an agent that finds one necess
 
 ## 7. Changes to `queue.md` (for WU-0009.4)
 
-Append, do not edit: a dated block listing WU-0009 to WU-0019 with the dependencies of §2, and a line under the existing table stating that WU-0001 to WU-0008 are executed as the sub-tasks of this roadmap, with status tracked per sub-task in each unit file.
+WU-0009.4 (reconcile `queue.md` with this roadmap) made these changes. Append, do not edit: a dated block listing WU-0009 to WU-0019 with the dependencies of §2, and a line under the existing table stating that WU-0001 to WU-0008 are executed as the sub-tasks of this roadmap, with status tracked per sub-task in each unit file.
 
 ## 8. Phase H. Extension: additional attractors and Dysts context
 
-**Amended 2026-10-20 (owner instruction DEC-0037).** Proposed by the planner (claude-opus-5-5) on branch `wu/ext-plan`; sections 1 to 7 above are unchanged. The owner's words are quoted in DEC-0037. Phase H is **exploratory development work** (CSQ3): development seeds only, labeled `DEVELOPMENT (DEV-n): not a hypothesis test`, never beside the sealed result, never confirmatory. It does not touch the freeze, the sealed verdict, `main`, phases F and G, or the promotion. The documents of WU-0017 and WU-0018 are built from `freeze-1` code, never from extension code.
+**In plain words.** Phase H added more chaotic systems to the code, as an exploration. It added two new attractors (S1, a hyperchaotic Rössler system, and S2, Lorenz-63 at r = 166.1), with S3 (Rössler observed through z) as an option. It compared the three studied systems with the Dysts benchmark library, added further Dysts systems, and gave a descriptive comparison with the Dysts benchmark. *Dysts* is a published collection of chaotic systems with their equations and reference values.
 
-**What the owner's ledger entries must cover.** ROADMAP.md is a governed file, so this section takes effect only when the owner appends the entries. The planner does not append to the ledger.
+**Amended 2026-10-20 by the owner instruction DEC-0037 (extension program authorized, `docs/agent/records/decisions.md`).** The planner (claude-opus-5-5) proposed this section on branch `wu/ext-plan`. Sections 1 to 7 above are unchanged. DEC-0037 quotes the words of the owner. Phase H is **exploratory development work** (CSQ3):
+
+- development seeds only;
+- labeled `DEVELOPMENT (DEV-n): not a hypothesis test`;
+- never beside the sealed result, and never confirmatory.
+
+It does not touch the freeze, the sealed verdict, `main`, phases F and G, or the promotion. The documents of WU-0017 (v3 report) and WU-0018 (promotion) are built from the `freeze-1` code, never from extension code.
+
+**What the ledger entries of the owner must cover.** ROADMAP.md was a governed file at that time, so this section took effect only when the owner appended the entries. The planner does not append to the ledger.
 
 1. **An `amendment` entry for ROADMAP.md.** It names this section 8 (phase H, units WU-0021 to WU-0026) and the new SHA-256 of the file.
 2. **A `ruling` entry for DEC-0037 that settles scope.** LPC.PC.1 (project constitution) lists "new hypotheses, systems or rules not in the v3 design" as out of scope, to be refused or spun off. Section 5 above says the same. A ROADMAP amendment cannot override the constitution. The ruling must therefore say one of the following:
@@ -371,7 +441,7 @@ Append, do not edit: a dated block listing WU-0009 to WU-0019 with the dependenc
 
 **Out of scope for phase H.** Lorenz-96 (named in LPC.PC.1 and D3) and any misspecified-model arm. Maps, delay equations and PDEs, because the design's PLP is undefined for them (math note 2026-10-19 §A.2). Any change to the three studied systems' code paths, the verdict rules or the frozen presets. Installing `dysts` (O4: values are transcribed by hand with citations). Any confirmatory run on a new system: that would need a new sealed seed and a new freeze, which only the owner can decide.
 
-### Additions of 2026-10-21 (DEC-0040; take effect when the owner appends an `amendment` entry)
+### Additions of 2026-10-21 (DEC-0040, owner rulings after the pre-promotion audit; they take effect when the owner appends an `amendment` entry)
 
 | Id | Title | Owner | Depends on | Class | Serves | Radius | Effort |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -384,11 +454,13 @@ Append, do not edit: a dated block listing WU-0009 to WU-0019 with the dependenc
 
 ## 9. Phase I. Follow-on study: confirmatory extension systems and two ablations
 
-**Amended 2026-10-25 (owner ruling "proceed as recommended"; LPC.PC.1 scoped exception of the same date).** Proposed by the main session (claude-opus-5-5). Sections 1 to 8 are unchanged, and CONF-1 is not re-run. This is a follow-on study with no deadline: it runs until done, gated by evidence, not by dates. It does not touch the 10/28 materials.
+**In plain words.** Phase I planned a second pre-registered confirmatory study. It would test the extension systems S1 to S6 together with the three studied systems, and add two ablations: the coefficients of the closed-form rule A4, and the conditions of the profile. Phase I is **paused**: phase J went first (section 10), and stages P3 to P6 wait for the decision of the owner to resume or retire them ([Current status](#current-status-2026-12-22)).
+
+**Amended 2026-10-25 (owner ruling "proceed as recommended"; scoped exception to LPC.PC.1, scope, of the same date).** The main session (claude-opus-5-5) proposed this section. Sections 1 to 8 are unchanged, and CONF-1 is not run again. This is a follow-on study with no deadline. It runs until it is done, and evidence, not dates, controls each step. It does not touch the materials of 2026-10-28.
 
 **Decisions taken (owner, 2026-10-25).**
 
-1. Scope: S1 to S6 enter one pre-registered confirmatory follow-on study (LPC.PC.1 exception).
+1. Scope: S1 to S6 enter one pre-registered confirmatory follow-on study (a scoped exception to LPC.PC.1, scope).
 2. Admission: a system enters the freeze only if V1 to V7 pass at their v3 §6 criteria on DEV-1, DEV-3 and DEV-4 at the code that is frozen. A system that fails V7 gets at most two estimator-side fixes, for the new systems only, then is reported as not admitted, with its reason. No band, criterion or level changes.
 3. Code review: the owner's review of the extension verdict-reporting code and the system specifications is waived for confirmatory use, on the condition that the researcher checks the S1 to S6 parameter table against Dysts and the literature.
 4. Device: the GPU (RTX 4090) is the official device. Regeneration is a second GPU run on the same host, expected bitwise. A CPU run happens only on a trigger named in the pre-registration, and it informs only; it never replaces or rescues a GPU verdict.
@@ -424,7 +496,9 @@ Append, do not edit: a dated block listing WU-0009 to WU-0019 with the dependenc
 
 ## 10. Phase J. LPC contribution study (development priority)
 
-**Amended 2026-10-26 (owner ruling "Proceed", ledger seq 47; LPC.PC.1 scoped exception of the same date, owner "I approve, proceed", ledger seq 48).** Plan: `docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md` (WU-0045 to WU-0052), adopted with all its provisions DV-1 to DV-5 and DS-1 to DS-7. Sections 1 to 9 are unchanged.
+**In plain words.** Phase J asked which of the four conditions carry information for the blend and for the forecast horizon. It found candidate claims on development seeds, replicated them on held-out development seeds, and then tested them in a pre-registered confirmatory round (section 10.1). The round was promoted on 2026-10-28 (ledger seq 69).
+
+**Amended 2026-10-26 (owner ruling "Proceed", ledger seq 47; scoped exception to LPC.PC.1, scope, of the same date, owner "I approve, proceed", ledger seq 48).** The plan is `docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md` (WU-0045 to WU-0052). The owner adopted it with all its provisions: the deviations from the current plan DV-1 to DV-5 and the departures from the student's proposal DS-1 to DS-7. Sections 1 to 9 are unchanged.
 
 **Decisions taken (owner, 2026-10-26).**
 
@@ -448,23 +522,229 @@ Acceptance criteria: as in the plan's section 5 (fixed now; tightened, never loo
 
 ### 10.1 Phase J confirmatory round
 
-**Amended 2026-10-27 (owner ruling "Proceed with all as recommended").** Plan: `docs/agent/notes/2026-10-27-phase-j-confirmatory-plan.md` (WU-0053 to WU-0058), adopted with DC-1 to DC-8 as recommended there:
+**Amended 2026-10-27 (owner ruling "Proceed with all as recommended").** The plan is `docs/agent/notes/2026-10-27-phase-j-confirmatory-plan.md` (WU-0053 to WU-0058). The owner adopted it with the confirmatory-round decisions DC-1 to DC-8, as that plan recommends:
 
 1. **DC-1, claims.** Tiers 1 and 2 of plan §3 are pre-registered. Tier 3 enters only if the student asks for it before the pre-registration is approved.
-2. **DC-2, seeds.** Five sealed seeds, CONF-5 to CONF-9. A claim is confirmed on a system when it holds on at least 4 of 5 seeds with no contradiction (M-6, pre-registered rows only). No pooling.
-3. **DC-3, O6.** A sealed run may write the state dump (`--states-dump` with the confirmatory flag).
+2. **DC-2, seeds.** Five sealed seeds, CONF-5 to CONF-9. A claim is confirmed on a system when it holds on at least 4 of 5 seeds with no contradiction (M-6, the rule that the held-out development set used, here on pre-registered rows only). No pooling.
+3. **DC-3, O6 (state dump in a sealed run).** A sealed run may write the state dump (`--states-dump` with the confirmatory flag).
 4. **DC-4, device.** The official device is the GPU, with a pinned `lyapunov.json` whose hash is in the pre-registration. Regeneration is a second GPU run, expected bitwise. A CPU run informs only.
 5. **DC-5, gate failures.** A validation-gate failure removes that system's rows for that seed ("absent"). It does not stop the round. There is no redraw and no retuning.
-6. **DC-6, freeze.** Merge to `main` after a green freeze gate (owner), tag `freeze-j`. The lock-hook amendment (seq 50) goes in the same merge.
-7. **DC-7, docstring.** The DEF-0030 docstring is fixed in the WU-0054 code change.
+6. **DC-6, freeze.** Merge to `main` after a green freeze gate (owner), tag `freeze-j`. The lock-hook amendment (ledger seq 50: the GPU-lock check of the test-gate hook also covers the `phasej` preset) goes in the same merge.
+7. **DC-7, docstring.** The docstring of `allocation.pooled_floor_count` (DEF-0030, a curvature floor that the data does not meet) is fixed in the WU-0054 code change.
 8. **DC-8, phase I.** Phase I stays paused.
 
 Units and acceptance criteria: plan §4 (fixed now; tightened, never loosened). Owner-only acts: approving the pre-registration, the merge to `main`, sealing CONF-5 to CONF-9, the sealed runs, and promotion.
 
 ## 11. RQ5 Central Fair campaign (done, development)
 
-- Plan `docs/agent/notes/rq5/plan-master.md` (RQ5-01 to RQ5-21); report `docs/agent/notes/rq5/report.md` (v3); release `docs/release/rq5-central-fair/`.
-- Seeds: design and tuning DEV-1 to DEV-4; held-out DEV-10 to DEV-14. DEV-5 to DEV-9 not used.
-- Every RQ5 result is DEVELOPMENT (exploratory, not a hypothesis test; provisional thresholds). It is kept apart from the sealed results.
-- Merged to `main` 2026-12-01 (ledger seq 73).
-- No confirmatory round is planned unless the owner asks for one.
+The RQ5 campaign asked whether the LPC model is useful in practice, against outside methods and simple empirical rules. It ran six development tests, T5a to T5f, and two formal development hypotheses, H5a and H5b. The tests asked these questions (`docs/agent/notes/rq5/report.md`, "Summary of results"):
+
+| Test | Question |
+| --- | --- |
+| Family (H5a, H5b) | Do the two formal hypotheses hold after the Holm adjustment for multiple tests? |
+| T5a | Is the A5 hybrid within 20% of the error of next-generation reservoir computing (NGRC) at 1 LT? |
+| T5b | Do LPC inputs diagnose the response category better than the raw history? |
+| T5c | Does the LPC model predict how the best blend weight shifts? |
+| T5d | Are the explanations of the allocator faithful and stable? |
+| T5e | Does an LPC action policy reduce the error more than an empirical policy? |
+| T5f | Do the T5a to T5e readings persist under 12 to 15 variations of each test? |
+
+- The plan is `docs/agent/notes/rq5/plan-master.md`, with the work packages RQ5-01 to RQ5-21. The report is `docs/agent/notes/rq5/report.md` (v3), and the release is `docs/release/rq5-central-fair/`.
+- Seeds: the development seeds DEV-1 to DEV-4 for design and tuning, and DEV-10 to DEV-14 as the held-out set. DEV-5 to DEV-9 were not used.
+- Every RQ5 result is DEVELOPMENT: exploratory, not a hypothesis test, with provisional thresholds. It is kept apart from the sealed results.
+- Merged to `main` on 2026-12-01 (ledger seq 73).
+- No confirmatory round is planned unless the owner asks for one. The open owner decision is in the [Current status](#current-status-2026-12-22).
+## Appendix A. Registers of cited records
+
+The tables give the descriptor and the place of each identifier that this file cites. Use them to find the full text. In the text, an identifier has its descriptor at its first mention in a paragraph, or it points to this appendix from a table.
+
+### A.1 Governance provisions
+
+All files are in `docs/agent/governance/`. The ledger ruling of 2026-10-23 (seq 42) retired the formal review cycles, audits, unit-file logs, decision and incident records and manifest bookkeeping for this study. The other provisions stay in force.
+
+| ID | Descriptor | File |
+| --- | --- | --- |
+| GOV.41 | Adoption | `LVL0-constitution.md` |
+| GOV.49 | No self-adoption | `LVL0-constitution.md` |
+| GUARD.6 | Bulk actions | `LVL0-constitution.md` |
+| INTPR.3 | Documentation consistency | `LVL0-constitution.md` |
+| INTPR.10 | Visible limits | `LVL0-constitution.md` |
+| LPC.AI.3 | Free actions | `agent-instructions.md` |
+| LPC.AI.5 | Never: the actions that agents never take | `agent-instructions.md` |
+| LPC.AI.6 | Units of work | `agent-instructions.md` |
+| LPC.AI.7 | Review | `agent-instructions.md` |
+| LPC.AI.8 | Commits | `agent-instructions.md` |
+| LPC.AI.11 | Scope | `agent-instructions.md` |
+| LPC.AI.12 | When to halt | `agent-instructions.md` |
+| LPC.AI.13 | Findings and justification statement | `agent-instructions.md` |
+| LPC.AUTH.1 | Package installation | `authorizations.md` |
+| LPC.AUTH.2 | Network access | `authorizations.md` |
+| LPC.AUTH.3 | Development compute and its expenditure | `authorizations.md` |
+| LPC.AUTH.4 | Agent operating cost | `authorizations.md` |
+| LPC.AUTH.6 | Confirmatory run | `authorizations.md` |
+| LPC.EXC.2 | Regenerable development outputs | `reserved-action-register.md` |
+| LPC.NV.1 | The system is the discrete map | `NVVUQ-instantiation-LPC.md` |
+| LPC.PC.1 | Scope | `project-constitution.md` |
+| LPC.PC.2 | Roles | `project-constitution.md` |
+| LPC.PC.5 | Component classes | `project-constitution.md` |
+| LPC.PC.6 | Proportionality judgment | `project-constitution.md` |
+| LPC.PC.7 | Seed separation | `project-constitution.md` |
+| LPC.PC.8 | Freeze | `project-constitution.md` |
+| LPC.PC.9 | Work process | `project-constitution.md` |
+| LPC.PC.10 | Stopping rule | `project-constitution.md` |
+| LPC.PC.11 | Review | `project-constitution.md` |
+| LPC.PC.12 | Verification cadence | `project-constitution.md` |
+| LPC.PC.13 | Regeneration and promotion | `project-constitution.md` |
+| LPC.PC.14 | Defect tracking | `project-constitution.md` |
+| LPC.PC.15 | Correction propagation | `project-constitution.md` |
+| LPC.PC.16 | Incidents | `project-constitution.md` |
+| LPC.PC.17 | Dependency management | `project-constitution.md` |
+| LPC.PC.18 | Provenance and determinism | `project-constitution.md` |
+| LPC.PC.19 | Retention | `project-constitution.md` |
+| LPC.PC.21 | Numerical evidence. Items: (a) every test names its reference; (b) tolerances are justified; (c) invariants are asserted; (d) visible handling of bad values | `project-constitution.md` |
+| LPC.PC.22 | Compute | `project-constitution.md` |
+| LPC.PC.23 | Agent operating cost | `project-constitution.md` |
+| LPC.PC.25 | Review of this constitution | `project-constitution.md` |
+| NVVUQ.3 | QoIs declared | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.5 | Order and exactness tests | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.7 | Statistical procedures | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.8 | Random streams | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.9 | Numerical error estimated | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.10 | Convergence evidence | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.11 | Nonconvergence and special values | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.12 | Precision and determinism | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.13 | Referent and status | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.14 | Theorem hypotheses | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.15 | Uncertainty budget | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.16 | Intervals | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.18 | Confirmatory and exploratory separation | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.19 | Decision rules | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.20 | Precision planning | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.22 | Reported QoIs | `LVL1-profile-NVVUQ.md` |
+| NVVUQ.23 | Burden by consequence class | `LVL1-profile-NVVUQ.md` |
+| PRIME.2 | Honest evidence | `LVL0-constitution.md` |
+| PRIME.4 | Loud failure | `LVL0-constitution.md` |
+| PRIME.5 | Preserved history | `LVL0-constitution.md` |
+| PRIME.14 | Halt and refer | `LVL0-constitution.md` |
+| QA.9 | Regeneration | `LVL0-constitution.md` |
+| QA.11 | Promotion | `LVL0-constitution.md` |
+| REPRO.1 | Recorded inputs | `LVL0-constitution.md` |
+| REPRO.3 | Determinism | `LVL0-constitution.md` |
+| REPRO.7 | Decision records | `LVL0-constitution.md` |
+| RSRC.4 | Measured optimization | `LVL0-constitution.md` |
+| RSRC.11 | Targeted verification | `LVL0-constitution.md` |
+| VV.2 | Citations | `LVL0-constitution.md` |
+| VV.3 | Acceptance criteria | `LVL0-constitution.md` |
+| VV.5 | Verification and validation status | `LVL0-constitution.md` |
+| VV.7 | Tests | `LVL0-constitution.md` |
+
+### A.2 Decision records
+
+The decision register is `docs/agent/records/decisions.md`. It gives the status of each decision.
+
+| ID | Descriptor |
+| --- | --- |
+| DEC-0001 | Development and confirmatory seeds are separated by commitment |
+| DEC-0010 | Chua reference, AMI band and XLA thread cap: handling of the retrieval results (WU-0007) |
+| DEC-0016 | The overall verdict, H1c on PLP only, the gain-bound row, and `gate_pass` (WU-0002.9) |
+| DEC-0018 | The simulation studies: what is asserted, and the open choice of the owner, Option C or K (WU-0006) |
+| DEC-0026 | The owner ratifies the recommendations on the table: scope, what stays open, and the order of work |
+| DEC-0033 | Owner rulings of 2026-10-18 on the freeze-audit majors M1 to M4 |
+| DEC-0037 | Owner authorizes the extension program (additional attractors, Dysts context) and the development ensemble |
+| DEC-0040 | Owner rulings after the pre-promotion audit of the CONF-1 findings, and agreement with the theorem items |
+
+### A.3 Defect records
+
+The defect register is `docs/agent/records/defects.md`. It gives the status of each defect in its dated status lines.
+
+| ID | Descriptor |
+| --- | --- |
+| DEF-0001 | Silent handling of bad values is not counted or reported |
+| DEF-0002 | Excess MSE uses c(w − w\*)² with clipped w\* |
+| DEF-0003 | Regime weight is the curvature-weighted mean of clipped w\*, not the optimum |
+| DEF-0004 | Missing intervals for some tested statistics |
+| DEF-0005 | Hypothesis identifiers and criteria in code follow v1/v2, not v3 |
+| DEF-0006 | Outputs carry no provenance block |
+| DEF-0007 | Tests not yet audited for regression guards versus reference tests |
+| DEF-0008 | N̂ does not estimate N without bias |
+| DEF-0009 | Bootstrap-interval stability under doubled thinning not checked |
+| DEF-0015 | `estimate_lyapunov` returns a finite, positive, plausible value for orbits that diverge |
+| DEF-0020 | The block-5 percentile bootstrap intervals undercover the WU-0006 bounds at pilot sample sizes |
+| DEF-0021 | The null ΔR² criterion N1 ("interval contains 0") fails by construction |
+| DEF-0030 | The docstring of `allocation.pooled_floor_count` states a per-state curvature floor that the data does not meet |
+
+### A.4 Ledger entries
+
+The ledger is `docs/agent/governance/ledger.jsonl`. Check its chain with `python3 tools/ledger.py verify`.
+
+| Seq | Type | Descriptor |
+| --- | --- | --- |
+| 40 | promotion | Promotion of the CONF-1 result |
+| 42 | ruling | Formality retired for this study |
+| 47 | ruling | Phase J adopted as the development priority; phase I P3 to P6 paused |
+| 48 | amendment | Scoped exception to LPC.PC.1 for the phase J study, and section 10 of this file |
+| 50 | amendment | The GPU-lock check of the test-gate hook also covers the `phasej` preset |
+| 69 | promotion | Promotion of the phase J confirmatory round (CONF-5 to CONF-9) |
+| 73 | note | Owner authorizes the merge of the RQ5 Central Fair campaign into `develop` and `main` |
+| 74 | revocation | ROADMAP.md is no longer hash-tracked; git history records its changes |
+
+## Glossary of terms
+
+| Term | Definition | First use |
+| --- | --- | --- |
+| A0 to A5, A4o, A\* | The allocation rules of v3 section 5: A0 CP alone, A1 PLP alone, A2 one global weight for each horizon, A3 the learned allocator, A4 the closed form, A5 the regime lookup, A4o A4 with exact error seeds, A\* the state-optimal weight. | [Phase A](#phase-a-foundations) |
+| blast radius | The set of tests that a change can affect (`DEVELOPMENT_WORKFLOW.md`, section 4.2). Also called radius. | [0](#0-how-to-read-the-tables) |
+| concordance | The table that compares each v3 hypothesis, experiment, rule and criterion with Methods v2 and with the code that implements it. | [Phase A](#phase-a-foundations) |
+| CONF-n | A sealed random seed: CONF-1 for the first study, CONF-2 to CONF-4 reserved for phase I, CONF-5 to CONF-9 for phase J. | [Current status](#current-status-2026-12-22) |
+| consequence class | The class of a component by the consequence of an error in it. CSQ2 is the confirmatory pipeline. CSQ3 is development work. | [0](#0-how-to-read-the-tables) |
+| CP | The analog forecaster (context parroting). It copies the future of the nearest past delay vector. | [Introduction](#roadmap-the-plan-of-the-lpc-study-from-the-first-commit-to-promotion-and-the-follow-on-studies) |
+| critical path | The sequence of tasks that set the earliest date of the confirmatory run. | [3](#3-dependency-and-critical-path-view) |
+| DEV-n | A registered development seed, for exploration and tuning, never for a hypothesis test. | [0](#0-how-to-read-the-tables) |
+| DEVELOPMENT | The label on every development result: exploratory, not a hypothesis test. | [Current status](#current-status-2026-12-22) |
+| Dysts | A published collection of chaotic systems with their equations and reference values. | [8](#8-phase-h-extension-additional-attractors-and-dysts-context) |
+| freeze | The owner act that fixes the code, the design and the configuration before a confirmatory run, marked by a git tag (`freeze-1`, `freeze-j`). | [Phase E](#phase-e-freeze-owner-act) |
+| gate | A check that a phase or a merge must pass. The validation gate V1 to V7 checks a run. A test gate runs named test tiers one time. | [1](#1-phases-and-gates) |
+| governance | The set of rules of the project, in `docs/agent/governance/`. | [Introduction](#roadmap-the-plan-of-the-lpc-study-from-the-first-commit-to-promotion-and-the-follow-on-studies) |
+| lane | A sequence of tasks that one agent does in its own git worktree. | [3](#3-dependency-and-critical-path-view) |
+| ledger | The hash-chained, append-only record of every decision, `docs/agent/governance/ledger.jsonl`. | [Introduction](#roadmap-the-plan-of-the-lpc-study-from-the-first-commit-to-promotion-and-the-follow-on-studies) |
+| LPC | Local predictability conditions: recurrence, observability, instability and noise sensitivity. | [Introduction](#roadmap-the-plan-of-the-lpc-study-from-the-first-commit-to-promotion-and-the-follow-on-studies) |
+| NGRC | Next-generation reservoir computing, the outside forecaster of RQ5 test T5a. | [11](#11-rq5-central-fair-campaign-done-development) |
+| NVVUQ | Numerical verification, validation and uncertainty quantification: the profile of the governance for numerical work. | [Phase C](#phase-c-nvvuq-verification) |
+| paused | A status: the work stopped, and it waits for an owner decision to resume or retire it. | [Current status](#current-status-2026-12-22) |
+| PLP | The physics-based forecaster (latent-state propagation). It estimates the hidden state, then integrates the known equations. | [Introduction](#roadmap-the-plan-of-the-lpc-study-from-the-first-commit-to-promotion-and-the-follow-on-studies) |
+| preset | A named size of the study run: `smoke`, `pilot`, `full`, `phasej`. | [0](#0-how-to-read-the-tables) |
+| promoted | Recorded by the owner in the ledger as an official result of the study. | [Current status](#current-status-2026-12-22) |
+| regeneration | A second run of the same code on the same inputs, to check that the results are reproducible. | [Phase F](#phase-f-confirmatory-run-and-regeneration-owner-authorized) |
+| S1 to S6 | The extension systems: S1 `rossler_hyper` (hyperchaotic Rössler), S2 `lorenz63_r166` (Lorenz-63 at r = 166.1), S3 `rossler_z` (Rössler observed through z), S4 `hindmarsh_rose` (Hindmarsh–Rose type), S5 `hyper_jha` (Dysts HyperJha), S6 `lorenz96_4` (Lorenz-96 with 4 variables, F = 20). | [8](#8-phase-h-extension-additional-attractors-and-dysts-context) |
+| sealed seed | A random seed that the owner drew after the freeze and recorded only as a hash in the ledger. | [Phase E](#phase-e-freeze-owner-act) |
+| T5c library-direction result | The RQ5 development reading that, when the library grows, the LPC model predicts the direction of the change of the best blend weight better than the empirical and constant models. | [Current status](#current-status-2026-12-22) |
+| unit of work | A task with its own definition of done and acceptance criteria, recorded in a unit file. Its identifier is `WU-nnnn`, and a sub-task is `WU-nnnn.k`. Also called unit. | [0](#0-how-to-read-the-tables) |
+| V1 to V7 | The checks of the validation gate of a run (v3 section 6, experiment E0). A system that fails a check is marked provisional. | [Phase B](#phase-b-v3-code-changes) |
+| v3 | The study design, `docs/study/proposal_and_methods_v3.md`. | [Phase A](#phase-a-foundations) |
+
+## Glossary of symbols
+
+The definitions are in v3 sections 2 to 5, which give the full form of each symbol.
+
+| Symbol | Meaning | Units | First use |
+| --- | --- | --- | --- |
+| C | Mean over the noise draws of the product of the CP and PLP errors, E[e_C e_P] | squared error units | [Phase B](#phase-b-v3-code-changes) |
+| d | Local dimension of the attractor (Levina–Bickel estimate) | 1 | [Phase B](#phase-b-v3-code-changes) |
+| e_C, e_P | The CP and PLP forecast errors against the noise-free truth | units of σ_x | [Phase B](#phase-b-v3-code-changes) |
+| H_ref | Reference horizon, 1 LT | steps | [Phase B](#phase-b-v3-code-changes) |
+| K | Number of regimes (leaves of the regression tree of rule A5) | 1 | [Phase B](#phase-b-v3-code-changes) |
+| n_lib | Library size (also written N_lib) | 1 | [Phase B](#phase-b-v3-code-changes) |
+| R | Number of replications of a simulation test | 1 | [Phase C](#phase-c-nvvuq-verification) |
+| u | Unclipped minimizer of the error quadratic, E[e_P (e_P − e_C)] / κ | 1 | [Phase B](#phase-b-v3-code-changes) |
+| V(w) | Mean squared error of the blended forecast with weight w | squared error units | [Phase B](#phase-b-v3-code-changes) |
+| w | Weight on CP in the blended forecast | 1 | [Phase B](#phase-b-v3-code-changes) |
+| w\* | Best weight on CP, clip(u, 0, 1) (Theorem P1) | 1 | [Phase B](#phase-b-v3-code-changes) |
+| δ | r.m.s. size of the PLP error seed (state-estimation error) | units of σ_x | [Phase B](#phase-b-v3-code-changes) |
+| ε_s | r.m.s. size of the CP error seed (analog mismatch) | units of σ_x | [Phase B](#phase-b-v3-code-changes) |
+| κ | Curvature of the error quadratic, E[(e_C − e_P)²] | squared error units | [Glossary of symbols](#glossary-of-symbols) |
+| λ_max | Largest Lyapunov exponent | 1/(time unit of the equations) | [Phase C](#phase-c-nvvuq-verification) |
+| Λ̄ | Local growth rate: slope of ln g_H over 1 LT | 1/step | [Phase B](#phase-b-v3-code-changes) |
+| Λ̃ | Local growth exponent, 30 Λ̄ | 1/LT | [Phase B](#phase-b-v3-code-changes) |
+| ν | Observability of a state, ν² = tr[(JᵀJ)⁻¹] (v3 section 5) | 1 | [Phase C](#phase-c-nvvuq-verification) |
+| ρ | Noise level, as a fraction of σ_x | 1 | [Phase B](#phase-b-v3-code-changes) |
+| σ_x | Standard deviation of the measured variable on the attractor | units of the measured variable | [Phase B](#phase-b-v3-code-changes) |
