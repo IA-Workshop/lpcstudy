@@ -4,7 +4,8 @@ A study run writes one ``results.json`` file: a large tree of numbers,
 strings and lists. This tool answers one question about two such files: is
 each number the same, to the last bit? Smoke runs before and after a code
 change use it to show that no result moved. It reads statistics and
-calculates none. It uses the standard library only. No study module
+calculates none. It uses the standard library and ``lpcstudy/leaves.py``
+only, which uses the standard library only. No study module
 imports it. Only some tests do.
 
 Usage::
@@ -50,74 +51,41 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import struct
 import sys
 from collections import Counter
 from pathlib import Path
 
-# Top-level keys that hold host data, not results.
-EXCLUDED_TOP = frozenset({"provenance"})
-# Key of a wall-clock time, skipped at each depth.
-EXCLUDED_KEY = "seconds"
+ROOT = Path(__file__).resolve().parents[1]
+# The tool runs with ``python3 -I``, which puts no script folder on the path.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from lpcstudy import leaves  # noqa: E402  (standard library only)
+
+leaf_key = leaves.leaf_key
 
 
-def _escape(key: object) -> str:
-    """Return ``key`` as text, with each ``/`` written ``%2F``."""
-    return str(key).replace("/", "%2F")
-
-
-def flatten(
-    tree: object, prefix: tuple[str, ...] = (), top: bool = True
-) -> dict[str, object]:
+def flatten(tree: object) -> dict[str, object]:
     """Change a JSON tree into a flat ``{path: leaf}`` dictionary.
 
     A path is the keys from the root down, joined with ``/``. A list gives
     one leaf for its length (``<path>/#len``) and one subtree for each item
     (``[i]``). An empty dictionary, other than the root, becomes the leaf
-    ``<path>/<empty>``. At the root (``top``), the ``provenance`` key is
-    skipped. The key ``seconds`` is skipped at each depth.
+    ``<path>/<empty>``. The top-level ``provenance`` key and each key
+    ``seconds`` are skipped (``lpcstudy.leaves.is_result``).
 
     Parameters
     ----------
     tree : object
         A parsed JSON value.
-    prefix : tuple of str
-        The path of ``tree`` in the whole file.
-    top : bool
-        True only for the root, where ``provenance`` is excluded.
 
     Returns
     -------
     dict of str to object
         Each leaf path, mapped to its leaf value.
     """
-    out: dict[str, object] = {}
-    if isinstance(tree, dict):
-        for key, value in tree.items():
-            if key == EXCLUDED_KEY or (top and key in EXCLUDED_TOP):
-                continue
-            out.update(flatten(value, (*prefix, _escape(key)), False))
-        if not tree and prefix:
-            out["/".join((*prefix, "<empty>"))] = "<empty dict>"
-    elif isinstance(tree, list):
-        out["/".join((*prefix, "#len"))] = len(tree)
-        for i, value in enumerate(tree):
-            out.update(flatten(value, (*prefix, f"[{i}]"), False))
-    else:
-        out["/".join(prefix)] = tree
-    return out
-
-
-def leaf_key(value: object) -> tuple:
-    """Return the identity of a leaf: its type, and its value or float bytes.
-
-    For a float, the identity holds the 8 IEEE bytes. A comparison of these
-    keys, not of the values, makes ``0.0`` differ from ``-0.0``, and makes a
-    NaN equal itself.
-    """
-    if isinstance(value, float):
-        return ("float", struct.pack("<d", value))
-    return (type(value).__name__, value)
+    flat = leaves.flatten(tree, shape=leaves.LEAFDIFF, keep=leaves.is_result)
+    return {"/".join(path): value for path, value in flat.items()}
 
 
 def compare(a: dict[str, object], b: dict[str, object]) -> dict[str, list[str]]:

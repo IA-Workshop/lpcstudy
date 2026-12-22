@@ -5,8 +5,9 @@ The v1 pilot (``docs/study/pilot_results_v1.json``) is the first full run of
 the study. Later changes to the code renamed results, removed experiments and
 added checks. This tool shows which numbers moved, which stayed the same bit
 for bit, and if each change was intended. It reads statistics and computes
-none of the statistics of the study. It imports only the standard library,
-and no ``lpcstudy`` module. ``tools/compare_runs.py`` imports this file for
+none of the statistics of the study. It imports only the standard library
+and ``lpcstudy/leaves.py``, which uses the standard library only.
+``tools/compare_runs.py`` imports this file for
 its flattening and for the chain tags of the rule table.
 ``tests/unit/test_tools_compare_pilot.py`` tests it. The study design is
 docs/study/proposal_and_methods_v3.md (v3).
@@ -219,6 +220,13 @@ from datetime import datetime
 from pathlib import Path
 from statistics import NormalDist
 
+ROOT = Path(__file__).resolve().parents[1]
+# The tool runs with ``python3 -I``, which puts no script folder on the path.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from lpcstudy import leaves  # noqa: E402  (standard library only)
+
 # First line of the report: the development label.
 LABEL = "DEVELOPMENT (DEV-0): not a hypothesis test"
 # Exit codes for findings, for an error, and for a missing branch-D input.
@@ -339,7 +347,7 @@ class _Missing:
 MISSING = _Missing()
 
 
-def flatten(tree: object, prefix: Path_ = ()) -> dict[Path_, object]:
+def flatten(tree: object) -> dict[Path_, object]:
     """Flatten a JSON tree to its leaves.
 
     A dictionary key becomes a path segment, with ``/`` written as ``%2F``.
@@ -352,29 +360,13 @@ def flatten(tree: object, prefix: Path_ = ()) -> dict[Path_, object]:
     ----------
     tree : object
         A parsed JSON value.
-    prefix : tuple of str
-        The path of ``tree``.
 
     Returns
     -------
     dict
         The value of each leaf, keyed by its path.
     """
-    if isinstance(tree, dict):
-        if not tree:
-            return {} if not prefix else {(*prefix, "<empty>"): tree}
-        out: dict[Path_, object] = {}
-        for key, value in tree.items():
-            out.update(flatten(value, (*prefix, str(key).replace("/", "%2F"))))
-        return out
-    if isinstance(tree, list):
-        if not tree:
-            return {(*prefix, "[]"): tree}
-        out = {}
-        for i, value in enumerate(tree):
-            out.update(flatten(value, (*prefix, f"[{i}]")))
-        return out
-    return {prefix: tree}
+    return leaves.flatten(tree, shape=leaves.MARKED)
 
 
 def show(path: Path_) -> str:

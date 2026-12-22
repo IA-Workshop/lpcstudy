@@ -104,7 +104,6 @@ import json
 import math
 import os
 import re
-import struct
 import subprocess
 import sys
 import time
@@ -118,7 +117,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from lpcstudy import budget  # noqa: E402  (after sys.path, and no jax)
+from lpcstudy import budget, leaves  # noqa: E402  (after sys.path, and no jax)
 from lpcstudy.config import PRESETS  # noqa: E402
 
 
@@ -643,23 +642,13 @@ def tail_ratio(
 
 
 # Leaf comparison, for the pairing check and the neutrality check.
-def flatten(node: object, path: tuple = ()) -> dict[tuple, object]:
+def flatten(node: object) -> dict[tuple, object]:
     """Return a map from the path of each leaf of a nested dict or list to it.
 
     A path is a tuple of keys and ``int`` indices. An empty dict or list is
     a leaf too, so that an absent container shows as a difference.
     """
-    if isinstance(node, Mapping) and node:
-        out: dict[tuple, object] = {}
-        for key, child in node.items():
-            out.update(flatten(child, (*path, key)))
-        return out
-    if isinstance(node, (list, tuple)) and node:
-        out = {}
-        for i, child in enumerate(node):
-            out.update(flatten(child, (*path, i)))
-        return out
-    return {path: node}
+    return leaves.flatten(node, shape=leaves.RAW)
 
 
 def leaf_key(value: object) -> tuple:
@@ -668,13 +657,7 @@ def leaf_key(value: object) -> tuple:
     The identity is the type and the value. The identity of a float is its
     IEEE bytes, so a NaN is compared by bit pattern.
     """
-    if isinstance(value, bool) or value is None or isinstance(value, str):
-        return (type(value).__name__, value)
-    if isinstance(value, int):
-        return ("int", value)
-    if isinstance(value, float):
-        return ("float", struct.pack("<d", value))
-    return (type(value).__name__, repr(value))
+    return leaves.leaf_key(value, hashable=True)
 
 
 def excluded(path: tuple) -> bool:
@@ -683,7 +666,7 @@ def excluded(path: tuple) -> bool:
     ``provenance`` (the host and the commit) and each leaf named ``seconds``
     (wall-clock time) change from run to run with no meaning.
     """
-    return bool(path) and (path[0] == "provenance" or "seconds" in path)
+    return not leaves.is_result(path)
 
 
 def differing_leaves(a: Mapping, b: Mapping) -> list[tuple]:

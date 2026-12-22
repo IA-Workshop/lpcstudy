@@ -2293,8 +2293,9 @@ def test_chain_tags_follow_the_plan_paragraph_on_bitwise_chains() -> None:
 def test_t10_tool_imports_only_the_standard_library() -> None:
     """Make sure that the tool imports only the standard library.
 
-    Each import is in ``sys.stdlib_module_names``, and no import is from
-    ``lpcstudy``.
+    Each import is in ``sys.stdlib_module_names``. The one import from
+    ``lpcstudy`` is ``from lpcstudy import leaves``, and ``leaves`` itself
+    imports only the standard library.
     """
     tree = ast.parse(TOOL.read_text())
     modules = set()
@@ -2303,12 +2304,27 @@ def test_t10_tool_imports_only_the_standard_library() -> None:
             modules.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             assert node.level == 0, "relative import"
+            if node.module == "lpcstudy":
+                assert [a.name for a in node.names] == ["leaves"]
+                continue
             modules.add((node.module or "").split(".")[0])
     assert modules, "no imports found"
     assert modules <= set(sys.stdlib_module_names), sorted(
         modules - set(sys.stdlib_module_names)
     )
     assert "lpcstudy" not in modules
+    leaves_tree = ast.parse((ROOT / "lpcstudy" / "leaves.py").read_text())
+    leaves_modules = {
+        (node.module or "").split(".")[0]
+        for node in ast.walk(leaves_tree)
+        if isinstance(node, ast.ImportFrom)
+    } | {
+        alias.name.split(".")[0]
+        for node in ast.walk(leaves_tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    assert leaves_modules <= set(sys.stdlib_module_names), leaves_modules
 
 
 def test_tool_is_executable_and_has_no_randomness() -> None:

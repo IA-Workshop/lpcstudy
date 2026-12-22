@@ -35,7 +35,8 @@ Terms and symbols:
 
 ``tools/compare_pilot.py`` supplies the flattening of a results tree into
 leaves, and the rule table that gives the chain of each leaf. This module
-imports it, and it imports nothing from ``lpcstudy``. The GPU
+imports it. From ``lpcstudy`` it imports only ``leaves``, which uses the
+standard library only. The GPU
 reproducibility test ``tests/gpu/test_reproducibility.py`` calls
 ``compare_trees`` and ``render``.
 
@@ -288,7 +289,6 @@ import importlib.util
 import json
 import math
 import re
-import struct
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -306,6 +306,13 @@ if cp is None or not hasattr(cp, "TABLE"):
     cp = importlib.util.module_from_spec(_SPEC)
     sys.modules["compare_pilot"] = cp
     _SPEC.loader.exec_module(cp)
+
+ROOT = Path(__file__).resolve().parents[1]
+# The tool runs with ``python3 -I``, which puts no script folder on the path.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from lpcstudy import leaves  # noqa: E402  (standard library only)
 
 # Note on a failing H1a ratio or ratio_ci: the re-tag of the H1a fit outputs
 # does not include them.
@@ -547,26 +554,20 @@ def leaf_key(value: object) -> tuple:
 
     The identity of a float is its 8 IEEE-754 bytes. The rule is that of
     ``tools/leafdiff.py``: ``0.0`` and ``-0.0`` differ, a NaN equals a NaN
-    with the same bytes, and ``1`` differs from ``1.0``.
+    with the same bytes, and ``1`` differs from ``1.0``. Only a value of
+    type ``float`` gets the bytes identity, not a float subclass.
     """
-    if type(value) is float:
-        return ("float", struct.pack("<d", value))
-    return (type(value).__name__, value)
+    return leaves.leaf_key(value, exact_float=True)
 
 
 def flatten(tree: object) -> dict[Path_, object]:
     """Return the leaves of a results tree as ``{path: value}``.
 
-    The result has no leaf of the top-level ``provenance`` block and no leaf
-    under a key ``seconds``. These record the host and the wall-clock time,
-    not results.
+    The leaves are those of ``cp.flatten``. The result has no leaf of the
+    top-level ``provenance`` block and no leaf under a key ``seconds``.
+    These record the host and the wall-clock time, not results.
     """
-    out = {}
-    for path, value in cp.flatten(tree).items():
-        if path[0] == "provenance" or "seconds" in path:
-            continue
-        out[path] = value
-    return out
+    return leaves.flatten(tree, shape=leaves.MARKED, keep=leaves.is_result)
 
 
 def excluded_counts(tree: object) -> dict[str, int]:

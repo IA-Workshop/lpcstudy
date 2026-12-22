@@ -807,7 +807,7 @@ def test_graph_equals_hand_derived_fixture() -> None:
 
 
 def test_fixture_schema() -> None:
-    """Make sure that the fixture maps the 28 modules to sorted lists of keys.
+    """Make sure that the fixture maps the 29 modules to sorted lists of keys.
 
     Reference: the file listing of ``lpcstudy/`` (``*.py`` names) and the
     schema of the tool design.
@@ -816,7 +816,7 @@ def test_fixture_schema() -> None:
     assert set(data) == {"description", "source_commit", "graph"}
     graph = data["graph"]
     stems = sorted(path.stem for path in (ROOT / "lpcstudy").glob("*.py"))
-    assert sorted(graph) == stems and len(stems) == 28
+    assert sorted(graph) == stems and len(stems) == 29
     for deps in graph.values():
         assert deps == sorted(set(deps)) and set(deps) <= set(stems)
 

@@ -2542,7 +2542,7 @@ def test_cli_isolated_subprocess_exit_codes_and_label(tmp_path: Path) -> None:
 
 def test_tool_source_hygiene() -> None:
     """The tool draws no random numbers, imports no numpy, scipy, jax or
-    lpcstudy module, replaces nothing silently, and never opens a file for
+    lpcstudy module other than ``lpcstudy.leaves``, replaces nothing silently, and never opens a file for
     writing.
 
     Reference: the syntax tree and the text of the tool. The tool computes a
@@ -2567,6 +2567,10 @@ def test_tool_source_hygiene() -> None:
                 for a in node.names
             )
         if isinstance(node, ast.ImportFrom):
+            if node.module == "lpcstudy":
+                # The one allowed import: a standard-library-only module.
+                assert [a.name for a in node.names] == ["leaves"]
+                continue
             assert (node.module or "").split(".")[0] not in (
                 "numpy",
                 "scipy",
