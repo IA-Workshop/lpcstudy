@@ -1,19 +1,21 @@
-"""Small neural networks (MLPs): the state-estimator guess and the allocator.
+"""Train the small neural networks of the state estimator and the allocator.
 
-An MLP (multilayer perceptron) is a simple feed-forward neural network. The
-physics-based forecaster (PLP) must estimate the hidden state of the system
-from a noisy delay vector. ``estimation.py`` does this in two stages, and the
-first stage is an MLP built and trained here: it predicts a starting guess for
-the state, and the model-based refinement then polishes that guess.
-``allocation.py`` reuses ``train_mlp`` for its learned error predictor.
+The study design is docs/study/proposal_and_methods_v3.md (v3). A
+*multilayer perceptron* (MLP) is a simple feed-forward neural network. The
+physics-based forecaster (PLP) estimates the hidden state from a noisy delay
+vector. ``estimation.py`` does this in two stages. The first stage is an MLP
+from this module, which predicts a first guess of the state. The
+model-based refinement then improves that guess. ``allocation.py`` uses
+``train_mlp`` for its learned error predictor.
 
-The networks are trained with the Adam optimizer on mean-squared error. For
-the state estimator, fresh observation noise is drawn for every minibatch, so
-the network approximates the posterior-mean estimator of the state (the
-average of the states that could have produced the observation) under the
-attractor prior, at the training noise level. ``train_estimator`` trains
-several widths and keeps the smallest one that is nearly as good as the best.
-The weights are fingerprinted with the digest from ``provenance.py``.
+Training uses the Adam optimizer on the mean squared error. For the state
+estimator, each minibatch gets new observation noise. Thus the network
+approximates the posterior-mean estimate of the state under the attractor
+prior, at the training noise level. The posterior mean is the mean of the
+states that can make the observation. ``train_estimator`` trains several
+widths and keeps the smallest width that is almost as good as the best.
+``TrainedNetwork.weights_digest`` makes a fingerprint of the weights with
+the digest of ``provenance.py``.
 """
 
 from __future__ import annotations
@@ -28,27 +30,28 @@ import optax
 
 from .provenance import array_digest
 
+# Network parameters: one (weight, bias) pair for each layer.
 Params = list[tuple[jnp.ndarray, jnp.ndarray]]
 
 
 def init_mlp(sizes: list[int], key: jax.Array) -> Params:
-    """Initialize MLP weights (He-uniform) and zero biases.
+    """Make He-uniform MLP weights and zero biases.
 
-    He-uniform draws each weight uniformly in ``[-b, b]`` with
-    ``b = sqrt(6 / fan_in)``, a standard choice that keeps the signal size
-    steady from layer to layer.
+    He-uniform draws each weight uniformly in ``[-b, b]``, with
+    ``b = sqrt(6 / fan_in)``. This standard choice keeps the size of the
+    signal almost constant from layer to layer.
 
     Parameters
     ----------
     sizes : list[int]
-        Layer widths including input and output.
+        Layer widths, input and output included.
     key : jax.Array
-        PRNG key.
+        Key of the JAX pseudo-random number generator.
 
     Returns
     -------
     Params
-        List of ``(weight, bias)`` pairs.
+        One ``(weight, bias)`` pair for each layer.
     """
     params: Params = []
     for fan_in, fan_out in zip(sizes[:-1], sizes[1:]):
@@ -62,21 +65,21 @@ def init_mlp(sizes: list[int], key: jax.Array) -> Params:
 
 
 def apply_mlp(params: Params, inputs: jnp.ndarray) -> jnp.ndarray:
-    """Run a forward pass with GELU hidden activations and a linear output.
+    """Evaluate the MLP with GELU hidden activations and a linear output.
 
-    GELU is a smooth activation function (a softened version of ReLU).
+    GELU is a smooth activation function, similar to ReLU.
 
     Parameters
     ----------
     params : Params
         Network parameters.
     inputs : jnp.ndarray
-        Inputs of shape ``(..., d_in)``.
+        Inputs, shape ``(..., d_in)`` for ``d_in`` input values.
 
     Returns
     -------
     jnp.ndarray
-        Outputs of shape ``(..., d_out)``.
+        Outputs, shape ``(..., d_out)`` for ``d_out`` output values.
     """
     hidden = inputs
     for weight, bias in params[:-1]:
@@ -87,23 +90,23 @@ def apply_mlp(params: Params, inputs: jnp.ndarray) -> jnp.ndarray:
 
 @dataclass
 class TrainedNetwork:
-    """A trained MLP together with its input and output standardization.
+    """Hold a trained MLP and the standardization of its inputs and outputs.
 
-    Standardization means subtracting a mean and dividing by a scale so that
-    the network sees values of order one. ``predict`` undoes it, so callers
-    work in the original units.
+    The standardization subtracts a mean and divides by a scale, so that
+    the network gets values of order one. ``predict`` reverses it, so that
+    the callers use the original units.
 
     Attributes
     ----------
     params : Params
         Network parameters.
     in_mean, in_scale : np.ndarray
-        Input standardization.
+        Mean and scale of the input standardization.
     out_mean, out_scale : np.ndarray
-        Output de-standardization.
+        Mean and scale that convert the outputs back to the original units.
     val_loss : float
-        Validation mean-squared error in original output units (per sample,
-        summed over output dimensions).
+        Validation mean squared error in the original output units: the
+        mean over the samples of the sum over the output values.
     width : int
         Hidden width.
     """
@@ -119,13 +122,12 @@ class TrainedNetwork:
     def weights_digest(self) -> str:
         """Return the SHA-256 digest of the weights, as a provenance record.
 
-        The arrays are concatenated in the order W1, b1, W2, b2, ... (each
-        flattened in C order, as float64) and hashed as
-        :func:`lpcstudy.provenance.array_digest` does. So the digest covers
-        the parameters ``params`` only; the standardization arrays (``in_mean``
-        and the others) are functions of the training data and are not
-        included. It is provenance (WU-0003.7a, O7): a difference between two
-        runs separates "same trajectory, other weights" from "same weights".
+        The arrays go in the order W1, b1, W2, b2, ..., each flattened in C
+        order as float64, and ``provenance.array_digest`` hashes them. Thus
+        the digest covers only ``params``. The standardization arrays are
+        functions of the training data, and the digest excludes them. A
+        digest difference between two runs with the same trajectory shows
+        that the weights are different.
 
         Returns
         -------
@@ -135,9 +137,9 @@ class TrainedNetwork:
         Raises
         ------
         TypeError
-            If any parameter array is not float64. Nothing is converted
-            silently (PRIME.4): a float32 parameter next to float64 ones would
-            otherwise be promoted by the concatenation.
+            If a parameter array is not float64. The function converts no
+            value silently: the concatenation would promote a float32
+            parameter next to float64 parameters.
         """
         arrays = [np.asarray(a) for layer in self.params for a in layer]
         bad = sorted({str(a.dtype) for a in arrays if a.dtype != np.float64})
@@ -148,17 +150,17 @@ class TrainedNetwork:
         return array_digest(np.concatenate([a.ravel() for a in arrays]))
 
     def predict(self, inputs: jnp.ndarray) -> jnp.ndarray:
-        """Evaluate the network in original units.
+        """Evaluate the network in the original units.
 
         Parameters
         ----------
         inputs : jnp.ndarray
-            Inputs of shape ``(..., d_in)``.
+            Inputs, shape ``(..., d_in)``.
 
         Returns
         -------
         jnp.ndarray
-            Predictions of shape ``(..., d_out)``.
+            Predictions, shape ``(..., d_out)``.
         """
         scaled = (inputs - self.in_mean) / self.in_scale
         return apply_mlp(self.params, scaled) * self.out_scale + self.out_mean
@@ -175,43 +177,44 @@ def train_mlp(
     learning_rate: float = 2e-3,
     val_fraction: float = 0.1,
 ) -> TrainedNetwork:
-    """Train a two-hidden-layer MLP by minibatch Adam on mean-squared error.
+    """Train an MLP with two hidden layers by minibatch Adam on the MSE.
 
     Parameters
     ----------
     inputs : np.ndarray
-        Clean inputs, shape ``(n, d_in)``.
+        Inputs without noise, shape ``(n, d_in)``.
     targets : np.ndarray
         Targets, shape ``(n, d_out)``.
     width : int
         Hidden width.
     epochs : int
-        Passes over the training data.
+        Number of passes over the training data.
     rng : np.random.Generator
-        The only source of randomness, consumed in a fixed order
-        (WU-0002.14, M7): first the 32-bit seeds of the two JAX keys
-        (initialization, then the epoch stream), each
-        ``int(rng.integers(0, 2**32))``; then the validation permutation;
-        then, after training, the validation input noise. The keys come first
-        so that they do not depend on ``len(inputs)`` through the amount of
-        stream that ``Generator.permutation`` consumes. The caller builds the
-        generator from ``make_rng`` labels. Needs owner review before freeze.
+        The only source of randomness, used in a fixed order. First come
+        the two 32-bit seeds of the JAX keys (initialization, then the
+        epoch stream), each ``int(rng.integers(0, 2**32))``. Then come the
+        validation permutation and, after the training, the validation
+        input noise. The keys come first, so that they do not depend on
+        ``len(inputs)`` through the number of values that
+        ``Generator.permutation`` uses. The caller makes the generator from
+        ``make_rng`` labels.
     input_noise : float, optional
-        Standard deviation of Gaussian noise added to inputs, redrawn for
-        every minibatch (and once for the validation set).
+        Standard deviation of the Gaussian noise on the inputs. Each
+        minibatch gets new noise, and the validation set gets noise once.
     batch_size : int, optional
         Minibatch size.
     learning_rate : float, optional
-        Peak learning rate (cosine decay to 1% of it).
+        Peak learning rate, with a cosine decay to 1 % of it.
     val_fraction : float, optional
-        Fraction of samples held out for validation.
+        Fraction of the samples for validation.
 
     Returns
     -------
     TrainedNetwork
         Trained network and its validation loss.
     """
-    # M7: 32-bit JAX keys, drawn first.
+    # Draw the seeds of the two 32-bit JAX keys first. The number of values
+    # that Generator.permutation uses depends on len(inputs).
     init_seed = int(rng.integers(0, 2**32))
     epoch_seed = int(rng.integers(0, 2**32))
     n_samples = len(inputs)
@@ -238,12 +241,14 @@ def train_mlp(
     opt_state = optimizer.init(params)
 
     def loss_fn(p: Params, xb: jnp.ndarray, yb: jnp.ndarray) -> jnp.ndarray:
+        """Return the mean squared error of the network on one batch."""
         return jnp.mean((apply_mlp(p, xb) - yb) ** 2)
 
     @jax.jit
     def run_epoch(
         p: Params, state: optax.OptState, key: jax.Array
     ) -> tuple[Params, optax.OptState]:
+        """Run one epoch of minibatch updates, with new noise on each batch."""
         perm_key, noise_key = jax.random.split(key)
         perm = jax.random.permutation(perm_key, x_train.shape[0])
         perm = perm[: steps_per_epoch * batch_size].reshape(
@@ -257,6 +262,7 @@ def train_mlp(
         )
 
         def step(carry, batch):
+            """Apply one Adam update for one minibatch."""
             p_c, s_c = carry
             idx, eps = batch
             grads = jax.grad(loss_fn)(p_c, x_train[idx] + eps, y_train[idx])
@@ -298,34 +304,34 @@ def train_estimator(
     epochs: int,
     stream: Callable[[int], np.random.Generator],
 ) -> tuple[TrainedNetwork, dict[int, float]]:
-    """Train the state estimator ``psi`` at several widths and pick one.
+    """Train the state estimator ``psi`` at several widths, and select one.
 
-    The capacity rule keeps the smallest width whose validation error is
-    within 5% of the best, which avoids paying for a larger network that is
-    not meaningfully better.
+    The capacity rule keeps the smallest width with a validation error in
+    5 % of the best. Thus the study does not use a larger network that is
+    not clearly better.
 
     Parameters
     ----------
     inputs : np.ndarray
-        Noise-free delay vectors, shape ``(n, D)``.
+        Delay vectors without noise, shape ``(n, D)`` for ``D`` delays.
     targets : np.ndarray
-        Whitened latent states, shape ``(n, m)``.
+        Whitened latent states, shape ``(n, m)`` for ``m`` state variables.
     noise : float
-        Observation-noise level (fraction of ``sigma_x``) used in training.
+        Training level of the observation noise (fraction of ``sigma_x``).
     widths : tuple[int, ...]
         Candidate hidden widths.
     epochs : int
         Training epochs.
     stream : Callable[[int], np.random.Generator]
-        Maps a width to a *fresh* generator for that width's network (the
-        caller builds it from ``make_rng`` labels that include the width), so
-        the widths are trained from independent streams that do not depend on
-        which other widths are trained. Needs owner review before freeze.
+        Gives a new generator for each width. The caller makes it from
+        ``make_rng`` labels that include the width. Thus each width trains
+        from an independent stream, which does not depend on the other
+        widths.
 
     Returns
     -------
     tuple[TrainedNetwork, dict[int, float]]
-        Selected network and validation loss per width.
+        The selected network, and the validation loss of each width.
     """
     nets = {
         w: train_mlp(inputs, targets, w, epochs, stream(w), input_noise=noise)

@@ -1,30 +1,34 @@
-"""Study configuration: every design constant of the study, in one place.
+"""Hold every design constant of the study in one frozen record.
 
-A "preset" is a named set of choices: how many noise levels to try, how large
-the analog libraries are, how many random draws to make, and so on. Keeping
-them all in one frozen (unchangeable) object, ``StudyConfig``, means that no
-other module hides a number of its own, so a result can always be traced back
-to the settings that produced it.
+The study design is docs/study/proposal_and_methods_v3.md (v3). Its methods
+are in docs/study/methods_experimental_procedures_v2.md (Methods v2). A
+*preset* is a named set of design choices: the noise levels, the sizes of
+the analog libraries, the number of random draws, and others. The frozen
+record ``StudyConfig`` holds all of them. No other module keeps a design
+number of its own, so each result traces back to the settings that made it.
 
-There are four presets:
+The five presets are these:
 
-* ``full`` is the design written in the Methods document, verbatim;
+* ``full`` is the design of Methods v2, with no change.
 * ``phasej`` is ``full`` with four times the test states (``n_test`` 4000),
-  for the held-out replication runs of phase J (WU-0051a, ledger entry 49);
-  every other setting, the test sweep included, is that of ``full``;
-* ``pilot`` shrinks the sample sizes (not the design) so that the whole study
-  runs on a 2-core CPU;
-* ``smoke`` is tiny and exists only for tests and quick plumbing checks.
+  for the held-out replication runs of phase J. All other settings are
+  those of ``full``, the test sweep included. See
+  docs/study/preregistration_phase_j.md.
+* ``pilot`` has smaller sample sizes, but the same design, so that the whole
+  study runs on a 2-core CPU.
+* ``rq5hd`` is ``full`` on the system rossler_hyper alone, at embedding
+  dimension 10.
+* ``smoke`` is very small. It is only for tests and quick plumbing checks.
 
-``__main__`` picks a preset by name, ``seeds.with_seed`` stamps a master seed
-on it, and nearly every other module (``data``, ``pipeline``,
-``experiments``, ``analysis``, ``report``) reads its settings from it.
-``provenance`` stores a copy of it in every ``results.json``.
+``__main__`` selects a preset by name, and ``seeds.with_seed`` puts a master
+seed on it. Most other modules (``data``, ``pipeline``, ``experiments``,
+``analysis``, ``report``) read their settings from it. ``provenance`` writes
+a copy of it in each ``results.json``.
 
-Time is measured in observation steps. One Lyapunov time (the time over
-which tiny errors grow by a factor of e) is ``steps_per_lyapunov`` = 30
-steps, so settings given "in Lyapunov units" are converted by the properties
-below.
+Time is in observation steps. One *Lyapunov time* is the time in which
+small errors grow by a factor of e. It is ``steps_per_lyapunov`` = 30 steps.
+The properties of ``StudyConfig`` convert the settings in Lyapunov times to
+steps.
 """
 
 from __future__ import annotations
@@ -34,120 +38,130 @@ from dataclasses import dataclass, replace
 
 @dataclass(frozen=True)
 class StudyConfig:
-    """All design constants of the study (a frozen record).
+    """Hold all design constants of the study in a frozen record.
 
-    Frozen means a value cannot be changed after the object is made; to try a
-    different setting, build a new object with ``dataclasses.replace``.
+    A frozen record cannot change after it is made. To try a different
+    setting, make a new record with ``dataclasses.replace``.
 
     Attributes
     ----------
     name : str
-        Preset name (``full``, ``phasej``, ``pilot`` or ``smoke``).
+        Preset name (``full``, ``phasej``, ``pilot``, ``rq5hd`` or
+        ``smoke``).
     core_systems : tuple[str, ...]
-        Systems run through the primary experiments (stages ii-iv).
+        Systems that go through the primary experiments (stages ii to iv).
     steps_per_lyapunov : int
-        Observation steps per Lyapunov time. This sets the observation
-        interval ``Delta``.
+        Observation steps in one Lyapunov time. This value sets the
+        observation interval ``Delta``.
     burn_in_lyapunov : float
-        Start-up transient that is thrown away, in Lyapunov times, so the
-        trajectory begins on the attractor.
+        Length of the start-up transient that the run discards, so that the
+        trajectory starts on the attractor (Lyapunov times).
     embedding_dim : int
-        Delay-embedding dimension ``D`` (how many past values are stacked).
+        Delay-embedding dimension ``D``: the number of past values in one
+        delay vector.
     theiler_lyapunov : float
-        Theiler window, in Lyapunov times. Analogs closer in time than this
-        are excluded, because neighbors in time are not independent
-        examples.
+        Theiler window (Lyapunov times). The analog search excludes the
+        points that are nearer in time than this window, because neighbors
+        in time are not independent examples.
     thinning_factor : float
-        Sampled states are spaced ``thinning_factor`` autocorrelation times
-        apart so that they are nearly independent.
+        Distance between two sampled states, in autocorrelation times, so
+        that the states are almost independent (dimensionless).
     noise_levels : tuple[float, ...]
-        Observation-noise standard deviations ``rho``, as fractions of
-        ``sigma_x`` (the standard deviation of the observable).
+        Standard deviations ``rho`` of the observation noise, as fractions
+        of ``sigma_x``, the standard deviation of the observable.
     library_sizes : tuple[int, ...]
-        Analog-library sizes ``n_lib`` (number of stored past examples).
+        Sizes ``n_lib`` of the analog library: the number of stored past
+        examples.
     core_noise : float
-        Noise level of the core cell (the main noise/library combination).
+        Noise level of the core cell, the main pair of noise level and
+        library size (fraction of ``sigma_x``).
     core_library : int
         Library size of the core cell.
     library_sweep_noises : tuple[float, ...]
-        Noise levels at which the library-size sweep is run.
+        Noise levels of the library-size sweep (fractions of ``sigma_x``).
     horizon_max_lyapunov : float
-        Censoring horizon ``H_max``, in Lyapunov times. A forecast is
-        followed no further than this.
+        Censoring horizon ``H_max`` (Lyapunov times). The run follows a
+        forecast no further than this horizon.
     eval_horizons_lyapunov : tuple[float, ...]
-        Horizons at which blending weights are evaluated, in Lyapunov times.
+        Horizons of the blending weights (Lyapunov times).
     reference_horizon_lyapunov : float
-        Reference horizon ``H_ref`` for the primary endpoints, in Lyapunov
-        times.
+        Reference horizon ``H_ref`` of the primary endpoints (Lyapunov
+        times).
     thresholds : tuple[float, ...]
         Candidate error tolerances ``theta`` (fractions of ``sigma_x``).
     primary_threshold : float
-        Tolerance used for allocation horizons.
+        Tolerance of the allocation horizons (fraction of ``sigma_x``).
     linear_regime_rms : float
-        Small-error regime (assumption A6): the root-mean-square error, as a
-        fraction of ``sigma_x``, must be below this for both forecasters
-        (used by hypothesis H2a).
+        Limit of the small-error regime: the root-mean-square errors of
+        both forecasters are below this fraction of ``sigma_x``. This is
+        the operational form of assumption A6 of Methods v2 (first-order
+        expansions hold). Hypothesis H2a uses it.
     threshold_noise_factor : float
-        Validity rule: a tolerance must satisfy ``theta >= factor * rho``,
-        with ``factor = 3 * sqrt(2)``.
+        Factor of the validity rule ``theta >= factor * rho``, with
+        ``factor = 3 * sqrt(2)`` (dimensionless).
     n_construction, n_calibration, n_test, n_test_sweep : int
-        Number of states in each data split (construction, calibration, test,
-        and the smaller test set used in sweeps).
+        Number of states in each data split: construction, calibration,
+        test, and the smaller test set of the sweeps.
     n_oracle_draws : int
-        Noise realizations ``M`` per state used for the oracle quantities
-        (the "exact" values computed with knowledge of the truth).
+        Number ``M`` of noise draws for each state for the oracle values.
+        An *oracle* value uses the true state.
     n_eval_draws : int
-        Independent noise realizations per state used for evaluation.
+        Number of independent noise draws for each state for the
+        evaluation.
     noise_sensitivity_draws : int
-        Synthetic perturbations per evaluation draw used for the deployable
-        noise sensitivity ``N_hat`` (a parametric bootstrap of analog
-        retrieval).
+        Synthetic perturbations for each evaluation draw, for the
+        deployable noise sensitivity ``N_hat``. This is a parametric
+        bootstrap of the analog search.
     convergence_draws : tuple[int, ...]
-        Values of ``M`` used in the convergence check (V4).
+        Values of ``M`` in the convergence check V4 of Methods v2.
     convergence_states : int
-        Number of states used in the convergence check.
+        Number of states in the convergence check.
     estimator_pairs : int
-        Training pairs for the state estimator ``psi``.
+        Number of training pairs for the state estimator ``psi``.
     estimator_widths : tuple[int, ...]
-        Hidden-layer widths tried in the capacity check of the learned
-        initial guess.
+        Hidden-layer widths in the capacity check of the learned initial
+        guess.
     estimator_refine_steps : int
-        Levenberg-Marquardt refinement iterations of ``psi`` (a standard
-        least-squares method; this is the model-based step).
+        Levenberg-Marquardt iterations that refine the guess of ``psi``.
+        Levenberg-Marquardt is a standard least-squares method. This is
+        the model-based stage of ``psi``.
     estimator_epochs : int
         Training epochs (passes over the data) for ``psi``.
     allocator_epochs : int
-        Training epochs for the error-predictor allocator.
+        Training epochs for the allocator that learns to predict errors.
     allocator_draws : int
-        Oracle draws per construction state used to train that allocator.
+        Oracle draws for each construction state to train that allocator.
     regime_counts : tuple[int, ...]
-        Regime counts ``K`` for the abstraction curve.
+        Regime counts ``K`` of the abstraction curve.
     regime_max_primary : int
-        Largest ``K`` for the section M7 rule for choosing ``K``.
+        Largest ``K`` for the rule that selects ``K`` (Methods v2, section
+        M7).
     bootstrap_resamples : int
-        Number of block-bootstrap resamples (used for confidence
-        intervals).
+        Number of block-bootstrap resamples for the confidence intervals.
     bootstrap_block : int
-        Block length (in consecutive states) for the bootstrap.
+        Block length of the bootstrap, in consecutive states.
     misspec_levels : tuple[float, ...]
-        Relative parameter perturbations for the misspecification test (how
-        wrong the physics model is made on purpose).
+        Relative parameter errors for the misspecification test, which
+        makes the physics model wrong on purpose (dimensionless).
     robustness_dims : tuple[int, ...]
-        Embedding dimensions in the robustness sweep.
+        Embedding dimensions of the robustness sweep.
     analog_counts : tuple[int, ...]
-        Analog-averaging counts ``k`` (how many neighbors are averaged) in
-        the robustness sweep.
+        Numbers ``k`` of neighbors that CP averages, in the robustness
+        sweep. CP is the analog forecaster (context parroting).
     perturbation_scales : tuple[float, ...]
-        Finite-perturbation scales (multiples of ``rho``) for ``Lambda_fin``.
+        Scales of the finite perturbations for ``Lambda_fin`` (multiples of
+        ``rho``).
     perturbation_dirs : int
-        Random directions used for ``Lambda_fin``.
+        Number of random directions for ``Lambda_fin``.
     robustness_systems : tuple[str, ...]
-        Systems on which the robustness sweep is run.
+        Systems of the robustness sweep.
     seed : int
         Master random seed.
     seed_id : str
-        Id of the seed in ``seeds/development_seeds.json`` (``DEV-n``), or
-        ``CONF-1`` for a confirmatory run (LPC.PC.7). The presets use
+        Identifier of the seed: ``DEV-n`` from
+        ``seeds/development_seeds.json``, or ``CONF-1`` for a confirmatory
+        run. See LPC.PC.7 (seed separation) in
+        docs/agent/governance/project-constitution.md. The presets use
         ``DEV-0``, whose value is ``seed``.
     """
 
@@ -224,12 +238,12 @@ class StudyConfig:
         return int(round(self.theiler_lyapunov * self.steps_per_lyapunov))
 
     def admissible_thresholds(self, noise: float) -> tuple[float, ...]:
-        """Keep only the tolerances that are large enough for the noise.
+        """Return the tolerances that are large enough for the noise level.
 
-        A tolerance ``theta`` is meaningful only if it is at least
-        ``3 sqrt(2) rho``, where ``rho`` is the noise level; a smaller
-        tolerance would sit inside the noise. The ``1e-12`` slack stops
-        round-off from rejecting a tolerance that equals the bound.
+        A tolerance ``theta`` has a meaning only if ``theta >= 3 sqrt(2)
+        rho``, with ``rho`` the noise level. A smaller tolerance is inside
+        the noise. The slack of ``1e-12`` prevents a rejection by round-off
+        of a tolerance that is equal to the bound.
 
         Parameters
         ----------
@@ -239,7 +253,7 @@ class StudyConfig:
         Returns
         -------
         tuple[float, ...]
-            The admissible tolerances.
+            The admissible tolerances (fractions of ``sigma_x``).
         """
         return tuple(
             t
@@ -249,6 +263,7 @@ class StudyConfig:
 
 
 FULL = StudyConfig()
+"""The design of Methods v2."""
 
 PILOT = replace(
     FULL,
@@ -266,6 +281,7 @@ PILOT = replace(
     bootstrap_resamples=500,
     regime_counts=(2, 3, 4, 5, 6, 8, 12),
 )
+"""Smaller samples with the same design, for a 2-core CPU."""
 
 SMOKE = replace(
     FULL,
@@ -297,14 +313,15 @@ SMOKE = replace(
     perturbation_dirs=4,
     robustness_systems=(),
 )
+"""A very small preset, for tests and plumbing checks."""
 
 PHASEJ = replace(FULL, name="phasej", n_test=4000)
-"""``full`` with 4000 test states (WU-0051a, ledger entry 49).
+"""``full`` with 4000 test states, for the replication runs of phase J.
 
-Only ``n_test`` (and the name) differ from ``FULL``. The test split is the
-last split of the trajectory (``data.SPLITS``), so the construction and
-calibration states, and the first 1000 test states (the test sweep), sit at the
-same time indices as in ``full``.
+Only ``n_test`` and the name are different from ``FULL``. The test split is
+the last split of the trajectory (``data.SPLITS``). Thus the construction
+and calibration states, and the first 1000 test states (the test sweep),
+have the same time indices as in ``full``.
 """
 
 RQ5HD = replace(
@@ -314,9 +331,10 @@ RQ5HD = replace(
     core_systems=("rossler_hyper",),
     robustness_systems=(),
 )
-"""``full`` on rossler_hyper alone at D = 10 (RQ5-09, T5cf section 5.1).
+"""``full`` on rossler_hyper alone, at embedding dimension D = 10.
 
-The D = 7 gate is ``full`` with ``--systems rossler_hyper``.
+The gate run at D = 7 is ``full`` with ``--systems rossler_hyper``. See
+docs/agent/notes/rq5/plan-t5cf.md, section 5.1 (higher-dimensional system).
 """
 
 PRESETS: dict[str, StudyConfig] = {
@@ -326,3 +344,4 @@ PRESETS: dict[str, StudyConfig] = {
     "rq5hd": RQ5HD,
     "smoke": SMOKE,
 }
+"""The presets by name, for the ``--preset`` option of ``__main__``."""
