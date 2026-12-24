@@ -11,6 +11,7 @@
 | `trust_horizon.py` | State how far ahead the long-window method can trust its corrected equations, and test that on development seeds; exploratory |
 | `screen.py` | Fast exploratory screen of the predictability conditions; `--repeat` checks that runs repeat bit for bit; `--study budget` splits errors between the start state and the equations |
 | `error_law.py` | Test the error law of the draft methods version 4 (hypotheses G1 to G6) on development seeds; `--repeat` checks that runs repeat bit for bit. The sealed mode is for the owner |
+| `freeze_v4.sh` | Owner only: compare a GPU run with the rehearsal, then freeze methods version 4 and seal its five seeds |
 | `run_sealed_v4.sh` | Owner only: run the five sealed seeds of methods version 4, two times each, and combine the verdicts |
 | `ngrc.py` | Fit and score the NGRC benchmark with GPU rollouts; `--check` compares them with the NumPy code |
 | `leafdiff.py`, `compare_runs.py`, `compare_pilot.py` | Compare the numbers of two runs. `compare_runs.py` uses the rules in `compare_pilot.py` |

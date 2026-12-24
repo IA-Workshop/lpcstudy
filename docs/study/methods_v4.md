@@ -1,6 +1,6 @@
 # Methods version 4: the error law
 
-**Status:** final text for the owner's approval, 2026-12-24. It governs only when the owner puts the tag `freeze-v4` on a commit that contains it. No sealed seed is drawn before that.
+**Status:** final text for the owner's approval, 2026-12-24. It governs only when the owner freezes it: a ledger entry names the commit, and the tag `freeze-v4` follows. No sealed seed is drawn before that ledger entry.
 
 Version 4 tests one claim: the geometry around a state explains how large each forecast error becomes, and why. It does not revise an earlier result. The sealed results of CONF-1 and CONF-5 to CONF-9 keep their four conditions and their verdicts.
 
@@ -84,8 +84,8 @@ The physics forecaster fits the state to the seven readings of the delay vector 
 
 ## The sealed run
 
-1. The owner tags the frozen commit `freeze-v4`, draws and seals CONF-10 to CONF-14, and records their commitments in the ledger.
-2. The owner starts `tools/run_sealed_v4.sh` one time on that commit. It runs each seed two times, first all official runs and then all second runs, and combines the official runs.
+1. The owner freezes with `tools/freeze_v4.sh`. A ledger entry names the frozen commit. Then CONF-10 to CONF-14 are drawn and their commitments go into the ledger. The tag `freeze-v4` marks the commit with these ledger entries, which differs from the frozen commit only in the ledger.
+2. The owner starts `tools/run_sealed_v4.sh` one time on the tag. It runs each seed two times, first all official runs and then all second runs, and combines the official runs.
 3. The official run counts. The second run shows whether the values repeat, and the number of values that differ is reported.
 4. A run that crashes is not repeated. Its seed is reported as missing and counts as neither pass nor fail.
 5. No state is removed because of its error, a poor fit or its curvature. A state is dropped only if a measured or predicted error is not finite or not positive. Clipped errors, dropped states and poor fits (misfit above the 0.999 quantile of its chi-square distribution) are counted and reported.
