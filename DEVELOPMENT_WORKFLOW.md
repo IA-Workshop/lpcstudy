@@ -41,6 +41,16 @@ No plan file, log, review round, audit or decision record is needed. Ask for a r
 - **A failing test** is fixed in the code. Never loosen a tolerance, change a seed or skip a test to make it pass. If the test itself is wrong, say so in the commit message and the pull request.
 - **How tests are selected.** `tools/test_impact.py` reads the import graph from the source. A change to a core module selects the tests of all its dependents and the integration tier. Documents select nothing.
 
+## Where to run
+
+| Work | Place |
+|---|---|
+| Unit and integration tests, smoke runs | A cloud session or the owner's PC |
+| Anything that needs the GPU or many CPU cores | The owner's PC |
+| Production studies: each run whose numbers the study reports, and each sealed run | The owner's PC only |
+
+In a cloud session, install `requirements.txt` in a virtual environment and set `LPC_PYTHON` to its Python. Results from two machines can differ in the last digits, so compare runs from one machine only.
+
 ## Runs
 
 `tools/run_preset.sh <smoke|pilot|full|phasej> <DEV-n> <out-dir>` starts a study run. It checks the seed, takes the GPU lock, keeps the weekly GPU-hour budget and records the run in `run.meta.json`. Larger presets start in the background.
