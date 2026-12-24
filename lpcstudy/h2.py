@@ -762,8 +762,48 @@ def h2b_knob_response(
         ``library_change_reported``, ``threshold``, ``verdict``, ``reason``
         and ``pass``.
     """
-    res: dict = {}
     system = noise_cells[min(noise_cells)].system
+    noise = _noise_part(noise_cells, config, system)
+    rho = config.core_noise
+    fields, (verdict, reason), _ = _library_change(
+        library_cells, rho, PRIMARY_LEVEL, config, system
+    )
+    levels = sorted({k[0] for k in library_cells})
+    return {
+        "noise": noise,
+        "library_change": {
+            **fields,
+            "rho": rho,
+            "n_lib": list(H2B_LIBRARY_SIZES),
+            **_decision(verdict, reason),
+        },
+        "library_curves": {
+            f"{level:g}": _library_curve(library_cells, level, config, system)
+            for level in levels
+        },
+        "library_change_reported": {
+            f"{level:g}": _reported_change(library_cells, level, config, system)
+            for level in levels
+            if level != rho
+        },
+        "threshold": (
+            "(i) per-state Spearman of w* with rho: CI lower bound > 0; (ii) "
+            "mean paired change in w*(H_ref) from n_lib 10^3 to 10^4 at rho = "
+            "1%: CI lower bound > 0 (both at level 1 - 0.05/3)"
+        ),
+        **_combined_decision(
+            {
+                "noise": (noise["verdict"], noise["reason"]),
+                "library_change": (verdict, reason),
+            }
+        ),
+    }
+
+
+def _noise_part(
+    noise_cells: dict[float, Cell], config: StudyConfig, system: str
+) -> dict:
+    """Return part (i) of H2b: the correlation of ``w*`` with the noise."""
     rho_levels = np.array(sorted(noise_cells))
     w_rho = np.column_stack(
         [_split_weights(noise_cells[r], config) for r in rho_levels]
@@ -771,134 +811,122 @@ def h2b_knob_response(
     rho_corr, n_constant = _per_state_spearman_counted(rho_levels, w_rho)
     # The body of block_bootstrap_counted, to keep the resample values for
     # ci_mc_se.
-    point, noise_values = bootstrap_values(
+    point, values = bootstrap_values(
         lambda idx: float(np.mean(rho_corr[idx])),
         len(rho_corr),
         config.bootstrap_resamples,
         config.bootstrap_block,
         make_rng(config.seed, system, "bootstrap", "H2b-noise"),
     )
-    lo, hi, noise_failed = percentile_interval(noise_values, PRIMARY_LEVEL)
-    est = float(point)
+    lo, hi, n_failed = percentile_interval(values, PRIMARY_LEVEL)
     medians = np.median(w_rho, axis=0)
-    res["noise"] = {
+    return {
         "median_w_by_noise": dict(zip(map(str, rho_levels), medians.tolist())),
-        "mean_state_spearman": est,
+        "mean_state_spearman": float(point),
         "ci": [lo, hi],
-        "ci_mc_se": list(
-            endpoint_mc_error(noise_values, PRIMARY_LEVEL)
-        ),
+        # WU-0008.2a
+        "ci_mc_se": list(endpoint_mc_error(values, PRIMARY_LEVEL)),
         "monotone_medians": bool(np.all(np.diff(medians) > 0)),
         "n_constant_states": n_constant,
-        "n_failed_resamples": int(noise_failed),
-        "n_dropped_resamples": int(noise_failed),
+        "n_failed_resamples": int(n_failed),
+        "n_dropped_resamples": int(n_failed),
+        **_decision(
+            *criterion_verdict(
+                float(point),
+                lo,
+                hi,
+                (0.0, np.inf),
+                (False, True),
+                n_states=len(rho_corr),
+            )
+        ),
     }
-    noise_verdict, noise_reason = criterion_verdict(
-        est, lo, hi, (0.0, np.inf), (False, True), n_states=len(rho_corr)
-    )
-    res["noise"].update(_decision(noise_verdict, noise_reason))
 
-    rho = config.core_noise
+
+def _library_change(
+    library_cells: dict[tuple[float, int], Cell],
+    rho: float,
+    level: float,
+    config: StudyConfig,
+    system: str,
+) -> tuple[dict, tuple[str, str | None], list[str]]:
+    """Return the 10^3 to 10^4 change of ``w*`` at one noise level.
+
+    The verdict with its reason and the missing cells follow the fields. The
+    Monte Carlo error of the interval is given at the primary level only.
+    """
     wanted = [(rho, n) for n in H2B_LIBRARY_SIZES]
     missing = _missing_cells(library_cells, wanted)
     fields, verdict, reason = (
-        _unavailable(PRIMARY_LEVEL, missing, "mean_change")
+        _unavailable(level, missing, "mean_change")
         if missing
         else _paired_change(
             *(_split_weights(library_cells[key], config) for key in wanted),
             config,
-            PRIMARY_LEVEL,
+            level,
             (system, "h2b-library-change", f"{rho:g}"),
             "mean_change",
-            mc_error=True,
+            mc_error=level == PRIMARY_LEVEL,
         )
     )
-    res["library_change"] = {
+    return fields, (verdict, reason), missing
+
+
+def _reported_change(
+    library_cells: dict[tuple[float, int], Cell],
+    rho: float,
+    config: StudyConfig,
+    system: str,
+) -> dict:
+    """Return the library change at a noise level that has no verdict."""
+    fields, _, missing = _library_change(
+        library_cells, rho, 0.95, config, system
+    )
+    return {
         **fields,
-        "rho": rho,
-        "n_lib": list(H2B_LIBRARY_SIZES),
-        **_decision(verdict, reason),
+        "role": "reported",
+        "unavailable_reason": (
+            ("missing cell(s): " + ", ".join(missing)) if missing else None
+        ),
     }
 
-    res["library_curves"] = {}
-    res["library_change_reported"] = {}
-    for other in sorted({k[0] for k in library_cells}):
-        sizes = sorted(n for r, n in library_cells if r == other)
-        weights = np.column_stack(
-            [_split_weights(library_cells[(other, n)], config) for n in sizes]
-        )
-        n_sizes = len(sizes)
-        _, values = bootstrap_values(
-            lambda idx: np.concatenate(
-                [weights[idx].mean(axis=0), np.median(weights[idx], axis=0)]
-            ),
-            len(weights),
-            config.bootstrap_resamples,
-            config.bootstrap_block,
-            make_rng(config.seed, system, "h2b-curves", f"{other:g}"),
-        )
-        curve = {}
-        for j, n in enumerate(sizes):
-            mean_lo, mean_hi, mean_failed = percentile_interval(
-                values[:, j], 0.95
-            )
-            med_lo, med_hi, med_failed = percentile_interval(
-                values[:, n_sizes + j], 0.95
-            )
-            curve[str(n)] = {
-                "mean": float(weights[:, j].mean()),
-                "mean_ci": [mean_lo, mean_hi],
-                "median": float(np.median(weights[:, j])),
-                "median_ci": [med_lo, med_hi],
-                "level": 0.95,
-                "n_states": int(len(weights)),
-                "n_failed_resamples": {
-                    "mean": mean_failed,
-                    "median": med_failed,
-                },
-            }
-        res["library_curves"][f"{other:g}"] = curve
-        if other != rho:
-            pair = [(other, n) for n in H2B_LIBRARY_SIZES]
-            gone = _missing_cells(library_cells, pair)
-            fields, _, _ = (
-                _unavailable(0.95, gone, "mean_change")
-                if gone
-                else _paired_change(
-                    *(
-                        _split_weights(library_cells[key], config)
-                        for key in pair
-                    ),
-                    config,
-                    0.95,
-                    (system, "h2b-library-change", f"{other:g}"),
-                    "mean_change",
-                )
-            )
-            res["library_change_reported"][f"{other:g}"] = {
-                **fields,
-                "role": "reported",
-                "unavailable_reason": (
-                    ("missing cell(s): " + ", ".join(gone)) if gone else None
-                ),
-            }
-    res["threshold"] = (
-        "(i) per-state Spearman of w* with rho: CI lower bound > 0; (ii) mean "
-        "paired change in w*(H_ref) from n_lib 10^3 to 10^4 at rho = 1%: CI "
-        "lower bound > 0 (both at level 1 - 0.05/3)"
+
+def _library_curve(
+    library_cells: dict[tuple[float, int], Cell],
+    rho: float,
+    config: StudyConfig,
+    system: str,
+) -> dict[str, dict]:
+    """Return the mean and median of ``w*`` per library size (95%)."""
+    sizes = sorted(n for r, n in library_cells if r == rho)
+    weights = np.column_stack(
+        [_split_weights(library_cells[(rho, n)], config) for n in sizes]
     )
-    res.update(
-        _combined_decision(
-            {
-                "noise": (res["noise"]["verdict"], res["noise"]["reason"]),
-                "library_change": (
-                    res["library_change"]["verdict"],
-                    res["library_change"]["reason"],
-                ),
-            }
-        )
+    _, values = bootstrap_values(
+        lambda idx: np.concatenate(
+            [weights[idx].mean(axis=0), np.median(weights[idx], axis=0)]
+        ),
+        len(weights),
+        config.bootstrap_resamples,
+        config.bootstrap_block,
+        make_rng(config.seed, system, "h2b-curves", f"{rho:g}"),
     )
-    return res
+    curve = {}
+    for j, n in enumerate(sizes):
+        mean_lo, mean_hi, mean_failed = percentile_interval(values[:, j], 0.95)
+        med_lo, med_hi, med_failed = percentile_interval(
+            values[:, len(sizes) + j], 0.95
+        )
+        curve[str(n)] = {
+            "mean": float(weights[:, j].mean()),
+            "mean_ci": [mean_lo, mean_hi],
+            "median": float(np.median(weights[:, j])),
+            "median_ci": [med_lo, med_hi],
+            "level": 0.95,
+            "n_states": int(len(weights)),
+            "n_failed_resamples": {"mean": mean_failed, "median": med_failed},
+        }
+    return curve
 
 
 def h2e_noise_matching(

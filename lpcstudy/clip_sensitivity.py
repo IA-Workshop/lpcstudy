@@ -110,12 +110,17 @@ also holds both counts.
 from __future__ import annotations
 
 import logging
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 import numpy as np
 
+from .allocation import deployable_profile, global_weight, regime_weight
+from .config import StudyConfig
 from .criteria import H1_LEVEL, PRIMARY_LEVEL
+from .data import make_rng
+from .ensemble import DRAW_COLUMN, ERROR_CLIP, EnsembleMoments
 from .h1 import H1B_BAND
 from .h2 import (
     H2B_LIBRARY_SIZES,
@@ -128,10 +133,6 @@ from .h2 import (
     h2d_empirical_comparison,
 )
 from .h3 import h3c_ratio
-from .allocation import deployable_profile, global_weight, regime_weight
-from .config import StudyConfig
-from .data import make_rng
-from .ensemble import DRAW_COLUMN, ERROR_CLIP, EnsembleMoments
 from .oracle import oracle_weight
 from .statistics import (
     block_bootstrap_counted,
@@ -1264,6 +1265,39 @@ def _guarded(names: list[str], build, tier_b: bool, caught: list[str]) -> dict:
         )
 
 
+@dataclass(frozen=True)
+class _ClipCounts:
+    """What the P2 clip changed in the arrays of one main cell.
+
+    ``per_state`` holds the clipped draws per state of each oracle ensemble,
+    ``draws`` the clipped draws per ensemble at ``H_ref``, and ``entries`` the
+    clipped array entries per ensemble over every horizon.
+    """
+
+    per_state: dict[str, np.ndarray]
+    draws: dict[str, int]
+    entries: dict[str, int]
+
+
+@dataclass(frozen=True)
+class _Refit:
+    """A2 and A5 refitted from the perturbed oracle moments.
+
+    ``a2`` and ``a5`` are ``(original, perturbed)`` weight pairs on the oracle
+    horizons, ``col`` is the ``H_ref`` column, ``empty`` marks the regimes
+    without a calibration member, and ``empty_used`` is true if a test draw
+    falls in one of them. ``test_moments`` are the perturbed test moments.
+    """
+
+    a2: tuple[np.ndarray, np.ndarray]
+    a5: tuple[np.ndarray, np.ndarray]
+    col: int
+    regime_test: np.ndarray
+    empty: np.ndarray
+    empty_used: bool
+    test_moments: EnsembleMoments
+
+
 def _compute(
     cell,
     rules,
@@ -1289,68 +1323,136 @@ def _compute(
         If the recomputation does not give the stored baseline, the clip
         arrays disagree, or the bitwise A5 check of H3a fails.
     """
-
-    def guard(names: list[str], build, tier_b: bool = False) -> dict:
-        """Return ``_guarded`` with the ``caught`` list of this block."""
-        return _guarded(names, build, tier_b, caught)
-
-    ref, m_draws, lt = (
-        config.reference_horizon,
-        config.n_oracle_draws,
-        config.steps_per_lyapunov,
+    counts = _count_clips(cell)
+    refit = _refit_weights(cell, rules, config)
+    a2_shift = refit.a2[1][refit.col] - refit.a2[0][refit.col]
+    a5_shift = np.max(
+        np.abs(refit.a5[1][:, refit.col] - refit.a5[0][:, refit.col])
     )
+    mse_2, share = _rescore_rules(cell, weights, scores, refit, config)
+    names = _part_names(results)
+    builders = {
+        **_state_rule_builders(cell, results, config, mse_2, counts, refit),
+        **_moment_builders(cell, results, config, counts, refit),
+        "H2b": lambda: _h2b(
+            results["H2b"],
+            noise_cells,
+            library_cells,
+            config,
+            config.n_oracle_draws,
+        ),
+        "H2e": lambda: _h2e(results["H2e"], library_cells, config),
+    }
+    out = {
+        "href_clipped_draws": counts.draws,
+        "held_fixed_entries": counts.entries["construction_oracle"]
+        + counts.entries["calibration_oracle"]
+        + counts.entries["calibration_eval"],
+        "test_eval_clipped_entries": counts.entries["test_eval"],
+        "weight_shift": {"A2": float(a2_shift), "A5_max": float(a5_shift)},
+        "share_test": share,
+        "by_hypothesis": {
+            name: _guarded(names[name], build, name == "H2e", caught)
+            for name, build in builders.items()
+            if name in names
+        },
+        "affected_states": {
+            "Q-N": sum(int((q > 0).sum()) for q in counts.per_state.values()),
+            "H3b": int((counts.per_state["construction_oracle"] > 0).sum()),
+        },
+        "invariance": invariance(
+            config,
+            {
+                name: (counts.entries[name], counts.draws[name])
+                for name in (
+                    "test_eval",
+                    "calibration_eval",
+                    "calibration_oracle",
+                    "construction_oracle",
+                )
+            },
+            float(a5_shift),
+            refit.empty_used,
+        ),
+    }
+    if out["invariance"]["H3a"] == INVARIANCE_EXACT:
+        _check_invariant_weights(refit)
+    return out
+
+
+def _count_clips(cell) -> _ClipCounts:
+    """Count the clipped draws and entries of the main cell.
+
+    Raises
+    ------
+    _BaselineMismatch
+        If ``clip_sign_ref`` disagrees with ``handled`` in an evaluation set.
+    """
     con, cal, test = (
         cell.splits[s] for s in ("construction", "calibration", "test")
     )
-    names = _part_names(results)
-    q = {
-        "construction_oracle": clipped_draws(con.moments.handled),
-        "calibration_oracle": clipped_draws(cal.moments.handled),
-        "test_oracle": clipped_draws(test.moments.handled),
+    ensembles = {
+        "construction_oracle": con.moments,
+        "calibration_oracle": cal.moments,
+        "calibration_eval": cal.evals,
+        "test_oracle": test.moments,
+        "test_eval": test.evals,
     }
-    href = {k: int(v.sum()) for k, v in q.items()}
-    for name, split in (("calibration_eval", cal), ("test_eval", test)):
-        href[name] = int(clipped_draws(split.evals.handled).sum())
-        if href[name] != int(np.abs(split.evals.clip_sign_ref).sum()):
+    draws = {}
+    for name, ensemble in ensembles.items():
+        draws[name] = int(clipped_draws(ensemble.handled).sum())
+        if name.endswith("_eval") and draws[name] != int(
+            np.abs(ensemble.clip_sign_ref).sum()
+        ):
             raise _BaselineMismatch(
                 f"clip_sign_ref disagrees with handled in the {name} draws"
             )
-    entries = (
-        lambda o: o.clip_entries["error_clips_plp"]
-        + o.clip_entries["error_clips_nonfinite"]
-    )
-    out: dict = {
-        "href_clipped_draws": {
-            k: href[k]
-            for k in (
-                "construction_oracle",
-                "calibration_oracle",
-                "calibration_eval",
-                "test_oracle",
-                "test_eval",
-            )
+    return _ClipCounts(
+        per_state={
+            name: clipped_draws(ensemble.handled)
+            for name, ensemble in ensembles.items()
+            if name.endswith("_oracle")
         },
-        "held_fixed_entries": int(
-            entries(con.moments) + entries(cal.moments) + entries(cal.evals)
-        ),
-        "test_eval_clipped_entries": int(entries(test.evals)),
-    }
+        draws=draws,
+        entries={
+            name: int(
+                ensemble.clip_entries["error_clips_plp"]
+                + ensemble.clip_entries["error_clips_nonfinite"]
+            )
+            for name, ensemble in ensembles.items()
+        },
+    )
 
-    # Fitted weights: A2 and A5 from the new oracle moments. The tree and
-    # the assignment stay fixed.
-    col = con.moments.at(ref)
-    con_2 = perturb_moments(con.moments, col, m_draws)
-    cal_2 = perturb_moments(cal.moments, col, m_draws)
-    test_2 = perturb_moments(test.moments, col, m_draws)
+
+def _refit_weights(cell, rules, config: StudyConfig) -> _Refit:
+    """Refit A2 and A5 from the perturbed moments (the fitting channel).
+
+    The tree and the regime assignment are held fixed. A regime with no
+    calibration member takes the fallback A2' (the construction oracle).
+
+    Raises
+    ------
+    _BaselineMismatch
+        If the unperturbed refit differs from the stored weights, or the empty
+        regimes differ from those of the map.
+    """
+    con, cal, test = (
+        cell.splits[s] for s in ("construction", "calibration", "test")
+    )
+    col = con.moments.at(config.reference_horizon)
+    con_2, cal_2, test_2 = (
+        perturb_moments(s.moments, col, config.n_oracle_draws)
+        for s in (con, cal, test)
+    )
     rmap = rules.regimes[rules.chosen_regimes]
-    profile = lambda split: deployable_profile(
-        split.evals, rules.proxies, cell.noise, lt
+    regime_cal, regime_test = (
+        rmap.assign(
+            deployable_profile(
+                s.evals, rules.proxies, cell.noise, config.steps_per_lyapunov
+            )
+        )
+        for s in (cal, test)
     )
-    regime_cal, regime_test = rmap.assign(profile(cal)), rmap.assign(
-        profile(test)
-    )
-    # A regime with no calibration member takes the fallback weight A2' (from
-    # the construction oracle).
     empty = np.array(
         [not (regime_cal == k).any() for k in range(rmap.n_regimes)]
     )
@@ -1359,20 +1461,14 @@ def _compute(
             "the empty regimes of the map disagree with the calibration "
             "assignment"
         )
-    empty_used = bool(
-        empty[regime_test].any()
-    )  # some test draw is scored with the fallback
 
     def regime_weights(
         fallback: np.ndarray, moments: EnsembleMoments
     ) -> np.ndarray:
-        """Return the weights of calibrate_regimes, one row per regime."""
         # An empty regime keeps the fallback. The others get regime_weight.
         table = np.tile(fallback, (rmap.n_regimes, 1)).astype(float)
-        for k in range(rmap.n_regimes):
-            members = np.nonzero(regime_cal == k)[0]
-            if members.size:
-                table[k] = regime_weight(moments, members)
+        for k in np.nonzero(~empty)[0]:
+            table[k] = regime_weight(moments, np.nonzero(regime_cal == k)[0])
         return table
 
     a2_0, a2_2 = global_weight(con.moments), global_weight(con_2)
@@ -1382,209 +1478,186 @@ def _compute(
         and np.array_equal(a5_0, rmap.weights)
     ):
         raise _BaselineMismatch("baseline A2 or A5 weights not reproduced")
-    out["weight_shift"] = {
-        "A2": float(a2_2[col] - a2_0[col]),
-        "A5_max": float(np.max(np.abs(a5_2[:, col] - a5_0[:, col]))),
-    }
+    return _Refit(
+        a2=(a2_0, a2_2),
+        a5=(a5_0, a5_2),
+        col=col,
+        regime_test=regime_test,
+        empty=empty,
+        empty_used=bool(empty[regime_test].any()),
+        test_moments=test_2,
+    )
 
-    # Evaluation: the MSE at H_ref of each rule for each state, at the
-    # original clip level and under the doubled clip.
-    ecol = int(np.nonzero(test.evals.horizons == ref)[0][0])
-    cp_t, plp_t = test.evals.cp_err[:, :, ecol], test.evals.plp_err[:, :, ecol]
-    plp_t2 = perturb_errors(plp_t, test.evals.clip_sign_ref)
+
+def _rescore_rules(
+    cell, weights, scores, refit: _Refit, config: StudyConfig
+) -> tuple[dict[str, np.ndarray], dict[str, float | None]]:
+    """Return the perturbed per-state MSE of every rule (evaluation channel).
+
+    The second item is the share of the test squared error at ``H_ref`` that
+    the clipped draws carry, per rule.
+
+    Raises
+    ------
+    _BaselineMismatch
+        If the original weights or MSE at ``H_ref`` are not reproduced.
+    """
+    evals = cell.splits["test"].evals
+    ecol = int(np.nonzero(evals.horizons == config.reference_horizon)[0][0])
+    cp, plp = evals.cp_err[:, :, ecol], evals.plp_err[:, :, ecol]
+    plp_2 = perturb_errors(plp, evals.clip_sign_ref)
+    (a2_0, a2_2), (a5_0, a5_2) = refit.a2, refit.a5
+    col, regime = refit.col, refit.regime_test
     w_0 = {r: weights[r][:, :, ecol] for r in STATE_RULES}
     w_2 = {
         **w_0,
-        "A2": np.broadcast_to(a2_2[col], plp_t.shape),
-        "A5": a5_2[regime_test, col],
+        "A2": np.broadcast_to(a2_2[col], plp.shape),
+        "A5": a5_2[regime, col],
     }
-    mse_0 = {r: rule_state_mse(w_0[r], cp_t, plp_t) for r in STATE_RULES}
     if not (
-        np.array_equal(w_0["A5"], a5_0[regime_test, col])
-        and np.array_equal(w_0["A2"], np.broadcast_to(a2_0[col], plp_t.shape))
+        np.array_equal(w_0["A5"], a5_0[regime, col])
+        and np.array_equal(w_0["A2"], np.broadcast_to(a2_0[col], plp.shape))
         and all(
-            np.array_equal(mse_0[r], scores[r].state_mse_ref)
+            np.array_equal(
+                rule_state_mse(w_0[r], cp, plp), scores[r].state_mse_ref
+            )
             for r in STATE_RULES
         )
     ):
         raise _BaselineMismatch(
             "baseline A2/A5 weights or per-state MSE at H_ref not reproduced"
         )
-    mse_2 = {r: rule_state_mse(w_2[r], cp_t, plp_t2) for r in STATE_RULES}
-    mask = test.evals.clip_sign_ref != 0
+    clipped = evals.clip_sign_ref != 0
 
     def share(rule: str) -> float | None:
-        """Return the share of the squared error on clipped test draws."""
-        h2 = (w_0[rule] * cp_t + (1 - w_0[rule]) * plp_t) ** 2
-        return float(h2[mask].sum() / h2.sum()) if h2.sum() > 0 else None
+        h2 = (w_0[rule] * cp + (1 - w_0[rule]) * plp) ** 2
+        return float(h2[clipped].sum() / h2.sum()) if h2.sum() > 0 else None
 
-    out["share_test"] = {
-        r: share(r) for r in ("A0", "A1", "A2", "A3", "A4", "A5")
-    }
+    mse_2 = {r: rule_state_mse(w_2[r], cp, plp_2) for r in STATE_RULES}
+    return mse_2, {r: share(r) for r in ("A0", "A1", "A2", "A3", "A4", "A5")}
 
-    # The criteria.
-    by_hypothesis: dict = {}
-    n_test_eval = href["test_eval"]
-    if "H3c" in names:
-        by_hypothesis["H3c"] = guard(
-            names["H3c"],
-            lambda: _hypothesis(
-                {
-                    "A5_over_A4": h3c_part(
-                        results["H3c"],
-                        mse_2["A5"],
-                        mse_2["A4"],
-                        config,
-                        cell.system,
-                        n_test_eval
-                        + href["calibration_oracle"]
-                        + empty_used * href["construction_oracle"],
-                    )
-                }
-            ),
+
+def _state_rule_builders(
+    cell,
+    results: dict,
+    config: StudyConfig,
+    mse_2: dict[str, np.ndarray],
+    counts: _ClipCounts,
+    refit: _Refit,
+) -> dict[str, Callable[[], dict]]:
+    """Return the builders of the criteria that read per-state rule errors."""
+    draws = counts.draws
+
+    def build_h3c() -> dict:
+        n_clipped = (
+            draws["test_eval"]
+            + draws["calibration_oracle"]
+            + refit.empty_used * draws["construction_oracle"]
         )
-    if "H2d" in names:
-        by_hypothesis["H2d"] = guard(
-            names["H2d"],
-            lambda: _hypothesis(
-                {
-                    "A4_over_A3": h2d_part(
-                        results["H2d"],
-                        mse_2["A3"],
-                        mse_2["A4"],
-                        config,
-                        cell.system,
-                        n_test_eval,
-                    )
-                }
-            ),
+        part = h3c_part(
+            results["H3c"],
+            mse_2["A5"],
+            mse_2["A4"],
+            config,
+            cell.system,
+            n_clipped,
         )
-    if "H2c" in names:
+        return _hypothesis({"A5_over_A4": part})
 
-        def build_h2c() -> dict:
-            """Return H2c, with the new calibration errors."""
-            plp_cal = cal.evals.plp_err.copy()
-            cecol = int(np.nonzero(cal.evals.horizons == ref)[0][0])
-            plp_cal[:, :, cecol] = perturb_errors(
-                plp_cal[:, :, cecol], cal.evals.clip_sign_ref
-            )
-            calibration_2 = SimpleNamespace(
-                evals=SimpleNamespace(
-                    horizons=cal.evals.horizons,
-                    cp_err=cal.evals.cp_err,
-                    plp_err=plp_cal,
-                )
-            )
-            shared = n_test_eval + href["calibration_eval"]
-            counts = {
-                "A4_minus_A2": shared + href["construction_oracle"],
-                names["H2c"][1]: shared,
-            }
-            return h2c_parts(
-                results["H2c"],
-                mse_2,
-                calibration_2,
-                config,
-                cell.system,
-                counts,
-            )
-
-        by_hypothesis["H2c"] = guard(names["H2c"], build_h2c)
-    m_test = test.moments
-    wcol = m_test.at(ref)
-    if "H1b" in names:
-        by_hypothesis["H1b"] = guard(
-            names["H1b"],
-            lambda: _hypothesis(
-                {
-                    "PLP": h1b_part(
-                        results["H1b"],
-                        m_test.sq_plp[:, wcol],
-                        test_2.sq_plp[:, wcol],
-                        cell.oracles["test"].gains[:, ref - 1],
-                        m_test.est_seed,
-                        cell.ctx.spec.dim,
-                        config,
-                        cell.system,
-                        href["test_oracle"],
-                    )
-                }
-            ),
+    def build_h2d() -> dict:
+        part = h2d_part(
+            results["H2d"],
+            mse_2["A3"],
+            mse_2["A4"],
+            config,
+            cell.system,
+            draws["test_eval"],
         )
-    if "H2a" in names:
+        return _hypothesis({"A4_over_A3": part})
 
-        def build_h2a() -> dict:
-            """Return H2a(ii), with the two seeds as controls."""
-            seeds = np.column_stack(
-                [
-                    np.log(m_test.analog_seed / cell.noise),
-                    np.log(m_test.est_seed / cell.noise),
-                ]
+    def build_h2c() -> dict:
+        evals = cell.splits["calibration"].evals
+        plp = evals.plp_err.copy()
+        col = int(np.nonzero(evals.horizons == config.reference_horizon)[0][0])
+        plp[:, :, col] = perturb_errors(plp[:, :, col], evals.clip_sign_ref)
+        calibration_2 = SimpleNamespace(
+            evals=SimpleNamespace(
+                horizons=evals.horizons, cp_err=evals.cp_err, plp_err=plp
             )
-            return h2a_parts(
-                results["H2a"],
-                oracle_weight(test_2)[:, wcol],
-                cell.oracles["test"].growth * lt,
-                seeds,
-                config,
-                cell.system,
-                href["test_oracle"],
-            )
-
-        by_hypothesis["H2a"] = guard(names["H2a"], build_h2a)
-    if "H2b" in names:
-        by_hypothesis["H2b"] = guard(
-            names["H2b"],
-            lambda: _h2b(
-                results["H2b"], noise_cells, library_cells, config, m_draws
-            ),
         )
-    if "H2e" in names:
-        by_hypothesis["H2e"] = guard(
-            names["H2e"],
-            lambda: _h2e(results["H2e"], library_cells, config),
-            tier_b=True,
+        shared = draws["test_eval"] + draws["calibration_eval"]
+        n_clipped = {
+            "A4_minus_A2": shared + draws["construction_oracle"],
+            _part_names(results)["H2c"][1]: shared,
+        }
+        return h2c_parts(
+            results["H2c"], mse_2, calibration_2, config, cell.system, n_clipped
         )
-    out["by_hypothesis"] = by_hypothesis
 
-    # Tier C (counts) and tier D (invariance, checked here).
-    out["affected_states"] = {
-        "Q-N": int(
-            (q["construction_oracle"] > 0).sum()
-            + (q["calibration_oracle"] > 0).sum()
-            + (q["test_oracle"] > 0).sum()
-        ),
-        "H3b": int((q["construction_oracle"] > 0).sum()),
-    }
-    counts = {
-        "test_eval": (out["test_eval_clipped_entries"], href["test_eval"]),
-        "calibration_eval": (int(entries(cal.evals)), href["calibration_eval"]),
-        "calibration_oracle": (
-            int(entries(cal.moments)),
-            href["calibration_oracle"],
-        ),
-        "construction_oracle": (
-            int(entries(con.moments)),
-            href["construction_oracle"],
-        ),
-    }
-    out["invariance"] = invariance(
-        config, counts, out["weight_shift"]["A5_max"], empty_used
-    )
-    if out["invariance"]["H3a"] == INVARIANCE_EXACT:
-        # Bitwise check of the A5 weights (called P-c in the derivations).
-        # If no clipped entry feeds A5 or the Kaplan-Meier order, the A5
-        # weights at H_ref that H3a reads cannot change. The rows of an
-        # empty regime matter only if a test draw is in one. A failure is
-        # a defect, not a finding.
+    return {"H3c": build_h3c, "H2d": build_h2d, "H2c": build_h2c}
 
-        rows = ~empty | empty_used
-        if not np.array_equal(a5_2[rows, col], a5_0[rows, col]):
-            raise _BaselineMismatch(
-                "P-c failed: the A5 weights at H_ref changed although no "
-                "clipped entry feeds H3a (defect)"
-            )
-    return out
+
+def _moment_builders(
+    cell,
+    results: dict,
+    config: StudyConfig,
+    counts: _ClipCounts,
+    refit: _Refit,
+) -> dict[str, Callable[[], dict]]:
+    """Return the builders of the criteria that read the test moments."""
+    moments = cell.splits["test"].moments
+    col = moments.at(config.reference_horizon)
+    n_clipped = counts.draws["test_oracle"]
+
+    def build_h1b() -> dict:
+        part = h1b_part(
+            results["H1b"],
+            moments.sq_plp[:, col],
+            refit.test_moments.sq_plp[:, col],
+            cell.oracles["test"].gains[:, config.reference_horizon - 1],
+            moments.est_seed,
+            cell.ctx.spec.dim,
+            config,
+            cell.system,
+            n_clipped,
+        )
+        return _hypothesis({"PLP": part})
+
+    def build_h2a() -> dict:
+        seeds = np.column_stack(
+            [
+                np.log(moments.analog_seed / cell.noise),
+                np.log(moments.est_seed / cell.noise),
+            ]
+        )
+        return h2a_parts(
+            results["H2a"],
+            oracle_weight(refit.test_moments)[:, col],
+            cell.oracles["test"].growth * config.steps_per_lyapunov,
+            seeds,
+            config,
+            cell.system,
+            n_clipped,
+        )
+
+    return {"H1b": build_h1b, "H2a": build_h2a}
+
+
+def _check_invariant_weights(refit: _Refit) -> None:
+    """Check P-c of Amendment 1 where H3a is reported as exactly invariant.
+
+    With no clipped entry feeding A5 or the Kaplan-Meier order, the A5 weights
+    at ``H_ref`` that H3a reads must be bitwise unchanged. The row of an empty
+    regime matters only if a test draw falls in one. A failure is a defect, not
+    a finding.
+    """
+    rows = ~refit.empty | refit.empty_used
+    original, perturbed = (a5[rows, refit.col] for a5 in refit.a5)
+    if not np.array_equal(perturbed, original):
+        raise _BaselineMismatch(
+            "P-c failed: the A5 weights at H_ref changed although no "
+            "clipped entry feeds H3a (defect)"
+        )
 
 
 def invariance(

@@ -788,48 +788,19 @@ def profile_ablation_block(
     targets = qn_targets(
         x_train, x_test, w_train, w_test, log_t_train, log_t_test
     )
-    names = list(targets)
-    full = SUBSETS[-1]
-    preds: dict[str, dict[tuple[int, ...], np.ndarray]] = {}
-    for name, (rows_train, y_train, _, _) in targets.items():
-        preds[name] = {
-            (): np.full(len(x_test), y_train[rows_train].mean())
-        }
-        for subset in SUBSETS[1:]:
-            preds[name][subset] = (
-                qn_regressor(seed)
-                .fit(_columns(x_train[rows_train], subset), y_train[rows_train])
-                .predict(_columns(x_test, subset))
-            )
+    preds = {
+        name: _subset_predictions(x_train, x_test, rows, y, seed)
+        for name, (rows, y, _, _) in targets.items()
+    }
 
-    def without(subset: tuple[int, ...], j: int) -> tuple[int, ...]:
-        """Return ``subset`` without the column ``j``."""
-        return tuple(k for k in subset if k != j)
-
-    def rows_of(name: str, r2: dict) -> list[float]:
-        """Return the leave-one-out gains, then the Shapley shares."""
-        loo = [r2[full] - r2[without(full, j)] for j in range(len(CONDITIONS))]
-        phi = [
-            sum(
-                shapley_weight(len(s)) * (r2[tuple(sorted((*s, j)))] - r2[s])
-                for s in SUBSETS
-                if j not in s
-            )
-            for j in range(len(CONDITIONS))
-        ]
-        return loo + phi
-
-    def r2_all(name: str, idx: np.ndarray) -> dict:
-        """Return the R^2 of each subset for target ``name`` on ``idx``."""
-        _, _, _, y_test = targets[name]
-        return {s: _r2(y_test, preds[name][s], idx) for s in SUBSETS}
+    def r2_all(name: str, idx: np.ndarray) -> dict[tuple[int, ...], float]:
+        return {s: _r2(targets[name][3], preds[name][s], idx) for s in SUBSETS}
 
     def stat(idx: np.ndarray) -> np.ndarray:
         """Return all rows of all targets on the resample ``idx``."""
         out = []
-        for name in names:
-            rows_test = targets[name][2]
-            out += rows_of(name, r2_all(name, idx[rows_test[idx]]))
+        for name, (_, _, rows_test, _) in targets.items():
+            out += _condition_shares(r2_all(name, idx[rows_test[idx]]))
         return np.array(out)
 
     point, values = bootstrap_values(
@@ -837,8 +808,7 @@ def profile_ablation_block(
     )
     n_rows = 2 * len(CONDITIONS)
     out: dict = {}
-    for t, name in enumerate(names):
-        rows_train, _, rows_test, _ = targets[name]
+    for t, (name, (rows_train, _, rows_test, _)) in enumerate(targets.items()):
         n_test = int(rows_test.sum())
         censoring: dict[str, int] = {}
         if name == "log_horizon" and horizon_cap is not None:
@@ -847,46 +817,113 @@ def profile_ablation_block(
                 "n_censored": n_censored,
                 "n_uncensored": n_test - n_censored,
             }
-        r2 = r2_all(name, np.flatnonzero(rows_test))
-        entry: dict = {
-            "r2_by_subset": {subset_key(s): _finite(r2[s]) for s in SUBSETS},
-            "leave_one_out": {},
-            "shapley": {},
+        columns = slice(t * n_rows, (t + 1) * n_rows)
+        out[name] = {
+            **_ablation_entry(
+                r2_all(name, np.flatnonzero(rows_test)),
+                point[columns],
+                values[:, columns],
+                level,
+                n_test,
+                censoring,
+            ),
+            "n_train": int(rows_train.sum()),
+            "n_test": n_test,
+            **censoring,
         }
-        for k in range(n_rows):
-            col = t * n_rows + k
-            j = k % len(CONDITIONS)
-            lower, upper, n_failed = percentile_interval(values[:, col], level)
-            reading, reason = _qn_reading_reason(lower, upper, n_test)
-            if censoring and censoring["n_uncensored"] < MIN_STATES:
-                reading = "undetermined"
-                reason = f"n_uncensored < {MIN_STATES}"
-            row = {
+    return out
+
+
+def _subset_predictions(
+    x_train: np.ndarray,
+    x_test: np.ndarray,
+    rows: np.ndarray,
+    y: np.ndarray,
+    seed: int,
+) -> dict[tuple[int, ...], np.ndarray]:
+    """Fit one target on every condition subset and predict the test states.
+
+    The empty subset is the training-mean predictor.
+    """
+    preds = {(): np.full(len(x_test), y[rows].mean())}
+    for subset in SUBSETS[1:]:
+        preds[subset] = (
+            qn_regressor(seed)
+            .fit(_columns(x_train[rows], subset), y[rows])
+            .predict(_columns(x_test, subset))
+        )
+    return preds
+
+
+def _without(subset: tuple[int, ...], j: int) -> tuple[int, ...]:
+    """Return the subset without the condition ``j``."""
+    return tuple(k for k in subset if k != j)
+
+
+def _condition_shares(r2: dict[tuple[int, ...], float]) -> list[float]:
+    """Return the leave-one-out losses, then the Shapley shares, of R^2."""
+    full = SUBSETS[-1]
+    loo = [r2[full] - r2[_without(full, j)] for j in range(len(CONDITIONS))]
+    phi = [
+        sum(
+            shapley_weight(len(s)) * (r2[tuple(sorted((*s, j)))] - r2[s])
+            for s in SUBSETS
+            if j not in s
+        )
+        for j in range(len(CONDITIONS))
+    ]
+    return loo + phi
+
+
+def _ablation_entry(
+    r2: dict[tuple[int, ...], float],
+    point: np.ndarray,
+    values: np.ndarray,
+    level: float,
+    n_test: int,
+    censoring: dict[str, int],
+) -> dict:
+    """Return the rows of one target from its eight statistics.
+
+    ``point`` and the columns of ``values`` follow ``_condition_shares``.
+    """
+    full, n_conditions = SUBSETS[-1], len(CONDITIONS)
+    rows = []
+    for column in values.T:
+        lower, upper, n_failed = percentile_interval(column, level)
+        reading, reason = _qn_reading_reason(lower, upper, n_test)
+        if censoring and censoring["n_uncensored"] < MIN_STATES:
+            reading = "undetermined"
+            reason = f"n_uncensored < {MIN_STATES}"
+        rows.append(
+            {
                 "ci": [lower, upper],
                 "n_failed_resamples": n_failed,
                 "reading": reading,
                 "reason": reason,
                 **censoring,
             }
-            if k < len(CONDITIONS):
-                entry["leave_one_out"][CONDITIONS[j]] = {
-                    "delta_r2": float(point[col]),
-                    "r2_without": _finite(r2[without(full, j)]),
-                    **row,
-                }
-            else:
-                entry["shapley"][CONDITIONS[j]] = {
-                    "share": float(point[col]),
-                    **row,
-                }
-        shares = point[t * n_rows + len(CONDITIONS) : (t + 1) * n_rows]
-        entry["shapley_sum"] = float(np.sum(shares))
-        entry["r2_full_minus_empty"] = float(r2[full] - r2[()])
-        entry["n_train"] = int(rows_train.sum())
-        entry["n_test"] = n_test
-        entry.update(censoring)
-        out[name] = entry
-    return out
+        )
+    return {
+        "r2_by_subset": {subset_key(s): _finite(r2[s]) for s in SUBSETS},
+        "leave_one_out": {
+            name: {
+                "delta_r2": float(point[j]),
+                "r2_without": _finite(r2[_without(full, j)]),
+                **rows[j],
+            }
+            for j, name in enumerate(CONDITIONS)
+        },
+        "shapley": {
+            name: {
+                "share": float(point[n_conditions + j]),
+                **rows[n_conditions + j],
+            }
+            for j, name in enumerate(CONDITIONS)
+        },
+        "shapley_sum": float(np.sum(point[n_conditions:])),
+        "r2_full_minus_empty": float(r2[full] - r2[()]),
+    }
 
 
 def profile_ablation(

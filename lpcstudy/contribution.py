@@ -2113,54 +2113,139 @@ def allocation_block(
     each rule under ``_scores`` for :func:`gap_block`.
     """
     data, index = ctx.data, ctx.index
-    t = data.test
-    moments = tuple(
-        t[k][:, data.horizons[column] - 1] for k in ("E_C", "E_P", "C")
+    constants = {
+        "kappa": kappa_baseline(train.kappa, train.u),
+        "unit": float(train.u.mean()),
+    }
+    scores, unit_scores = _allocation_scores(
+        data, column, kind, results, test, constants
     )
-    errors = None
-    if kind == "deployable":
-        errors = (t["cp_err"][:, :, column], t["plp_err"][:, :, column])
-    r = 1 if kind == "oracle" else data.n_draws
-    n = len(test.u)
-
-    def score(pred: np.ndarray) -> AllocScore:
-        """Score the weights ``pred`` on the test states."""
-        return score_allocation(pred, test, moments, errors)
-
-    constant = kappa_baseline(train.kappa, train.u)
-    unit_constant = float(train.u.mean())
-    scores: dict[str, AllocScore] = {}
-    unit_scores: dict[str, AllocScore] = {}
-    records: dict[str, dict] = {}
-    scores["none"] = score(np.full((n, r), constant))
-    unit_scores["none"] = score(np.full((n, r), unit_constant))
-    for key, result in results.items():
-        family, name = key.split("/", 1)
-        target = scores if family == "A" else unit_scores
-        target[name] = score(result.pred)
-        records.setdefault(name, {})[family] = _setting_record(result)
-    profile = profile_inputs(data, kind, "test")
-    scores["separation"] = score(separation_weight(profile))
-    if kind == "deployable":
-        for rule in ("A2", "A3", "A4"):
-            scores[f"{rule} (stored)"] = score(
-                t[f"{rule.lower()}_weight"][:, :, column]
-            )
-        if column == data.ref_index:
-            scores["A5 (stored)"] = score(t["a5_weight_href"])
-
-    n_eff_kappa = kish_size(test.kappa)
-    full_key = subset_key(FULL)
 
     def n_eff_of(reference: str) -> tuple[float, float]:
         """Return the guard sizes with ``reference`` as the reference rule."""
         return guard_sizes(test.kappa, scores[reference].subst - test.v_star)
 
-    subset_rows = {}
+    u_a, u_b = (
+        np.clip(_u_half(data.test, data, column, tag), 0, 1)
+        for tag in ("A", "B")
+    )
+    oracle_mc = test.kappa * (u_a - u_b) ** 2 / 4.0
+    constant = scores["none"]
+    return {
+        "horizon": data.horizon_label(int(data.horizons[column])),
+        "profile": kind,
+        "scoring": "moment form" if kind == "oracle" else "realized per draw",
+        "n_states": len(test.u),
+        "n_eff_kappa": kish_size(test.kappa),
+        "n_eff_constant_excess": kish_size(constant.subst - test.v_star),
+        "constant_weight": constants,
+        "share_u_below_0": float(np.mean(test.u <= 0.0)),
+        "share_u_above_1": float(np.mean(test.u >= 1.0)),
+        "n_curvature_floor": test.n_floor + train.n_floor,
+        "oracle_mc_bias_over_constant_excess": float(
+            oracle_mc.mean() / constant.excess.mean()
+        ),
+        "subsets": _subset_rows(
+            scores, unit_scores, _fit_records(results), index, n_eff_of
+        ),
+        "drop_one": _allocation_drops(scores, unit_scores, index, n_eff_of),
+        "shapley_L_A": shapley_rows(
+            {s: scores[subset_key(s)].mse for s in SUBSETS}, index
+        ),
+        "shapley_L_w": shapley_rows(
+            {s: unit_scores[subset_key(s)].excess_w for s in SUBSETS}, index
+        ),
+        "ladder": _allocation_ladder(ctx, kind, scores, n_eff_of, column),
+        "dependence_bias": (
+            _dependence_rows(ctx, column, scores)
+            if kind == "deployable"
+            else {}
+        ),
+        "_scores": scores,
+    }
+
+
+def _test_moments(
+    data: SystemData, column: int, suffix: str = ""
+) -> tuple[np.ndarray, ...]:
+    """Return ``(E_C, E_P, C)`` of the test states at one horizon column."""
+    step = data.horizons[column] - 1
+    return tuple(
+        data.test[f"{k}{suffix}"][:, step] for k in ("E_C", "E_P", "C")
+    )
+
+
+def _test_errors(
+    data: SystemData, column: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the per-draw CP and PLP test errors at one horizon column."""
+    t = data.test
+    return t["cp_err"][:, :, column], t["plp_err"][:, :, column]
+
+
+def _allocation_scores(
+    data: SystemData,
+    column: int,
+    kind: str,
+    results: dict[str, FitResult],
+    test: Allocation,
+    constants: dict[str, float],
+) -> tuple[dict[str, AllocScore], dict[str, AllocScore]]:
+    """Score every allocation model on the test states.
+
+    The first item holds the ``L_A`` fits, the constant, the separation
+    formula and the stored rules. The second item holds the ``L_w`` fits.
+    """
+    realized = kind == "deployable"
+    moments = _test_moments(data, column)
+    errors = _test_errors(data, column) if realized else None
+    shape = (len(test.u), 1 if kind == "oracle" else data.n_draws)
+
+    def score(pred: np.ndarray) -> AllocScore:
+        return score_allocation(pred, test, moments, errors)
+
+    scores = {"none": score(np.full(shape, constants["kappa"]))}
+    unit_scores = {"none": score(np.full(shape, constants["unit"]))}
+    for key, result in results.items():
+        family, name = key.split("/", 1)
+        target = scores if family == "A" else unit_scores
+        target[name] = score(result.pred)
+    scores["separation"] = score(
+        separation_weight(profile_inputs(data, kind, "test"))
+    )
+    if realized:
+        for rule in ("A2", "A3", "A4"):
+            scores[f"{rule} (stored)"] = score(
+                data.test[f"{rule.lower()}_weight"][:, :, column]
+            )
+        if column == data.ref_index:
+            scores["A5 (stored)"] = score(data.test["a5_weight_href"])
+    return scores, unit_scores
+
+
+def _fit_records(results: dict[str, FitResult]) -> dict[str, dict]:
+    """Return the chosen settings per input set, by loss family."""
+    records: dict[str, dict] = {}
+    for key, result in results.items():
+        family, name = key.split("/", 1)
+        records.setdefault(name, {})[family] = _setting_record(result)
+    return records
+
+
+def _subset_rows(
+    scores: dict[str, AllocScore],
+    unit_scores: dict[str, AllocScore],
+    records: dict[str, dict],
+    index: np.ndarray,
+    n_eff_of: Callable[[str], tuple[float, float]],
+) -> dict[str, dict]:
+    """Return the losses of every condition subset, beside the separation."""
+    baseline, separation = scores["none"], scores["separation"]
+    rows = {}
     for s in SUBSETS:
         key = subset_key(s)
         sc, usc = scores[key], unit_scores[key]
-        subset_rows[key] = {
+        rows[key] = {
             "mse": float(sc.mse.mean()),
             "L_A": float(sc.excess.mean()),
             "L_w": float(usc.excess_w.mean()),
@@ -2168,100 +2253,73 @@ def allocation_block(
             "n_pred_clipped_w": usc.n_clipped,
             "fit": records.get(key, {"A": "closed form", "W": "closed form"}),
             "G": ratio_row(
-                scores["none"].excess - sc.excess,
-                scores["none"].excess,
+                baseline.excess - sc.excess,
+                baseline.excess,
                 index,
                 SHAPLEY_LEVEL,
                 read=False,
             ),
             "mse_vs_separation": ratio_row(
                 sc.mse,
-                scores["separation"].mse,
+                separation.mse,
                 index,
                 SHAPLEY_LEVEL,
                 n_eff=n_eff_of("separation"),
             ),
         }
+    return rows
 
-    level_a = 1.0 - 0.05 / len(CONDITIONS)
+
+def _allocation_drops(
+    scores: dict[str, AllocScore],
+    unit_scores: dict[str, AllocScore],
+    index: np.ndarray,
+    n_eff_of: Callable[[str], tuple[float, float]],
+) -> dict[str, dict]:
+    """Return the loss of dropping each condition from the full model."""
+    level = 1.0 - 0.05 / len(CONDITIONS)
+    full_key = subset_key(FULL)
+    full, unit_full = scores[full_key], unit_scores[full_key]
     drop = {}
     for j, name in enumerate(CONDITIONS):
-        without = subset_key(tuple(c for c in FULL if c != j))
-        row = difference_row(
-            scores[without].mse, scores[full_key].mse, index, level_a
-        )
-        row["mse_ratio"] = ratio_row(
-            scores[without].mse,
-            scores[full_key].mse,
-            index,
-            level_a,
-            n_eff=n_eff_of(full_key),
-        )
-        row["excess_ratio"] = ratio_row(
-            scores[without].excess,
-            scores[full_key].excess,
-            index,
-            level_a,
-            read=False,
-        )
-        row["L_w_ratio"] = ratio_row(
-            unit_scores[without].excess_w,
-            unit_scores[full_key].excess_w,
-            index,
-            level_a,
-            read=False,
-        )
-        drop[name] = row
+        key = subset_key(tuple(c for c in FULL if c != j))
+        without, unit_without = scores[key], unit_scores[key]
+        drop[name] = {
+            **difference_row(without.mse, full.mse, index, level),
+            "mse_ratio": ratio_row(
+                without.mse, full.mse, index, level, n_eff=n_eff_of(full_key)
+            ),
+            "excess_ratio": ratio_row(
+                without.excess, full.excess, index, level, read=False
+            ),
+            "L_w_ratio": ratio_row(
+                unit_without.excess_w,
+                unit_full.excess_w,
+                index,
+                level,
+                read=False,
+            ),
+        }
     add_holm(drop)
+    return drop
 
-    ladder = _allocation_ladder(ctx, kind, scores, n_eff_of, column)
-    dependence = {}
-    if kind == "deployable":
-        halves = tuple(
-            tuple(
-                t[f"{m}_{tag}"][:, data.horizons[column] - 1]
-                for m in ("E_C", "E_P", "C")
-            )
-            for tag in ("A", "B")
-        )
-        for name, sc in scores.items():
-            dependence[name] = dependence_bias(
-                sc.weight, errors, moments, halves, data.half_sizes, index
-            )
-    oracle_mc = (
-        test.kappa
-        * (
-            np.clip(_u_half(t, data, column, "A"), 0, 1)
-            - np.clip(_u_half(t, data, column, "B"), 0, 1)
-        )
-        ** 2
-        / 4.0
-    )
+
+def _dependence_rows(
+    ctx: Context, column: int, scores: dict[str, AllocScore]
+) -> dict[str, dict]:
+    """Return the dependence bias of every deployable model."""
+    data = ctx.data
+    halves = tuple(_test_moments(data, column, f"_{tag}") for tag in ("A", "B"))
     return {
-        "horizon": data.horizon_label(int(data.horizons[column])),
-        "profile": kind,
-        "scoring": "moment form" if kind == "oracle" else "realized per draw",
-        "n_states": n,
-        "n_eff_kappa": n_eff_kappa,
-        "n_eff_constant_excess": kish_size(scores["none"].subst - test.v_star),
-        "constant_weight": {"kappa": constant, "unit": unit_constant},
-        "share_u_below_0": float(np.mean(test.u <= 0.0)),
-        "share_u_above_1": float(np.mean(test.u >= 1.0)),
-        "n_curvature_floor": test.n_floor + train.n_floor,
-        "oracle_mc_bias_over_constant_excess": float(
-            oracle_mc.mean() / scores["none"].excess.mean()
-        ),
-        "subsets": subset_rows,
-        "drop_one": drop,
-        "shapley_L_A": shapley_rows(
-            {s: scores[subset_key(s)].mse for s in SUBSETS}, index
-        ),
-        "shapley_L_w": shapley_rows(
-            {s: unit_scores[subset_key(s)].excess_w for s in SUBSETS}, index
-        ),
-        "ladder": ladder,
-        "dependence_bias": dependence,
-        "_scores": scores,
+        name: dependence_bias(
+            sc.weight,
+            _test_errors(data, column),
+            _test_moments(data, column),
+            halves,
+            data.half_sizes,
+            ctx.index,
+        )
+        for name, sc in scores.items()
     }
 
 
@@ -2400,162 +2458,190 @@ def horizon_block(
     """
     data, index = ctx.data, ctx.index
     cap = float(np.log(data.h_max))
-    n = len(test.y)
+    preds, counts = _fitted_quantiles(results, cap)
     r = 1 if kind == "oracle" else data.n_draws
+    preds["none"] = np.broadcast_to(
+        np.quantile(train.y, TAUS), (len(test.y), r, 3)
+    ).copy()
+    counts["none"] = {"n_crossed": 0, "n_capped": 0, "fit": "closed form"}
+    preds["lyapunov"], counts["lyapunov"], t0_test = _lyapunov_quantiles(
+        data, kind, train, cap
+    )
+    c_row = _concordance_rows(data, test, index)
+    pin = {k: pinball(test.y, v[..., 1], 0.5) for k, v in preds.items()}
+    return {
+        "profile": kind,
+        "target": "Y = ln min(T_c, H_max), oracle hybrid at theta",
+        "n_states": len(test.y),
+        "n_censored": int((~test.event).sum()),
+        "share_censored": float(np.mean(~test.event)),
+        "rows": {
+            name: {
+                "pinball_0.5": float(pin[name].mean()),
+                "c_index": c_row(q[..., 1]),
+                "coverage": {
+                    f"{tau:g}": coverage(test.y, test.event, q[..., i], cap)
+                    for i, tau in enumerate(TAUS)
+                },
+                "coverage_80": interval_coverage(
+                    test.y, test.event, q[..., 0], q[..., 2], cap
+                ),
+                **counts[name],
+            }
+            for name, q in preds.items()
+        },
+        # Undefined form: T0 = inf, ties count 1/2.
+        "lyapunov_rank": c_row(t0_test),
+        "drop_one": _pinball_rows(
+            pin,
+            {
+                name: subset_key(tuple(c for c in FULL if c != j))
+                for j, name in enumerate(CONDITIONS)
+            },
+            index,
+            1.0 - 0.05 / len(CONDITIONS),
+        ),
+        "shapley_pinball": shapley_rows(
+            {s: pin[subset_key(s)] for s in SUBSETS}, index
+        ),
+        "ladder": _horizon_ladder(pin, index),
+        "_pinball": pin,
+    }
+
+
+def _fitted_quantiles(
+    results: dict[str, FitResult], cap: float
+) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
+    """Return the ordered, capped quantiles of every fit, with counts."""
     preds: dict[str, np.ndarray] = {}
     counts: dict[str, dict] = {}
-    names = sorted({k.split("/", 1)[1] for k in results})
-    for name in names:
-        raw = np.stack(
-            [results[f"Q{tau:g}/{name}"].pred for tau in TAUS], axis=-1
+    for name in sorted({k.split("/", 1)[1] for k in results}):
+        fits = {tau: results[f"Q{tau:g}/{name}"] for tau in TAUS}
+        ordered, crossed = rearrange(
+            np.stack([fit.pred for fit in fits.values()], axis=-1)
         )
-        ordered, crossed = rearrange(raw)
-        capped = np.minimum(ordered, cap)
-        preds[name] = capped
+        preds[name] = np.minimum(ordered, cap)
         counts[name] = {
             "n_crossed": crossed,
             "n_capped": int(np.sum(ordered > cap)),
             "fit": {
-                f"{tau:g}": _setting_record(results[f"Q{tau:g}/{name}"])
-                for tau in TAUS
+                f"{tau:g}": _setting_record(fit) for tau, fit in fits.items()
             },
         }
-    const = np.quantile(train.y, TAUS)
-    preds["none"] = np.broadcast_to(const, (n, r, 3)).copy()
-    counts["none"] = {"n_crossed": 0, "n_capped": 0, "fit": "closed form"}
-    # Lyapunov quantiles (math spec, section M-5): 6 constants, and no
-    # fitted function of the profile.
-    train_prof = profile_inputs(data, kind, "train")
-    test_prof = profile_inputs(data, kind, "test")
-    t0_train, ok_train = lyapunov_horizon(
-        train_prof, data.noise, data.theta, data.steps_per_lt
-    )
-    t0_test, ok_test = lyapunov_horizon(
-        test_prof, data.noise, data.theta, data.steps_per_lt
+    return preds, counts
+
+
+def _lyapunov_quantiles(
+    data: SystemData, kind: str, train: Crossing, cap: float
+) -> tuple[np.ndarray, dict, np.ndarray]:
+    """Return the Lyapunov-time quantiles (M-5), their counts and ``T0``.
+
+    The rule has six constants and no fitted function of the profile: the
+    residual quantiles where ``T0`` is defined, and the target quantiles where
+    it is not. ``T0`` (steps) is the one of the test states.
+    """
+    (t0_train, ok_train), (t0_test, ok_test) = (
+        lyapunov_horizon(
+            profile_inputs(data, kind, split),
+            data.noise,
+            data.theta,
+            data.steps_per_lt,
+        )
+        for split in ("train", "test")
     )
     y_rows = np.broadcast_to(train.y[:, None], ok_train.shape)
-    resid = np.quantile(y_rows[ok_train] - np.log(t0_train[ok_train]), TAUS)
-    other = (
-        np.quantile(y_rows[~ok_train], TAUS)
-        if (~ok_train).any()
-        else np.quantile(train.y, TAUS)
+    residual = np.quantile(y_rows[ok_train] - np.log(t0_train[ok_train]), TAUS)
+    undefined = np.quantile(
+        y_rows[~ok_train] if (~ok_train).any() else train.y, TAUS
     )
-    lyap = np.where(
-        ok_test[..., None],
-        np.log(np.where(ok_test, t0_test, 1.0))[..., None] + resid,
-        other,
+    ordered, crossed = rearrange(
+        np.where(
+            ok_test[..., None],
+            np.log(np.where(ok_test, t0_test, 1.0))[..., None] + residual,
+            undefined,
+        )
     )
-    ordered, crossed = rearrange(lyap)
-    preds["lyapunov"] = np.minimum(ordered, cap)
-    counts["lyapunov"] = {
+    counts = {
         "n_crossed": crossed,
         "n_capped": int(np.sum(ordered > cap)),
         "n_undefined_train": int((~ok_train).sum()),
         "n_undefined_test": int((~ok_test).sum()),
         "fit": "6 constants",
     }
+    return np.minimum(ordered, cap), counts, t0_test
 
-    time = np.minimum(test.T_c, data.h_max)
-    comp = comparable_pairs(time, test.event)
-    count_matrix = _count_matrix(index, n)
-    comp_total = np.einsum(
-        "bi,ij,bj->b",
-        count_matrix,
-        comp.astype(float),
-        count_matrix,
-        optimize=True,
-    )
+
+def _concordance_rows(
+    data: SystemData, test: Crossing, index: np.ndarray
+) -> Callable[[np.ndarray], dict]:
+    """Return the function that gives the C-index row of a horizon score.
+
+    The comparable pairs and their resampled totals are computed once, because
+    every score shares them.
+    """
+    comparable = comparable_pairs(np.minimum(test.T_c, data.h_max), test.event)
+    count_matrix = _count_matrix(index, len(test.y))
+
+    def resampled_total(pairs: np.ndarray) -> np.ndarray:
+        return np.einsum(
+            "bi,ij,bj->b", count_matrix, pairs, count_matrix, optimize=True
+        )
+
+    totals = resampled_total(comparable.astype(float))
 
     def c_row(score: np.ndarray) -> dict:
-        """Return Harrell's C of a score, with its bootstrap interval."""
-        k = concordance_matrix(score) * comp
-        point = float(k.sum() / comp.sum()) if comp.any() else float("nan")
-        num = np.einsum(
-            "bi,ij,bj->b", count_matrix, k, count_matrix, optimize=True
+        k = concordance_matrix(score) * comparable
+        point = (
+            float(k.sum() / comparable.sum())
+            if comparable.any()
+            else float("nan")
         )
-        values = _ratio(num, comp_total)
+        values = _ratio(resampled_total(k), totals)
         row = {"c_index": _finite(point), **_interval(values, SHAPLEY_LEVEL)}
         row.pop("ci_raw")
         return row
 
-    pin = {k: pinball(test.y, v[..., 1], 0.5) for k, v in preds.items()}
-    rows = {}
-    for name, q in preds.items():
-        rows[name] = {
-            "pinball_0.5": float(pin[name].mean()),
-            "c_index": c_row(q[..., 1]),
-            "coverage": {
-                f"{tau:g}": coverage(test.y, test.event, q[..., i], cap)
-                for i, tau in enumerate(TAUS)
-            },
-            "coverage_80": interval_coverage(
-                test.y, test.event, q[..., 0], q[..., 2], cap
-            ),
-            **counts[name],
+    return c_row
+
+
+def _pinball_rows(
+    pin: dict[str, np.ndarray],
+    rivals: dict[str, str],
+    index: np.ndarray,
+    level: float,
+) -> dict[str, dict]:
+    """Compare the pinball loss of each rival with the full model's.
+
+    ``rivals`` maps the name of a row to the key of its loss in ``pin``. The
+    rows carry Holm-adjusted p values.
+    """
+    full = pin[subset_key(FULL)]
+    rows = {
+        name: {
+            **difference_row(pin[key], full, index, level),
+            "pinball_ratio": ratio_row(pin[key], full, index, level),
         }
-    lyapunov_rank = c_row(t0_test)  # undefined: T0 = inf, ties count 1/2
-
-    full_key = "ROIN"
-    level_a = 1.0 - 0.05 / len(CONDITIONS)
-    drop = {}
-    for j, name in enumerate(CONDITIONS):
-        without = subset_key(tuple(c for c in FULL if c != j))
-        row = difference_row(pin[without], pin[full_key], index, level_a)
-        row["pinball_ratio"] = ratio_row(
-            pin[without], pin[full_key], index, level_a
-        )
-        drop[name] = row
-    add_holm(drop)
-
-    rungs = [
-        k
-        for k in (
-            "none",
-            "lyapunov",
-            "RO",
-            "R",
-            "O",
-            "I",
-            "N",
-            full_key,
-            "X",
-            "X+F",
-        )
-        if k in pin
-    ]
-    family = [k for k in rungs if k != full_key]
-    level_d = 1.0 - 0.05 / len(family)
-    vs_full = {}
-    for name in family:
-        row = difference_row(pin[name], pin[full_key], index, level_d)
-        row["pinball_ratio"] = ratio_row(
-            pin[name], pin[full_key], index, level_d
-        )
-        vs_full[name] = row
-    add_holm(vs_full)
-    vs_below = {
-        f"{a} -> {b}": ratio_row(pin[a], pin[b], index, SHAPLEY_LEVEL)
-        for a, b in zip(rungs[:-1], rungs[1:])
+        for name, key in rivals.items()
     }
+    add_holm(rows)
+    return rows
+
+
+def _horizon_ladder(pin: dict[str, np.ndarray], index: np.ndarray) -> dict:
+    """Return the ladder of horizon models, against the full one and below."""
+    full_key = subset_key(FULL)
+    order = ("none", "lyapunov", "RO", *CONDITIONS, full_key, "X", "X+F")
+    rungs = [k for k in order if k in pin]
+    family = [k for k in rungs if k != full_key]
+    level = 1.0 - 0.05 / len(family)
     return {
-        "profile": kind,
-        "target": "Y = ln min(T_c, H_max), oracle hybrid at theta",
-        "n_states": n,
-        "n_censored": int((~test.event).sum()),
-        "share_censored": float(np.mean(~test.event)),
-        "rows": rows,
-        "lyapunov_rank": lyapunov_rank,
-        "drop_one": drop,
-        "shapley_pinball": shapley_rows(
-            {s: pin[subset_key(s)] for s in SUBSETS}, index
-        ),
-        "ladder": {
-            "rungs": rungs,
-            "level": level_d,
-            "vs_full": vs_full,
-            "vs_below": vs_below,
+        "rungs": rungs,
+        "level": level,
+        "vs_full": _pinball_rows(pin, {k: k for k in family}, index, level),
+        "vs_below": {
+            f"{a} -> {b}": ratio_row(pin[a], pin[b], index, SHAPLEY_LEVEL)
+            for a, b in zip(rungs[:-1], rungs[1:])
         },
-        "_pinball": pin,
     }
 
 
@@ -2637,43 +2723,88 @@ def analyze_system(
         bootstrap_generator(seed, data.system),
     )
     ctx = Context(data, index)
-    train_cross = crossing_time(
-        data.train["E_C"],
-        data.train["E_P"],
-        data.train["C"],
-        data.noise,
-        data.theta,
-    )
-    test_cross = crossing_time(
-        data.test["E_C"],
-        data.test["E_P"],
-        data.test["C"],
-        data.noise,
-        data.theta,
-    )
-    for part, cross in (("train", train_cross), ("test", test_cross)):
-        if not np.array_equal(cross.T, getattr(data, part)["T"]) or not (
-            np.array_equal(~cross.event, getattr(data, part)["T_censored"])
-        ):
-            raise ValueError(
-                f"{part}: the recomputed horizon differs from split/T"
+    crossings = {
+        part: _checked_crossing(data, part) for part in ("train", "test")
+    }
+    targets = {
+        column: tuple(
+            allocation_targets(
+                *(split[k][:, h - 1] for k in ("E_C", "E_P", "C"))
             )
-    for cross in (train_cross, test_cross):
-        check = np.isfinite(cross.T_c) & ~cross.exact
-        if np.any(np.ceil(cross.T_c[check]) != cross.T[check]):
-            raise ValueError("ceil(T_c) differs from T")
+            for split in (data.train, data.test)
+        )
+        for column, h in enumerate(data.horizons)
+    }
+    jobs, parts_meta = _system_jobs(data, profiles, targets, crossings["train"])
+    keys = list(jobs)
+    results = dict(
+        zip(keys, mapper(run_job, [(jobs[k], learner) for k in keys]))
+    )
+    decisions, checks = _decision_records(
+        ctx, profiles, targets, results, parts_meta
+    )
+    return {
+        "label": LABEL.format(seed_id=data.seed_id),
+        "system": data.system,
+        "seed_id": data.seed_id,
+        "n_resamples": n_resamples,
+        "block": block,
+        "grid": [s.__dict__ for s in grid],
+        "checks": {
+            "f1_state_mse": check_stored_scores(data),
+            "crossing_time": {
+                **{
+                    part: {
+                        "n_first_step": cross.n_first_step,
+                        "n_exact_theta": cross.n_exact_theta,
+                    }
+                    for part, cross in crossings.items()
+                },
+                "ceil_T_c_equals_T": True,
+            },
+            **checks,
+        },
+        **decisions,
+        **_horizon_records(ctx, profiles, crossings, results),
+    }
 
+
+def _checked_crossing(data: SystemData, part: str) -> Crossing:
+    """Return the oracle crossing times of one split, checked with the dump.
+
+    Raises
+    ------
+    ValueError
+        If the horizon differs from the dumped one, or ``ceil(T_c)`` from
+        ``T`` where ``theta`` is not met exactly.
+    """
+    split = getattr(data, part)
+    cross = crossing_time(
+        split["E_C"], split["E_P"], split["C"], data.noise, data.theta
+    )
+    if not np.array_equal(cross.T, split["T"]) or not (
+        np.array_equal(~cross.event, split["T_censored"])
+    ):
+        raise ValueError(f"{part}: the recomputed horizon differs from split/T")
+    check = np.isfinite(cross.T_c) & ~cross.exact
+    if np.any(np.ceil(cross.T_c[check]) != cross.T[check]):
+        raise ValueError("ceil(T_c) differs from T")
+    return cross
+
+
+def _system_jobs(
+    data: SystemData,
+    profiles: tuple[str, ...],
+    targets: dict[int, tuple[Allocation, Allocation]],
+    train_cross: Crossing,
+) -> tuple[dict[tuple, FitJob], dict[tuple, tuple[np.ndarray, str]]]:
+    """Return every fit of one system, keyed by its place in the record.
+
+    The second item gives the test mask and the loss of each interaction part.
+    """
     jobs: dict[tuple, FitJob] = {}
-    targets: dict[int, tuple[Allocation, Allocation]] = {}
     parts_meta: dict[tuple, tuple[np.ndarray, str]] = {}
-    for column, h in enumerate(data.horizons):
-        tr = allocation_targets(
-            *(data.train[k][:, h - 1] for k in ("E_C", "E_P", "C"))
-        )
-        te = allocation_targets(
-            *(data.test[k][:, h - 1] for k in ("E_C", "E_P", "C"))
-        )
-        targets[column] = (tr, te)
+    for column, (tr, te) in targets.items():
         for kind in profiles:
             for key, job in allocation_jobs(data, column, kind, tr).items():
                 jobs[("alloc", column, kind, key)] = job
@@ -2691,52 +2822,40 @@ def analyze_system(
             horizon_pair_base(data, kind, train_cross)
         ).items():
             jobs[("pair", "horizon", kind, "median", name)] = job
+    return jobs, parts_meta
 
-    keys = list(jobs)
-    results = dict(
-        zip(keys, mapper(run_job, [(jobs[k], learner) for k in keys]))
-    )
 
-    out: dict = {
-        "label": LABEL.format(seed_id=data.seed_id),
-        "system": data.system,
-        "seed_id": data.seed_id,
-        "n_resamples": n_resamples,
-        "block": block,
-        "grid": [s.__dict__ for s in grid],
-        "checks": {
-            "f1_state_mse": check_stored_scores(data),
-            "crossing_time": {
-                "train": {
-                    "n_first_step": train_cross.n_first_step,
-                    "n_exact_theta": train_cross.n_exact_theta,
-                },
-                "test": {
-                    "n_first_step": test_cross.n_first_step,
-                    "n_exact_theta": test_cross.n_exact_theta,
-                },
-                "ceil_T_c_equals_T": True,
-            },
-        },
-        "allocation": {},
-        "interactions": {},
-        "gaps": {},
-        "horizon": {},
-    }
-    for column, h in enumerate(data.horizons):
-        label = str(int(h))
-        tr, te = targets[column]
+def _decision_records(
+    ctx: Context,
+    profiles: tuple[str, ...],
+    targets: dict[int, tuple[Allocation, Allocation]],
+    results: dict[tuple, FitResult],
+    parts_meta: dict[tuple, tuple[np.ndarray, str]],
+) -> tuple[dict[str, dict], dict[str, float]]:
+    """Return the allocation, interaction and gap records per horizon.
+
+    The second item holds the largest difference of the separation weight from the
+    stored A4 weight at ``H_ref``, if the deployable profile is analyzed.
+    """
+    data = ctx.data
+    out: dict[str, dict] = {"allocation": {}, "interactions": {}, "gaps": {}}
+    checks: dict[str, float] = {}
+    for column, (tr, te) in targets.items():
+        label = str(int(data.horizons[column]))
         blocks = {}
         for kind in profiles:
             mine = {
                 key[3]: res
                 for key, res in results.items()
-                if key[0] == "alloc" and key[1] == column and key[2] == kind
+                if key[:3] == ("alloc", column, kind)
             }
             blocks[kind] = allocation_block(ctx, column, kind, mine, tr, te)
-            out["interactions"].setdefault(label, {})[kind] = (
-                _interaction_record(ctx, results, column, kind, parts_meta, te)
+        out["interactions"][label] = {
+            kind: _interaction_record(
+                ctx, results, column, kind, parts_meta, te
             )
+            for kind in profiles
+        }
         if set(profiles) == set(PROFILES):
             out["gaps"][label] = gap_block(
                 ctx, blocks["oracle"], blocks["deployable"]
@@ -2744,38 +2863,53 @@ def analyze_system(
         if column == data.ref_index and "deployable" in blocks:
             sep = blocks["deployable"]["_scores"]["separation"].weight
             stored = data.test["a4_weight"][:, :, column]
-            out["checks"]["separation_vs_stored_A4_max_abs"] = float(
+            checks["separation_vs_stored_A4_max_abs"] = float(
                 np.max(np.abs(sep - stored))
             )
         for kind in profiles:
             blocks[kind].pop("_scores")
         out["allocation"][label] = blocks
-    hblocks = {}
+    return out, checks
+
+
+def _horizon_records(
+    ctx: Context,
+    profiles: tuple[str, ...],
+    crossings: dict[str, Crossing],
+    results: dict[tuple, FitResult],
+) -> dict[str, dict]:
+    """Return the horizon-decision record per profile, and their gaps."""
+    cap = float(np.log(ctx.data.h_max))
+    blocks = {}
     for kind in profiles:
         mine = {
             key[2]: res
             for key, res in results.items()
-            if key[0] == "horizon" and key[1] == kind
+            if key[:2] == ("horizon", kind)
         }
-        hblocks[kind] = horizon_block(ctx, kind, mine, train_cross, test_cross)
-        cap = float(np.log(data.h_max))
-        losses = {
-            name: pinball(test_cross.y, np.minimum(results[key].pred, cap), 0.5)
-            for key in results
+        blocks[kind] = horizon_block(
+            ctx, kind, mine, crossings["train"], crossings["test"]
+        )
+        pairs = {
+            key[4]: res
+            for key, res in results.items()
             if key[:4] == ("pair", "horizon", kind, "median")
-            for name in (key[4],)
         }
-        hblocks[kind]["interactions"] = pair_rows(losses, index)
-        hblocks[kind]["interactions"]["friedman_h2_full"] = results[
-            ("pair", "horizon", kind, "median", "full")
-        ].h2
+        losses = {
+            name: pinball(crossings["test"].y, np.minimum(res.pred, cap), 0.5)
+            for name, res in pairs.items()
+        }
+        blocks[kind]["interactions"] = {
+            **pair_rows(losses, ctx.index),
+            "friedman_h2_full": pairs["full"].h2,
+        }
+    out = {"horizon": blocks}
     if set(profiles) == set(PROFILES):
         out["horizon_gaps"] = horizon_gap_block(
-            ctx, hblocks["oracle"], hblocks["deployable"]
+            ctx, blocks["oracle"], blocks["deployable"]
         )
-    for kind in profiles:
-        hblocks[kind].pop("_pinball")
-    out["horizon"] = hblocks
+    for block in blocks.values():
+        block.pop("_pinball")
     return out
 
 
@@ -2810,11 +2944,15 @@ def _interaction_record(
         aux = (
             {"y": _logit(test.u, mask)}
             if part == "logit"
-            else {"y": (test.u <= 0.0).astype(float)}
-            if part == "zero"
-            else {"y": (test.u >= INTERIOR_LIMIT).astype(float)}
-            if part == "one"
-            else _alloc_aux(test)
+            else (
+                {"y": (test.u <= 0.0).astype(float)}
+                if part == "zero"
+                else (
+                    {"y": (test.u >= INTERIOR_LIMIT).astype(float)}
+                    if part == "one"
+                    else _alloc_aux(test)
+                )
+            )
         )
         losses = {
             name: state_loss(loss, res.pred, aux) for name, res in found.items()

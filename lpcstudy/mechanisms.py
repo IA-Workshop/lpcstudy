@@ -594,8 +594,7 @@ def h2e_block(
     n_sweep = int(arrays["meta/n_test_sweep"])
     profile = data.test["profile_oracle"][:n_sweep]
     sizes = [int(v) for v in arrays["h1a/n_lib"]]
-    lo, hi = int(np.argmin(sizes)), int(np.argmax(sizes))
-    ends = (sizes[lo], sizes[hi])
+    ends = (int(np.argmin(sizes)), int(np.argmax(sizes)))
     index = resample_indices(
         n_sweep,
         n_resamples,
@@ -605,91 +604,117 @@ def h2e_block(
     strata = {
         name: terciles(profile[:, j]) for j, name in enumerate(CONDITIONS)
     }
-    out = {"n_sweep_states": n_sweep, "library_ends": list(ends), "levels": {}}
+    levels = {}
     for rho in arrays["h1a/noise_levels"]:
         key = f"{float(rho):g}"
-        corr = {
-            size: arrays[f"sweep/rho={key}|n_lib={size}/err_corr_href"]
-            for size in ends
-        }
-        seed_sq = arrays[f"h1a/rho={key}/seed_sq"]
-        s_lo, s_hi = seed_sq[:, lo], seed_sq[:, hi]
-        seed_ok = (
-            np.isfinite(s_lo) & np.isfinite(s_hi) & (s_lo > 0) & (s_hi > 0)
+        errors = arrays[f"h1a/rho={key}/seed_sq"]
+        levels[key] = _h2e_level(
+            tuple(errors[:, column] for column in ends),
+            tuple(
+                arrays[f"sweep/rho={key}|n_lib={sizes[column]}/err_corr_href"]
+                for column in ends
+            ),
+            strata,
+            index,
         )
-        with np.errstate(divide="ignore", invalid="ignore"):
-            delta_r = np.where(
-                seed_ok, 0.5 * (np.log(s_hi) - np.log(s_lo)), np.nan
-            )
-        c_lo, c_hi = corr[ends[0]], corr[ends[1]]
-        corr_ok = np.isfinite(c_lo) & np.isfinite(c_hi)
-        delta_c = np.where(corr_ok, c_hi - c_lo, np.nan)
-        valid = seed_ok & corr_ok
-        defined = valid & (c_lo != 0.0) & (c_hi != 0.0)
-        by = {}
-        for name, (groups, cuts) in strata.items():
-            by[name] = {
-                "cuts": cuts,
-                "median_delta_corr": _group_median(delta_c, valid, groups),
-                "mean_delta_corr": [
-                    (
-                        float(delta_c[valid & (groups == g)].mean())
-                        if (valid & (groups == g)).any()
-                        else None
-                    )
-                    for g in range(3)
-                ],
-                "median_delta_R": _group_median(delta_r, valid, groups),
-            }
-        dr_groups = np.full(len(valid), -1)  # an invalid state has no group
-        dr_groups[valid], dr_cuts = terciles(delta_r[valid])
-        by["delta_R"] = {
-            "cuts": dr_cuts,
-            "median_delta_corr": _group_median(delta_c, valid, dr_groups),
-            "median_delta_R": _group_median(delta_r, valid, dr_groups),
+    return {
+        "n_sweep_states": n_sweep,
+        "library_ends": [sizes[column] for column in ends],
+        "levels": levels,
+    }
+
+
+def _h2e_level(
+    seed_sq: tuple[np.ndarray, np.ndarray],
+    corr: tuple[np.ndarray, np.ndarray],
+    strata: dict[str, tuple[np.ndarray, list]],
+    index: np.ndarray,
+) -> dict:
+    """Return E-H2e at one noise level.
+
+    ``seed_sq`` and ``corr`` hold the squared analog seed errors and the error
+    correlations per state, at the smallest and at the largest library.
+    """
+    (s_lo, s_hi), (c_lo, c_hi) = seed_sq, corr
+    seed_ok = np.isfinite(s_lo) & np.isfinite(s_hi) & (s_lo > 0) & (s_hi > 0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        delta_r = np.where(seed_ok, 0.5 * (np.log(s_hi) - np.log(s_lo)), np.nan)
+    corr_ok = np.isfinite(c_lo) & np.isfinite(c_hi)
+    delta_c = np.where(corr_ok, c_hi - c_lo, np.nan)
+    valid = seed_ok & corr_ok
+    defined = valid & (c_lo != 0.0) & (c_hi != 0.0)
+    parts = {}
+    for part, mask in (("all", valid), ("both_defined", defined)):
+        # Outside ``mask``, the inputs are placeholders. They are never read.
+        parts[part] = {
+            "median_delta_corr": median_row(delta_c, index, mask),
+            "spearman_delta_corr_delta_R": spearman_row(
+                np.where(valid, delta_c, 0.0),
+                np.where(valid, delta_r, 0.0),
+                index,
+                mask,
+            ),
         }
-        parts = {}
-        for part, mask in (("all", valid), ("both_defined", defined)):
-            # Outside ``mask``, the inputs are placeholders. They are never
-            # read.
-            parts[part] = {
-                "median_delta_corr": median_row(delta_c, index, mask),
-                "spearman_delta_corr_delta_R": spearman_row(
-                    np.where(valid, delta_c, 0.0),
-                    np.where(valid, delta_r, 0.0),
-                    index,
-                    mask,
-                ),
-            }
-            parts[part]["reading"] = h2e_part_reading(parts[part])
-        primary = parts["all"]["reading"]
-        final = (
-            primary
-            if primary == parts["both_defined"]["reading"]
-            else "not determined (depends on the zero-variance convention)"
-        )
-        out["levels"][key] = {
-            "n_valid": int(valid.sum()),
-            "n_seed_excluded": int((~seed_ok).sum()),
-            "n_corr_nonfinite": int((~corr_ok).sum()),
-            "n_corr_zero_smallest": int(np.sum(corr_ok & (c_lo == 0.0))),
-            "n_corr_zero_largest": int(np.sum(corr_ok & (c_hi == 0.0))),
-            "n_both_defined": int(defined.sum()),
-            "median_corr": {
-                "smallest": float(np.median(c_lo[corr_ok])),
-                "largest": float(np.median(c_hi[corr_ok])),
-            },
-            "median_delta_R": float(np.median(delta_r[valid])),
-            "by_tercile": by,
-            "parts": parts,
-            "reading": final,
-            "figure": {
-                "delta_R": delta_r[valid].tolist(),
-                "delta_corr": delta_c[valid].tolist(),
-                "zero_at_smallest": (c_lo == 0.0)[valid].tolist(),
-            },
+        parts[part]["reading"] = h2e_part_reading(parts[part])
+    primary = parts["all"]["reading"]
+    final = (
+        primary
+        if primary == parts["both_defined"]["reading"]
+        else "not determined (depends on the zero-variance convention)"
+    )
+    return {
+        "n_valid": int(valid.sum()),
+        "n_seed_excluded": int((~seed_ok).sum()),
+        "n_corr_nonfinite": int((~corr_ok).sum()),
+        "n_corr_zero_smallest": int(np.sum(corr_ok & (c_lo == 0.0))),
+        "n_corr_zero_largest": int(np.sum(corr_ok & (c_hi == 0.0))),
+        "n_both_defined": int(defined.sum()),
+        "median_corr": {
+            "smallest": float(np.median(c_lo[corr_ok])),
+            "largest": float(np.median(c_hi[corr_ok])),
+        },
+        "median_delta_R": float(np.median(delta_r[valid])),
+        "by_tercile": _h2e_terciles(delta_c, delta_r, valid, strata),
+        "parts": parts,
+        "reading": final,
+        "figure": {
+            "delta_R": delta_r[valid].tolist(),
+            "delta_corr": delta_c[valid].tolist(),
+            "zero_at_smallest": (c_lo == 0.0)[valid].tolist(),
+        },
+    }
+
+
+def _h2e_terciles(
+    delta_c: np.ndarray,
+    delta_r: np.ndarray,
+    valid: np.ndarray,
+    strata: dict[str, tuple[np.ndarray, list]],
+) -> dict[str, dict]:
+    """Return the changes by tercile of each condition and of ``delta_R``."""
+    by = {}
+    for name, (groups, cuts) in strata.items():
+        by[name] = {
+            "cuts": cuts,
+            "median_delta_corr": _group_median(delta_c, valid, groups),
+            "mean_delta_corr": [
+                (
+                    float(delta_c[valid & (groups == g)].mean())
+                    if (valid & (groups == g)).any()
+                    else None
+                )
+                for g in range(3)
+            ],
+            "median_delta_R": _group_median(delta_r, valid, groups),
         }
-    return out
+    dr_groups = np.full(len(valid), -1)  # invalid states: no group
+    dr_groups[valid], dr_cuts = terciles(delta_r[valid])
+    by["delta_R"] = {
+        "cuts": dr_cuts,
+        "median_delta_corr": _group_median(delta_c, valid, dr_groups),
+        "median_delta_R": _group_median(delta_r, valid, dr_groups),
+    }
+    return by
 
 
 def h2e_part_reading(part: dict) -> str:
@@ -727,13 +752,6 @@ def h3c_block(
     top5 = np.argsort(loss5, kind="stable")[-k:]
     oracle = t["profile_oracle"]
     deploy = t["profile_deployable"].reshape(-1, 4)
-    pct = (rankdata(oracle, axis=0) - 0.5) / n
-    groups, _ = terciles(oracle[:, 2])
-    x_t = t["delay_clean"][:, 0]
-    x_pct = (rankdata(np.abs(x_t)) - 0.5) / n
-    switch = np.any(
-        np.sign(t["delay_clean"]) != np.sign(t["delay_clean"][:, :1]), axis=1
-    )
     n_blocks = n // block
     means = diff[: n_blocks * block].reshape(n_blocks, block).mean(axis=1)
     leaf_test = arrays["core/a5_leaf"]
@@ -744,52 +762,8 @@ def h3c_block(
     ).w_star
     w_pairs = np.repeat(w_star, leaf_test.shape[1])
 
-    def occupancy(leaves: np.ndarray) -> dict:
-        """Return the number of leaves in use and the share of each leaf."""
-        ids, counts = np.unique(leaves, return_counts=True)
-        return {
-            "n_leaves_used": int(len(ids)),
-            "counts": {str(int(i)): int(c) for i, c in zip(ids, counts)},
-            "largest_share": float(counts.max() / counts.sum()),
-            "smallest_share": float(counts.min() / counts.sum()),
-        }
-
-    def location(rows: np.ndarray) -> dict:
-        """Return where the given states are in the profile."""
-        return {
-            "mean_percentile": {
-                name: float(pct[rows, j].mean())
-                for j, name in enumerate(CONDITIONS)
-            },
-            "median_I_percentile": float(np.median(pct[rows, 2])),
-            "share_high_I_tercile": float(np.mean(groups[rows] == 2)),
-            "median_abs_x_percentile": float(np.median(x_pct[rows])),
-            "share_sign_change_in_window": float(np.mean(switch[rows])),
-            "share_of_signed_difference": (
-                float(diff[rows].sum() / diff.sum())
-                if diff.sum() != 0
-                else None
-            ),
-        }
-
     sorted_abs = np.sort(np.abs(diff))[::-1]
     cumulative = np.cumsum(sorted_abs) / sorted_abs.sum()
-    bins = 40
-    hist = {}
-    for j, name in enumerate(CONDITIONS):
-        lo, hi = np.quantile(deploy[:, j], [0.001, 0.999])
-        edges = np.linspace(lo, hi, bins + 1)
-        # The histogram omits the values outside the edges. The record
-        # counts them in "n_outside_shown".
-        counts, _ = np.histogram(deploy[:, j], edges)
-        hist[name] = {
-            "edges": edges.tolist(),
-            "counts": counts.tolist(),
-            "n_outside_shown": int(
-                np.sum((deploy[:, j] < lo) | (deploy[:, j] > hi))
-            ),
-            "top_states": oracle[top, j].tolist(),
-        }
     return {
         "H3c": {
             "ratio": h3c.get("A5_over_A4_mse"),
@@ -821,21 +795,86 @@ def h3c_block(
             ),
         },
         "chosen_K": int(system_results["fitted"]["chosen_K"]),
-        "occupancy_test": occupancy(leaf_test),
-        "occupancy_calibration": occupancy(leaf_cal),
+        "occupancy_test": _leaf_occupancy(leaf_test),
+        "occupancy_calibration": _leaf_occupancy(leaf_cal),
         "w_star_variance_by_leaf": variance_split(w_pairs, leaf_test.ravel()),
         "marginals_oracle": marginal_summary(oracle),
         "marginals_deployable": marginal_summary(deploy),
         "spearman_oracle": pair_spearman(oracle),
         "spearman_deployable": pair_spearman(deploy),
-        "top_abs_difference": location(top),
-        "top_A5_loss": location(top5),
+        "top_abs_difference": _state_location(t, diff, top),
+        "top_A5_loss": _state_location(t, diff, top5),
         "figure": {
             "cumulative_share": cumulative[: max(10 * k, 100)].tolist(),
             "n_states": n,
-            "histograms": hist,
+            "histograms": _profile_histograms(deploy, oracle[top]),
         },
     }
+
+
+def _leaf_occupancy(leaves: np.ndarray) -> dict:
+    """Count the (state, draw) pairs per leaf of the A5 tree."""
+    ids, counts = np.unique(leaves, return_counts=True)
+    return {
+        "n_leaves_used": int(len(ids)),
+        "counts": {str(int(i)): int(c) for i, c in zip(ids, counts)},
+        "largest_share": float(counts.max() / counts.sum()),
+        "smallest_share": float(counts.min() / counts.sum()),
+    }
+
+
+def _state_location(
+    t: dict[str, np.ndarray], diff: np.ndarray, rows: np.ndarray
+) -> dict:
+    """Describe where the states ``rows`` lie on the attractor.
+
+    The percentiles are ranks among the test states: of each oracle condition
+    and of ``|x|``. ``diff`` is the loss of A5 minus the loss of A4 per state.
+    """
+    oracle, window = t["profile_oracle"], t["delay_clean"]
+    n = len(diff)
+    pct = (rankdata(oracle, axis=0) - 0.5) / n
+    groups, _ = terciles(oracle[:, 2])
+    x_pct = (rankdata(np.abs(window[:, 0])) - 0.5) / n
+    switch = np.any(np.sign(window) != np.sign(window[:, :1]), axis=1)
+    return {
+        "mean_percentile": {
+            name: float(pct[rows, j].mean())
+            for j, name in enumerate(CONDITIONS)
+        },
+        "median_I_percentile": float(np.median(pct[rows, 2])),
+        "share_high_I_tercile": float(np.mean(groups[rows] == 2)),
+        "median_abs_x_percentile": float(np.median(x_pct[rows])),
+        "share_sign_change_in_window": float(np.mean(switch[rows])),
+        "share_of_signed_difference": (
+            float(diff[rows].sum() / diff.sum()) if diff.sum() != 0 else None
+        ),
+    }
+
+
+def _profile_histograms(
+    profile: np.ndarray, top_states: np.ndarray
+) -> dict[str, dict]:
+    """Return a histogram of each condition, with the ``top_states`` beside.
+
+    The bins cover the 0.1% to 99.9% quantiles; the entries outside them are
+    counted.
+    """
+    bins = 40
+    hist = {}
+    for j, name in enumerate(CONDITIONS):
+        lo, hi = np.quantile(profile[:, j], [0.001, 0.999])
+        edges = np.linspace(lo, hi, bins + 1)
+        counts, _ = np.histogram(profile[:, j], edges)  # outside: counted
+        hist[name] = {
+            "edges": edges.tolist(),
+            "counts": counts.tolist(),
+            "n_outside_shown": int(
+                np.sum((profile[:, j] < lo) | (profile[:, j] > hi))
+            ),
+            "top_states": top_states[:, j].tolist(),
+        }
+    return hist
 
 
 def h3c_reading(blocks: dict[str, dict]) -> dict:

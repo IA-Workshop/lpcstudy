@@ -52,9 +52,9 @@ import pytest
 from scipy import integrate, special
 from scipy.spatial import cKDTree
 
-from lpcstudy.v7 import v7_efficiency, v7_noise_scaling
 from lpcstudy.config import SMOKE
 from lpcstudy.ensemble import AnalogLibrary, retrieval_spread
+from lpcstudy.v7 import v7_efficiency, v7_noise_scaling
 from lpcstudy.validation import (
     P2C_KAPPA,
     UNIT_ROUNDOFF,

@@ -149,6 +149,7 @@ failed fits.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -787,6 +788,89 @@ def _oof(results: dict, name: tuple, folds: dict, n: int) -> np.ndarray:
     return assemble(folds[name], preds, n)
 
 
+MOMENTS = ("E_C", "E_P", "C")
+FULL_SYSTEM = "g(F-hat) + h(F-hat)"
+REFERENCE_POLICY = "A2 + constant"
+POLICY_METRICS = (
+    "false_trust_realized",
+    "false_trust_characteristic",
+    "trusted_lt",
+)
+
+
+@dataclass(frozen=True)
+class JointInputs:
+    """What both fitting stages of one system read.
+
+    Attributes
+    ----------
+    data : SystemData
+        The system's dump.
+    targets : dict[int, tuple[Allocation, Allocation]]
+        Training and test allocation targets per evaluation-horizon column.
+    train_cross, test_cross : Crossing
+        Crossing times of the oracle hybrid.
+    profiles : dict[str, tuple[np.ndarray, np.ndarray]]
+        Training and test model inputs per profile kind.
+    a2_full : np.ndarray
+        The A2 weight on ``1..H_max``.
+    a2_train : Crossing
+        Crossing times of the A2 hybrid on the training states.
+    cap : float
+        ``ln H_max``, the largest log horizon (log steps).
+    """
+
+    data: cb.SystemData
+    targets: dict
+    train_cross: cb.Crossing
+    test_cross: cb.Crossing
+    profiles: dict[str, tuple[np.ndarray, np.ndarray]]
+    a2_full: np.ndarray
+    a2_train: cb.Crossing
+    cap: float
+
+
+@dataclass(frozen=True)
+class StageOne:
+    """The stage 1 fits, clipped and capped, with their counts.
+
+    ``weights`` is keyed by (model, profile kind, split), ``quantiles`` by
+    (profile kind, split). ``g_train`` holds the crossing times of the learned
+    deployable hybrid on the training states.
+    """
+
+    results: dict
+    weights: dict[tuple[str, str, str], np.ndarray]
+    quantiles: dict[tuple[str, str], np.ndarray]
+    n_clipped: dict[str, int]
+    quantile_counts: dict[str, int]
+    g_train: cb.Crossing
+
+
+@dataclass(frozen=True)
+class Policy:
+    """One joint policy on the test states.
+
+    ``weight`` is the analog weight at the evaluation horizons, ``weight_full``
+    the weight on ``1..H_max``, and ``log_q01`` the 10% quantile of the
+    predicted horizon (log steps).
+    """
+
+    weight: np.ndarray
+    weight_full: np.ndarray
+    log_q01: np.ndarray
+
+
+@dataclass(frozen=True)
+class HorizonModel:
+    """Predicted horizon quantiles of one hybrid and their constant rival."""
+
+    quantiles: np.ndarray
+    constant: np.ndarray
+    n_crossed: int
+    n_capped: int
+
+
 def analyze_joint(
     data: cb.SystemData,
     arrays: dict[str, np.ndarray],
@@ -828,203 +912,237 @@ def analyze_joint(
     dict
         ``label``, ``checks``, ``C2`` and ``C3``.
     """
-    n_folds = learner.n_folds
-    cap = float(np.log(data.h_max))
-    lt = data.steps_per_lt
-    cols = data.horizons - 1
-    tr_cross = cb.crossing_time(
-        data.train["E_C"],
-        data.train["E_P"],
-        data.train["C"],
-        data.noise,
-        data.theta,
-    )
-    te_cross = cb.crossing_time(
-        data.test["E_C"],
-        data.test["E_P"],
-        data.test["C"],
-        data.noise,
-        data.theta,
-    )
-    n_tr, n_te = len(tr_cross.y), len(te_cross.y)
-    targets = {
-        c: (
-            cb.allocation_targets(
-                *(data.train[k][:, h] for k in ("E_C", "E_P", "C"))
-            ),
-            cb.allocation_targets(
-                *(data.test[k][:, h] for k in ("E_C", "E_P", "C"))
-            ),
-        )
-        for c, h in enumerate(cols)
+    inputs, a2_counts = _joint_inputs(data, arrays)
+    one = _fit_stage_one(inputs, learner, mapper)
+    two = _run(_stage_two_jobs(inputs, one), learner, mapper)
+    c3, crossings = _c3_record(inputs, arrays, one, two, index)
+    return {
+        "label": cb.LABEL.format(seed_id=data.seed_id),
+        "system": data.system,
+        "checks": {
+            "a2_full_grid_equals_dump": True,
+            "a2_full_grid_counts": a2_counts,
+            "a4_horizon_free": True,
+            "crossing_counts": {
+                name: [cross.n_first_step, cross.n_exact_theta]
+                for name, cross in crossings.items()
+            },
+            **_reproduction_checks(inputs, one),
+        },
+        "C2": _c2_record(inputs, one, two, index),
+        "C3": c3,
     }
-    oracle_tr = cb.profile_inputs(data, "oracle", "train")
-    oracle_te = cb.profile_inputs(data, "oracle", "test")
-    dep_tr = cb.profile_inputs(data, "deployable", "train")
-    dep_te = cb.profile_inputs(data, "deployable", "test")
 
-    # A2 on 1..H_max from the construction moments, checked against the dump.
-    con = "split/construction"
-    con_moments = tuple(arrays[f"{con}/{k}"] for k in ("E_C", "E_P", "C"))
-    a2_full = pooled_weight(*con_moments)
-    a2_counts = {
-        "pooled_curvature_floor": int(
-            np.sum(
-                np.sum(con_moments[0] + con_moments[1] - 2 * con_moments[2], 0)
-                < cb.CURVATURE_FLOOR
-            )
-        ),
-        "columns_at_0_or_1": int(np.sum((a2_full == 0.0) | (a2_full == 1.0))),
-    }
-    a2_dumped = data.test["a2_weight"]
-    if not np.array_equal(
-        np.broadcast_to(a2_full[cols], a2_dumped.shape), a2_dumped
-    ):
-        raise ValueError(
-            "A2 rebuilt on 1..H_max differs from split/test/a2_weight"
-        )
+
+def _joint_inputs(
+    data: cb.SystemData, arrays: dict[str, np.ndarray]
+) -> tuple[JointInputs, dict[str, int]]:
+    """Return the shared inputs and the counts of the rebuilt A2 weight."""
+    a2_full, a2_counts = _rebuilt_a2(data, arrays)
     a4_dumped = data.test["a4_weight"]
     if not np.all(a4_dumped == a4_dumped[:, :, :1]):
         raise ValueError("the stored A4 weight depends on the horizon")
-    a2_train = policy_crossing(
-        data.train["E_C"],
-        data.train["E_P"],
-        data.train["C"],
-        a2_full,
-        data.noise,
-        data.theta,
+    inputs = JointInputs(
+        data=data,
+        targets={
+            c: tuple(
+                cb.allocation_targets(*(split[k][:, h] for k in MOMENTS))
+                for split in (data.train, data.test)
+            )
+            for c, h in enumerate(data.horizons - 1)
+        },
+        train_cross=_oracle_crossing(data, data.train),
+        test_cross=_oracle_crossing(data, data.test),
+        profiles={
+            kind: (
+                cb.profile_inputs(data, kind, "train"),
+                cb.profile_inputs(data, kind, "test"),
+            )
+            for kind in ("oracle", "deployable")
+        },
+        a2_full=a2_full,
+        a2_train=_split_crossing(data, data.train, a2_full),
+        cap=float(np.log(data.h_max)),
+    )
+    return inputs, a2_counts
+
+
+def _rebuilt_a2(
+    data: cb.SystemData, arrays: dict[str, np.ndarray]
+) -> tuple[np.ndarray, dict[str, int]]:
+    """Return A2 on ``1..H_max`` from the construction moments, with counts.
+
+    Raises
+    ------
+    ValueError
+        If the weight differs from the dumped one at an evaluation horizon.
+    """
+    e_c, e_p, c = (arrays[f"split/construction/{k}"] for k in MOMENTS)
+    a2_full = pooled_weight(e_c, e_p, c)
+    counts = {
+        "pooled_curvature_floor": int(
+            np.sum(np.sum(e_c + e_p - 2 * c, 0) < cb.CURVATURE_FLOOR)
+        ),
+        "columns_at_0_or_1": int(np.sum((a2_full == 0.0) | (a2_full == 1.0))),
+    }
+    dumped = data.test["a2_weight"]
+    rebuilt = np.broadcast_to(a2_full[data.horizons - 1], dumped.shape)
+    if not np.array_equal(rebuilt, dumped):
+        raise ValueError(
+            "A2 rebuilt on 1..H_max differs from split/test/a2_weight"
+        )
+    return a2_full, counts
+
+
+def _oracle_crossing(
+    data: cb.SystemData, split: dict[str, np.ndarray]
+) -> cb.Crossing:
+    """Return the crossing times of the oracle hybrid on one split."""
+    return cb.crossing_time(
+        *(split[k] for k in MOMENTS), data.noise, data.theta
     )
 
-    # Stage 1, for each profile: g (the L_A fit) and g_w (the L_w fit) at
-    # each horizon, and h (three quantiles). Each is cross-fitted on the
-    # training states. Then h_A2, the horizon models of the A2 policy.
-    inputs = {"oracle": (oracle_tr, oracle_te), "deployable": (dep_tr, dep_te)}
+
+def _split_crossing(
+    data: cb.SystemData, split: dict[str, np.ndarray], weight: np.ndarray
+) -> cb.Crossing:
+    """Return the crossing times of the hybrid with ``weight`` on one split."""
+    return policy_crossing(
+        *(split[k] for k in MOMENTS), weight, data.noise, data.theta
+    )
+
+
+def _fit_stage_one(
+    inputs: JointInputs, learner: cb.Learner, mapper: Mapper
+) -> StageOne:
+    """Fit ``g``, ``g_w`` and ``h`` per profile, and ``h_A2``.
+
+    ``g`` and ``g_w`` are the ``L_A`` and ``L_w`` allocation fits per horizon,
+    and ``h`` is the three horizon quantiles. Each is cross-fitted on the
+    training states.
+    """
+    jobs, folds = _stage_one_jobs(inputs, learner.n_folds)
+    results = _run(jobs, learner, mapper)
+    weights, n_clipped = _allocation_weights(inputs, results, folds)
+    quantiles, counts = _horizon_quantiles(inputs, results, folds)
+    data = inputs.data
+    g_full = full_grid_weight(
+        weights[("g", "deployable", "train")], data.horizons, data.h_max
+    )
+    return StageOne(
+        results=results,
+        weights=weights,
+        quantiles=quantiles,
+        n_clipped=n_clipped,
+        quantile_counts=counts,
+        g_train=_split_crossing(data, data.train, g_full),
+    )
+
+
+def _stage_one_jobs(inputs: JointInputs, n_folds: int) -> tuple[dict, dict]:
+    """Return the stage 1 jobs and the cross-fitting folds of each model."""
+    data = inputs.data
     jobs: dict = {}
     folds: dict = {}
-    for kind, (x_tr, x_te) in inputs.items():
-        for c in range(len(cols)):
-            tr, _ = targets[c]
+    for kind, (x_tr, x_te) in inputs.profiles.items():
+        for c, (tr, _) in inputs.targets.items():
             for name, unit in (("g", False), ("gw", True)):
-                _with_cross_fit(
-                    jobs,
-                    (name, kind, c),
-                    _alloc_job(data, tr, x_tr, x_te, unit=unit),
-                    n_folds,
-                    folds,
-                )
+                job = _alloc_job(data, tr, x_tr, x_te, unit=unit)
+                _with_cross_fit(jobs, (name, kind, c), job, n_folds, folds)
         for tau in cb.TAUS:
-            _with_cross_fit(
-                jobs,
-                ("h", kind, tau),
-                _quantile_job(data, tr_cross.y, tau, x_tr, x_te),
-                n_folds,
-                folds,
-            )
+            job = _quantile_job(data, inputs.train_cross.y, tau, x_tr, x_te)
+            _with_cross_fit(jobs, ("h", kind, tau), job, n_folds, folds)
     for tau in cb.TAUS:
         jobs[("hA2", tau)] = _quantile_job(
-            data, a2_train.y[:, 0], tau, dep_tr, dep_te
+            data, inputs.a2_train.y[:, 0], tau, *inputs.profiles["deployable"]
         )
-    res1 = _run(jobs, learner, mapper)
+    return jobs, folds
 
-    def outside(x: np.ndarray) -> int:
-        """Return the count of values outside [0, 1]."""
-        return int(np.sum((x < 0.0) | (x > 1.0)))
 
+def _allocation_weights(
+    inputs: JointInputs, results: dict, folds: dict
+) -> tuple[dict, dict[str, int]]:
+    """Return the clipped ``g`` and ``g_w`` outputs, with the clip counts."""
+    n_train = len(inputs.train_cross.y)
     weights: dict[tuple[str, str, str], np.ndarray] = {}
-    clipped: dict[str, int] = {}
-    quantiles: dict[tuple[str, str], np.ndarray] = {}
-    quantile_counts: dict[str, int] = {}
-    for kind in inputs:
+    n_clipped: dict[str, int] = {}
+    for kind in inputs.profiles:
         for name in ("g", "gw"):
-            test_raw = np.stack(
-                [res1[(name, kind, c, "full")].pred for c in range(len(cols))],
-                axis=-1,
-            )
-            train_raw = np.stack(
-                [
-                    _oof(res1, (name, kind, c), folds, n_tr)
-                    for c in range(len(cols))
+            outputs = {
+                "test": [
+                    results[(name, kind, c, "full")].pred
+                    for c in inputs.targets
                 ],
-                axis=-1,
-            )
-            clipped[f"{name}_{kind}_test"] = outside(test_raw)
-            clipped[f"{name}_{kind}_train_oof"] = outside(train_raw)
-            weights[(name, kind, "test")] = np.clip(test_raw, 0.0, 1.0)
-            weights[(name, kind, "train")] = np.clip(train_raw, 0.0, 1.0)
-        for split, preds in (
-            ("test", [res1[("h", kind, tau, "full")].pred for tau in cb.TAUS]),
-            (
-                "train",
-                [_oof(res1, ("h", kind, tau), folds, n_tr) for tau in cb.TAUS],
-            ),
-        ):
-            q, crossed, capped = quantile_triplet(preds, cap)
+                "train": [
+                    _oof(results, (name, kind, c), folds, n_train)
+                    for c in inputs.targets
+                ],
+            }
+            for split, preds in outputs.items():
+                raw = np.stack(preds, axis=-1)
+                label = "train_oof" if split == "train" else split
+                n_clipped[f"{name}_{kind}_{label}"] = int(
+                    np.sum((raw < 0.0) | (raw > 1.0))
+                )
+                weights[(name, kind, split)] = np.clip(raw, 0.0, 1.0)
+    return weights, n_clipped
+
+
+def _horizon_quantiles(
+    inputs: JointInputs, results: dict, folds: dict
+) -> tuple[dict, dict[str, int]]:
+    """Return the ``h`` quantiles per profile and split, with their counts."""
+    n_train = len(inputs.train_cross.y)
+    quantiles: dict[tuple[str, str], np.ndarray] = {}
+    counts: dict[str, int] = {}
+    for kind in inputs.profiles:
+        outputs = {
+            "test": [results[("h", kind, tau, "full")].pred for tau in cb.TAUS],
+            "train": [
+                _oof(results, ("h", kind, tau), folds, n_train)
+                for tau in cb.TAUS
+            ],
+        }
+        for split, preds in outputs.items():
+            q, crossed, capped = quantile_triplet(preds, inputs.cap)
             quantiles[(kind, split)] = q
-            quantile_counts[f"h_{kind}_{split}_crossed"] = crossed
-            quantile_counts[f"h_{kind}_{split}_capped"] = capped
-    g_dep_te = weights[("g", "deployable", "test")]
-    g_dep_tr = weights[("g", "deployable", "train")]
-    g_full_tr = full_grid_weight(g_dep_tr, data.horizons, data.h_max)
-    g_train = policy_crossing(
-        data.train["E_C"],
-        data.train["E_P"],
-        data.train["C"],
-        g_full_tr,
-        data.noise,
-        data.theta,
-    )
+            counts[f"h_{kind}_{split}_crossed"] = crossed
+            counts[f"h_{kind}_{split}_capped"] = capped
+    return quantiles, counts
 
-    # Stage 2: the bottlenecks of both profiles, and h(F-hat) of the full
-    # system.
-    jobs2: dict = {}
-    for kind in inputs:
-        g_tr, g_te = weights[("g", kind, "train")], weights[("g", kind, "test")]
-        gw_tr, gw_te = (
-            weights[("gw", kind, "train")],
-            weights[("gw", kind, "test")],
-        )
-        h_tr, h_te = quantiles[(kind, "train")], quantiles[(kind, "test")]
+
+def _stage_two_jobs(inputs: JointInputs, one: StageOne) -> dict:
+    """Return the bottleneck fits of both profiles and ``h`` of the hybrid."""
+    data, y = inputs.data, inputs.train_cross.y
+    jobs: dict = {}
+    for kind in inputs.profiles:
+        g_tr, g_te = (one.weights[("g", kind, s)] for s in ("train", "test"))
+        gw = [one.weights[("gw", kind, s)] for s in ("train", "test")]
+        h = [one.quantiles[(kind, s)] for s in ("train", "test")]
         for tau in cb.TAUS:
-            jobs2[("fwd", kind, tau)] = _quantile_job(
-                data, tr_cross.y, tau, g_tr, g_te
+            jobs[("fwd", kind, tau)] = _quantile_job(data, y, tau, g_tr, g_te)
+            jobs[("fwdw", kind, tau)] = _quantile_job(data, y, tau, *gw)
+        for c, (tr, _) in inputs.targets.items():
+            jobs[("fwd1", kind, c)] = _quantile_job(
+                data, y, 0.5, g_tr[..., c : c + 1], g_te[..., c : c + 1]
             )
-            jobs2[("fwdw", kind, tau)] = _quantile_job(
-                data, tr_cross.y, tau, gw_tr, gw_te
-            )
-        for c in range(len(cols)):
-            jobs2[("fwd1", kind, c)] = _quantile_job(
-                data,
-                tr_cross.y,
-                0.5,
-                g_tr[..., c : c + 1],
-                g_te[..., c : c + 1],
-            )
-            jobs2[("rev", kind, c)] = _alloc_job(
-                data, targets[c][0], h_tr, h_te
-            )
-            jobs2[("revw", kind, c)] = _alloc_job(
-                data, targets[c][0], h_tr, h_te, unit=True
-            )
+            jobs[("rev", kind, c)] = _alloc_job(data, tr, *h)
+            jobs[("revw", kind, c)] = _alloc_job(data, tr, *h, unit=True)
     for tau in cb.TAUS:
-        jobs2[("hg", tau)] = _quantile_job(data, g_train.y, tau, dep_tr, dep_te)
-    res2 = _run(jobs2, learner, mapper)
-
-    # C2 on both profiles, then the oracle against the deployable profile.
-    c2: dict = {"counts": quantile_counts}
-    parts: dict[str, dict] = {}
-    for kind in inputs:
-        c2[kind], parts[kind] = c2_profile(
-            data,
-            kind,
-            targets,
-            tr_cross,
-            te_cross,
-            res1,
-            res2,
-            quantiles[(kind, "test")],
-            index,
-            cap,
+        jobs[("hg", tau)] = _quantile_job(
+            data, one.g_train.y, tau, *inputs.profiles["deployable"]
         )
+    return jobs
+
+
+def _c2_record(
+    inputs: JointInputs, one: StageOne, two: dict, index: np.ndarray
+) -> dict:
+    """Return C2 of both profiles, then oracle against deployable."""
+    c2: dict = {"counts": one.quantile_counts}
+    parts: dict[str, dict] = {}
+    for kind in inputs.profiles:
+        c2[kind], parts[kind] = c2_profile(inputs, kind, one, two, index)
     c2["oracle_vs_deployable"] = retention_comparison(
         parts["oracle"],
         parts["deployable"],
@@ -1032,249 +1150,52 @@ def analyze_joint(
         c2["deployable"],
         index,
     )
+    return c2
 
-    # C3, the deployable chain.
-    t = data.test
-    cp_full, plp_full, vnoise = (
-        arrays[f"split/test/{k}"]
-        for k in ("cp_err_full", "plp_err_full", "verify_noise")
-    )
-    n_draws = cp_full.shape[1]
-    a4_w = a4_dumped[:, :, :1]
-    hA2, hA2_crossed, hA2_capped = quantile_triplet(
-        [res1[("hA2", tau)].pred for tau in cb.TAUS], cap
-    )
-    hg, hg_crossed, hg_capped = quantile_triplet(
-        [res2[("hg", tau)].pred for tau in cb.TAUS], cap
-    )
-    a2_const_q = np.minimum(np.quantile(a2_train.y[:, 0], cb.TAUS), cap)
 
-    # A4 + KM leaf: the characteristic horizon of the calibration A4 hybrid
-    # per (state, draw) pair.
-    cal = "split/calibration"
-    cal_profile = arrays[f"{cal}/profile_deployable"]
-    # The A4 formula. lpcstudy.contribution checks it against the stored A4.
-    a4_cal = cb.separation_weight(cal_profile)
-    cal_cross = policy_crossing(
-        arrays[f"{cal}/E_C"],
-        arrays[f"{cal}/E_P"],
-        arrays[f"{cal}/C"],
-        np.repeat(a4_cal[:, :, None], data.h_max, axis=2),
-        data.noise,
-        data.theta,
+def _c3_record(
+    inputs: JointInputs,
+    arrays: dict[str, np.ndarray],
+    one: StageOne,
+    two: dict,
+    index: np.ndarray,
+) -> tuple[dict, dict[str, cb.Crossing]]:
+    """Return C3 and the crossing times whose counts the checks report."""
+    data = inputs.data
+    a2_model = _horizon_model(
+        [one.results[("hA2", tau)].pred for tau in cb.TAUS],
+        inputs.a2_train.y[:, 0],
+        inputs.cap,
     )
-    leaf_q, leaf_record = leaf_quantiles(
-        arrays["core/a5_leaf_calibration"],
-        cal_cross.T,
-        cal_cross.event,
-        arrays["core/a5_leaf"],
-        data.h_max,
+    g_model = _horizon_model(
+        [two[("hg", tau)].pred for tau in cb.TAUS], one.g_train.y, inputs.cap
     )
-
-    g_full_te = full_grid_weight(g_dep_te, data.horizons, data.h_max)
-    policies = {
-        "A2 + constant": (
-            np.broadcast_to(a2_full[cols], (n_te, n_draws, len(cols))),
-            np.broadcast_to(a2_full, cp_full.shape),
-            np.full((n_te, n_draws), a2_const_q[0]),
-        ),
-        "A2 + h(F-hat)": (
-            np.broadcast_to(a2_full[cols], (n_te, n_draws, len(cols))),
-            np.broadcast_to(a2_full, cp_full.shape),
-            hA2[..., 0],
-        ),
-        "A4 + KM leaf": (
-            np.broadcast_to(a4_w, (n_te, n_draws, len(cols))),
-            np.broadcast_to(a4_w, cp_full.shape),
-            np.minimum(np.log(leaf_q), cap),
-        ),
-        "g(F-hat) + h(F-hat)": (g_dep_te, g_full_te, hg[..., 0]),
+    log_leaf_q01, leaf_record, leaf_cross = _leaf_horizon(inputs, arrays)
+    policies = _joint_policies(inputs, one, a2_model, g_model, log_leaf_q01)
+    per_state = {
+        name: _policy_states(data, arrays, policy, inputs.cap)
+        for name, policy in policies.items()
     }
-    per_state: dict[str, dict[str, np.ndarray]] = {}
-    mse_scores: dict[str, list] = {}
-    for name, (w5, wfull, q01) in policies.items():
-        dur, ev = realized_policy_horizon(
-            wfull, cp_full, plp_full, vnoise, data.theta
-        )
-        char = policy_crossing(
-            t["E_C"], t["E_P"], t["C"], wfull, data.noise, data.theta
-        )
-        per_state[name] = {
-            "false_trust_realized": false_trust(np.log(dur), ev, q01),
-            "false_trust_characteristic": false_trust(char.y, char.event, q01),
-            "trusted_lt": np.mean(np.exp(q01), axis=1) / lt,
-            "n_q_at_cap": int(np.sum(q01 >= cap)),
-            "share_realized_censored": float(np.mean(~ev)),
-            "share_characteristic_censored": float(np.mean(~char.event)),
-        }
-        scores = []
-        for c, h in enumerate(data.horizons):
-            _, te = targets[c]
-            moments = tuple(t[k][:, int(h) - 1] for k in ("E_C", "E_P", "C"))
-            errors = (t["cp_err"][:, :, c], t["plp_err"][:, :, c])
-            scores.append(
-                cb.score_allocation(
-                    np.ascontiguousarray(w5[..., c]), te, moments, errors
-                )
-            )
-        mse_scores[name] = scores
-
-    c3_rows = {}
-    ref_name = "A2 + constant"
-    for name in policies:
-        ps = per_state[name]
-        mse = {}
-        for c, h in enumerate(data.horizons):
-            _, te = targets[c]
-            sc, ref = mse_scores[name][c], mse_scores[ref_name][c]
-            mse[str(int(h))] = {
-                "horizon": data.horizon_label(int(h)),
-                "mse": float(sc.mse.mean()),
-                "ratio_to_A2": cb.ratio_row(
-                    sc.mse,
-                    ref.mse,
-                    index,
-                    cb.SHAPLEY_LEVEL,
-                    n_eff=cb.guard_sizes(te.kappa, ref.subst - te.v_star),
-                ),
-                "n_pred_clipped": sc.n_clipped,
-            }
-        c3_rows[name] = {
-            "mse": mse,
-            "false_trust_realized": cb.estimate_row(
-                ps["false_trust_realized"], index
-            ),
-            "false_trust_characteristic": cb.estimate_row(
-                ps["false_trust_characteristic"], index
-            ),
-            "mean_trusted_lt": cb.estimate_row(ps["trusted_lt"], index),
-            "n_q_at_cap": ps["n_q_at_cap"],
-            "share_realized_censored": ps["share_realized_censored"],
-            "share_characteristic_censored": ps[
-                "share_characteristic_censored"
-            ],
-        }
-    full_name = "g(F-hat) + h(F-hat)"
-    contrasts = {}
-    for name in policies:
-        if name == full_name:
-            continue
-        contrasts[name] = {
-            key: cb.estimate_row(
-                per_state[full_name][key] - per_state[name][key], index
-            )
-            for key in (
-                "false_trust_realized",
-                "false_trust_characteristic",
-                "trusted_lt",
-            )
-        }
-
-    # Quality of the two horizon models on their own characteristic targets.
-    a2_test = policy_crossing(
-        t["E_C"], t["E_P"], t["C"], a2_full, data.noise, data.theta
+    a2_test = _split_crossing(data, data.test, inputs.a2_full)
+    g_test = _split_crossing(data, data.test, policies[FULL_SYSTEM].weight_full)
+    a2_row = _horizon_model_row(
+        a2_model, a2_test.y[:, 0], a2_test.event[:, 0], index, inputs.cap
     )
-    g_test = policy_crossing(
-        t["E_C"], t["E_P"], t["C"], g_full_te, data.noise, data.theta
-    )
-    g_const_q = np.quantile(g_train.y, cb.TAUS)
-    horizon_models = {}
-    for name, y_te, ev_te, pred, const_qs, (crossed, capped) in (
-        (
-            "h_A2(F-hat)",
-            a2_test.y[:, 0],
-            a2_test.event[:, 0],
-            hA2,
-            a2_const_q,
-            (hA2_crossed, hA2_capped),
-        ),
-        (
-            "h_g(F-hat)",
-            g_test.y,
-            g_test.event,
-            hg,
-            np.minimum(g_const_q, cap),
-            (hg_crossed, hg_capped),
-        ),
-    ):
-        pin_m = cb.pinball(y_te, pred[..., 1], 0.5)
-        pin_c = cb.pinball(y_te, np.full(pred.shape[:2], const_qs[1]), 0.5)
-        record = {
-            "pinball": float(pin_m.mean()),
-            "pinball_constant": float(pin_c.mean()),
-            "pinball_ratio_constant_over_model": cb.ratio_row(
-                pin_c, pin_m, index, cb.SHAPLEY_LEVEL
-            ),
-            "coverage": {
-                f"{tau:g}": cb.coverage(y_te, ev_te, pred[..., i], cap)
-                for i, tau in enumerate(cb.TAUS)
-            },
-            "n_crossed": crossed,
-            "n_capped": capped,
-        }
-        if y_te.ndim == 1:
-            record["c_index"] = cb.harrell_c(
-                np.minimum(a2_test.T_c[:, 0], data.h_max), ev_te, pred[..., 1]
-            )[0]
-        horizon_models[name] = record
-
-    # Check values: the A/ROIN predictions are those of lpcstudy.contribution,
-    # from the same job and the same fit.
-    checks = {
-        "a2_full_grid_equals_dump": True,
-        "a2_full_grid_counts": a2_counts,
-        "a4_horizon_free": True,
-        "crossing_counts": {
-            "a2_train": [a2_train.n_first_step, a2_train.n_exact_theta],
-            "g_train": [g_train.n_first_step, g_train.n_exact_theta],
-            "a2_test": [a2_test.n_first_step, a2_test.n_exact_theta],
-            "g_test": [g_test.n_first_step, g_test.n_exact_theta],
-            "calibration_a4": [cal_cross.n_first_step, cal_cross.n_exact_theta],
-        },
-        "g_mse": {
-            kind: {
-                str(int(h)): float(
-                    cb.score_allocation(
-                        res1[("g", kind, c, "full")].pred,
-                        targets[c][1],
-                        tuple(t[k][:, int(h) - 1] for k in ("E_C", "E_P", "C")),
-                        (
-                            None
-                            if kind == "oracle"
-                            else (t["cp_err"][:, :, c], t["plp_err"][:, :, c])
-                        ),
-                    ).mse.mean()
-                )
-                for c, h in enumerate(data.horizons)
-            }
-            for kind in ("oracle", "deployable")
-        },
-        "gw_L_w": {
-            kind: {
-                str(int(h)): float(
-                    cb.score_allocation(
-                        res1[("gw", kind, c, "full")].pred,
-                        targets[c][1],
-                        tuple(t[k][:, int(h) - 1] for k in ("E_C", "E_P", "C")),
-                        None,
-                    ).excess_w.mean()
-                )
-                for c, h in enumerate(data.horizons)
-            }
-            for kind in ("oracle", "deployable")
-        },
-        "n_pred_clipped": clipped,
-        "settings": {
-            f"g/{kind}/{int(h)}": res1[("g", kind, c, "full")].setting
-            for kind in ("oracle", "deployable")
-            for c, h in enumerate(data.horizons)
-        },
-    }
-    c3 = {
+    a2_row["c_index"] = cb.harrell_c(
+        np.minimum(a2_test.T_c[:, 0], data.h_max),
+        a2_test.event[:, 0],
+        a2_model.quantiles[..., 1],
+    )[0]
+    record = {
         "profile": "deployable",
-        "policies": c3_rows,
-        "full_minus_comparator": contrasts,
-        "horizon_models": horizon_models,
+        "policies": _policy_rows(inputs, policies, per_state, index),
+        "full_minus_comparator": _policy_contrasts(per_state, index),
+        "horizon_models": {
+            "h_A2(F-hat)": a2_row,
+            "h_g(F-hat)": _horizon_model_row(
+                g_model, g_test.y, g_test.event, index, inputs.cap
+            ),
+        },
         "km_leaf": leaf_record,
         "notes": [
             "A4 + KM leaf: characteristic horizon of the calibration A4 hybrid "
@@ -1284,26 +1205,277 @@ def analyze_joint(
             "false trust: q_0.1 capped at H_max; censored paths never count",
         ],
     }
+    crossings = {
+        "a2_train": inputs.a2_train,
+        "g_train": one.g_train,
+        "a2_test": a2_test,
+        "g_test": g_test,
+        "calibration_a4": leaf_cross,
+    }
+    return record, crossings
+
+
+def _horizon_model(
+    preds: list[np.ndarray], y_train: np.ndarray, cap: float
+) -> HorizonModel:
+    """Return the ordered, capped quantiles beside the training quantiles."""
+    q, crossed, capped = quantile_triplet(preds, cap)
+    constant = np.minimum(np.quantile(y_train, cb.TAUS), cap)
+    return HorizonModel(q, constant, crossed, capped)
+
+
+def _leaf_horizon(
+    inputs: JointInputs, arrays: dict[str, np.ndarray]
+) -> tuple[np.ndarray, dict, cb.Crossing]:
+    """Return the A4 leaf quantile per test pair (log steps, capped).
+
+    The quantile is the Kaplan-Meier 10% quantile of the characteristic
+    horizon of the A4 hybrid over the calibration pairs of the leaf. The leaf
+    record and the calibration crossing times come with it.
+    """
+    data = inputs.data
+    calibration = {k: arrays[f"split/calibration/{k}"] for k in MOMENTS}
+    # The A4 formula (WU-0048 check).
+    weight = cb.separation_weight(
+        arrays["split/calibration/profile_deployable"]
+    )
+    cross = _split_crossing(
+        data, calibration, np.repeat(weight[:, :, None], data.h_max, axis=2)
+    )
+    leaf_q, record = leaf_quantiles(
+        arrays["core/a5_leaf_calibration"],
+        cross.T,
+        cross.event,
+        arrays["core/a5_leaf"],
+        data.h_max,
+    )
+    return np.minimum(np.log(leaf_q), inputs.cap), record, cross
+
+
+def _joint_policies(
+    inputs: JointInputs,
+    one: StageOne,
+    a2_model: HorizonModel,
+    g_model: HorizonModel,
+    log_leaf_q01: np.ndarray,
+) -> dict[str, Policy]:
+    """Return the four policies of C3 (see the module docstring)."""
+    data = inputs.data
+    pairs = (len(inputs.test_cross.y), data.n_draws)
+    at_horizons = (*pairs, len(data.horizons))
+    full_grid = (*pairs, data.h_max)
+    a2_weight = np.broadcast_to(inputs.a2_full[data.horizons - 1], at_horizons)
+    a2_grid = np.broadcast_to(inputs.a2_full, full_grid)
+    a4 = data.test["a4_weight"][:, :, :1]
+    g_weight = one.weights[("g", "deployable", "test")]
     return {
-        "label": cb.LABEL.format(seed_id=data.seed_id),
-        "system": data.system,
-        "checks": checks,
-        "C2": c2,
-        "C3": c3,
+        REFERENCE_POLICY: Policy(
+            a2_weight, a2_grid, np.full(pairs, a2_model.constant[0])
+        ),
+        "A2 + h(F-hat)": Policy(a2_weight, a2_grid, a2_model.quantiles[..., 0]),
+        "A4 + KM leaf": Policy(
+            np.broadcast_to(a4, at_horizons),
+            np.broadcast_to(a4, full_grid),
+            log_leaf_q01,
+        ),
+        FULL_SYSTEM: Policy(
+            g_weight,
+            full_grid_weight(g_weight, data.horizons, data.h_max),
+            g_model.quantiles[..., 0],
+        ),
+    }
+
+
+def _policy_states(
+    data: cb.SystemData,
+    arrays: dict[str, np.ndarray],
+    policy: Policy,
+    cap: float,
+) -> dict:
+    """Return the per-state trust metrics of one policy and their counts."""
+    durations, events = realized_policy_horizon(
+        policy.weight_full,
+        *(
+            arrays[f"split/test/{k}"]
+            for k in ("cp_err_full", "plp_err_full", "verify_noise")
+        ),
+        data.theta,
+    )
+    cross = _split_crossing(data, data.test, policy.weight_full)
+    q01 = policy.log_q01
+    return {
+        "false_trust_realized": false_trust(np.log(durations), events, q01),
+        "false_trust_characteristic": false_trust(cross.y, cross.event, q01),
+        "trusted_lt": np.mean(np.exp(q01), axis=1) / data.steps_per_lt,
+        "n_q_at_cap": int(np.sum(q01 >= cap)),
+        "share_realized_censored": float(np.mean(~events)),
+        "share_characteristic_censored": float(np.mean(~cross.event)),
+    }
+
+
+def _horizon_score(
+    inputs: JointInputs, pred: np.ndarray, c: int, realized: bool
+) -> cb.AllocScore:
+    """Score a weight at evaluation-horizon column ``c`` on the test states.
+
+    The score is the realized one per draw, or the moment form.
+    """
+    data, t = inputs.data, inputs.data.test
+    h = int(data.horizons[c])
+    return cb.score_allocation(
+        pred,
+        inputs.targets[c][1],
+        tuple(t[k][:, h - 1] for k in MOMENTS),
+        (t["cp_err"][:, :, c], t["plp_err"][:, :, c]) if realized else None,
+    )
+
+
+def _policy_rows(
+    inputs: JointInputs,
+    policies: dict[str, Policy],
+    per_state: dict[str, dict],
+    index: np.ndarray,
+) -> dict[str, dict]:
+    """Return the table rows of every policy, with the MSE ratio to A2."""
+    scores = {
+        name: [
+            _horizon_score(
+                inputs,
+                np.ascontiguousarray(policy.weight[..., c]),
+                c,
+                realized=True,
+            )
+            for c in inputs.targets
+        ]
+        for name, policy in policies.items()
+    }
+    rows = {}
+    for name, states in per_state.items():
+        rows[name] = {
+            "mse": _policy_mse(
+                inputs, scores[name], scores[REFERENCE_POLICY], index
+            ),
+            "false_trust_realized": cb.estimate_row(
+                states["false_trust_realized"], index
+            ),
+            "false_trust_characteristic": cb.estimate_row(
+                states["false_trust_characteristic"], index
+            ),
+            "mean_trusted_lt": cb.estimate_row(states["trusted_lt"], index),
+            "n_q_at_cap": states["n_q_at_cap"],
+            "share_realized_censored": states["share_realized_censored"],
+            "share_characteristic_censored": states[
+                "share_characteristic_censored"
+            ],
+        }
+    return rows
+
+
+def _policy_mse(
+    inputs: JointInputs,
+    scores: list[cb.AllocScore],
+    references: list[cb.AllocScore],
+    index: np.ndarray,
+) -> dict[str, dict]:
+    """Return the MSE of one policy and its ratio to A2, per horizon."""
+    data = inputs.data
+    rows = {}
+    for c, h in enumerate(data.horizons):
+        test, score, ref = inputs.targets[c][1], scores[c], references[c]
+        rows[str(int(h))] = {
+            "horizon": data.horizon_label(int(h)),
+            "mse": float(score.mse.mean()),
+            "ratio_to_A2": cb.ratio_row(
+                score.mse,
+                ref.mse,
+                index,
+                cb.SHAPLEY_LEVEL,
+                n_eff=cb.guard_sizes(test.kappa, ref.subst - test.v_star),
+            ),
+            "n_pred_clipped": score.n_clipped,
+        }
+    return rows
+
+
+def _policy_contrasts(
+    per_state: dict[str, dict], index: np.ndarray
+) -> dict[str, dict]:
+    """Return the full system minus every other policy, paired per state."""
+    full = per_state[FULL_SYSTEM]
+    return {
+        name: {
+            key: cb.estimate_row(full[key] - states[key], index)
+            for key in POLICY_METRICS
+        }
+        for name, states in per_state.items()
+        if name != FULL_SYSTEM
+    }
+
+
+def _horizon_model_row(
+    model: HorizonModel,
+    y: np.ndarray,
+    event: np.ndarray,
+    index: np.ndarray,
+    cap: float,
+) -> dict:
+    """Score a horizon model on its own characteristic target ``y``."""
+    q = model.quantiles
+    pin = cb.pinball(y, q[..., 1], 0.5)
+    pin_constant = cb.pinball(y, np.full(q.shape[:2], model.constant[1]), 0.5)
+    return {
+        "pinball": float(pin.mean()),
+        "pinball_constant": float(pin_constant.mean()),
+        "pinball_ratio_constant_over_model": cb.ratio_row(
+            pin_constant, pin, index, cb.SHAPLEY_LEVEL
+        ),
+        "coverage": {
+            f"{tau:g}": cb.coverage(y, event, q[..., i], cap)
+            for i, tau in enumerate(cb.TAUS)
+        },
+        "n_crossed": model.n_crossed,
+        "n_capped": model.n_capped,
+    }
+
+
+def _reproduction_checks(inputs: JointInputs, one: StageOne) -> dict:
+    """Return the WU-0048 ``A/ROIN`` and ``W/ROIN`` values of the same fits."""
+    horizons = [str(int(h)) for h in inputs.data.horizons]
+
+    def score(name: str, kind: str, c: int, realized: bool) -> cb.AllocScore:
+        pred = one.results[(name, kind, c, "full")].pred
+        return _horizon_score(inputs, pred, c, realized)
+
+    return {
+        "g_mse": {
+            kind: {
+                h: float(score("g", kind, c, kind != "oracle").mse.mean())
+                for c, h in enumerate(horizons)
+            }
+            for kind in inputs.profiles
+        },
+        "gw_L_w": {
+            kind: {
+                h: float(score("gw", kind, c, False).excess_w.mean())
+                for c, h in enumerate(horizons)
+            }
+            for kind in inputs.profiles
+        },
+        "n_pred_clipped": one.n_clipped,
+        "settings": {
+            f"g/{kind}/{h}": one.results[("g", kind, c, "full")].setting
+            for kind in inputs.profiles
+            for c, h in enumerate(horizons)
+        },
     }
 
 
 def c2_profile(
-    data: cb.SystemData,
+    inputs: JointInputs,
     kind: str,
-    targets: dict,
-    tr_cross: cb.Crossing,
-    te_cross: cb.Crossing,
-    res1: dict,
-    res2: dict,
-    h_test: np.ndarray,
+    one: StageOne,
+    two: dict,
     index: np.ndarray,
-    cap: float,
 ) -> tuple[dict, dict]:
     """Compute C2 on one profile: forward and reverse bottlenecks.
 
@@ -1331,14 +1503,36 @@ def c2_profile(
         ``(constant, bottleneck, F)`` with the guard sizes of the row, for
         :func:`retention_comparison`.
     """
-    n_te = len(te_cross.y)
-    r = 1 if kind == "oracle" else data.n_draws
-    t = data.test
-    parts: dict = {}
-    const_q = np.quantile(tr_cross.y, cb.TAUS)
-    pin_const = cb.pinball(te_cross.y, np.full((n_te, 1), const_q[1]), 0.5)
-    pin_full = cb.pinball(te_cross.y, h_test[..., 1], 0.5)
-    time = np.minimum(te_cross.T_c, data.h_max)
+    h_test = one.quantiles[(kind, "test")]
+    forward, parts = _forward_bottleneck(inputs, kind, two, h_test, index)
+    reverse: dict = {}
+    for c, h in enumerate(inputs.data.horizons):
+        row, losses = _reverse_row(inputs, kind, c, one.results, two, index)
+        reverse[str(int(h))] = row
+        parts[f"reverse/{int(h)}"] = losses["L_A"]
+        parts[f"reverse_w/{int(h)}"] = losses["L_w"]
+    record = {
+        "profile": kind,
+        "forward": forward,
+        "reverse": reverse,
+        "prediction_check": c2_prediction(forward, reverse),
+    }
+    return record, parts
+
+
+def _forward_bottleneck(
+    inputs: JointInputs,
+    kind: str,
+    two: dict,
+    h_test: np.ndarray,
+    index: np.ndarray,
+) -> tuple[dict, dict]:
+    """Return the horizon skill that the allocation outputs retain."""
+    data, cross, cap = inputs.data, inputs.test_cross, inputs.cap
+    median = np.quantile(inputs.train_cross.y, cb.TAUS)[1]
+    pin_const = cb.pinball(cross.y, np.full((len(cross.y), 1), median), 0.5)
+    pin_full = cb.pinball(cross.y, h_test[..., 1], 0.5)
+    time = np.minimum(cross.T_c, data.h_max)
     forward: dict = {
         "target": "Y = ln min(T_c, H_max), oracle hybrid (the WU-0048 "
         "horizon target)",
@@ -1348,20 +1542,20 @@ def c2_profile(
             "constant": float(pin_const.mean()),
             "F": float(pin_full.mean()),
         },
-        "c_index": {"F": cb.harrell_c(time, te_cross.event, h_test[..., 1])[0]},
+        "c_index": {"F": cb.harrell_c(time, cross.event, h_test[..., 1])[0]},
         "single_horizon": {},
     }
-    for name, label in (("fwd", "g"), ("fwdw", "g_w")):
+    parts: dict = {}
+    for name, label, key in (("fwd", "g", ""), ("fwdw", "g_w", "_w")):
         q, crossed, capped = quantile_triplet(
-            [res2[(name, kind, tau)].pred for tau in cb.TAUS], cap
+            [two[(name, kind, tau)].pred for tau in cb.TAUS], cap
         )
-        pin = cb.pinball(te_cross.y, q[..., 1], 0.5)
+        pin = cb.pinball(cross.y, q[..., 1], 0.5)
         rows = retained_rows(pin_const, pin, pin_full, index)
         forward["pinball"][label] = float(pin.mean())
-        forward["c_index"][label] = cb.harrell_c(
-            time, te_cross.event, q[..., 1]
-        )[0]
-        key = "" if name == "fwd" else "_w"
+        forward["c_index"][label] = cb.harrell_c(time, cross.event, q[..., 1])[
+            0
+        ]
         forward[f"retained{key}"] = rows["retained"]
         forward["full_skill"] = rows["full_skill"]
         forward[f"pinball_ratio_bottleneck_over_F{key}"] = cb.ratio_row(
@@ -1370,80 +1564,78 @@ def c2_profile(
         forward[f"n_crossed{key}"], forward[f"n_capped{key}"] = crossed, capped
         parts[f"forward{key}"] = ((pin_const, pin, pin_full), ())
     for c, h in enumerate(data.horizons):
-        raw = res2[("fwd1", kind, c)].pred
-        pin = cb.pinball(te_cross.y, np.minimum(raw, cap), 0.5)
+        raw = two[("fwd1", kind, c)].pred
+        pin = cb.pinball(cross.y, np.minimum(raw, cap), 0.5)
+        rows = retained_rows(pin_const, pin, pin_full, index)
         forward["single_horizon"][str(int(h))] = {
             "horizon": data.horizon_label(int(h)),
             "pinball": float(pin.mean()),
-            "retained": retained_rows(pin_const, pin, pin_full, index)[
-                "retained"
-            ],
+            "retained": rows["retained"],
             "n_capped": int(np.sum(raw > cap)),
         }
+    return forward, parts
 
-    reverse: dict = {}
-    for c, h in enumerate(data.horizons):
-        tr, te = targets[c]
-        moments = tuple(t[k][:, int(h) - 1] for k in ("E_C", "E_P", "C"))
-        errors = None
-        if kind == "deployable":
-            errors = (t["cp_err"][:, :, c], t["plp_err"][:, :, c])
 
-        def score(pred: np.ndarray) -> cb.AllocScore:
-            """Score the allocation ``pred`` at this horizon."""
-            return cb.score_allocation(pred, te, moments, errors)
+def _reverse_row(
+    inputs: JointInputs,
+    kind: str,
+    c: int,
+    res1: dict,
+    res2: dict,
+    index: np.ndarray,
+) -> tuple[dict, dict]:
+    """Return the allocation skill that the horizon outputs retain.
 
-        const = score(np.full((n_te, r), cb.kappa_baseline(tr.kappa, tr.u)))
-        full = score(res1[("g", kind, c, "full")].pred)
-        bott = score(res2[("rev", kind, c)].pred)
-        const_w = score(np.full((n_te, r), float(tr.u.mean())))
-        full_w = score(res1[("gw", kind, c, "full")].pred)
-        bott_w = score(res2[("revw", kind, c)].pred)
-        reference = full.excess if errors is None else full.subst - te.v_star
-        n_eff = cb.guard_sizes(te.kappa, reference)
-        rows = retained_rows(const.mse, bott.mse, full.mse, index, n_eff)
-        rows_w = retained_rows(
-            const_w.excess_w, bott_w.excess_w, full_w.excess_w, index
-        )
-        hkey = str(int(h))
-        parts[f"reverse/{hkey}"] = ((const.mse, bott.mse, full.mse), n_eff)
-        parts[f"reverse_w/{hkey}"] = (
-            (const_w.excess_w, bott_w.excess_w, full_w.excess_w),
-            (),
-        )
-        reverse[hkey] = {
-            "horizon": data.horizon_label(int(h)),
-            "inputs": "h: the three horizon quantile outputs (log steps)",
-            "scoring": "moment form" if errors is None else "realized per draw",
-            "mse": {
-                "constant": float(const.mse.mean()),
-                "F": float(full.mse.mean()),
-                "h": float(bott.mse.mean()),
-            },
-            "L_w": {
-                "constant": float(const_w.excess_w.mean()),
-                "F": float(full_w.excess_w.mean()),
-                "h": float(bott_w.excess_w.mean()),
-            },
-            "n_eff": list(n_eff),
-            "mse_ratio_bottleneck_over_F": cb.ratio_row(
-                bott.mse, full.mse, index, cb.SHAPLEY_LEVEL, n_eff=n_eff
-            ),
-            **rows,
-            "retained_w": rows_w["retained"],
-            "full_skill_w": rows_w["full_skill"],
-            "n_pred_clipped": bott.n_clipped,
-            "n_pred_clipped_w": bott_w.n_clipped,
-            "setting": res2[("rev", kind, c)].setting,
-            "setting_w": res2[("revw", kind, c)].setting,
-        }
-    record = {
-        "profile": kind,
-        "forward": forward,
-        "reverse": reverse,
-        "prediction_check": c2_prediction(forward, reverse),
+    The per-state losses of the ``L_A`` and ``L_w`` rows come with the row of
+    evaluation-horizon column ``c``.
+    """
+    data = inputs.data
+    realized = kind == "deployable"
+    tr, te = inputs.targets[c]
+    shape = (len(te.u), data.n_draws if realized else 1)
+
+    def score(pred: np.ndarray) -> cb.AllocScore:
+        return _horizon_score(inputs, pred, c, realized)
+
+    const = score(np.full(shape, cb.kappa_baseline(tr.kappa, tr.u)))
+    full = score(res1[("g", kind, c, "full")].pred)
+    bott = score(res2[("rev", kind, c)].pred)
+    const_w = score(np.full(shape, float(tr.u.mean())))
+    full_w = score(res1[("gw", kind, c, "full")].pred)
+    bott_w = score(res2[("revw", kind, c)].pred)
+    n_eff = cb.guard_sizes(
+        te.kappa, full.subst - te.v_star if realized else full.excess
+    )
+    losses = (const.mse, bott.mse, full.mse)
+    losses_w = (const_w.excess_w, bott_w.excess_w, full_w.excess_w)
+    rows_w = retained_rows(*losses_w, index)
+    row = {
+        "horizon": data.horizon_label(int(data.horizons[c])),
+        "inputs": "h: the three horizon quantile outputs (log steps)",
+        "scoring": "realized per draw" if realized else "moment form",
+        "mse": {
+            "constant": float(const.mse.mean()),
+            "F": float(full.mse.mean()),
+            "h": float(bott.mse.mean()),
+        },
+        "L_w": {
+            "constant": float(const_w.excess_w.mean()),
+            "F": float(full_w.excess_w.mean()),
+            "h": float(bott_w.excess_w.mean()),
+        },
+        "n_eff": list(n_eff),
+        "mse_ratio_bottleneck_over_F": cb.ratio_row(
+            bott.mse, full.mse, index, cb.SHAPLEY_LEVEL, n_eff=n_eff
+        ),
+        **retained_rows(*losses, index, n_eff),
+        "retained_w": rows_w["retained"],
+        "full_skill_w": rows_w["full_skill"],
+        "n_pred_clipped": bott.n_clipped,
+        "n_pred_clipped_w": bott_w.n_clipped,
+        "setting": res2[("rev", kind, c)].setting,
+        "setting_w": res2[("revw", kind, c)].setting,
     }
-    return record, parts
+    return row, {"L_A": (losses, n_eff), "L_w": (losses_w, ())}
 
 
 def retention_comparison(

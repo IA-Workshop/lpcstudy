@@ -599,163 +599,41 @@ class StateDump:
         TypeError
             If an array is not float64, int, bool or str (``clean``).
         """
-        test = core.splits["test"]
-        m, ev, oracles = test.moments, test.evals, core.oracles["test"]
-        ref = cfg.reference_horizon
-        cols = np.array(cfg.eval_horizons) - 1
         if not np.array_equal(
-            np.asarray(core.horizons)[cols], np.array(cfg.eval_horizons)
+            np.asarray(core.horizons)[np.array(cfg.eval_horizons) - 1],
+            np.array(cfg.eval_horizons),
         ):
             raise ValueError(
                 "the core horizons are not 1..H_max, so the evaluation columns "
                 "are not at h - 1"
             )
-        ref_col = ref - 1
         halves = self._halves[
             (system, float(core.noise), int(core.library_size), True)
         ]
-        out: dict[str, np.ndarray] = {}
-
-        def put(name: str, value: object) -> None:
-            """Store a ``clean`` copy of ``value`` under the key ``name``."""
-            out[name] = clean(name, value)
-
-        put("meta/schema", SCHEMA)
-        put("meta/system", system)
-        put("meta/seed_id", cfg.seed_id)
-        put("meta/preset", cfg.name)
-        put("meta/n_oracle_draws", cfg.n_oracle_draws)
-        put("meta/n_eval_draws", cfg.n_eval_draws)
-        put("meta/steps_per_lyapunov", cfg.steps_per_lyapunov)
-        put("meta/reference_horizon", ref)
-        put("meta/draw_counters", np.array(DRAW_COUNTERS))
-        put("meta/clip_entry_names", np.array(ENTRY_COUNTERS))
-        put("meta/horizons_full", np.asarray(core.horizons))
-        put("meta/allocator_grid", rules.predictor.grid)
-        put("meta/allocator_draws", cfg.allocator_draws)
-        put("meta/core_noise", float(core.noise))
-        put("meta/horizon_threshold", float(cfg.primary_threshold))
-        put("meta/n_test_sweep", cfg.n_test_sweep)
-        put("core/horizons", np.array(cfg.eval_horizons))
-        put("core/ref_index", cfg.eval_horizons.index(ref))
-        for stem, name in HALF_NAMES:
-            put(f"core/{name}", getattr(m, stem)[:, cols])
-            for tag in ("A", "B"):
-                put(f"core/{name}_{tag}", halves[f"{stem}_{tag}"][:, cols])
-        put("core/abs_C", halves["abs_cross"][:, cols])
-        put("core/w_star", oracle_weight(m)[:, cols])
-        for tag in ("A", "B"):
-            half = dataclasses.replace(
-                m, **{stem: halves[f"{stem}_{tag}"] for stem, _ in HALF_NAMES}
-            )
-            put(f"core/w_star_{tag}", oracle_weight(half)[:, cols])
-        put("core/half_n_draws", halves["n_draws"])
-        put("core/eps_s", m.analog_seed)
-        put("core/delta", m.est_seed)
-        put("core/N", m.noise_sens)
-        put("core/nu", oracles.nu)
-        put("core/Lambda_bar", oracles.growth)
-        put("core/d", oracles.local_dim)
-        put("core/g_H_ref", oracles.gains[:, ref - 1])
-        put("core/oracle_state", oracles.handled)
-        put("core/R", ev.distance)
-        profile = deployable_profile(
-            ev, rules.proxies, core.noise, cfg.steps_per_lyapunov
-        )
-        put("core/profile", profile)
-        tree = rules.regimes[rules.chosen_regimes].tree
-        cal_profile = deployable_profile(
-            core.splits["calibration"].evals,
-            rules.proxies,
-            core.noise,
-            cfg.steps_per_lyapunov,
-        )
-        put(
-            "core/a5_leaf",
-            tree.apply(profile.reshape(-1, profile.shape[-1])).reshape(
-                profile.shape[:2]
-            ),
-        )
-        put(
-            "core/a5_leaf_calibration",
-            tree.apply(cal_profile.reshape(-1, cal_profile.shape[-1])).reshape(
-                cal_profile.shape[:2]
-            ),
-        )
-        for rule in ("A2", "A3", "A4", "A5"):
-            put(f"core/weight_href/{rule}", weights[rule][:, :, ref_col])
-        for rule, w in weights.items():
-            err = w * ev.cp_err + (1 - w) * ev.plp_err  # as in score_rules
-            sq = err**2
-            put(
-                f"core/state_mse/{rule}",
-                np.stack([sq[:, :, c].mean(axis=1) for c in cols], axis=1),
-            )
-            if not np.array_equal(
-                out[f"core/state_mse/{rule}"][:, int(out["core/ref_index"])],
-                scores[rule].state_mse_ref,
-                equal_nan=True,
-            ):
-                raise ValueError(
-                    f"state_mse of {rule} at H_ref differs from the score the "
-                    "verdicts use: a defect of the dump, not a tolerance"
-                )
-        # All three splits, because the cell record of the run pools them.
-        for split in SPLITS:
-            part = core.splits[split]
-            for kind, source in (
-                ("oracle", part.moments),
-                ("eval", part.evals),
-            ):
-                put(f"handling/{split}/{kind}_handled", source.handled)
-                put(
-                    f"handling/{split}/{kind}_clip_entries",
-                    [source.clip_entries[name] for name in ENTRY_COUNTERS],
-                )
-            for kind, source in (
-                ("oracle", part.moments),
-                ("eval", part.evals),
-            ):
-                for name in ("residual", "accepted", "late"):
-                    put(
-                        f"lm/{split}/{kind}_{name}",
-                        getattr(source, f"lm_{name}"),
-                    )
-        for name, value in split_arrays(
-            core, rules, weights, cfg, halves
-        ).items():
-            put(name, value)
-
-        done: set[tuple[float, int]] = set()
+        groups = [
+            _meta_arrays(core, rules, cfg),
+            _core_arrays(core, rules, halves, cfg),
+            _rule_arrays(core, weights, scores, cfg),
+            _record_arrays(core),
+            split_arrays(core, rules, weights, cfg, halves),
+        ]
+        cells: dict[tuple[float, int], object] = {}
         for cell in (*noise_cells.values(), *library_cells.values()):
-            key = (float(cell.noise), int(cell.library_size))
-            if key in done:
-                continue
-            done.add(key)
-            sm = cell.splits["test"].moments
-            n_rows = len(sm.sq_cp)
-            half = self._cell_halves(system, *key, rows=n_rows)
-            hcol = int(np.nonzero(np.asarray(half["horizons"]) == ref)[0][0])
-            group = f"sweep/rho={key[0]:g}|n_lib={key[1]}"
-            put(f"{group}/w_star_href", oracle_weight(sm)[:, sm.at(ref)])
-            put(f"{group}/err_corr_href", sm.err_corr[:, sm.at(ref)])
-            for stem, name in HALF_NAMES:
-                put(f"{group}/{name}", getattr(sm, stem)[:, sm.at(ref)])
-            put(f"{group}/abs_C", half["abs_cross"][:n_rows, hcol])
-            for stem, name in HALF_NAMES:
-                for tag in ("A", "B"):
-                    put(
-                        f"{group}/{name}_{tag}",
-                        half[f"{stem}_{tag}"][:n_rows, hcol],
-                    )
-            put(f"{group}/half_n_draws", half["n_draws"])
-
-        for name, value in self._v4.pop(system).items():
-            put(f"v4/{name}", value)
-        for name, value in self._qn.pop(system).items():
-            put(f"qn/{name}", value)
-        for name, value in self._extra.pop(system).items():
-            put(name, value)
+            cells.setdefault((float(cell.noise), int(cell.library_size)), cell)
+        for key, cell in cells.items():
+            rows = len(cell.splits["test"].moments.sq_cp)
+            half = self._cell_halves(system, *key, rows=rows)
+            groups.append(_sweep_arrays(cell, half, cfg.reference_horizon))
+        groups += [
+            {f"v4/{k}": v for k, v in self._v4.pop(system).items()},
+            {f"qn/{k}": v for k, v in self._qn.pop(system).items()},
+            self._extra.pop(system),
+        ]
+        out = {
+            name: clean(name, value)
+            for group in groups
+            for name, value in group.items()
+        }
         for key in [k for k in self._halves if k[0] == system]:
             del self._halves[key]
         return out
@@ -780,6 +658,161 @@ class StateDump:
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez(path, **arrays)
         return path.stat().st_size
+
+
+def _meta_arrays(core, rules, cfg: StudyConfig) -> dict[str, object]:
+    """Return the ``meta/`` group: the settings that a reader needs."""
+    return {
+        "meta/schema": SCHEMA,
+        "meta/system": core.system,
+        "meta/seed_id": cfg.seed_id,
+        "meta/preset": cfg.name,
+        "meta/n_oracle_draws": cfg.n_oracle_draws,
+        "meta/n_eval_draws": cfg.n_eval_draws,
+        "meta/steps_per_lyapunov": cfg.steps_per_lyapunov,
+        "meta/reference_horizon": cfg.reference_horizon,
+        "meta/draw_counters": np.array(DRAW_COUNTERS),
+        "meta/clip_entry_names": np.array(ENTRY_COUNTERS),
+        "meta/horizons_full": np.asarray(core.horizons),
+        "meta/allocator_grid": rules.predictor.grid,
+        "meta/allocator_draws": cfg.allocator_draws,
+        "meta/core_noise": float(core.noise),
+        "meta/horizon_threshold": float(cfg.primary_threshold),
+        "meta/n_test_sweep": cfg.n_test_sweep,
+    }
+
+
+def _core_arrays(
+    core, rules, halves: dict[str, np.ndarray], cfg: StudyConfig
+) -> dict[str, object]:
+    """Return the ``core/`` arrays that no rule weight enters."""
+    test = core.splits["test"]
+    m, ev, oracles = test.moments, test.evals, core.oracles["test"]
+    ref = cfg.reference_horizon
+    cols = np.array(cfg.eval_horizons) - 1
+    out: dict[str, object] = {
+        "core/horizons": np.array(cfg.eval_horizons),
+        "core/ref_index": cfg.eval_horizons.index(ref),
+    }
+    for stem, name in HALF_NAMES:
+        out[f"core/{name}"] = getattr(m, stem)[:, cols]
+        for tag in ("A", "B"):
+            out[f"core/{name}_{tag}"] = halves[f"{stem}_{tag}"][:, cols]
+    out["core/abs_C"] = halves["abs_cross"][:, cols]
+    out["core/w_star"] = oracle_weight(m)[:, cols]
+    for tag in ("A", "B"):
+        half = dataclasses.replace(
+            m, **{stem: halves[f"{stem}_{tag}"] for stem, _ in HALF_NAMES}
+        )
+        out[f"core/w_star_{tag}"] = oracle_weight(half)[:, cols]
+    profile, cal_profile = (
+        deployable_profile(
+            evals, rules.proxies, core.noise, cfg.steps_per_lyapunov
+        )
+        for evals in (ev, core.splits["calibration"].evals)
+    )
+    tree = rules.regimes[rules.chosen_regimes].tree
+    out.update(
+        {
+            "core/half_n_draws": halves["n_draws"],
+            "core/eps_s": m.analog_seed,
+            "core/delta": m.est_seed,
+            "core/N": m.noise_sens,
+            "core/nu": oracles.nu,
+            "core/Lambda_bar": oracles.growth,
+            "core/d": oracles.local_dim,
+            "core/g_H_ref": oracles.gains[:, ref - 1],
+            "core/oracle_state": oracles.handled,
+            "core/R": ev.distance,
+            "core/profile": profile,
+            "core/a5_leaf": _leaf_ids(tree, profile),
+            "core/a5_leaf_calibration": _leaf_ids(tree, cal_profile),
+        }
+    )
+    return out
+
+
+def _leaf_ids(tree, profile: np.ndarray) -> np.ndarray:
+    """Return the A5 tree leaf of every (state, draw) pair of a profile."""
+    flat = profile.reshape(-1, profile.shape[-1])
+    return tree.apply(flat).reshape(profile.shape[:2])
+
+
+def _rule_arrays(
+    core, weights: dict[str, np.ndarray], scores: dict, cfg: StudyConfig
+) -> dict[str, np.ndarray]:
+    """Return the rule weights at ``H_ref`` and the per-state MSE per rule.
+
+    Raises
+    ------
+    ValueError
+        If the MSE of a rule at ``H_ref`` differs from the score that the
+        verdicts use.
+    """
+    ev = core.splits["test"].evals
+    cols = np.array(cfg.eval_horizons) - 1
+    ref_index = cfg.eval_horizons.index(cfg.reference_horizon)
+    out = {
+        f"core/weight_href/{rule}": weights[rule][
+            :, :, cfg.reference_horizon - 1
+        ]
+        for rule in ("A2", "A3", "A4", "A5")
+    }
+    for rule, w in weights.items():
+        err = w * ev.cp_err + (1 - w) * ev.plp_err  # as in score_rules
+        sq = err**2
+        mse = np.stack([sq[:, :, c].mean(axis=1) for c in cols], axis=1)
+        if not np.array_equal(
+            mse[:, ref_index], scores[rule].state_mse_ref, equal_nan=True
+        ):
+            raise ValueError(
+                f"state_mse of {rule} at H_ref differs from the score the "
+                "verdicts use: a defect of the dump, not a tolerance"
+            )
+        out[f"core/state_mse/{rule}"] = mse
+    return out
+
+
+def _record_arrays(core) -> dict[str, object]:
+    """Return the ``handling/`` and ``lm/`` groups of the core cell.
+
+    All three splits are present, because the cell record of the run pools
+    them.
+    """
+    out: dict[str, object] = {}
+    for split in SPLITS:
+        part = core.splits[split]
+        for kind, source in (("oracle", part.moments), ("eval", part.evals)):
+            out[f"handling/{split}/{kind}_handled"] = source.handled
+            out[f"handling/{split}/{kind}_clip_entries"] = [
+                source.clip_entries[name] for name in ENTRY_COUNTERS
+            ]
+            for name in ("residual", "accepted", "late"):
+                out[f"lm/{split}/{kind}_{name}"] = getattr(source, f"lm_{name}")
+    return out
+
+
+def _sweep_arrays(
+    cell, halves: dict[str, np.ndarray], ref: int
+) -> dict[str, object]:
+    """Return the ``sweep/`` arrays of one cell at the reference horizon."""
+    m = cell.splits["test"].moments
+    n_rows, col = len(m.sq_cp), m.at(ref)
+    half_col = int(np.nonzero(np.asarray(halves["horizons"]) == ref)[0][0])
+    group = f"sweep/rho={float(cell.noise):g}|n_lib={int(cell.library_size)}"
+    out: dict[str, object] = {
+        f"{group}/w_star_href": oracle_weight(m)[:, col],
+        f"{group}/err_corr_href": m.err_corr[:, col],
+        f"{group}/abs_C": halves["abs_cross"][:n_rows, half_col],
+        f"{group}/half_n_draws": halves["n_draws"],
+    }
+    for stem, name in HALF_NAMES:
+        out[f"{group}/{name}"] = getattr(m, stem)[:, col]
+        for tag in ("A", "B"):
+            out[f"{group}/{name}_{tag}"] = halves[f"{stem}_{tag}"][
+                :n_rows, half_col
+            ]
+    return out
 
 
 def split_arrays(

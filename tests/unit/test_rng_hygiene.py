@@ -36,9 +36,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lpcstudy.h1 import H1D_REPORTED, H1D_TESTED
 from lpcstudy.config import FULL
 from lpcstudy.data import SPLITS, make_rng
+from lpcstudy.h1 import H1D_REPORTED, H1D_TESTED
 
 PACKAGE = Path(__file__).resolve().parents[2] / "lpcstudy"
 
@@ -61,7 +61,7 @@ PAIRINGS = {
         ("clip_sensitivity.py", "h1b_part"),
     },  # the clip recomputation
     ("bootstrap", "H2b-noise"): {
-        ("h2.py", "h2b_knob_response"),
+        ("h2.py", "_noise_part"),
         ("clip_sensitivity.py", "h2b_noise_part"),
     },
     ("bootstrap", "H2c"): {
@@ -73,7 +73,7 @@ PAIRINGS = {
         ("experiments.py", "_perturbation_scale_variant"),
     },  # H2a(ii), its variants
     ("h2b-library-change", "f'{rho:g}'"): {
-        ("h2.py", "h2b_knob_response"),
+        ("h2.py", "_library_change"),
         ("clip_sensitivity.py", "h2b_library_part"),
     },
     ("bootstrap", "Q-N"): {

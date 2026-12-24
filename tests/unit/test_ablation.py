@@ -47,11 +47,11 @@ from lpcstudy.allocation import (
     log_scale_fit,
     state_horizon_target,
 )
-from lpcstudy.qn import qn_profile_block
 from lpcstudy.config import SMOKE
 from lpcstudy.data import make_rng
 from lpcstudy.ensemble import EnsembleMoments, EvaluationDraws
 from lpcstudy.oracle import oracle_weight
+from lpcstudy.qn import qn_profile_block
 from lpcstudy.records import FittedRules, SplitData
 from lpcstudy.rules import fit_regime_maps
 from lpcstudy.scoring import rule_weights, score_rules

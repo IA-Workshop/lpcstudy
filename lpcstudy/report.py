@@ -22,6 +22,7 @@ uncertainty budget) are in ``budget``.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import matplotlib
@@ -35,9 +36,9 @@ from .allocation import RULE_LABELS  # noqa: E402
 from .budget import (  # noqa: E402
     budget_lines,
     caption_figure,
-    level_text,
     figure_caption_lines,
     interval_label_lines,
+    level_text,
     qoi_declaration_lines,
     v4_label_line,
 )
@@ -51,8 +52,7 @@ from .identifiers import (  # noqa: E402
     Hypothesis,
     check_keys,
 )
-from .statistics import overall_verdict  # noqa: E402
-from .statistics import V3_SYSTEMS  # noqa: E402
+from .statistics import V3_SYSTEMS, overall_verdict  # noqa: E402
 
 # Line colors of the figure series, in plot order (hex RGB).
 SERIES = [
@@ -340,6 +340,204 @@ def _verdict_text(res: dict) -> str:
     return f"{res['verdict']}{reason}"
 
 
+def _h1a_numbers(r: dict) -> str:
+    """Format the fitted inverse dimensions and their ratios."""
+    parts = [
+        f"rho={k}: 1/d (n_lib fit)={_fmt(v['fitted_inverse_dim'])}, "
+        f"ratio {_fmt(v['ratio'])} [{_fmt(v['ratio_ci'][0])}, "
+        f"{_fmt(v['ratio_ci'][1])}] {_verdict_text(v)}"
+        for k, v in r["by_noise"].items()
+    ]
+    reference = _fmt(r["inverse_dim_reference"])
+    return "; ".join(parts) + f" (1/d_LB={reference})"
+
+
+def _h1b_numbers(r: dict) -> str:
+    """Format the seed-amplifier slopes."""
+    plp = r["PLP"]
+    return (
+        f"CP {_fmt(r['CP']['slope'])}, PLP {_fmt(plp['slope'])} "
+        f"[{_fmt(plp['ci'][0])}, {_fmt(plp['ci'][1])}]: "
+        f"{_verdict_text(r)}"
+    )
+
+
+def _h1c_numbers(r: dict) -> str:
+    """Format the median horizon ratios."""
+    plp, cp = r["PLP"], r["CP"]
+    return (
+        f"PLP {_fmt(plp.get('median_ratio'))} "
+        f"{_interval(plp.get('ci'))}: {_verdict_text(r)}; "
+        f"CP {_fmt(cp.get('median_ratio'))} "
+        f"{_interval(cp.get('ci'))} (reported, no verdict)"
+    )
+
+
+def _h1d_numbers(r: dict) -> str:
+    """Format the proxy rank correlations."""
+    s = {name: row["spearman"] for name, row in r["rows"].items()}
+    return (
+        f"eps {_fmt(s['analog_seed'], 2)}, "
+        f"delta {_fmt(s['estimation_seed'], 2)}, "
+        f"Lambda {_fmt(s['growth'], 2)}, N {_fmt(s['nhat'], 2)}: "
+        f"{_verdict_text(r)}"
+    )
+
+
+def _qn_numbers(r: dict) -> str:
+    """Format the noise-redundancy gains."""
+
+    def block(profile: str, target: str) -> str:
+        d = r[profile][target]
+        interval = f"[{_fmt(d['ci'][0], 2)}, {_fmt(d['ci'][1], 2)}]"
+        delta = f"dR2 {_fmt(d['delta_r2'], 2)} {interval}"
+        if "reading" in d:
+            return f"{d['reading']} ({delta})"
+        return delta
+
+    primary, deployable = r["primary"], r["deployable"]
+    return (
+        f"{primary}: interior {block(primary, 'logit_w_interior')}, "
+        f"w*=0 {block(primary, 'w_zero_indicator')}, "
+        f"log T {block(primary, 'log_horizon')}; "
+        f"deployable interior "
+        f"{deployable['logit_w_interior']['reading']}, "
+        f"w*=0 {deployable['w_zero_indicator']['reading']} "
+        f"(w*=0: {r['n_w_zero']}, w*=1: {r['n_w_one']})"
+    )
+
+
+def _h2a_numbers(r: dict) -> str:
+    """Format both parts of the separation test."""
+    two = r["part_ii"]
+    zero, interior = two["zero"], two["interior"]
+    return (
+        f"(i) {r['part_i_verdict']}: "
+        f"range {_fmt(r['median_range'])} "
+        f"(CI hi {_fmt(r['range_ci'][1])}, "
+        f"n={r['n_eligible_states']}); "
+        f"(ii) {r['part_ii_verdict']}: partial r zero "
+        f"{_fmt(zero['partial_corr'], 2)} "
+        f"[{_fmt(zero['ci'][0], 2)}, {_fmt(zero['ci'][1], 2)}], "
+        f"interior {_fmt(interior['partial_corr'], 2)} "
+        f"[{_fmt(interior['ci'][0], 2)}, "
+        f"{_fmt(interior['ci'][1], 2)}] "
+        f"(w*=0: {r['n_w_zero']}, w*=1: {r['n_w_one']})"
+    )
+
+
+def _h2b_numbers(r: dict) -> str:
+    """Format the noise and library responses of the weight."""
+    change = r["library_change"]
+    return (
+        f"rho rank corr {_fmt(r['noise']['mean_state_spearman'], 2)};"
+        f" n_lib 10^3->10^4 change {_fmt(change['mean_change'], 2)} "
+        f"{_interval(change['ci'], 2)}: {_verdict_text(r)}"
+    )
+
+
+def _h2c_numbers(r: dict) -> str:
+    """Format the gains of the state-dependent rule."""
+    best = f"A4_minus_{r['best_single']}"
+
+    def part(p: dict) -> str:
+        return (
+            f"{_fmt(p['mean'], 3)} {_interval(p['ci'])} "
+            f"({_fmt(100 * p['relative'], 3)}%) {_verdict_text(p)}"
+        )
+
+    oracle_gain = _fmt(100 * r["A4o_minus_A2"]["relative"], 3)
+    return (
+        f"A4-A2 {part(r['A4_minus_A2'])}; "
+        f"A4-{r['best_single']} {part(r[best])}; "
+        f"A4o-A2 {oracle_gain}% (reported): {_verdict_text(r)}"
+    )
+
+
+def _h2d_numbers(r: dict) -> str:
+    """Format the excess of A4 over A3."""
+    return (
+        f"A4/A3-1 = {_fmt(100 * r['in_distribution_excess'], 3)}% "
+        f"[{_fmt(100 * r['ci'][0], 3)}, "
+        f"{_fmt(100 * r['ci'][1], 3)}]%: {_verdict_text(r)}"
+    )
+
+
+def _gain_bound_numbers(r: dict) -> str:
+    """Format the share of states within the gain bound, with the screens."""
+    # A result without the counts raises KeyError. No count is hidden.
+    out = r["n_screened_out"]
+    screens = (
+        f" of {r['n_total_states']}; screened out: "
+        f"growth<=0 {out['growth_nonpositive']}, "
+        f"censored {out['censored_single_forecaster']}, "
+        f"covariance<0 {out['negative_covariance']}"
+    )
+    return (
+        f"within bound {_fmt(r['fraction_within_bound'], 3)} "
+        f"(n={r['n_states']}{screens}, "
+        f"max gain {_fmt(r['max_gain_lyapunov'], 2)} LT)"
+    )
+
+
+def _h2e_numbers(r: dict) -> str:
+    """Format the change of the error correlation per noise level."""
+    changes = "; ".join(
+        f"rho={k}: median change {_fmt(v['median_change'], 2)} "
+        f"{_interval(v['ci'], 2)}"
+        for k, v in r["by_noise"].items()
+    )
+    return changes + f": {_verdict_text(r)}"
+
+
+def _h3a_numbers(r: dict) -> str:
+    """Format the log-rank result and the spread within regimes."""
+    holm = r["logrank_p_holm"]
+    return (
+        f"K={r['chosen_K']}: largest Holm p "
+        f"{_fmt(max(holm) if holm else None, 3)}, "
+        f"IQR {_fmt(r['iqr_lt_mean'], 2)} LT: {_verdict_text(r)}"
+    )
+
+
+def _h3b_numbers(r: dict) -> str:
+    """Format the importances of the growth rate."""
+    w, d = r["weight_lambda"], r["D"]
+    return (
+        f"Lambda imp: weight {_fmt(w['importance'], 2)} "
+        f"{_interval(w['ci'], 2)}, "
+        f"D {_fmt(d['value'], 2)} {_interval(d['ci'], 2)}, "
+        f"stability {_fmt(r['stability'], 2)}: {_verdict_text(r)}"
+    )
+
+
+def _h3c_numbers(r: dict) -> str:
+    """Format the error ratio of A5 to A4."""
+    return (
+        f"A5/A4 {_fmt(r['A5_over_A4_mse'], 4)} "
+        f"{_interval(r['ci'], 4)}: {_verdict_text(r)}"
+    )
+
+
+_KEY_NUMBERS: dict[str, Callable[[dict], str]] = {
+    "H1a": _h1a_numbers,
+    "H1b": _h1b_numbers,
+    "H1c": _h1c_numbers,
+    "H1d": _h1d_numbers,
+    "Q-N": _qn_numbers,
+    "H2a": _h2a_numbers,
+    "H2b": _h2b_numbers,
+    "H2c": _h2c_numbers,
+    "H2d": _h2d_numbers,
+    "gain_bound": _gain_bound_numbers,
+    "H2e": _h2e_numbers,
+    "H3a": _h3a_numbers,
+    "H3b": _h3b_numbers,
+    "H3c": _h3c_numbers,
+}
+"""The formatter of each hypothesis-table key: it only formats stored numbers."""
+
+
 def _key_number(key: str, res: dict) -> str:
     """Return a one-line summary of the numbers of one result of one system.
 
@@ -359,149 +557,9 @@ def _key_number(key: str, res: dict) -> str:
         The text of one cell of the verdict table, or "" for an unknown
         key.
     """
-    r = res[key]
-    match key:
-        case "H1a":
-            parts = [
-                f"rho={k}: 1/d (n_lib fit)={_fmt(v['fitted_inverse_dim'])}, "
-                f"ratio {_fmt(v['ratio'])} [{_fmt(v['ratio_ci'][0])}, "
-                f"{_fmt(v['ratio_ci'][1])}] {_verdict_text(v)}"
-                for k, v in r["by_noise"].items()
-            ]
-            reference = _fmt(r["inverse_dim_reference"])
-            return "; ".join(parts) + f" (1/d_LB={reference})"
-        case "H1b":
-            plp = r["PLP"]
-            return (
-                f"CP {_fmt(r['CP']['slope'])}, PLP {_fmt(plp['slope'])} "
-                f"[{_fmt(plp['ci'][0])}, {_fmt(plp['ci'][1])}]: "
-                f"{_verdict_text(r)}"
-            )
-        case "H1c":
-            plp, cp = r["PLP"], r["CP"]
-            return (
-                f"PLP {_fmt(plp.get('median_ratio'))} "
-                f"{_interval(plp.get('ci'))}: {_verdict_text(r)}; "
-                f"CP {_fmt(cp.get('median_ratio'))} "
-                f"{_interval(cp.get('ci'))} (reported, no verdict)"
-            )
-        case "H1d":
-            s = {name: row["spearman"] for name, row in r["rows"].items()}
-            return (
-                f"eps {_fmt(s['analog_seed'], 2)}, "
-                f"delta {_fmt(s['estimation_seed'], 2)}, "
-                f"Lambda {_fmt(s['growth'], 2)}, N {_fmt(s['nhat'], 2)}: "
-                f"{_verdict_text(r)}"
-            )
-        case "Q-N":
-
-            def block(profile: str, target: str) -> str:
-                """Return the reading and delta R^2 of one target."""
-                d = r[profile][target]
-                interval = f"[{_fmt(d['ci'][0], 2)}, {_fmt(d['ci'][1], 2)}]"
-                delta = f"dR2 {_fmt(d['delta_r2'], 2)} {interval}"
-                if "reading" in d:
-                    return f"{d['reading']} ({delta})"
-                return delta
-
-            primary, deployable = r["primary"], r["deployable"]
-            return (
-                f"{primary}: interior {block(primary, 'logit_w_interior')}, "
-                f"w*=0 {block(primary, 'w_zero_indicator')}, "
-                f"log T {block(primary, 'log_horizon')}; "
-                f"deployable interior "
-                f"{deployable['logit_w_interior']['reading']}, "
-                f"w*=0 {deployable['w_zero_indicator']['reading']} "
-                f"(w*=0: {r['n_w_zero']}, w*=1: {r['n_w_one']})"
-            )
-        case "H2a":
-            two = r["part_ii"]
-            zero, interior = two["zero"], two["interior"]
-            return (
-                f"(i) {r['part_i_verdict']}: "
-                f"range {_fmt(r['median_range'])} "
-                f"(CI hi {_fmt(r['range_ci'][1])}, "
-                f"n={r['n_eligible_states']}); "
-                f"(ii) {r['part_ii_verdict']}: partial r zero "
-                f"{_fmt(zero['partial_corr'], 2)} "
-                f"[{_fmt(zero['ci'][0], 2)}, {_fmt(zero['ci'][1], 2)}], "
-                f"interior {_fmt(interior['partial_corr'], 2)} "
-                f"[{_fmt(interior['ci'][0], 2)}, "
-                f"{_fmt(interior['ci'][1], 2)}] "
-                f"(w*=0: {r['n_w_zero']}, w*=1: {r['n_w_one']})"
-            )
-        case "H2b":
-            change = r["library_change"]
-            return (
-                f"rho rank corr {_fmt(r['noise']['mean_state_spearman'], 2)};"
-                f" n_lib 10^3->10^4 change {_fmt(change['mean_change'], 2)} "
-                f"{_interval(change['ci'], 2)}: {_verdict_text(r)}"
-            )
-        case "H2c":
-            best = f"A4_minus_{r['best_single']}"
-
-            def part(p: dict) -> str:
-                """Return the mean, interval, gain and verdict of a part."""
-                return (
-                    f"{_fmt(p['mean'], 3)} {_interval(p['ci'])} "
-                    f"({_fmt(100 * p['relative'], 3)}%) {_verdict_text(p)}"
-                )
-
-            oracle_gain = _fmt(100 * r["A4o_minus_A2"]["relative"], 3)
-            return (
-                f"A4-A2 {part(r['A4_minus_A2'])}; "
-                f"A4-{r['best_single']} {part(r[best])}; "
-                f"A4o-A2 {oracle_gain}% (reported): {_verdict_text(r)}"
-            )
-        case "H2d":
-            return (
-                f"A4/A3-1 = {_fmt(100 * r['in_distribution_excess'], 3)}% "
-                f"[{_fmt(100 * r['ci'][0], 3)}, "
-                f"{_fmt(100 * r['ci'][1], 3)}]%: {_verdict_text(r)}"
-            )
-        case "gain_bound":
-            # A result without the counts raises KeyError. No count is
-            # hidden.
-            out = r["n_screened_out"]
-            screens = (
-                f" of {r['n_total_states']}; screened out: "
-                f"growth<=0 {out['growth_nonpositive']}, "
-                f"censored {out['censored_single_forecaster']}, "
-                f"covariance<0 {out['negative_covariance']}"
-            )
-            return (
-                f"within bound {_fmt(r['fraction_within_bound'], 3)} "
-                f"(n={r['n_states']}{screens}, "
-                f"max gain {_fmt(r['max_gain_lyapunov'], 2)} LT)"
-            )
-        case "H2e":
-            changes = "; ".join(
-                f"rho={k}: median change {_fmt(v['median_change'], 2)} "
-                f"{_interval(v['ci'], 2)}"
-                for k, v in r["by_noise"].items()
-            )
-            return changes + f": {_verdict_text(r)}"
-        case "H3a":
-            holm = r["logrank_p_holm"]
-            return (
-                f"K={r['chosen_K']}: largest Holm p "
-                f"{_fmt(max(holm) if holm else None, 3)}, "
-                f"IQR {_fmt(r['iqr_lt_mean'], 2)} LT: {_verdict_text(r)}"
-            )
-        case "H3b":
-            w, d = r["weight_lambda"], r["D"]
-            return (
-                f"Lambda imp: weight {_fmt(w['importance'], 2)} "
-                f"{_interval(w['ci'], 2)}, "
-                f"D {_fmt(d['value'], 2)} {_interval(d['ci'], 2)}, "
-                f"stability {_fmt(r['stability'], 2)}: {_verdict_text(r)}"
-            )
-        case "H3c":
-            return (
-                f"A5/A4 {_fmt(r['A5_over_A4_mse'], 4)} "
-                f"{_interval(r['ci'], 4)}: {_verdict_text(r)}"
-            )
-    return ""
+    result = res[key]
+    formatter = _KEY_NUMBERS.get(key)
+    return "" if formatter is None else formatter(result)
 
 
 def _cell(value: object) -> str:
@@ -1756,6 +1814,19 @@ def ablation_lines(results: dict, systems: list[str]) -> list[str]:
         "failed. MSE ratios are read by the table of M-2 (WU-0041b: margin "
         "1.05, closed; \"substantial\" needs a lower bound above 1.05); ΔR² "
         "and Shapley shares by the Q-N table of v3 section 7.",
+    ]
+    return [
+        *lines,
+        *_coefficient_lines(blocks),
+        *_condition_lines(blocks),
+        *_regime_ablation_lines(blocks),
+    ]
+
+
+def _coefficient_lines(blocks: dict[str, dict]) -> list[str]:
+    """Return table (a): the A4 coefficient variants, per system."""
+    first = next(iter(blocks.values()))
+    lines = [
         "",
         "### A4 coefficients: r = MSE(variant) / MSE(A4), paired block "
         f"bootstrap, level {level_text(first['A4_coefficients']['level'])}",
@@ -1765,7 +1836,7 @@ def ablation_lines(results: dict, systems: list[str]) -> list[str]:
         "floored entries (zero, refit) |",
         "|---|---|---|---|---|---|---|---|",
     ]
-    for s in with_block:
+    for s in blocks:
         a4 = blocks[s]["A4_coefficients"]
         for key, label in ABLATION_COEFFICIENTS.items():
             fit = a4["coefficients"][key]
@@ -1783,7 +1854,7 @@ def ablation_lines(results: dict, systems: list[str]) -> list[str]:
             )
     reproduced = ", ".join(
         f"{s} {_yes(blocks[s]['A4_coefficients']['full']['reproduces_A4'])}"
-        for s in with_block
+        for s in blocks
     )
     lines += [
         "",
@@ -1793,7 +1864,13 @@ def ablation_lines(results: dict, systems: list[str]) -> list[str]:
         "identifiable\" (M-2). A4 rescored with its fitted "
         f"coefficients reproduces the stored A4 bitwise: {reproduced}.",
     ]
-    profile = first["profile_conditions"]
+    return lines
+
+
+def _condition_lines(blocks: dict[str, dict]) -> list[str]:
+    """Return tables (b1) and (b2): leave-one-out rows and Shapley shares."""
+    lines: list[str] = []
+    profile = next(iter(blocks.values()))["profile_conditions"]
     for title, rows, key in (
         ("(b1) leave-one-out ΔR²_X", "leave_one_out", "delta_r2"),
         ("(b2) Shapley share φ_X", "shapley", "share"),
@@ -1806,7 +1883,7 @@ def ablation_lines(results: dict, systems: list[str]) -> list[str]:
             "| System | Profile | Target | R | O | I | N |",
             "|---|---|---|---|---|---|---|",
         ]
-        for s in with_block:
+        for s in blocks:
             block = blocks[s]["profile_conditions"]
             for kind in ("oracle", "deployable"):
                 for target, label in ABLATION_TARGETS.items():
@@ -1819,17 +1896,25 @@ def ablation_lines(results: dict, systems: list[str]) -> list[str]:
                     lines.append(f"| {s} | {kind} | {label} | {cells} |")
     gap = max(
         abs(t["shapley_sum"] - t["r2_full_minus_empty"])
-        for s in with_block
+        for s in blocks
         for kind in ("oracle", "deployable")
         for t in blocks[s]["profile_conditions"][kind].values()
     )
-    a5_level = level_text(first["A5_without_condition"]["level"])
     lines += [
         "",
         "Shapley shares are over the 16 subsets, the empty one being the "
         "training-mean predictor; they sum to R²(F) − R²(∅) within "
         f"{_fmt(gap, 2)}. The drop-N leave-one-out row is Q-N. They describe "
         "predictive information under fitted models, not causes.",
+    ]
+    return lines
+
+
+def _regime_ablation_lines(blocks: dict[str, dict]) -> list[str]:
+    """Return table (b3): A5 without each condition."""
+    first = next(iter(blocks.values()))
+    a5_level = level_text(first["A5_without_condition"]["level"])
+    lines = [
         "",
         "### A5 without X: r = MSE(A5 without X) / MSE(A5), paired block "
         f"bootstrap, level {a5_level}",
@@ -1837,7 +1922,7 @@ def ablation_lines(results: dict, systems: list[str]) -> list[str]:
         "| System | X | r [CI] reading | K |",
         "|---|---|---|---|",
     ]
-    for s in with_block:
+    for s in blocks:
         a5 = blocks[s]["A5_without_condition"]
         for x, row in a5["without"].items():
             lines.append(
@@ -1846,7 +1931,7 @@ def ablation_lines(results: dict, systems: list[str]) -> list[str]:
     reproduced = ", ".join(
         f"{s} "
         f"{_yes(blocks[s]['A5_without_condition']['full']['reproduces_A5'])}"
-        for s in with_block
+        for s in blocks
     )
     lines += [
         "",
@@ -2086,6 +2171,115 @@ def _save_figure(
     return path
 
 
+def _weight_panel(
+    ax: plt.Axes, system: str, result: dict, config: StudyConfig
+) -> None:
+    """Draw the median and quartiles of the oracle weight."""
+    lt = config.steps_per_lyapunov
+    prof = result["weight_profile"]
+    h = np.array(prof["horizons"]) / lt
+    ax.fill_between(
+        h,
+        prof["q25"],
+        prof["q75"],
+        color=SERIES[0],
+        alpha=0.18,
+        linewidth=0,
+    )
+    ax.plot(h, prof["median"], color=SERIES[0], linewidth=2)
+    ax.axvline(1.0, color=INK_2, linewidth=1, linestyle=":")
+    ax.set(
+        xlabel="Horizon (Lyapunov times)",
+        ylabel="Oracle weight on CP, w*",
+        title=f"{system}: median and IQR of w*(s, H)",
+        ylim=(0, 1),
+    )
+
+
+def _survival_panel(
+    ax: plt.Axes, system: str, result: dict, config: StudyConfig
+) -> None:
+    """Draw the Kaplan-Meier curves of the plotted rules."""
+    lt = config.steps_per_lyapunov
+    curves = result["km_curves"]
+    for color, rule in zip(SERIES, PLOTTED_RULES):
+        if rule in curves:
+            ax.step(
+                np.arange(1, len(curves[rule]) + 1) / lt,
+                curves[rule],
+                where="post",
+                color=color,
+                linewidth=1.6,
+                label=rule,
+            )
+    ax.set(
+        xlabel="Horizon (Lyapunov times)",
+        ylabel="Pr(T > H)",
+        title=f"{system}: realized horizons, theta={config.primary_threshold:g}",
+    )
+    ax.legend(frameon=False, fontsize=7, ncol=2, labelcolor=INK_2)
+
+
+def _regret_panel(
+    ax: plt.Axes, system: str, result: dict, config: StudyConfig
+) -> None:
+    """Draw the regret against the number of regimes."""
+    curve = result["regime_curve"]["regret_ratio_by_K"]
+    ks = np.array(sorted(map(int, curve)))
+    ax.semilogx(
+        ks,
+        [100 * curve[str(k)] for k in ks],
+        color=SERIES[0],
+        linewidth=2,
+        marker="o",
+        markersize=5,
+    )
+    ax.axhline(5.0, color=INK_2, linewidth=1, linestyle=":")
+    ax.set_xticks(ks)
+    ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%d"))
+    ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    ax.set_ylim(bottom=0)
+    ax.set(
+        xlabel="Number of regimes K",
+        ylabel="Regret (% of best-single MSE)",
+        title=f"{system}: abstraction regret (dotted: 5% criterion)",
+    )
+
+
+def _library_panel(
+    ax: plt.Axes, system: str, result: dict, config: StudyConfig
+) -> None:
+    """Draw the weight against the library size per noise level."""
+    lib = result["H2b"]["library_curves"]
+    for color, (rho, curve) in zip(SERIES, lib.items()):
+        sizes = np.array([int(n) for n in curve])
+        ax.semilogx(
+            sizes,
+            [v["median"] for v in curve.values()],
+            color=color,
+            linewidth=2,
+            marker="o",
+            markersize=5,
+            label=f"rho = {float(rho) * 100:g}% sigma_x",
+        )
+    ax.set(
+        xlabel="Library size n_lib",
+        ylabel="Median w*(H_ref)",
+        ylim=(0, 1),
+        title=f"{system}: weight vs library size",
+    )
+    ax.legend(frameon=False, fontsize=7, labelcolor=INK_2)
+
+
+_FIGURES: dict[str, Callable[..., None]] = {
+    "separation_weight_vs_horizon.png": _weight_panel,
+    "kaplan_meier_by_rule.png": _survival_panel,
+    "regret_vs_regimes.png": _regret_panel,
+    "knob_response_library.png": _library_panel,
+}
+"""The panel function of each standard figure, by file name."""
+
+
 def make_figures(
     results: dict, config: StudyConfig, out_dir: Path
 ) -> list[Path]:
@@ -2111,109 +2305,14 @@ def make_figures(
         The files that the function wrote.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
-    written = []
-    lt = config.steps_per_lyapunov
     systems = [s for s in config.core_systems if s in results["systems"]]
-
-    fig, axes = _new_figure(len(systems))
-    for ax, s in zip(axes, systems):
-        prof = results["systems"][s]["weight_profile"]
-        h = np.array(prof["horizons"]) / lt
-        ax.fill_between(
-            h,
-            prof["q25"],
-            prof["q75"],
-            color=SERIES[0],
-            alpha=0.18,
-            linewidth=0,
-        )
-        ax.plot(h, prof["median"], color=SERIES[0], linewidth=2)
-        ax.axvline(1.0, color=INK_2, linewidth=1, linestyle=":")
-        ax.set(
-            xlabel="Horizon (Lyapunov times)",
-            ylabel="Oracle weight on CP, w*",
-            title=f"{s}: median and IQR of w*(s, H)",
-            ylim=(0, 1),
-        )
-        _style(ax)
-    written.append(
-        _save_figure(fig, "separation_weight_vs_horizon.png", config, out_dir)
-    )
-
-    fig, axes = _new_figure(len(systems))
-    for ax, s in zip(axes, systems):
-        curves = results["systems"][s]["km_curves"]
-        for color, rule in zip(SERIES, PLOTTED_RULES):
-            if rule in curves:
-                ax.step(
-                    np.arange(1, len(curves[rule]) + 1) / lt,
-                    curves[rule],
-                    where="post",
-                    color=color,
-                    linewidth=1.6,
-                    label=rule,
-                )
-        ax.set(
-            xlabel="Horizon (Lyapunov times)",
-            ylabel="Pr(T > H)",
-            title=f"{s}: realized horizons, theta={config.primary_threshold:g}",
-        )
-        ax.legend(frameon=False, fontsize=7, ncol=2, labelcolor=INK_2)
-        _style(ax)
-    written.append(
-        _save_figure(fig, "kaplan_meier_by_rule.png", config, out_dir)
-    )
-
-    fig, axes = _new_figure(len(systems))
-    for ax, s in zip(axes, systems):
-        curve = results["systems"][s]["regime_curve"]["regret_ratio_by_K"]
-        ks = np.array(sorted(map(int, curve)))
-        ax.semilogx(
-            ks,
-            [100 * curve[str(k)] for k in ks],
-            color=SERIES[0],
-            linewidth=2,
-            marker="o",
-            markersize=5,
-        )
-        ax.axhline(5.0, color=INK_2, linewidth=1, linestyle=":")
-        ax.set_xticks(ks)
-        ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%d"))
-        ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-        ax.set_ylim(bottom=0)
-        ax.set(
-            xlabel="Number of regimes K",
-            ylabel="Regret (% of best-single MSE)",
-            title=f"{s}: abstraction regret (dotted: 5% criterion)",
-        )
-        _style(ax)
-    written.append(_save_figure(fig, "regret_vs_regimes.png", config, out_dir))
-
-    fig, axes = _new_figure(len(systems))
-    for ax, s in zip(axes, systems):
-        lib = results["systems"][s]["H2b"]["library_curves"]
-        for color, (rho, curve) in zip(SERIES, lib.items()):
-            sizes = np.array([int(n) for n in curve])
-            ax.semilogx(
-                sizes,
-                [v["median"] for v in curve.values()],
-                color=color,
-                linewidth=2,
-                marker="o",
-                markersize=5,
-                label=f"rho = {float(rho) * 100:g}% sigma_x",
-            )
-        ax.set(
-            xlabel="Library size n_lib",
-            ylabel="Median w*(H_ref)",
-            ylim=(0, 1),
-            title=f"{s}: weight vs library size",
-        )
-        ax.legend(frameon=False, fontsize=7, labelcolor=INK_2)
-        _style(ax)
-    written.append(
-        _save_figure(fig, "knob_response_library.png", config, out_dir)
-    )
+    written = []
+    for name, draw_panel in _FIGURES.items():
+        fig, axes = _new_figure(len(systems))
+        for ax, system in zip(axes, systems):
+            draw_panel(ax, system, results["systems"][system], config)
+            _style(ax)
+        written.append(_save_figure(fig, name, config, out_dir))
     return written
 
 

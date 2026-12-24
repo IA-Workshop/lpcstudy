@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 
 from . import provenance
-from .config import PRESETS
+from .config import PRESETS, StudyConfig
 from .dump import StateDump
 from .experiments import run_handling, run_robustness, run_system
 from .pipeline import Study
@@ -518,37 +518,7 @@ def main(
             return _refuse(refusal.reason)
     out_dir.mkdir(parents=True, exist_ok=True)
     if args.report_only:
-        results = json.loads((out_dir / "results.json").read_text())
-        stored = results.get("config", {}).get("estimator_refine_steps")
-        if (refine_steps is not None and stored != refine_steps) or (
-            refine_steps is None
-            and stored is not None
-            and stored != config.estimator_refine_steps
-        ):
-            # The report prints the budget from ``config`` (iterative_label).
-            # A mismatch would label the results with the wrong number of
-            # iterations, so refuse and give the reason.
-            return _refuse(
-                "--estimator-refine-steps does not match the budget stored in "
-                "results.json (pass the stored value)"
-            )
-        # ``verdicts`` refuses a results file older than v3 and writes
-        # nothing.
-        try:
-            results["verdicts"] = verdicts(
-                results,
-                config,
-            )
-        except ValueError as stale:
-            print(
-                f"lpcstudy: refused (stale results schema): {stale}",
-                file=sys.stderr,
-            )
-            return REFUSAL_EXIT
-        save_json(results, out_dir / "results.json")
-        write_markdown(results, config, out_dir / "RESULTS.md")
-        make_figures(results, config, out_dir / "figures")
-        return 0
+        return _rewrite_report(config, refine_steps, out_dir)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
@@ -560,35 +530,7 @@ def main(
     log = logging.getLogger("lpcstudy")
     if args.seed_id is None and not args.confirmatory:
         log.info("seed id defaulted to %s", DEFAULT_SEED_ID)
-    log.info(
-        "provenance: seed id %s, commit %s, dirty %s",
-        block["seed_id"],
-        block["commit"],
-        block["dirty"],
-    )
-    if block["git_error"]:
-        log.warning(
-            "git state unavailable, recorded as null: %s",
-            block["git_error"],
-        )
-    missing = [
-        name for name, version in block["packages"].items() if version is None
-    ]
-    if missing:
-        log.warning(
-            "%d package(s) not installed, recorded as null: %s",
-            len(missing),
-            ", ".join(missing),
-        )
-    probe_issues = provenance.probe_errors(block)
-    if probe_issues:
-        log.warning(
-            "%d platform probe failure(s) or fallback(s), recorded in the "
-            "provenance "
-            "block: %s",
-            len(probe_issues),
-            "; ".join(probe_issues),
-        )
+    _log_provenance(log, block)
     start = time.time()
     study = Study(config, out_dir)
     if states_dump:
@@ -621,6 +563,78 @@ def main(
     make_figures(results, config, out_dir / "figures")
     log.info("study finished in %.0fs", results["seconds"])
     return 0
+
+
+def _rewrite_report(
+    config: StudyConfig, refine_steps: int | None, out_dir: Path
+) -> int:
+    """Rewrite the verdicts, the report and the figures of a stored run.
+
+    ``refine_steps`` is the requested number of estimator iterations (None if
+    the option is absent). Returns 0, or 64 after a refusal.
+    """
+    results = json.loads((out_dir / "results.json").read_text())
+    stored = results.get("config", {}).get("estimator_refine_steps")
+    if (refine_steps is not None and stored != refine_steps) or (
+        refine_steps is None
+        and stored is not None
+        and stored != config.estimator_refine_steps
+    ):
+        # The report prints the budget from ``config`` (iterative_label). A
+        # mismatch would label the results with the wrong number of iterations,
+        # so refuse and give the reason.
+        return _refuse(
+            "--estimator-refine-steps does not match the budget stored in "
+            "results.json (pass the stored value)"
+        )
+    try:
+        results["verdicts"] = verdicts(
+            results,
+            config,
+        )  # refuses a pre-v3 file, writes nothing
+    except ValueError as stale:
+        print(
+            f"lpcstudy: refused (stale results schema): {stale}",
+            file=sys.stderr,
+        )
+        return REFUSAL_EXIT
+    save_json(results, out_dir / "results.json")
+    write_markdown(results, config, out_dir / "RESULTS.md")
+    make_figures(results, config, out_dir / "figures")
+    return 0
+
+
+def _log_provenance(log: logging.Logger, block: dict) -> None:
+    """Log the seed id and the commit, and warn about each unknown field."""
+    log.info(
+        "provenance: seed id %s, commit %s, dirty %s",
+        block["seed_id"],
+        block["commit"],
+        block["dirty"],
+    )
+    if block["git_error"]:
+        log.warning(
+            "git state unavailable, recorded as null: %s",
+            block["git_error"],
+        )
+    missing = [
+        name for name, version in block["packages"].items() if version is None
+    ]
+    if missing:
+        log.warning(
+            "%d package(s) not installed, recorded as null: %s",
+            len(missing),
+            ", ".join(missing),
+        )
+    probe_issues = provenance.probe_errors(block)
+    if probe_issues:
+        log.warning(
+            "%d platform probe failure(s) or fallback(s), recorded in the "
+            "provenance "
+            "block: %s",
+            len(probe_issues),
+            "; ".join(probe_issues),
+        )
 
 
 if __name__ == "__main__":
