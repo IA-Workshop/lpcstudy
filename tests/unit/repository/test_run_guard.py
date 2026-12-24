@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-HOOK = Path(__file__).resolve().parents[2] / ".claude/hooks/run_guard.py"
+HOOK = Path(__file__).resolve().parents[3] / ".claude/hooks/run_guard.py"
 
 
 def exit_code(command: str) -> int:

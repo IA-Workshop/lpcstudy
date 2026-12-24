@@ -2,7 +2,7 @@
 
 T5b is the diagnosis test of docs/agent/notes/rq5/plan-t5bde.md, section
 2.3. This module is in the integration tier, because it takes about 23 s.
-The reference and tolerances are as in ``tests/unit/test_rq5_t5b_train.py``.
+The reference and tolerances are as in ``tests/unit/lpcstudy/rq5/test_rq5_t5b_train.py``.
 The Bayes labels are the bit pairs of the construction, computed here,
 independent of the code under test. The LPC macro-F1 is >= 0.95
 (misclassification below 1 % plus a margin for boosting on 1600 states).

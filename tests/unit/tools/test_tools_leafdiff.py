@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 TOOL = ROOT / "tools" / "leafdiff.py"
 _SPEC = importlib.util.spec_from_file_location("leafdiff", TOOL)
 assert _SPEC is not None and _SPEC.loader is not None

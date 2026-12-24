@@ -48,7 +48,7 @@ from lpcstudy.report.verdict_table import verdicts
 
 TAGS = ("procedure:", "level:", "dependence:", "multiplicity:")
 NUMERIC_INTERVAL = re.compile(r"\[-?\d[\d.e+-]*, -?\d[\d.e+-]*\]")
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 DECISIONS = ROOT / "docs" / "agent" / "records" / "decisions.md"
 M2_COVERAGE_LOG = (
     ROOT

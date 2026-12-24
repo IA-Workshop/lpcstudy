@@ -95,7 +95,7 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 TOOL = ROOT / "tools" / "compare_runs.py"
 FIXTURE = ROOT / "tests" / "unit" / "fixtures" / "td_p0p1_parts.json"
 EXTRACT = json.loads(

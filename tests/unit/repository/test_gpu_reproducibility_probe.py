@@ -33,7 +33,7 @@ from pathlib import Path
 import pytest
 
 GPU_TEST = (
-    Path(__file__).resolve().parents[1] / "gpu" / "test_reproducibility.py"
+    Path(__file__).resolve().parents[2] / "gpu" / "test_reproducibility.py"
 )
 MARK = "CUDA_ERROR_NO_DEVICE"
 

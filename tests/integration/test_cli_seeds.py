@@ -3,7 +3,7 @@
 The cases check the rule LPC.PC.7 (seed separation) in
 docs/agent/governance/.
 
-The unit tests in ``tests/unit/test___main__.py`` call ``main`` in the test
+The unit tests in ``tests/unit/lpcstudy/test___main__.py`` call ``main`` in the test
 process. These cases run the real entry point ``main`` in a fresh interpreter,
 with a throwaway ledger in ``tmp_path`` and synthetic seeds, to check what a
 user would see: the exit code and the stderr text. The real ledger and any real
@@ -36,7 +36,7 @@ CONFIRMATORY = "--confirmatory"
 # It refuses the sealed flag on a dirty tree before it reads the commitment.
 # These cases test the commitment and variable refusals, which must not
 # depend on whether the checkout is clean. The tree guard itself
-# is tested in tests/unit/test___main__.py.
+# is tested in tests/unit/lpcstudy/test___main__.py.
 DRIVER = (
     "import sys; from pathlib import Path; from lpcstudy.provenance import git, record; "
     "from lpcstudy.__main__ import main; "

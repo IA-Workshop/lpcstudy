@@ -967,7 +967,7 @@ def test_markdown_lyapunov_section_has_comparisons_convention_and_referent(
     )
     assert (
         "| 0.3286 |" in memo
-        and "within 10% is asserted by `tests/unit/test_data.py::"
+        and "within 10% is asserted by `tests/unit/lpcstudy/test_data.py::"
         "test_lyapunov_cached_matches_published_reference[chua_memo]`" in memo
     )
     assert (

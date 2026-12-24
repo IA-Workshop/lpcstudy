@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 _SPEC = importlib.util.spec_from_file_location(
     "test_impact", ROOT / "tools" / "test_impact.py"
@@ -246,7 +246,9 @@ def test_graph_reads_nested_folders_and_both_packages(tmp_path: Path) -> None:
     """
     for path in ("lpc/__init__", "lpc/b/__init__", "lpc/b/deep", "lpc/b/side"):
         write(tmp_path, f"{path}.py", "")
-    write(tmp_path, "lpc/b/near.py", "from . import side\nfrom .deep import f\n")
+    write(
+        tmp_path, "lpc/b/near.py", "from . import side\nfrom .deep import f\n"
+    )
     write(
         tmp_path,
         "lpcstudy/run/stage.py",
@@ -482,9 +484,7 @@ def test_h_run_issues_one_flagged_command_per_cpu_tier(
     ``mid``), and ``cells`` is a pipeline module (integration).
     """
     write(repo, "lpcstudy/base.py", FILES["lpcstudy/base.py"] + "# edit\n")
-    write(
-        repo, "lpcstudy/cells.py", FILES["lpcstudy/cells.py"] + "# edit\n"
-    )
+    write(repo, "lpcstudy/cells.py", FILES["lpcstudy/cells.py"] + "# edit\n")
     recorder = Recorder(monkeypatch)
     assert (
         tool.main(
@@ -654,11 +654,11 @@ def test_tools_seeds_and_unknown_files(repo: Path) -> None:
     assert sel.tiers["integration"] == []
     assert sel.warnings == [  # changed files are processed in sorted order
         "unmapped file notes.txt: default rule used",
-        "tests/unit/test_seeds.py does not exist "
+        "tests/unit/lpcstudy/test_seeds.py does not exist "
         "(seeds/development_seeds.json)",
         "tests/integration/test_cli_seeds.py does not exist "
         "(seeds/development_seeds.json)",
-        "tools/bar.sh has no test (tests/unit/test_tools_bar.py)",
+        "tools/bar.sh has no test (test_tools_bar.py)",
     ]
 
 
@@ -1073,7 +1073,8 @@ def test_scan_rule_selects_source_scanning_tests_for_any_package_change(
         [UNIT + "test_leaf.py", UNIT + "test_mid.py", *scanning]
     )
     assert all(
-        p in pick(repo, ["lpcstudy/__init__.py"]).tiers["unit"] for p in scanning
+        p in pick(repo, ["lpcstudy/__init__.py"]).tiers["unit"]
+        for p in scanning
     )
     for other in ("tests/unit/test_leaf.py", "tools/foo.py", "docs/x.md"):
         assert not set(scanning) & set(pick(repo, [other]).tiers["unit"]), other
@@ -1094,11 +1095,11 @@ def test_real_tree_selects_the_def_0016_cases() -> None:
     the state fit, and a name rule alone would miss it.
     """
     verdicts = select_real("lpcstudy/statistics/verdicts.py")
-    assert UNIT + "test_identifiers.py" in verdicts.tiers["unit"]
+    assert UNIT + "lpcstudy/test_identifiers.py" in verdicts.tiers["unit"]
     efficiency = select_real("lpcstudy/validation/estimator_efficiency.py")
     assert {
-        UNIT + "test_validation.py",
-        UNIT + "test_identifiers.py",
+        UNIT + "lpcstudy/test_validation.py",
+        UNIT + "lpcstudy/test_identifiers.py",
     } <= set(efficiency.tiers["unit"])
 
 
@@ -1115,7 +1116,7 @@ def test_selection_of_a_plain_module_has_a_reason_for_each_file() -> None:
         *[k for k, found in reference_graph().items() if module in found],
     ]
     selection = select_real("lpc/diagnosis/window_fit.py")
-    assert UNIT + "test_window_fit.py" in selection.tiers["unit"]
+    assert UNIT + "lpc/test_window_fit.py" in selection.tiers["unit"]
     for path in selection.tiers["unit"] + selection.tiers["integration"]:
         text = (ROOT / path).read_text()
         reason = 'glob("*.py")' in text or any(
@@ -1133,13 +1134,19 @@ def test_selection_of_a_plain_module_has_a_reason_for_each_file() -> None:
 def test_rq5_module_selects_only_its_own_test(repo: Path) -> None:
     """Make sure that ``lpcstudy/rq5/<m>.py`` selects its own test.
 
-    Its test is ``tests/unit/test_rq5_<m>.py``. Reference: the mapping in
+    Its test is ``test_rq5_<m>.py`` in any folder of the tier. Reference: the mapping in
     the row for the shared RQ5 code (RQ5-01) of
     docs/agent/notes/rq5/plan-master.md, applied by hand to a synthetic file
     pair. A module without a test file selects nothing and warns. Exact
     equality.
     """
-    write(repo, "tests/unit/test_rq5_store.py", "def test_a():\n    pass\n")
+    write(
+        repo,
+        "tests/unit/lpcstudy/rq5/test_rq5_store.py",
+        "def test_a():\n    pass\n",
+    )
     sel = pick(repo, ["lpcstudy/rq5/store.py", "lpcstudy/rq5/nothing.py"])
-    assert sel.tiers["unit"] == [UNIT + "test_rq5_store.py"]
-    assert any("no test file for lpcstudy/rq5/nothing.py" in w for w in sel.warnings)
+    assert sel.tiers["unit"] == [UNIT + "lpcstudy/rq5/test_rq5_store.py"]
+    assert any(
+        "no test file for lpcstudy/rq5/nothing.py" in w for w in sel.warnings
+    )

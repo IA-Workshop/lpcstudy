@@ -108,6 +108,17 @@ Later studies have their own folders:
 | `error_law/` | Test of the error law of the draft methods version 4 (G1 to G6), used by `tools/error_law.py` |
 | `rq5/` | The RQ5 "Central Fair" experiments. Its files are part of a frozen experiment, so they stay as they are |
 
+## The tests
+
+| Folder | Tests |
+|---|---|
+| `tests/unit/lpc/`, `tests/unit/lpcstudy/` | Fast tests of the two packages |
+| `tests/unit/tools/` | Fast tests of the programs in `tools/` |
+| `tests/unit/repository/` | Rules for the whole repository, such as the direction of the imports and the random streams |
+| `tests/integration/` | Small complete runs |
+| `tests/slow/` | Long simulations of the statistics |
+| `tests/gpu/` | The repeatability check on the GPU |
+
 ## Find a module by its old name
 
 Until December 2026, all modules were in one folder. The archive, the tags and older notes use the old names.

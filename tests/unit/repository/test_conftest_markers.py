@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-REAL_TESTS = Path(__file__).resolve().parents[1]
+REAL_TESTS = Path(__file__).resolve().parents[2]
 PROBE = "def test_probe() -> None:\n    pass\n"
 GPU_CALL = 'import jax\n\n\ndef test_call() -> None:\n    jax.devices("gpu")\n'
 TIERS = ("unit", "integration", "slow", "gpu")

@@ -9,7 +9,7 @@ folder is the only place a tier is decided. Second, it stops any test outside
 ``tests/gpu`` from asking for a GPU, so a quick check on a shared workstation
 can never grab the one GPU that a long study run may be using. The helper
 script ``tools/run_tests.sh`` and the tier tests in
-``tests/unit/test_conftest_markers.py`` rely on these rules (see
+``tests/unit/repository/test_conftest_markers.py`` rely on these rules (see
 DEVELOPMENT_WORKFLOW.md sections 4.1 and 4.5). Read the two ``pytest`` hooks
 at the bottom first; ``tier_of`` is the small helper both of them use.
 """

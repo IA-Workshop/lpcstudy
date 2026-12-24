@@ -29,7 +29,7 @@ from lpcstudy.hypotheses.identifiers import (
     check_keys,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 DECISION_LOG = ROOT / "docs" / "study" / "decision_log_lpc.md"
 PROPOSAL = ROOT / "docs" / "study" / "proposal_and_methods_v3.md"
 PACKAGES = (ROOT / "lpc", ROOT / "lpcstudy")

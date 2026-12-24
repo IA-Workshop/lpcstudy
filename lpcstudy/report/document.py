@@ -120,7 +120,7 @@ def write_markdown(results: dict, config: StudyConfig, path: Path) -> None:
     ]
     # The H3a section comes after the allocation rules. Thus the interval
     # label lines of the verdict table still come before the next heading.
-    # tests/unit/test_budget.py checks this order.
+    # tests/unit/lpcstudy/test_budget.py checks this order.
     h3a_section = h3a_regime_lines(results, systems)
     lines += [*h3a_section, ""] if h3a_section else []
     lines += validation_lines(results, systems, config)
