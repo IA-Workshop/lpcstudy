@@ -1,24 +1,26 @@
-"""Run provenance (LPC.PC.18, LPC.PC.13, LPC.PC.22): what a result came from.
+"""Record the provenance of a run: what each result came from.
 
-"Provenance" means the record of where a result came from. Two runs that print
-the same number are only comparable if we know the code version, the settings,
-the seed id, the library versions and the machine behind each. This module
-collects that record into one dictionary that ``__main__`` stores inside
-``results.json``:
+The *provenance* of a result is the record of its origin. Two runs that
+give the same number are comparable only if the code version, the
+settings, the seed identifier, the library versions and the machine of
+each are known. This module collects that record in one dictionary, the
+*block*, which ``__main__`` writes in ``results.json``:
 
-* ``collect`` builds the block at the start of a run, before any output is
-  written;
-* ``finish`` completes it (end time, wall time, peak memory) before the final
-  save.
+* ``collect`` makes the block at the start of a run, before any output.
+* ``finish`` completes it before the final save: end time, wall time and
+  peak memory.
 
-It also supplies SHA-256 "digests" (``array_digest``, ``index_digest``): short
-fingerprints of an array that change if even one bit of any value changes.
-``data`` and ``networks`` use them to prove that two runs followed the same
-trajectory; ``allocation`` uses the integer version.
+The module also supplies SHA-256 *digests* (``array_digest``,
+``index_digest``). A digest is a short fingerprint of an array that
+changes if one bit of one value changes. ``data`` and ``networks`` use
+them to show that two runs followed the same trajectory. ``allocation``
+uses the integer version.
 
-The block records the seed id and never the confirmatory seed value
-(LPC.PC.7). Nothing here is silent: a git failure is recorded in
-``git_error`` and an uninstalled package as ``null`` (the caller logs both).
+The block records the seed identifier, never the value of the
+confirmatory seed. No failure is silent: ``git_error`` records a git
+failure, and a package that is not installed gets ``null``. The caller logs
+both. See LPC.PC.18 (provenance and determinism) in
+docs/agent/governance/project-constitution.md.
 """
 
 from __future__ import annotations
@@ -40,16 +42,17 @@ from pathlib import Path
 import jax
 import numpy as np
 
-# The next import is needed for its side effect: it maps scipy's OpenBLAS into
-# the process, so ``blas_record`` sees it.
+# Import for the side effect only: it loads the OpenBLAS library of scipy
+# into the process, so that ``blas_record`` finds it.
 import scipy.linalg  # noqa: F401
 
 from .config import StudyConfig
 
-# Name of the block layout, the repository root, and the packages whose
-# versions are recorded.
+# Name and version of the block layout.
 SCHEMA = "lpcstudy.provenance/2"
+# Root directory of the repository.
 ROOT = Path(__file__).resolve().parents[1]
+# Packages whose versions the block records.
 PACKAGES = (
     "jax",
     "jaxlib",
@@ -59,8 +62,8 @@ PACKAGES = (
     "scikit-learn",
     "matplotlib",
 )
-# Environment variables whose values affect numerical results; their values are
-# copied into the block.
+# Environment variables that can change the numerical results. The block
+# records their values.
 ENV_NAMES = (
     "JAX_PLATFORMS",
     "XLA_FLAGS",
@@ -74,9 +77,10 @@ ENV_NAMES = (
     "OPENBLAS_CORETYPE",
     "NPY_DISABLE_CPU_FEATURES",
 )
-# Longest wait for one git call, and the git variables that could point git at
-# a different repository (they are removed before git is called).
+# Longest wait for one git call (s).
 GIT_TIMEOUT_SECONDS = 30
+# Git variables that can point git at a different repository. They are
+# removed from the environment of each git call.
 GIT_REDIRECT_VARIABLES = (
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -86,9 +90,10 @@ GIT_REDIRECT_VARIABLES = (
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
 )
-# Tags that ``git ls-files -v`` prints for skip-worktree / assume-unchanged
-# files, which ``git status`` does not show.
+# Tags that ``git ls-files -v`` prints for the files with the skip-worktree
+# or assume-unchanged bit. ``git status`` does not show these files.
 HIDDEN_TAGS = ("S", "s", "h")
+# Linux files with the CPU description and the memory map of this process.
 CPUINFO = Path("/proc/cpuinfo")
 MAPS = Path("/proc/self/maps")
 ISA_FLAGS = (
@@ -111,15 +116,15 @@ ISA_FLAGS = (
     "avx512_fp16",
     "amx_tile",
 )
-"""The ``/proc/cpuinfo`` flags that OpenBLAS, numpy and LLVM key on (M4).
+"""The flags of ``/proc/cpuinfo`` that OpenBLAS, numpy and LLVM depend on.
 
-OpenBLAS reads them through ``cpuid``, numpy for its dispatch.
-
-Not the whole flags line: its kernel-synthesized and mitigation flags change
-with the kernel version on the same hardware."""
-# Names of the C functions that report the OpenBLAS kernel name and build
-# configuration. Different OpenBLAS builds use different spellings, so several
-# are tried in order.
+OpenBLAS reads them through ``cpuid``, and numpy reads them for its
+dispatch. The block does not record the full flags line: the kernel adds
+synthetic and mitigation flags that change with the kernel version on the
+same hardware."""
+# Names of the C functions that give the OpenBLAS kernel name and the
+# build configuration. OpenBLAS builds use different names, so the probe
+# tries them in this order.
 CORENAME_SYMBOLS = (
     "scipy_openblas_get_corename64_",
     "scipy_openblas_get_corename",
@@ -135,65 +140,60 @@ CONFIG_SYMBOLS = (
 
 
 class RunClock:
-    """Stopwatch for one run.
+    """Hold the start times of one run.
 
-    It remembers the high-resolution counter (``time.perf_counter``) and the
-    UTC start time at the moment it is created.
+    The clock keeps the value of ``time.perf_counter`` and the UTC time at
+    the moment when it is made.
 
     Attributes
     ----------
     start_utc : str
-        The start time as an ISO 8601 string in UTC, to the second.
+        Start time as an ISO 8601 string in UTC, to the second.
     """
 
     def __init__(self) -> None:
+        """Start the clock."""
         self._start = time.perf_counter()
         self.start_utc = dt.datetime.now(dt.timezone.utc).isoformat(
             timespec="seconds"
         )
 
     def elapsed(self) -> float:
-        """Return the seconds since the clock was created."""
+        """Return the time since the clock was made (s)."""
         return time.perf_counter() - self._start
 
 
 def git_state(root: Path) -> tuple[str | None, bool | None, str | None]:
-    """Read the git commit and whether the working tree has changes.
+    """Read the git commit, and find if the working tree has changes.
 
-    "Dirty" means the code on disk is not exactly the code of the commit, so
-    the commit name alone would not reproduce the run. ``dirty`` is true when
-    either of two reads shows a difference from ``HEAD``:
+    A *dirty* tree has code that is not exactly the code of the commit. Then
+    the commit name alone does not reproduce the run. ``dirty`` is True if
+    ``git status --porcelain`` gives output (changed, staged or untracked
+    files), or if ``git ls-files -v`` shows a tracked file with the
+    skip-worktree or assume-unchanged bit (tags ``S``, ``s``, ``h``).
 
-    * ``git status --porcelain`` is non-empty (modified, staged or untracked
-      files);
-    * ``git ls-files -v`` shows a tracked file hidden from status by the
-      skip-worktree or assume-unchanged bit (tags ``S``, ``s``, ``h``).
+    The function closes these ways to hide a change:
 
-    Ways of hiding changes that are closed (WU-0004a, R2 and R4):
+    * the settings ``status.showUntrackedFiles`` and the submodule setting.
+      The status call gives ``--untracked-files=normal
+      --ignore-submodules=none``.
+    * ``core.excludesFile`` from a config file or from the environment. The
+      status call sets it to ``/dev/null``, and the environment of git has
+      no ``GIT_CONFIG*`` variable. This also removes the global ignore
+      file of the user.
+    * the skip-worktree and assume-unchanged bits.
+    * the variables in ``GIT_REDIRECT_VARIABLES``.
 
-    * the settings ``status.showUntrackedFiles`` and the submodule setting
-      (the status call names ``--untracked-files=normal
-      --ignore-submodules=none``);
-    * ``core.excludesFile`` from any config file or from the environment (the
-      status call sets it to ``/dev/null`` on the command line, and every
-      ``GIT_CONFIG*`` variable is removed from git's environment, which also
-      drops the user's global ignore file);
-    * the skip-worktree and assume-unchanged bits;
-    * the variables that redirect git to another repository (``GIT_DIR``,
-      ``GIT_WORK_TREE``, ``GIT_INDEX_FILE`` and the object-store variables
-      are removed).
-
-    Ways of hiding changes that are **not** closed (accepted limitations,
-    covered by the WU-0015.1 pre-run checks): a file excluded by a
-    ``.gitignore`` in the tree (the project's own declared ignore list), and a
-    line in ``.git/info/exclude``. The second could be closed by listing
-    untracked files with only the in-tree ``.gitignore`` files applied. But a
-    git worktree shares ``info/exclude`` with its main checkout, and the
-    project's worktrees hold a ``.venv`` symlink that the ``.venv/`` pattern
-    of ``.gitignore`` does not match and only ``info/exclude`` hides. That
-    read would make every such worktree record ``dirty: true`` (a change to
-    ordinary development runs). In an ordinary checkout the value of
-    ``dirty`` is unchanged by the closed routes.
+    Two ways stay open, as accepted limits. The pre-run checks of a
+    confirmatory run cover them. They are a file in a ``.gitignore`` of
+    the tree (the declared ignore list of the project), and a line in
+    ``.git/info/exclude``. A list of the untracked files with only the
+    ``.gitignore`` files of the tree can close the second way. But a git
+    worktree shares ``info/exclude`` with its main checkout. The worktrees
+    of the project have a ``.venv`` symbolic link that only
+    ``info/exclude`` hides: the pattern ``.venv/`` does not match a link.
+    Thus that list would mark each such worktree dirty. In an ordinary
+    checkout, the closed ways do not change the value of ``dirty``.
 
     Parameters
     ----------
@@ -203,9 +203,8 @@ def git_state(root: Path) -> tuple[str | None, bool | None, str | None]:
     Returns
     -------
     tuple[str | None, bool | None, str | None]
-        ``(commit, dirty, error)``. On any failure this is
-        ``(None, None, <error text>)``; the error is recorded by the caller,
-        never dropped.
+        ``(commit, dirty, error)``. On a failure, ``(None, None, <error
+        text>)``. The caller records the error.
     """
     environment = {
         name: value
@@ -215,6 +214,7 @@ def git_state(root: Path) -> tuple[str | None, bool | None, str | None]:
     }
 
     def run(*args: str) -> str:
+        """Run one git command in ``root``, and return its output."""
         done = subprocess.run(
             ["git", "-C", str(root), *args],
             capture_output=True,
@@ -247,25 +247,23 @@ def git_state(root: Path) -> tuple[str | None, bool | None, str | None]:
 
 
 def peak_rss_bytes() -> int:
-    """Return the peak memory this process has used, in bytes (``ru_maxrss``).
+    """Return the peak resident memory of this process (bytes).
 
-    "Resident set size" is the part of the process's memory that sits in RAM.
-    ``ru_maxrss`` is in KiB on Linux and in bytes on Darwin (macOS).
-
-    Limitation (LPC.PC.22): a child process inherits its parent's peak in
-    ``ru_maxrss`` (the pre-exec image counts), so the recorded peak can
-    reflect the launcher's peak, not only this run's. The kernel also reads
-    the resident-set counters approximately, to within about 25 MB at 32 CPUs
-    (see ``tests/unit/test_provenance.py``).
+    The *resident set size* is the part of the memory of the process that
+    is in RAM. ``ru_maxrss`` is in KiB on Linux and in bytes on Darwin
+    (macOS). Limits: a child process inherits the peak of its parent,
+    because the image before the exec counts. Thus the value can be the
+    peak of the launcher. The kernel counters are also approximate, to
+    about 25 MB at 32 CPUs (see ``tests/unit/test_provenance.py``).
     """
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return int(peak if sys.platform == "darwin" else peak * 1024)
 
 
 def device_peak_bytes() -> int | None:
-    """Return the first JAX device's peak memory in bytes.
+    """Return the peak memory of the first JAX device (bytes).
 
-    Returns ``None`` when the device reports none (the CPU does not).
+    The value is None if the device gives no peak. The CPU gives none.
     """
     stats = jax.devices()[0].memory_stats()
     if not stats or "peak_bytes_in_use" not in stats:
@@ -274,19 +272,20 @@ def device_peak_bytes() -> int | None:
 
 
 def array_digest(values: np.ndarray) -> str:
-    """Fingerprint a float64 array with SHA-256.
+    """Return the SHA-256 fingerprint of a float64 array.
 
-    The digest is of the IEEE-754 binary64 values, little-endian, row-major (C
-    order). It is a bitwise fingerprint: it has no shape or dtype prefix, so
-    ``sha256`` of ``ctx.whiten.tobytes()`` on a little-endian host is the same
-    string, and a signed zero or a NaN payload changes it. The order is that
-    of the logical array (a Fortran-ordered copy or a ``>f8`` copy gives the
-    same digest, a transpose does not).
+    The digest covers the IEEE-754 binary64 values, little-endian, in
+    row-major (C) order. It is a bitwise fingerprint without a shape or
+    dtype prefix. Thus ``sha256`` of ``ctx.whiten.tobytes()`` on a
+    little-endian host gives the same string, and a signed zero or a NaN
+    payload changes it. The order is that of the logical array: a copy in
+    Fortran order or as ``>f8`` gives the same digest, a transpose does
+    not.
 
     Parameters
     ----------
     values : np.ndarray
-        An array whose dtype is a 64-bit float (either byte order).
+        Array of 64-bit floats, in either byte order.
 
     Returns
     -------
@@ -296,8 +295,7 @@ def array_digest(values: np.ndarray) -> str:
     Raises
     ------
     TypeError
-        If the dtype is not a 64-bit float. Nothing is converted silently
-        (PRIME.4).
+        If the dtype is not a 64-bit float. No value is converted silently.
     """
     array = np.asarray(values)
     if array.dtype.kind != "f" or array.dtype.itemsize != 8:
@@ -310,19 +308,19 @@ def array_digest(values: np.ndarray) -> str:
 
 
 def index_digest(values: np.ndarray) -> str:
-    """Fingerprint an integer array with SHA-256.
+    """Return the SHA-256 fingerprint of a signed integer array.
 
-    The digest is of the integers as little-endian int64, row-major (C order).
-    This is the integer counterpart of :func:`array_digest` (WU-0003.7a). It
-    fingerprints an index array such as the leaf id of every (state, draw) in
-    a regression tree. A signed integer dtype of any width is widened to
-    int64 first (lossless, so the same values give the same digest); the
-    digest has no shape or dtype prefix.
+    This is the integer form of ``array_digest``. The digest covers the
+    integers as little-endian int64, in row-major (C) order, without a
+    shape or dtype prefix. It identifies an index array, for example the
+    leaf of each (state, draw) pair in a regression tree. A signed integer
+    of any width becomes int64 first. This change loses nothing, so the
+    same values give the same digest.
 
     Parameters
     ----------
     values : np.ndarray
-        An array of signed integers (any byte order).
+        Array of signed integers, in either byte order.
 
     Returns
     -------
@@ -332,8 +330,8 @@ def index_digest(values: np.ndarray) -> str:
     Raises
     ------
     TypeError
-        If the dtype is not a signed integer (a float, an unsigned integer or
-        a boolean). Nothing is converted silently (PRIME.4).
+        If the dtype is not a signed integer: a float, an unsigned integer
+        or a boolean. No value is converted silently.
     """
     array = np.asarray(values)
     if array.dtype.kind != "i":
@@ -346,28 +344,27 @@ def index_digest(values: np.ndarray) -> str:
 
 
 def _error_text(exc: BaseException) -> str:
-    """Format an exception as ``"<Type>: <message>"``, as ``git_error`` does."""
+    """Return an exception as ``"<Type>: <message>"``, as in ``git_error``."""
     return f"{type(exc).__name__}: {exc}"
 
 
 def cpu_record() -> dict:
-    """Describe the CPU of this host (DEF-0024); never raises.
+    """Describe the CPU of this host. Never raise.
 
-    Numerical results can differ in the last bits between CPUs, because the
-    linear-algebra libraries pick different instruction sets (ISA flags such
-    as ``avx2``). Recording the CPU lets us explain such differences.
-
-    The model is the first ``model name`` line of ``/proc/cpuinfo``, else a
-    non-empty ``platform.processor()``, else ``"unknown"``. ``isa`` is the
-    sorted intersection of the first ``flags`` line with ``ISA_FLAGS`` (``[]``
-    when there is none).
+    The last bits of a numerical result can be different on a different
+    CPU, because the linear-algebra libraries select different instruction
+    sets (ISA flags such as ``avx2``). The record of the CPU can explain
+    such differences. The model is the first ``model name`` line of
+    ``/proc/cpuinfo``. Otherwise it is ``platform.processor()`` if not
+    empty, or ``"unknown"``. ``isa`` is the sorted intersection of the
+    first ``flags`` line with ``ISA_FLAGS``, or ``[]``.
 
     Returns
     -------
     dict
         ``model`` (str), ``source`` (``"/proc/cpuinfo"``,
-        ``"platform.processor"`` or ``"none"``), ``isa`` (list of str) and
-        ``error`` (the read failure as text, or ``None``).
+        ``"platform.processor"`` or ``"none"``), ``isa`` (list of str), and
+        ``error`` (the read failure as text, or None).
     """
     text, error = "", None
     try:
@@ -396,10 +393,11 @@ def cpu_record() -> dict:
 
 
 def _site_relative(path: Path) -> str:
-    """Shorten ``path`` to be relative to numpy's or scipy's site-packages.
+    """Return ``path`` relative to the site-packages of numpy or scipy.
 
-    The absolute path is returned if it is under neither, so the record does
-    not depend on where the virtual environment lives.
+    If ``path`` is under neither, the function returns the absolute path.
+    Thus the record does not depend on the location of the virtual
+    environment.
     """
     for module in (np, scipy):
         try:
@@ -412,7 +410,7 @@ def _site_relative(path: Path) -> str:
 
 
 def _mapped_openblas() -> list[Path]:
-    """List the OpenBLAS shared libraries loaded in this process, by path."""
+    """Return the paths of the OpenBLAS libraries loaded in this process."""
     paths: set[Path] = set()
     for line in MAPS.read_text(encoding="utf-8").splitlines():
         fields = line.split(maxsplit=5)
@@ -428,8 +426,15 @@ def _mapped_openblas() -> list[Path]:
 def _call_string(handle: object, names: tuple[str, ...]) -> str:
     """Call the first C function in ``names`` that ``handle`` defines.
 
-    Raises ``AttributeError`` if it defines none of them. Returns the text the
-    function gives back.
+    Returns
+    -------
+    str
+        The text that the function returns.
+
+    Raises
+    ------
+    AttributeError
+        If ``handle`` defines none of the functions.
     """
     for name in names:
         try:
@@ -442,9 +447,10 @@ def _call_string(handle: object, names: tuple[str, ...]) -> str:
 
 
 def _probe_library(path: Path) -> dict:
-    """Ask one loaded OpenBLAS library for its corename and configuration.
+    """Get the corename and configuration of one loaded OpenBLAS library.
 
-    Any failure is stored in the ``error`` field of the entry, not raised.
+    The ``error`` field of the entry records a failure. The function does
+    not raise.
     """
     entry: dict = {
         "library": _site_relative(path),
@@ -464,22 +470,22 @@ def _probe_library(path: Path) -> dict:
 
 
 def blas_record() -> dict:
-    """Record which OpenBLAS kernel (corename) is running; never raises.
+    """Record the OpenBLAS kernel (corename) that runs. Never raise.
 
-    OpenBLAS is the library that does the matrix arithmetic under numpy and
-    scipy. It picks a "kernel" (a set of routines tuned for the CPU) when it
-    starts. Each library found in ``/proc/self/maps`` is opened with
-    ``RTLD_NOLOAD`` (nothing new is loaded) and asked for its corename and
-    configuration string. The corename is what actually runs, which is not
-    always what ``OPENBLAS_CORETYPE`` requested (``np.show_config`` shows only
-    the build-time string).
+    OpenBLAS does the matrix arithmetic of numpy and scipy. At start-up it
+    selects a *kernel*: a set of routines tuned for the CPU. The function
+    opens each library of ``/proc/self/maps`` with ``RTLD_NOLOAD``, which
+    loads nothing new, and gets its corename and configuration string. The
+    corename is the kernel that runs. It is not always the kernel that
+    ``OPENBLAS_CORETYPE`` requests, and ``np.show_config`` shows only the
+    build-time string.
 
     Returns
     -------
     dict
         ``libraries``: a list of ``{"library", "corename", "config",
-        "error"}`` sorted by path (``library`` is relative to site-packages);
-        ``error``: why the list could not be built, else ``None``.
+        "error"}``, sorted by path, with ``library`` relative to
+        site-packages. ``error``: the reason why the list failed, or None.
     """
     try:
         paths = _mapped_openblas()
@@ -492,17 +498,18 @@ def blas_record() -> dict:
 
 
 def simd_record() -> dict:
-    """Record numpy's runtime SIMD dispatch; never raises.
+    """Record the SIMD dispatch of numpy at run time. Never raise.
 
-    SIMD ("single instruction, multiple data") instructions let the CPU
-    process several numbers at once. This reads the ``found`` list of
-    ``np.show_config``, the instruction sets numpy found on this machine.
+    SIMD (single instruction, multiple data) instructions let the CPU
+    operate on several numbers at once. The function reads the ``found``
+    list of ``np.show_config``: the instruction sets that numpy found on
+    this machine.
 
     Returns
     -------
     dict
-        ``found`` (list of str, ``[]`` when numpy reports none) and ``error``
-        (text or ``None``).
+        ``found`` (list of str, ``[]`` if numpy gives none) and ``error``
+        (text, or None).
     """
     try:
         found = (
@@ -516,13 +523,13 @@ def simd_record() -> dict:
 
 
 def probe_errors(block: dict) -> list[str]:
-    """List the platform probes that failed or fell back to a weaker source.
+    """Return the platform probes that failed or used a weaker source.
 
-    The caller counts and logs the texts (a failure or fallback is recorded in
-    the block and never silent, PRIME.4). A failure is a non-null ``error``. A
-    fallback raises nothing but is not the primary source: the CPU model from
-    ``platform.processor`` or unknown, no ISA flags on x86-64, or no OpenBLAS
-    library mapped by a probe that did not fail.
+    The caller counts and logs the texts, so that no failure or fallback is
+    silent. A *failure* is an ``error`` that is not None. A *fallback*
+    raises nothing but uses a weaker source: the CPU model from
+    ``platform.processor`` or "unknown", no ISA flags on x86-64, or no
+    OpenBLAS library found by a probe that did not fail.
 
     Parameters
     ----------
@@ -532,7 +539,7 @@ def probe_errors(block: dict) -> list[str]:
     Returns
     -------
     list[str]
-        One text per failed probe or silent fallback (empty if none).
+        One text for each failure or fallback. Empty if there is none.
     """
     found = []
     cpu = block["cpu"]
@@ -554,10 +561,12 @@ def probe_errors(block: dict) -> list[str]:
 
 
 def header_label(seed_id: str) -> str:
-    """Return the label printed on every output for a seed id (LPC.PC.13).
+    """Return the label that each output shows for a seed identifier.
 
-    The label tells a reader at a glance whether a result is a development
-    run ("not a hypothesis test") or an unpromoted confirmatory run.
+    The label shows if a result comes from a development run ("not a
+    hypothesis test") or from a confirmatory run that is not promoted. See
+    LPC.PC.13 (regeneration and promotion) in
+    docs/agent/governance/project-constitution.md.
 
     Parameters
     ----------
@@ -584,8 +593,9 @@ def header_label(seed_id: str) -> str:
 def config_record(config: StudyConfig) -> dict:
     """Return the configuration as a dict.
 
-    For a confirmatory id the seed value is replaced by ``None``, so the
-    sealed seed is never written to disk (LPC.PC.7).
+    For a confirmatory identifier, the seed value becomes None, so that the
+    sealed seed never goes to disk. See LPC.PC.7 (seed separation) in
+    docs/agent/governance/project-constitution.md.
     """
     record = dataclasses.asdict(config)
     if config.seed_id.startswith("CONF-"):
@@ -596,7 +606,7 @@ def config_record(config: StudyConfig) -> dict:
 def _package_versions() -> dict[str, str | None]:
     """Return the installed version of each package in ``PACKAGES``.
 
-    A package that is not installed maps to ``None`` (the caller logs it).
+    A package that is not installed gets None. The caller logs it.
     """
     versions: dict[str, str | None] = {}
     for name in PACKAGES:
@@ -613,25 +623,25 @@ def collect(
     argv: list[str],
     clock: RunClock,
 ) -> dict:
-    """Build the provenance block at the start of a run.
+    """Make the provenance block at the start of a run.
 
     Parameters
     ----------
     config : StudyConfig
-        The run's configuration (its seed is nulled in the record when the
-        run is confirmatory).
+        Configuration of the run. The record has a null seed for a
+        confirmatory run.
     seed_id : str
-        ``DEV-n`` or ``CONF-n``; the seed value is never recorded for
+        ``DEV-n`` or ``CONF-n``. The block never records the seed value of
         ``CONF-n``.
     argv : list[str]
-        The command-line arguments, so the run can be regenerated.
+        Command-line arguments, so that the run can be made again.
     clock : RunClock
-        The run clock (supplies ``start_utc``).
+        Clock of the run, which supplies ``start_utc``.
 
     Returns
     -------
     dict
-        The block, with ``complete`` false and the end-of-run fields null.
+        The block, with ``complete`` False and null end-of-run fields.
     """
     commit, dirty, git_error = git_state(ROOT)
     devices = jax.devices()
@@ -674,10 +684,10 @@ def collect(
 
 
 def finish(block: dict, clock: RunClock) -> dict:
-    """Return a copy of ``block`` completed at the end of the run.
+    """Return a copy of ``block``, completed at the end of the run.
 
-    Fills in the end time, the wall time (seconds, from ``clock``), the peak
-    memory, and sets ``complete`` to true.
+    The copy adds the end time, the wall time from ``clock`` (s), the peak
+    memory (bytes), and sets ``complete`` to True.
     """
     return {
         **block,

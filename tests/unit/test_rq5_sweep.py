@@ -1,8 +1,11 @@
-"""Tests of ``lpcstudy/rq5/sweep.py``.
+"""Test ``lpcstudy/rq5/sweep.py``, the robustness sweep of RQ5.
 
-Reference: the AM-39 and AM-40 tables written out by hand below, and the
-condition grid of plan-t5cf (9 oracle conditions per system). Tolerance:
-none; every check is an equality or an exception.
+The sweep repeats four tests of RQ5 at changed settings. See test T5f in
+docs/agent/notes/rq5/plan-t5cf.md, section 5. Reference: the variation
+table and the persistence table of docs/agent/notes/rq5/plan-master.md,
+written out by hand below, and the condition grid of plan-t5cf.md (9
+oracle conditions for each system). Tolerance: none. Each check is an
+equality or an exception.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from lpcstudy.rq5.guard import RQ5Refusal
 from lpcstudy.rq5.spec import RQ5Spec
 from lpcstudy.rq5.sweep import Primary, Variation, persistence_reading
 
+# Tests that each variation axis applies to, from the variation table.
 EXPECTED_MATRIX = {
     "noise": {"t5a", "t5b", "t5c", "t5e"},
     "library": {"t5a", "t5b", "t5c", "t5e"},
@@ -26,6 +30,9 @@ EXPECTED_MATRIX = {
     "cross_system": {"t5b", "t5c"},
     "higher_dim": {"t5a", "t5c"},
 }
+# Values of each variation axis, from the variation table. Noise is a
+# fraction of sigma_x, library sizes are in points, horizons are in Lyapunov
+# times, and labeled values are fractions.
 EXPECTED_VALUES = {
     "noise": {0.005, 0.02, 0.05},
     "library": {1000, 3162, 31623, 100000},
@@ -38,7 +45,7 @@ EXPECTED_VALUES = {
 
 
 def test_matrix_exact() -> None:
-    """Each axis has exactly the applicable tests and values of AM-39."""
+    """Each axis has exactly the tests and values of the variation table."""
     for axis, tests in EXPECTED_MATRIX.items():
         rows = [v for v in sweep.VARIATIONS if v.axis == axis]
         assert {v.value for v in rows} == EXPECTED_VALUES[axis]
@@ -49,7 +56,10 @@ def test_matrix_exact() -> None:
 
 
 def test_enhanced_library() -> None:
-    """T5b and T5e use x10 capped at 1e5; 1e5 is n/a; others are unchanged."""
+    """T5b and T5e use the library x10, capped at 1e5.
+
+    At 1e5 the enhancement is n/a. The other tests do not change.
+    """
     assert sweep.library_for_test("t5b", 1000) == 10000
     assert sweep.library_for_test("t5e", 31623) == 100000
     assert sweep.library_for_test("t5b", 100000) is None
@@ -57,6 +67,7 @@ def test_enhanced_library() -> None:
 
 
 def _primary(lower: float, upper: float, estimate: float, guard: str = "") -> Primary:
+    """Return a primary contrast with null 1 and the given interval."""
     return Primary(estimate, lower, upper, 1.0, guard)
 
 
@@ -74,7 +85,7 @@ def _primary(lower: float, upper: float, estimate: float, guard: str = "") -> Pr
     ],
 )
 def test_every_reading_row(base: Primary, variation: Primary, label: str) -> None:
-    """Each row of the AM-40 table, with the paired difference carried."""
+    """Check each row of the persistence table, with the paired difference."""
     reading = persistence_reading(base, variation, (-0.1, -0.3, 0.1))
     assert reading.label == label
     assert (reading.difference, reading.lower, reading.upper) == (-0.1, -0.3, 0.1)
@@ -82,7 +93,7 @@ def test_every_reading_row(base: Primary, variation: Primary, label: str) -> Non
 
 
 def test_subsets_nested_and_ordered() -> None:
-    """Labeled subsets are time-order prefixes; R states are identical."""
+    """Labeled subsets are prefixes in time order, and R states are equal."""
     full = sweep.labeled_subset(3000, 1.0)
     mid = sweep.labeled_subset(3000, 0.3)
     small = sweep.labeled_subset(3000, 0.1)
@@ -100,7 +111,7 @@ def test_subsets_nested_and_ordered() -> None:
 
 
 def test_manifest_cells_and_guard() -> None:
-    """Manifest holds the T5c grid conditions per system, without duplicates."""
+    """The manifest holds the shift-test grid of each system, no duplicate."""
     manifest = sweep.build_manifest("DEV-3")
     grid = {
         (0.01, 1000), (0.01, 3162), (0.01, 10000), (0.01, 31623),
@@ -123,6 +134,7 @@ def test_adapter(tmp_path: Path) -> None:
     def fake_run(
         spec: RQ5Spec, seed_id: str, stage: str, out: Path
     ) -> dict[str, object]:
+        """Record the systems of the spec in place of a real run."""
         seen["systems"] = spec.systems
         return {
             "primary": {
@@ -145,7 +157,7 @@ def test_adapter(tmp_path: Path) -> None:
 
 
 def test_adapter_refuses_when_no_system_applies(tmp_path: Path) -> None:
-    """A variation whose systems the spec excludes raises; nothing is substituted."""
+    """A variation with only excluded systems raises, with no substitute."""
     spec = RQ5Spec("t5a", ("t5a",), ("lorenz63",))
     variation = Variation("higher_dim", "rossler_hyper", "none", ("t5a", "t5c"))
     with pytest.raises(ValueError, match="no system"):

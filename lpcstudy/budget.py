@@ -1,31 +1,48 @@
-"""Fixed report texts: interval labels, figure captions, uncertainty budget.
+"""Write the fixed report texts: interval labels, captions and the budget.
 
-A statistic without its uncertainty is not a result. This module writes, as
-plain text for ``RESULTS.md``, three things that tell a reader how far each
-number can be trusted:
+A statistic without its uncertainty is not a result. This module writes three
+kinds of text for ``RESULTS.md``. Each kind tells the reader how far a number
+can be trusted:
 
-* the four-element label of every confidence interval (the procedure that made
-  it, its level, how serial dependence was handled, and how multiple tests were
-  adjusted; NVVUQ.16);
-* the caption of each figure, which ``report.py`` also writes into the PNG file;
-* the declaration table of the quantities of interest (NVVUQ.3, NVVUQ.22) and
-  the uncertainty budget (NVVUQ.15): one table for each primary quantity, with
-  nine rows that size every source of error (sampling, bootstrap Monte Carlo
-  error, discretization, iteration, round-off, proxy error, model form and the
-  coverage of the interval procedure).
+* The *interval label* of each confidence interval: the procedure, the level,
+  the treatment of serial dependence, and the adjustment for multiple tests.
+* The caption of each figure. ``report.py`` also writes it into the PNG file.
+* The declaration table of the *quantities of interest* (QoI), and the
+  *uncertainty budget*: one table for each primary QoI, with one row for each
+  source of error. The nine rows are oracle draws, sampling, bootstrap Monte
+  Carlo error, discretization, iteration, round-off, proxy error, model form
+  and the coverage of the interval procedure.
 
-The functions here are pure: they read the ``results`` dictionary and the
-configuration and return lists of text lines. They use no randomness and change
-no number in ``results.json``. ``report.py`` calls them; the long texts live
-here so that ``report.py`` stays short. The budget follows the design M1 to M9
-of the applied mathematician (DEC-0024). In short: the bias from finite oracle
-draws M is stated and not sized (only the indicative formulas F1 and F2 are
-given), discretization error is 0 by LPC.NV.1 (truth and model share the
-discrete map), the iterative error is not estimated, round-off is taken as 1e-4
-of the interval, the coverage rates of the WU-0006 simulation give the size of
-the interval-procedure error, and a numerical row is flagged unless it is under
-10% of the sampling half-width.
+The study design is docs/study/proposal_and_methods_v3.md (v3). The primary
+hypotheses are H2a, "separation: once the seeds are fixed, w* does not depend
+on horizon or instability", H2b, "w* rises with noise level, and with library
+size below saturation", and H3c, "a few regimes cost almost nothing against
+the closed form" (v3 section 2). The *best weight* ``w*`` is the weight on
+the analog forecaster (CP) that minimizes the mean squared error of its blend
+with the physics-based forecaster (PLP) (Theorem P1 in v3).
+An *oracle draw* is one noise draw that gives one oracle estimate of ``w*``.
 
+The functions are pure. They read the ``results`` dictionary and the
+configuration, and they return lists of text lines. They use no randomness and
+change no number in ``results.json``. ``report.py`` calls them.
+
+The budget rules, in short:
+
+* The bias from a finite number ``M`` of oracle draws is stated with its
+  direction, but not sized. Only the indicative formulas F1 and F2 are given.
+* Discretization error is 0: truth and model use the same discrete map.
+* The iterative error of the PLP state fit is not estimated.
+* Round-off is ``1e-4`` of the larger interval bound in magnitude.
+* The *coverage simulation* gives the size of the interval-procedure error.
+  It is a Monte Carlo study on synthetic series that measured how often the
+  block-5 percentile interval covers the true value.
+* A numerical row is flagged unless its size is below 10% of the sampling
+  half-width.
+
+See DEC-0024 (the uncertainty budget design, M1 to M9) in
+docs/agent/records/decisions.md. The rules for these texts are NVVUQ.3 (QoI
+declaration), NVVUQ.15 (uncertainty budget), NVVUQ.16 (interval labels) and
+NVVUQ.22 (reported QoIs) in docs/agent/governance/LVL1-profile-NVVUQ.md.
 Read ``budget_lines`` first for the budget, and ``interval_label`` for the
 labels.
 """
@@ -40,25 +57,29 @@ from statistics import NormalDist
 from .config import StudyConfig
 from .identifiers import HYPOTHESIS_TABLE, QOI_DECLARATIONS, Hypothesis
 
-# Level of the primary intervals H2a, H2b, H3c (v3 section 7: Bonferroni over
-# the three). A literal copy of ``analysis.PRIMARY_LEVEL`` (this module does
-# not import ``analysis``); a test pins the equality.
+# Level of the primary intervals H2a, H2b and H3c: a Bonferroni adjustment
+# over the three (v3, section 7) (dimensionless). This is a literal copy of
+# ``analysis.PRIMARY_LEVEL``, because this module does not import
+# ``analysis``. A test makes sure that the two are equal.
 PRIMARY_LEVEL = 1.0 - 0.05 / 3.0
-# Level of every other interval (v3 section 7).
+# Level of every other interval (v3, section 7) (dimensionless).
 SECONDARY_LEVEL = 0.95
+# Table keys of the three primary hypotheses.
 PRIMARY_KEYS = ("H2a", "H2b", "H3c")
-# A stored level is the same as the role's level if they differ by less than
-# this (both are the same float expression, so the difference is 0 in
-# practice).
+# A stored level is equal to the level of the role if they differ by less
+# than this. Both come from the same float expression, so the difference is
+# 0 in practice (dimensionless).
 LEVEL_TOLERANCE = 1e-12
-# Bootstrap resamples of the V4 check, a literal of ``experiments.py``
-# (``(200, m_draws)``); a test reads that source to pin the equality.
+# Number of bootstrap resamples of check V4. *V4* is the convergence check
+# of the oracle weight in the number of oracle draws. The value is a literal
+# of ``experiments.py`` (``(200, m_draws)``). A test reads that source to
+# make sure that the two are equal.
 V4_RESAMPLES = 200
 
-# Where a result stores the level of each of its decision intervals, by table
-# key: a tuple of paths, in which ``*`` stands for every key of the dict at
-# that point (H2e: each noise level). The other results store none; their
-# label then uses the level of the row's role.
+# Location of the stored level of each decision interval, by table key. Each
+# path is a tuple of keys into the result. ``*`` stands for every key of the
+# dict at that point (for H2e: each noise level). The other results store no
+# level. Their label then uses the level of the role of the row.
 STORED_LEVEL_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     "H1a": (("level",),),
     "H1d": (("level",),),
@@ -70,10 +91,10 @@ STORED_LEVEL_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
 
 
 def role_level(row: Hypothesis) -> float:
-    """Return the confidence level of a row's intervals, set by its role.
+    """Return the confidence level of the intervals of a row, from its role.
 
-    The three primary hypotheses (H2a, H2b, H3c) share the level 1 - 0.05/3;
-    every other row uses 95% (v3 section 7).
+    The three primary hypotheses (H2a, H2b and H3c) have the level
+    ``1 - 0.05/3``. Every other row has 95% (v3, section 7).
     """
     return PRIMARY_LEVEL if row.key in PRIMARY_KEYS else SECONDARY_LEVEL
 
@@ -81,8 +102,8 @@ def role_level(row: Hypothesis) -> float:
 def level_text(level: float) -> str:
     """Return the report text of a confidence level.
 
-    The primary level prints as ``1 − 0.05/3 (98.33%)``; any other level prints
-    as a plain percentage such as ``95%``.
+    The primary level prints as ``1 − 0.05/3 (98.33%)``. Each other level
+    prints as a plain percentage, such as ``95%``.
     """
     if abs(level - PRIMARY_LEVEL) < LEVEL_TOLERANCE:
         return f"1 − 0.05/3 ({100 * level:.2f}%)"
@@ -92,9 +113,9 @@ def level_text(level: float) -> str:
 def stored_levels(row: Hypothesis, result: dict) -> list[float]:
     """Return the levels that a result stored for the intervals of one row.
 
-    ``STORED_LEVEL_PATHS`` says where to look (a path of keys into ``result``,
-    where ``*`` matches every key at that point). The list is empty if the
-    result stores no level.
+    ``STORED_LEVEL_PATHS`` gives the paths of keys into ``result``. A ``*``
+    matches every key at that point. The list is empty if the result stores
+    no level.
     """
     found = []
     for path in STORED_LEVEL_PATHS.get(row.key, ()):
@@ -114,15 +135,14 @@ def stored_levels(row: Hypothesis, result: dict) -> list[float]:
 def row_level(row: Hypothesis, results: dict, systems: list[str]) -> float:
     """Return the level to print in the label of a row.
 
-    This is the level stored in the results, which must equal the level of the
-    row's role.
+    The result is the level of the role of the row. Each level that the
+    results store must be equal to it.
 
     Raises
     ------
     ValueError
-        If a system stores a level that differs from the level of the row's
-        role. That is a defect of the analysis, not something to relabel
-        (WU-0008 L2).
+        If a system stores a level that differs from the level of the role.
+        That is a defect of the analysis, and the label does not hide it.
     """
     nominal = role_level(row)
     for system in systems:
@@ -137,9 +157,9 @@ def row_level(row: Hypothesis, results: dict, systems: list[str]) -> float:
 
 
 def _dependence(config: StudyConfig, what: str = "test states") -> str:
-    """Return the label text on serial dependence for the block bootstrap.
+    """Return the label text about serial dependence in the block bootstrap.
 
-    ``what`` names the resampled units (test states or construction states).
+    ``what`` names the resampled units: test states or construction states.
     """
     return (
         f"resampled in blocks of {config.bootstrap_block} consecutive {what} "
@@ -149,14 +169,11 @@ def _dependence(config: StudyConfig, what: str = "test states") -> str:
 
 
 def iterative_label(config: StudyConfig) -> str:
-    """Return the statement that the PLP iterative error is unverified.
+    """Return the statement that the iterative error of PLP is unverified.
 
-    This is DEC-0024.
-
-    The PLP forecaster fits its starting state with a fixed number of
-    Levenberg-Marquardt iterations. The number comes from
-    ``config.estimator_refine_steps``, so the label stays true under a study
-    with another budget.
+    PLP fits its start state with a fixed number of Levenberg-Marquardt
+    iterations. The number comes from ``config.estimator_refine_steps``. Thus
+    the label stays true for a study with a different number of iterations.
     """
     return (
         f"iterative error: the fixed {config.estimator_refine_steps}-iteration "
@@ -165,6 +182,8 @@ def iterative_label(config: StudyConfig) -> str:
     )
 
 
+# Coverage statement of the H3b label: the coverage simulation has no case
+# for H3b.
 H3B_COVERAGE = (
     "coverage not measured: the interval conditions on the fitted proxies and "
     "is not guaranteed to cover, because the split variable can switch between "
@@ -174,20 +193,18 @@ H3B_COVERAGE = (
 
 
 def interval_label(row: Hypothesis, level: float, config: StudyConfig) -> str:
-    """Return the four-element label of one row's interval (NVVUQ.16).
+    """Return the interval label of one row.
 
-    The four elements are the procedure, the level, the handling of dependence
-    and the multiplicity adjustment. The block length and the number of
-    resamples come from ``config``, not from literals. H3a (adjusted p-values),
-    H3b (bootstrap over construction states) and the gain bound (no interval)
-    have their own wording.
+    The block length and the number of resamples come from ``config``. H3a
+    (adjusted p-values), H3b (bootstrap over construction states) and the
+    gain bound (no interval) have their own words.
 
     Parameters
     ----------
     row : Hypothesis
         The table row.
     level : float
-        The level of the interval.
+        Level of the interval (dimensionless).
     config : StudyConfig
         Source of ``bootstrap_block`` and ``bootstrap_resamples``.
 
@@ -224,9 +241,10 @@ def interval_label(row: Hypothesis, level: float, config: StudyConfig) -> str:
             f"moving-block bootstrap percentile interval, blocks of {block} "
             f"consecutive test states in time order, B = {resamples}"
         )
-        if (
-            row.key == "H2a"
-        ):  # DEC-0008 A4(b): all states resampled, domains re-evaluated
+        # H2a resamples all states and evaluates the domains again in each
+        # resample. See DEC-0008 A4 (definitions) in
+        # docs/agent/records/decisions.md.
+        if row.key == "H2a":
             procedure = procedure.replace(
                 "test states",
                 "test states (all of them, not only the eligible ones)",
@@ -266,11 +284,11 @@ def interval_label(row: Hypothesis, level: float, config: StudyConfig) -> str:
 def interval_label_lines(
     results: dict, systems: list[str], config: StudyConfig
 ) -> list[str]:
-    """Return the label lines that follow the verdict table (WU-0008.3).
+    """Return the label lines that follow the verdict table.
 
-    There is one line per row that has a result. A table row without a verdict
-    has no line. Each line starts with the row id and ends its paragraph; the
-    block starts with a blank line, so it follows the table.
+    Each row with a verdict gets one line. A row without a verdict gets no
+    line. Each line starts with the row ID and ends its paragraph. The block
+    starts with a blank line, so that it comes after the table.
     """
     lines = [
         "",
@@ -282,9 +300,10 @@ def interval_label_lines(
         if row.key not in results["verdicts"]:
             continue
         label = interval_label(row, row_level(row, results, systems), config)
+        # The ID of the gain bound is "(reported)", so it gets no role text.
         role = (
             "" if row.v3_id == f"({row.role})" else f" ({row.role})"
-        )  # gain bound: "(reported)"
+        )
         lines.append(f"- {row.v3_id}{role} — {label}")
     return lines
 
@@ -292,11 +311,12 @@ def interval_label_lines(
 def v4_label_line(config: StudyConfig) -> str:
     """Return the label of the V4 row of the validation table.
 
-    V4 checks that enough oracle draws M were used. Its half-width is an
-    ordinary bootstrap over the M noise draws of each state (see
-    ``experiments.py``), not the block bootstrap of the verdicts, because the
-    draws are independent by construction.
+    V4 checks that the study used enough oracle draws ``M``. Its half-width
+    comes from an ordinary bootstrap over the ``M`` noise draws of each state
+    (see ``experiments.py``). It is not the block bootstrap of the verdicts,
+    because the draws are independent by construction.
     """
+
     return (
         "V4 half-width — procedure: ordinary percentile bootstrap over the M "
         f"= {config.n_oracle_draws} noise draws of each state, {V4_RESAMPLES} "
@@ -307,29 +327,29 @@ def v4_label_line(config: StudyConfig) -> str:
     )
 
 
-# --- Figure captions ---
+# Figure captions.
 
 
 @dataclass(frozen=True)
 class FigureCaption:
-    """The caption of one figure file.
+    """Hold the caption of one figure file.
 
     Attributes
     ----------
     text : str
-        What is plotted and what any band is.
+        What the figure plots, and what each band is.
     interval_level : float or None
-        The level of a confidence interval drawn in the figure, or ``None``
-        if no interval is drawn (true of every current figure; the caption
-        then says so).
+        Level of a confidence interval in the figure (dimensionless), or None
+        if the figure has no interval. No current figure has one, and each
+        caption says so.
     """
 
     text: str
     interval_level: float | None = None
 
 
-# One caption per file written by ``report.make_figures``, keyed by file name
-# (WU-0008.3).
+# One caption for each file that ``report.make_figures`` writes, by file
+# name.
 FIGURE_CAPTIONS: dict[str, FigureCaption] = {
     "separation_weight_vs_horizon.png": FigureCaption(
         "Median of the oracle weight w* on CP against the horizon, per system; "
@@ -363,24 +383,22 @@ def figure_caption(
 ) -> str:
     """Return the caption text of a figure file.
 
-    If the figure draws an interval, the caption adds the statement of how the
-    interval was made.
+    If the figure has an interval, the caption also tells how it was made.
 
     Parameters
     ----------
     name : str
         File name, a key of ``captions``.
     config : StudyConfig
-        Source of the block length and the number of resamples of a drawn
-        interval.
+        Source of the bootstrap settings of an interval in the figure.
     captions : dict[str, FigureCaption], optional
-        Caption table; ``FIGURE_CAPTIONS`` by default (a test passes a
-        synthetic one).
+        Caption table. The default is ``FIGURE_CAPTIONS``. A test gives a
+        synthetic table.
 
     Raises
     ------
     KeyError
-        If the file has no caption: every figure file has one.
+        If the file has no caption. Each figure file must have one.
     """
     entry = (FIGURE_CAPTIONS if captions is None else captions)[name]
     if entry.interval_level is None:
@@ -396,7 +414,7 @@ def figure_caption(
 def figure_caption_lines(config: StudyConfig) -> list[str]:
     """Return the ``## Figures`` section of RESULTS.md.
 
-    It holds one caption for each file that ``make_figures`` writes.
+    The section has one caption for each file that ``make_figures`` writes.
     """
     lines = [
         "## Figures",
@@ -420,22 +438,27 @@ def caption_figure(
 ) -> None:
     """Write the caption of ``name`` at the bottom of ``fig``.
 
-    The figure grows taller by the height of the wrapped caption, and the layout
-    is redone with the caption's strip reserved, so the caption never overlaps
-    an axis. Call this after ``fig.tight_layout()`` and before ``fig.savefig``.
+    The figure becomes taller by the height of the wrapped caption. The
+    layout is then done again with a strip kept free for the caption, so the
+    caption does not overlap an axis. Call this function after
+    ``fig.tight_layout()`` and before ``fig.savefig``.
 
     Parameters
     ----------
     fig : matplotlib.figure.Figure
-        The figure to caption.
+        The figure to caption. The function changes it in place.
     name : str
-        File name the figure will be saved under (a key of ``captions``).
+        File name of the saved figure, a key of ``captions``.
     config : StudyConfig
-        Configuration (for a caption that names an interval).
+        Configuration, for a caption that names an interval.
     captions : dict[str, FigureCaption], optional
-        Caption table; ``FIGURE_CAPTIONS`` by default.
+        Caption table. The default is ``FIGURE_CAPTIONS``.
     """
-    size = 6.5  # points
+    # Font size of the caption (points).
+    size = 6.5
+    # Characters per line: 72 points per inch, and a mean character width of
+    # about 0.55 of the font size. The line height is 1.4 times the font
+    # size, plus a margin of 0.12 inch.
     width, height = fig.get_size_inches()
     per_line = max(20, int(width * 72 / (0.55 * size)))
     wrapped = textwrap.fill(
@@ -455,10 +478,11 @@ def caption_figure(
     )
 
 
-# --- Declaration table of the quantities of interest (QoIs) ---
+# Declaration table of the quantities of interest.
 
-# Columns of the declaration table: the five items of NVVUQ.3 and the status
-# of NVVUQ.22.
+# Columns of the declaration table: the five items that NVVUQ.3 (QoI
+# declaration) requires, and the status that NVVUQ.22 (reported QoIs)
+# requires.
 QOI_COLUMNS = (
     "ID",
     "Definition",
@@ -471,12 +495,10 @@ QOI_COLUMNS = (
 
 
 def general_label(config: StudyConfig) -> str:
-    """Return one label for the intervals quoted in the criteria column.
+    """Return one label for the intervals in the criteria column.
 
-    The rule is in v3 section 7.
-
-    The quantity-of-interest table names intervals in its criteria. This label
-    says, once, how all of them were built.
+    The criteria of the QoI table name intervals. This label tells, one
+    time, how all of them were made. The rules are in v3, section 7.
     """
     block, resamples = config.bootstrap_block, config.bootstrap_resamples
     return (
@@ -492,30 +514,32 @@ def general_label(config: StudyConfig) -> str:
 
 
 def _escape(text: str) -> str:
-    """Escape pipes and newlines so that text fits in one table cell."""
+    """Escape pipes and replace newlines, so that text fits in one cell."""
     return text.replace("|", "\\|").replace("\n", " ")
 
 
 def qoi_declaration_lines(config: StudyConfig) -> list[str]:
-    """Return the ``## Quantities of interest`` section (WU-0008.4).
+    """Return the ``## Quantities of interest`` section.
 
-    There is one row per row of the hypothesis table. The criterion column is
-    ``row.criterion`` word for word; the other cells come from
-    ``identifiers.QOI_DECLARATIONS[row.key]``. A table row without a declaration
-    raises ``KeyError``, because a quantity of interest is never reported
-    undeclared.
+    The section has one row for each row of the hypothesis table. The
+    criterion column is ``row.criterion`` word for word. The other cells come
+    from ``identifiers.QOI_DECLARATIONS[row.key]``.
 
     Parameters
     ----------
     config : StudyConfig
-        Source of the block length and the number of resamples named in the
-        closing label.
+        Source of the bootstrap settings in the label at the end.
 
     Returns
     -------
     list[str]
-        The Markdown lines: heading, one introductory sentence, the table,
-        and the label of the intervals its criteria name.
+        Markdown lines: the heading, one sentence, the table, and the label.
+
+    Raises
+    ------
+    KeyError
+        If a table row has no declaration. A QoI is never reported without
+        a declaration.
     """
     lines = [
         "## Quantities of interest (NVVUQ.3)",
@@ -546,25 +570,31 @@ def qoi_declaration_lines(config: StudyConfig) -> list[str]:
     return lines
 
 
-# --- Uncertainty budget (WU-0008.1, .2b) ---
-# One table per primary QoI, nine rows each (the eight rows of the
-# ``uq-budget`` skill and the interval procedure, DEC-0021 O2). Every size
-# cell is a number, ``0 (...)``, or ``not estimated: <reason>``; a missing key
-# never raises and never prints a blank (PRIME.4). Row decisions: the
-# applied-mathematician's design M1 to M9, accepted in DEC-0024.
+# Uncertainty budget.
+# Each primary QoI has one table with nine rows: the eight rows of the
+# ``uq-budget`` skill, and the interval procedure. Each size cell is a
+# number, ``0 (...)``, or ``not estimated: <reason>``. A missing key never
+# raises and never gives a blank cell, so no gap is silent. The row rules
+# come from DEC-0024 (the uncertainty budget design, M1 to M9) in
+# docs/agent/records/decisions.md.
 
-# Round-off size as a fraction of max(|lo|, |hi|): the empirical
-# cross-platform perturbation of the QoI-type statistics, at most 6.0e-5
-# relative (DEV-0 against the v1 pilot, M5), rounded up.
+# Round-off size, as a fraction of max(|lo|, |hi|) of the interval
+# (dimensionless). It is the measured perturbation of the QoI statistics
+# between two platforms, at most 6.0e-5 relative (DEV-0 against the v1
+# pilot), rounded up.
 ROUNDOFF_RELATIVE = 1e-4
-# A numerical row is small against the sampling half-width iff its size is
-# strictly below this fraction of it (M9; the skill's "at least 10 times
-# smaller" differs only at equality).
+# A numerical row is small against the sampling half-width if and only if
+# its size is strictly below this fraction of the half-width
+# (dimensionless). The words "at least 10 times smaller" of the
+# ``uq-budget`` skill differ only at equality.
 FLAG_FRACTION = 0.1
+# Iterative-error cell when the results have no Levenberg-Marquardt summary.
 LM_ABSENT = (
     "not estimated: no Levenberg–Marquardt summary (handling.cells[*].lm with "
     "estimates) in these results"
 )
+# Iterative-error cell when the results have a Levenberg-Marquardt summary.
+# The placeholders are the iteration count and its double.
 LM_PRESENT = (
     "not estimated: the residual bounds the error in the observation metric "
     "only (cond(JᵀJ) ≈ 1e7), so it does not convert to the QoI scale; needs a "
@@ -572,25 +602,33 @@ LM_PRESENT = (
     "diagnostics are in the report's 'Levenberg–Marquardt diagnostics' "
     "subsection (a diagnostic, not an estimate of this error)"
 )
+# Seeds of the coverage simulation: the reference rates and the run-2 counts.
 COVERAGE_SEEDS_TEXT = (
     "reference rates from scratch seed 20261011 (m2_coverage.py), run-2 counts "
     'from seed 6006 (make_rng(6006, "wu0006", ...)); neither is a '
     "registered seed"
 )
+# Note under each budget table: the results are conditional on one
+# realization of each system.
 CONDITIONAL_SENTENCE = (
     "Conditional on one realization per system of the trajectory, the library "
     "noise and the trained networks. Between-realization variability is not "
     "estimated (v3 section 8, future work)."
 )
+# Note under the H3c table: the result is conditional on the fitted rules.
 H3C_SENTENCE = (
     "Conditional on the fitted A4 and A5. Fit-stage variability is outside the "
     "interval and not estimated."
 )
+# Note under each budget table: the iterative error is not estimated.
 ITERATIVE_SENTENCE = (
     "The iterative (Levenberg–Marquardt) error is not estimated, so the "
     "numerical error of this QoI is partly unverified (PRIME.3, NVVUQ.9; "
     "DEC-0024)."
 )
+# Note under each budget table: the development evidence of the
+# Levenberg-Marquardt doubling study on DEV-0. The placeholders come from
+# ``LM_PROJECTION``.
 LM_DEVELOPMENT_NOTE = (
     "Development evidence on the iterative error, not a sealed result: the "
     "Levenberg–Marquardt doubling study on the development seed DEV-0 (15, 30 "
@@ -605,12 +643,13 @@ LM_DEVELOPMENT_NOTE = (
     "applied: a 30/60-iteration twin of the full-size run would remove it. The "
     "iterative row of this report stays not estimated."
 )
-# Per primary QoI: the projection factor sqrt(n_full/n_pilot), the sizes it
-# rests on (pilot and full presets), and the QoI's own count of class N parts,
-# all quoted as text, never computed here (B7, owner ruling of 2026-10-18).
-# Factors and sizes: ``docs/agent/records/work/WU-0005.6-lm-doubling.md`` (the
-# full-n projection); counts: the table of section 3 of
-# ``docs/study/lm_doubling_dev0_report_v3.md``.
+# For each primary QoI: the projection factor sqrt(n_full / n_pilot), the
+# sizes that it uses (pilot and full presets), and the count of the parts of
+# the QoI in class N (iterative change below 10% of the half-width). All
+# three are quoted as text and never computed here. The factors and sizes
+# come from the full-size projection in
+# ``docs/agent/records/work/WU-0005.6-lm-doubling.md``. The counts come from
+# the table in section 3 of ``docs/study/lm_doubling_dev0_report_v3.md``.
 LM_PROJECTION = {
     "H2a(i)": ("1.41", "500 → 1000 test states", "class N in 0 of 3 parts"),
     "H2a(ii)": ("1.41", "500 → 1000 test states", "class N in 3 of 6 parts"),
@@ -618,17 +657,20 @@ LM_PROJECTION = {
     "H2b(ii)": ("1.83", "300 → 1000 sweep states", "class N in 2 of 3 parts"),
     "H3c": ("1.41", "500 → 1000 test states", "class N in 0 of 3 parts"),
 }
+# Note under each budget table: a large numerical row is flagged, and the
+# interval is not made wider.
 WIDENING_SENTENCE = (
     "A numerical row at or above 10% of the sampling half-width is flagged, "
     "not widened: the rule of the uq-budget skill is to widen the interval or "
     "refine, and which of the two is the owner's choice; this report does not "
     "widen."
 )
-# The texts of ORACLE_INCLUDED, WIDENING_SENTENCE and the R_ref of
-# COVERAGE_WU0006 are those of DEC-0024 addendum A1
-# (docs/agent/records/decisions.md), which amends M1 (a) and M7. DEF0020_TEXT
-# is the row-9 text of addendum A2 of the same file, which replaces the A1
-# sentence after the owner ratified Option C (DEC-0026 item 2, 2026-10-12).
+# The texts of ORACLE_INCLUDED and WIDENING_SENTENCE, and the R_ref values
+# of COVERAGE_WU0006, are those of DEC-0024 addendum A1 (budget wording
+# amendments) in docs/agent/records/decisions.md. DEF0020_TEXT is the text of
+# the interval-procedure row from DEC-0024 addendum A2 (row 9 under Option C)
+# in the same file. Under Option C, the slow coverage tests report their
+# bounds and do not assert them.
 DEF0020_TEXT = (
     "DEF-0020: Option C in force (owner-ratified 2026-10-12, DEC-0026; "
     "ASSERT_ROADMAP_BOUNDS = False): the WU-0006 ROADMAP-bound coverage rows "
@@ -642,32 +684,27 @@ DEF0020_TEXT = (
 
 @dataclass(frozen=True)
 class CoverageCase:
-    """One WU-0006 coverage case at the primary level 1 - 0.05/3.
-
-    WU-0006 was a simulation that measured how often the block-5 percentile
-    interval covers the true value.
+    """Hold one case of the coverage simulation at the level 1 - 0.05/3.
 
     Attributes
     ----------
     rate : float
-        Reference coverage of the block-5 percentile interval (independent
-        implementation, scratch seed 20261011, R_ref 2*10^4 to 4*10^4 for
-        the cases used here, SE below 0.0013; the range 10^4 to 4*10^4 of
-        the math note includes C6, which no quantity of interest uses).
+        Reference coverage of the block-5 percentile interval, from an
+        independent implementation with scratch seed 20261011
+        (dimensionless). The cases here have 2*10^4 to 4*10^4 replications
+        and a standard error below 0.0013.
     rate_se : float
-        Monte Carlo standard error of ``rate``.
+        Monte Carlo standard error of ``rate`` (dimensionless).
     r_ref : int
-        Replications of the reference run (hand transcription from the math
-        note and its scripts: 40000 for C1, C4, C8; 20000 for C3, C7, C4h;
-        the C7 pooled 60000 applies to its verdict counts only, not to the
-        coverage rate).
+        Replications of the reference run, copied by hand from the math
+        note and its scripts. C1, C4 and C8 have 40000. C3, C7 and C4h have
+        20000. The pooled 60000 of C7 is for its verdict counts only.
     count : int
-        Run-2 coverage count out of 1000 (the production check, beside the
-        reference).
+        Run-2 coverage count out of 1000: the production check.
     n_states : int
-        States of the synthetic series.
+        Number of states of the synthetic series.
     design : str
-        What was simulated.
+        What the case simulates.
     """
 
     rate: float
@@ -678,6 +715,7 @@ class CoverageCase:
     design: str
 
 
+# Sources of the coverage constants: the run-2 log and the math notes.
 COVERAGE_PROVENANCE = (
     "WU-0006 run 2, log `runs/tests/slow-20261011T165447Z.log`, Log table at "
     "b73bbed; reference rates (scratch seed 20261011, m2_coverage.py) from "
@@ -685,10 +723,11 @@ COVERAGE_PROVENANCE = (
     "docs/agent/notes/2026-10-11-math-wu0008-scripts/m7b.log, which only "
     "transcribes them"
 )
-# WU-0006 coverage at level 1 - 0.05/3, by (case, phi): the reference rate
-# with its SE as the size, the run-2 count beside it (O3 of DEC-0021:
-# constants with provenance; tests parse the WU-0006 Log table and the math
-# note as the independent reference).
+# Coverage at the level 1 - 0.05/3, by (case, phi). Here phi is the AR(1)
+# coefficient of the synthetic latent series (dimensionless). The size is the
+# reference rate with its standard error. The run-2 count is beside it. The
+# values are constants with their sources. Tests read the log table of the
+# coverage simulation and the math note as the independent reference.
 COVERAGE_WU0006: dict[tuple[str, float], CoverageCase] = {
     ("C1", 0.0): CoverageCase(
         0.9800, 0.0007, 40000, 983, 500, "mean, Gaussian AR(1)"
@@ -738,7 +777,9 @@ COVERAGE_WU0006: dict[tuple[str, float], CoverageCase] = {
     ),
 }
 
+# The parts of the primary QoIs that have a budget table, in report order.
 QOI_IDS = ("H2a(i)", "H2a(ii)", "H2b(i)", "H2b(ii)", "H3c")
+# Heading of the budget table of each QoI part.
 QOI_TITLES = {
     "H2a(i)": "H2a(i): median range of w* over the initial segments of the "
     "horizons 1, 2, 4 LT",
@@ -749,6 +790,7 @@ QOI_TITLES = {
     "= 1%",
     "H3c": "H3c: MSE ratio, regimes (A5) over closed form (A4), at H_ref",
 }
+# Result key of each QoI part.
 QOI_KEYS = {
     "H2a(i)": "H2a",
     "H2a(ii)": "H2a",
@@ -756,10 +798,11 @@ QOI_KEYS = {
     "H2b(ii)": "H2b",
     "H3c": "H3c",
 }
-# WU-0006 cases mapped to each QoI and part (M7): H2a(i) is a proxy (C3); the
-# zero and the w* = 1 parts of H2a(ii) have no case; H2b(i) is C8 (one
-# per-state series at the sweep size). The C1 constants are kept as data (M7
-# allows citing C1 beside H2b(i)) but the cell does not print them.
+# Cases of the coverage simulation for each QoI and interval part. C3 is a
+# proxy for H2a(i). The zero part and the w* = 1 part of H2a(ii) have no
+# case. H2b(i) uses C8: one per-state series at the sweep size. The C1
+# constants stay as data, because the budget design permits a mention of C1
+# beside H2b(i). The cell does not print them.
 QOI_COVERAGE: dict[str, dict[str, tuple[tuple[str, float], ...]]] = {
     "H2a(i)": {"": (("C3", 0.0), ("C3", 0.3))},
     "H2a(ii)": {"interior": (("C7", 0.0), ("C7", 0.3))},
@@ -768,6 +811,7 @@ QOI_COVERAGE: dict[str, dict[str, tuple[tuple[str, float], ...]]] = {
     "H3c": {"": (("C4", 0.0), ("C4", 0.3), ("C4h1.5", 0.0), ("C4h2", 0.0))},
 }
 
+# Name and type of each of the nine budget rows, in table order.
 ROW_NAMES = (
     ("Oracle Monte Carlo (M draws per state)", "aleatory"),
     ("Sampling of test states", "aleatory"),
@@ -782,8 +826,8 @@ ROW_NAMES = (
         "statistical method",
     ),
 )
-# The "included in the reported interval?" cell of each row; row 0 is per QoI
-# (``ORACLE_INCLUDED``).
+# The "Included in the reported interval?" cell of each row. Row 0 depends
+# on the QoI, and its cell is in ``ORACLE_INCLUDED``.
 INCLUDED = (
     "",
     "yes",
@@ -795,9 +839,10 @@ INCLUDED = (
     "no",
     "no",
 )
-# Row 1 of the Included column by QoI (the applied-mathematician's wording,
-# DEC-0024 addendum A1; it amends M1 (a) and M7: the M-draw variance is inside
-# the interval of H2a and H2b, and not in H3c's).
+# The first cell of the "Included" column, for each QoI, in the words of
+# DEC-0024 addendum A1 (budget wording amendments). The variance from the M
+# oracle draws is inside the intervals of H2a and H2b, but not inside the
+# interval of H3c.
 ORACLE_INCLUDED = {
     "H2a(i)": "variance: yes (states resampled with their M-draw w*; "
     "eligibility redone in each resample; asymptotic for a median); finite-M "
@@ -811,19 +856,38 @@ ORACLE_INCLUDED = {
     "H3c": "no: test-state M draws do not enter the QoI; fit-stage M-draw "
     "noise (A4 proxies; A5 tree, leaf weights, K) is conditioned on",
 }
+# Note under the H2a(ii) table about the w* = 1 part.
 H2A_ONE_NOTE = (
     "Whether the w* = 1 part is added at all is decided once on the full "
     "sample and is not resampled."
 )
+# Heading of the budget section.
 BUDGET_HEADING = "## Uncertainty budget (NVVUQ.15)"
 
+# Start of each size cell without a number.
 NOT_ESTIMATED = "not estimated: "
+# Cell for a row whose interval has an infinite bound.
 INTERVAL_UNBOUNDED = "not estimated: interval unbounded"
 
 
 @dataclass(frozen=True)
 class _Part:
-    """The interval of one part of a QoI in one system, as stored."""
+    """Hold the stored interval of one part of a QoI in one system.
+
+    Attributes
+    ----------
+    label : str
+        Name of the part, or the empty string for a QoI with one part.
+    ci : list or None
+        Stored interval ``[lo, hi]``, in the units of the QoI.
+    se : list or None
+        Monte Carlo standard errors of the two endpoints, in the same units.
+    n_failed : int or None
+        Number of failed bootstrap resamples.
+    n_states : int or None
+        Number of states in the statistic.
+    """
+
 
     label: str
     ci: list | None
@@ -835,9 +899,13 @@ class _Part:
 def below_tenth(size: float | None, half_width: float | None) -> str:
     """Flag a numerical row: "yes" if ``size < 0.1 * half_width``.
 
-    The comparison is strict (M9). The result is "not estimated" if the size is
-    missing, and "not estimated: interval unbounded" if the half-width is
-    missing or not finite.
+    The comparison is strict. Otherwise the result is "no".
+
+    Returns
+    -------
+    str
+        "yes" or "no". "not estimated" if ``size`` is None. "not estimated:
+        interval unbounded" if ``half_width`` is None or not finite.
     """
     if size is None:
         return "not estimated"
@@ -852,38 +920,48 @@ def _num(value: float) -> str:
 
 
 def _half_width(ci: list | None) -> float | None:
-    """Return half the width of a stored interval, or ``None``."""
+    """Return half the width of a stored interval, or None for no pair."""
     if not isinstance(ci, (list, tuple)) or len(ci) != 2 or None in ci:
         return None
     return (float(ci[1]) - float(ci[0])) / 2.0
 
 
 def oracle_range_bound(v4_half_width: float, horizons: int = 3) -> float:
-    """Return F1 of M3: the indicative bias of the H2a(i) median range.
+    """Return F1: the indicative bias of the H2a(i) median range.
 
-    F1 is the bias of a zero-range state caused by a finite number of oracle
-    draws.
-
-    The bias comes from using a finite number M of oracle draws. The expected
-    range of k independent N(0, s^2) values is ``2 s / sqrt(pi)`` for k = 2 and
-    ``3 s / sqrt(pi)`` for k = 3. Here ``s`` is the standard deviation of the
-    per-state weight at H_ref, ``s = v4_half_width / z_0.975``, because the V4
-    median half-width is a 95% half-width. The draw noise is taken as
+    F1 is the bias of a state with a true range of zero, from a finite
+    number ``M`` of oracle draws. The expected range of ``k`` independent
+    ``N(0, s^2)`` values is ``2 s / sqrt(pi)`` for ``k = 2`` and
+    ``3 s / sqrt(pi)`` for ``k = 3``. Here ``s = v4_half_width / z_0.975``
+    is the standard deviation of the weight of a state at H_ref, because
+    the V4 median half-width is a 95% half-width. The draw noise is taken as
     independent across the horizons.
 
-    F1 is an indicative value, **not a bound** on the bias of the median range
-    (owner ruling OF-4; the wording is that of the draft addendum A3 to DEC-0024
-    in ``docs/agent/notes/2026-10-18-owner-decision-drafts.md``, section 3.2,
-    not yet entered in the ledger). When more than half of the eligible states
-    have exact separation, the median of the noisy ranges lies near an upper
-    quantile of the noise-only range, which is above its mean. A synthetic case
-    reaches 1.38 F1 (``docs/agent/notes/2026-10-14-math-wu0003.md``, M5).
+    F1 is an indicative value, not a bound on the bias of the median range.
+    If more than half of the eligible states have exact separation, the
+    median of the noisy ranges is near an upper quantile of the noise-only
+    range. That quantile is above its mean. A synthetic case reaches 1.38 F1
+    (``docs/agent/notes/2026-10-14-math-wu0003.md``, section M5). See
+    DEC-0024 addendum A3 (F1 is an indicative value) in
+    docs/agent/records/decisions.md.
+
+    Parameters
+    ----------
+    v4_half_width : float
+        Median V4 half-width of ``w*`` at H_ref (dimensionless).
+    horizons : int
+        Number ``k`` of horizons in the range.
+
+    Returns
+    -------
+    float
+        F1 (dimensionless, the units of ``w*``).
 
     Raises
     ------
     ValueError
-        If ``horizons`` is not 2 or 3 (the expected range is tabulated only
-        for those).
+        If ``horizons`` is not 2 or 3. The expected range is tabulated only
+        for those.
     """
     if horizons not in (2, 3):
         raise ValueError(
@@ -905,24 +983,26 @@ def oracle_change_share(
     n_states: int,
     level: float,
 ) -> float:
-    """Return F2 of M3: the oracle-draw share of the H2b(ii) half-width.
+    """Return F2: the oracle-draw share of the H2b(ii) half-width.
 
-    The share is a variance share, and the result is an upper bound.
+    The share is a variance share, and F2 is an upper bound. V4 gives the
+    mean absolute deviation ``a`` of the weight at ``M`` draws from the
+    reference at the largest ``M``. For nested draws,
+    ``Var(w_M - w_Mmax) = (1 - M/M_max) s^2``. A Gaussian has
+    ``E|X| = sqrt(2/pi) sigma``. Thus
+    ``s_mean = a / (sqrt(2/pi) sqrt(1 - M/M_max))``, and
+    ``F2 = z_L sqrt(2) s_mean / sqrt(n)``. Here ``z_L`` is the normal
+    quantile of the level. The formula assumes that the draw noise has zero
+    correlation across the two library sizes. It also assumes that the V4
+    standard deviation at 10^4 is equal to that at 10^3.
 
-    The result is an upper bound. V4 gives the mean absolute deviation ``a`` of
-    the weight at ``M`` draws from the largest-``M`` reference. For nested
-    draws, ``Var(w_M - w_Mmax) = (1 - M/M_max) s^2``, and a Gaussian has ``E|X|
-    = sqrt(2/pi) sigma``, so ``s_mean = a / (sqrt(2/pi) sqrt(1 - M/M_max))``.
-    Then ``F2 = z_L sqrt(2) s_mean / sqrt(n)``, where ``z_L`` is the normal
-    quantile of the level. The formula assumes zero correlation of the draw
-    noise across the two library sizes, and that V4's standard deviation at 10^4
-    equals the one at 10^3.
+    ``a``, the level and F2 are dimensionless.
 
     Raises
     ------
     ValueError
-        If ``used_draws >= max_draws`` (V4 has no larger reference to
-        compare with) or ``n_states < 1``.
+        If ``used_draws >= max_draws`` (V4 has no larger reference) or
+        ``n_states < 1``.
     """
     if used_draws >= max_draws or n_states < 1:
         raise ValueError(
@@ -941,19 +1021,20 @@ def coverage_shortfall(
 ) -> tuple[float, float]:
     """Return the half-width shortfall ``f = z_nom / z_obs - 1``.
 
-    The interval covers the true value at the measured ``rate`` instead of the
-    nominal ``level``. If the interval behaves like ``est +- k z_nom SE``, then
-    ``rate = 2 Phi(k z_nom) - 1`` and ``k = z_obs / z_nom``, with ``z_obs =
-    Phi^-1((1 + rate)/2)``. The half-width needed for the nominal coverage is
-    the reported one divided by ``k``, so ``f`` is the shortfall as a fraction
-    of the reported half-width (negative when the coverage is above nominal).
-    The Monte Carlo standard error of ``f`` is ``z_nom / z_obs^2 * rate_se / (2
-    phi(z_obs))`` (delta method).
+    The interval covers the true value at the measured ``rate``, not at the
+    nominal ``level``. Suppose that the interval acts as
+    ``est +- k z_nom SE``. Then ``rate = 2 Phi(k z_nom) - 1`` and
+    ``k = z_obs / z_nom``, with ``z_obs = Phi^-1((1 + rate)/2)``. The
+    half-width for the nominal coverage is the reported one divided by
+    ``k``. Thus ``f`` is the shortfall as a fraction of the reported
+    half-width. It is negative if the coverage is above nominal. By the
+    delta method, the Monte Carlo standard error of ``f`` is
+    ``z_nom / z_obs^2 * rate_se / (2 phi(z_obs))``.
 
     Returns
     -------
     tuple[float, float]
-        ``f`` and its standard error.
+        ``f`` and its standard error (dimensionless).
     """
     normal = NormalDist()
     z_nom = normal.inv_cdf((1.0 + level) / 2.0)
@@ -965,12 +1046,15 @@ def coverage_shortfall(
 def mc_error_reason(
     ci: list | None, n_failed: int | None, n_resamples: int, level: float
 ) -> str:
-    """Explain why ``statistics.endpoint_mc_error`` returned None (M2).
+    """Explain why ``statistics.endpoint_mc_error`` returned None.
 
-    The reason is found from the interval and the counts. The rules are the
-    helper's, in its order: (1) a bound is infinite (the A3 rule), (3) the
-    binomial window leaves (0, 1) at this number of resamples B, (2) failed
-    resamples reach the window.
+    The function finds the reason from the interval and the counts. It tests
+    the conditions of that helper in the same order:
+
+    1. A bound is infinite by the failure rule.
+    2. The binomial window is not inside (0, 1) at this number of
+       resamples B (condition 3 of the helper).
+    3. Failed resamples reach the window (condition 2 of the helper).
     """
     if ci is not None and any(not math.isfinite(float(bound)) for bound in ci):
         return "bound infinite (A3)"
@@ -987,10 +1071,10 @@ def mc_error_reason(
 
 
 def _parts_of(qoi: str, system: dict) -> list[_Part] | None:
-    """Return the stored interval parts of a QoI, or ``None`` if absent.
+    """Return the stored interval parts of a QoI, or None if they are absent.
 
-    The input is one system's results; the parts are the pieces of the criterion
-    that each have an interval.
+    The input is the results of one system. A part is a piece of the
+    criterion with its own interval.
     """
     result = system.get(QOI_KEYS[qoi])
     if not isinstance(result, dict):
@@ -1038,12 +1122,17 @@ def _parts_of(qoi: str, system: dict) -> list[_Part] | None:
 
 
 def _v4(system: dict) -> tuple[tuple[float, float, int, int] | None, str]:
-    """Return what the budget needs from check V4, with a reason if absent.
+    """Return the values of check V4 for the budget, or the reason for none.
 
-    The values are the median half-width, the mean absolute deviation, the M
-    used and the largest M. The return value is ``(values, "")`` or ``(None,
-    reason)``; the reasons tell apart V4 absent, V4 present without ``used_M``,
-    and V4 present without the entry (or ``median_half_width``) of the used M.
+    The values are the median half-width, the mean absolute deviation (NaN
+    if absent), the ``M`` used and the largest ``M``. The result is
+    ``(values, "")`` or ``(None, reason)``. The reasons are different for
+    each case:
+
+    * V4 is absent.
+    * V4 has no ``used_M``.
+    * V4 has no entry for the used ``M``, or the entry has no
+      ``median_half_width``.
     """
     conv = system.get("validation", {}).get("convergence")
     if not isinstance(conv, dict):
@@ -1070,7 +1159,7 @@ def _v4(system: dict) -> tuple[tuple[float, float, int, int] | None, str]:
 def _long_horizons(config: StudyConfig) -> int:
     """Return the number of horizons of at least 1 Lyapunov time (LT).
 
-    H2a(i) takes its initial segments over those horizons.
+    H2a(i) takes its initial segments over these horizons.
     """
     return sum(1 for h in config.eval_horizons_lyapunov if h >= 1.0)
 
@@ -1078,12 +1167,12 @@ def _long_horizons(config: StudyConfig) -> int:
 def _oracle_cell(
     qoi: str, part: _Part, system: dict, config: StudyConfig, level: float
 ) -> tuple[str, str]:
-    """Return row 1 of the budget: the finite-M bias statement of M3.
+    """Return row 1 of the budget: the statement of the finite-M bias.
 
     The text includes F1 or F2 where a formula exists. Each "not computable"
-    reason names its own cause (V4 absent, V4 without ``used_M``, V4 without the
-    entry of the used M, no larger M, a missing number of states, a non-finite
-    deviation).
+    reason names its cause: V4 absent, V4 without ``used_M``, V4 without the
+    entry of the used ``M``, no larger ``M``, a missing number of states, or
+    a deviation that is not finite.
     """
     flag = "not estimated"
     if qoi == "H2a(i)":
@@ -1164,9 +1253,9 @@ def _oracle_cell(
 def _bootstrap_cell(
     part: _Part, half_width: float | None, config: StudyConfig, level: float
 ) -> tuple[str, str]:
-    """Return row 3: the larger endpoint standard error.
+    """Return row 3: the larger Monte Carlo error of the two endpoints.
 
-    When the error is None, the cell gives the reason.
+    If the error is None, the cell gives the reason.
     """
     if part.ci is None:
         return NOT_ESTIMATED + "no interval in these results", "not estimated"
@@ -1192,15 +1281,13 @@ def _bootstrap_cell(
 
 
 def lm_summary_present(system: dict) -> bool:
-    """Return whether the results carry a Levenberg-Marquardt summary.
+    """Return True if the results have a Levenberg-Marquardt summary.
 
-    The summary must hold at least one estimate.
-
-    The summary (WU-0005.4) is ``handling.cells[<cell id>].lm`` (cell ids depend
-    on the configuration). Its ``by_kind`` parts each have an ``n_estimates``.
-    The summary is present if some cell has an ``lm`` block with at least one
-    part with ``n_estimates > 0``, which are the rows the report's subsection
-    prints.
+    The summary is ``handling.cells[<cell id>].lm``. The cell IDs depend on
+    the configuration. Each part in ``by_kind`` has an ``n_estimates``. The
+    summary is present if a cell has an ``lm`` block with at least one part
+    with ``n_estimates > 0``. The diagnostics subsection of the report
+    prints these parts.
     """
     handling = system.get("handling")
     cells = handling.get("cells") if isinstance(handling, dict) else None
@@ -1217,10 +1304,11 @@ def lm_summary_present(system: dict) -> bool:
 
 
 def _lm_cell(system: dict, config: StudyConfig) -> tuple[str, str]:
-    """Return row 5: the iterative error is always "not estimated" (M4).
+    """Return row 5: the iterative error, which is always "not estimated".
 
-    The text says why, and points to the report's diagnostics subsection when
-    the summary is present. No number of the summary is printed as an estimate.
+    The text tells why. If the summary is present, the text points to the
+    diagnostics subsection of the report. No number of the summary is
+    printed as an estimate.
     """
     if not lm_summary_present(system):
         return LM_ABSENT, "not estimated"
@@ -1231,8 +1319,8 @@ def _lm_cell(system: dict, config: StudyConfig) -> tuple[str, str]:
 def _proxy_cell(qoi: str, system: dict) -> tuple[str, str]:
     """Return row 7: the proxy error.
 
-    It is 0 by construction for the oracle-defined quantities. H3c reports the
-    fidelity of the deployable rules instead (M8).
+    The error is 0 by construction for the quantities that use oracle
+    values. For H3c, the row reports the fidelity of the deployable rules.
     """
     if qoi != "H3c":
         return (
@@ -1248,15 +1336,17 @@ def _proxy_cell(qoi: str, system: dict) -> tuple[str, str]:
     )
 
     def share(key: str, reference: str) -> str:
+        """Return the text of one recovered gain share, in percent."""
         if not isinstance(recovery, dict) or key not in recovery:
             return f"not available (no {key} in these results)"
         value = recovery[key]
         if value is None or not math.isfinite(float(value)):
-            # The denominator is not positive (M8).
+            # The denominator is not positive.
             return f"not computable (A2 ≤ {reference})"
         return f"{_num(100 * float(value))}% of {reference}"
 
     def rho(name: str) -> str:
+        """Return the H1d Spearman correlation of one proxy, as text."""
         value = (
             rows.get(name, {}).get("spearman")
             if isinstance(rows, dict)
@@ -1278,11 +1368,9 @@ def _proxy_cell(qoi: str, system: dict) -> tuple[str, str]:
 
 
 def _coverage_f(qoi: str, label: str, level: float) -> float | None:
-    """Return the largest shortfall over the WU-0006 cases of a QoI part.
+    """Return the largest shortfall over the coverage cases of a QoI part.
 
-    This is M7.
-
-    The result is ``None`` if no case is mapped.
+    The result is None if the part has no case.
     """
     cases = QOI_COVERAGE[qoi].get(label)
     if cases is None:
@@ -1296,7 +1384,7 @@ def _coverage_f(qoi: str, label: str, level: float) -> float | None:
 
 
 def coverage_how(qoi: str, level: float) -> str:
-    """Return the "how estimated" text of the interval-procedure row (M7).
+    """Return the "How estimated" text of the interval-procedure row.
 
     The text lists the cases, their coverage rates and their shortfalls.
     """
@@ -1333,7 +1421,7 @@ def _coverage_cell(
 ) -> tuple[str, str]:
     """Return row 9: the shortfall of the interval procedure, with its flag.
 
-    The size is in the units of the quantity of interest.
+    The size is in the units of the QoI.
     """
     f_max = _coverage_f(qoi, part.label, level)
     if f_max is None:
@@ -1414,7 +1502,7 @@ def _cells(
 
 
 def _how(qoi: str, row: int, config: StudyConfig, level: float) -> str:
-    """Return the "how estimated" text of one row of the budget table."""
+    """Return the "How estimated" text of one row of the budget table."""
     resamples = config.bootstrap_resamples
     return (
         "V4 convergence check (core cell, ρ = 1%, N_lib = 10⁴, H_ref only); "
@@ -1447,12 +1535,12 @@ def _how(qoi: str, row: int, config: StudyConfig, level: float) -> str:
 
 
 def seed_text(results: dict) -> str:
-    """Return ``DEVELOPMENT (DEV-n)`` or ``CONFIRMATORY (CONF-n)``.
+    """Return the kind and ID of the seed that produced the results.
 
-    The seed id comes from the provenance block, and the text says which kind of
-    seed produced the results.
-
-    The text says which kind of seed produced the results.
+    The seed ID comes from the provenance block. An ID that starts with
+    ``DEV-`` gives ``DEVELOPMENT (DEV-n)``. Each other ID gives
+    ``CONFIRMATORY (<id>)``. Without a seed ID, the text says that the seed
+    is not recorded.
     """
     block = results.get("provenance")
     seed_id = block.get("seed_id") if isinstance(block, dict) else None
@@ -1463,9 +1551,9 @@ def seed_text(results: dict) -> str:
 
 
 def _join_parts(items: list[tuple[str, str]]) -> str:
-    """Return one cell from the per-part texts.
+    """Return one cell from the texts of the parts.
 
-    The cell is labeled by part when there is more than one part.
+    If there is more than one part, each text has the label of its part.
     """
     if len(items) == 1 and not items[0][0]:
         return items[0][1]
@@ -1480,7 +1568,7 @@ def _table(
     level: float,
     label: str,
 ) -> list[str]:
-    """Return the budget table of one QoI, with the notes under it."""
+    """Return the budget table of one QoI part, with the notes under it."""
     lines = [
         f"### {QOI_TITLES[qoi]}",
         "",
@@ -1553,16 +1641,14 @@ def _table(
 def budget_lines(
     results: dict, systems: list[str], config: StudyConfig
 ) -> list[str]:
-    """Return the ``## Uncertainty budget`` section (WU-0008).
+    """Return the ``## Uncertainty budget`` section.
 
-    There is one table per primary quantity of interest, with nine rows each:
-    the eight rows of the ``uq-budget`` skill and the interval procedure. Every
-    size cell is a number, ``0 (...)`` or ``not estimated: <reason>``. Results
-    written before ``ci_mc_se``, before the LM summary, or without a system's
-    quantity never raise. Under each table come the interval label of
-    ``interval_label``, the seed line, the 10% rule sentence, and the sentences
-    of M1 (conditional on one realization; for H3c also conditional on the
-    fitted A4 and A5) and the iterative-error statement.
+    Each primary QoI part has one table with nine rows. Each size cell is a
+    number, ``0 (...)`` or ``not estimated: <reason>``. Old results without
+    ``ci_mc_se`` or the LM summary, or without the QoI of a system, do not
+    cause an exception. Under each table are the interval label, the seed
+    line, the 10% rule, the conditional sentences (for H3c also on the fitted
+    rules A4 and A5) and the iterative-error statements.
 
     Parameters
     ----------
@@ -1571,13 +1657,12 @@ def budget_lines(
     systems : list[str]
         Systems in report order.
     config : StudyConfig
-        Source of the bootstrap resamples, block and ``core_noise``.
+        Source of the bootstrap, iteration, horizon and noise settings.
 
-    Returns
-    -------
-    list[str]
-        Markdown lines.
+    Returns the Markdown lines.
     """
+
+
     lines = [
         BUDGET_HEADING,
         "",

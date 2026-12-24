@@ -1,13 +1,22 @@
-"""The T5a NGRC stage: per-seed refit, penalty choice and stored errors.
+"""Fit the NGRC forecaster again on each seed, and store its test errors.
 
-The structure of each cell is frozen (``rq5-10-ngrc-frozen-draft.json``). Each
-seed refits it on its own noisy library series and chooses the penalty on the
-grid by the AM-17 loss: mean squared error at h = 30, clipped at 10 ``sigma_x``,
-over every construction and calibration origin and all draws. A configuration
-is excluded when more than 1 % of its rollouts leave ``|y| <= 10`` or are
-non-finite within 120 steps. If the choice sits at an edge of the grid, the
-grid is extended once. The errors of the first test states go to the store
-beside the cell (``store.write_ngrc``), with every clip and non-finite count.
+The study design is docs/study/proposal_and_methods_v3.md (v3). The
+next-generation reservoir computing (NGRC) forecaster is the benchmark of
+the hybrid comparison test. See test T5a in
+docs/agent/notes/rq5/plan-t5a.md, section 2.3. An *origin* is a pair
+(test state, noise draw).
+
+The structure of each cell is frozen in
+``rq5-10-ngrc-frozen-draft.json``. Each seed fits the structure again on
+its own noisy library series. It chooses the ridge penalty ``alpha`` on
+the grid by the loss: the mean squared error at step 30, with each error
+clipped at 10 ``sigma_x``. The mean is over every origin of the
+construction and calibration splits and over all draws. A configuration
+is *excluded* if more than 1 % of its rollouts are non-finite or leave
+``|y| <= 10`` within 120 steps. If the choice is at an edge of the grid,
+the grid gets one more value at that edge. The errors of the first test
+states go to the store beside the cell (``store.write_ngrc``), with each
+count of clipped and non-finite values.
 """
 
 from __future__ import annotations
@@ -34,17 +43,23 @@ if TYPE_CHECKING:
     from lpcstudy.pipeline import Study
 
 DRAFT = Path(__file__).resolve().parents[2] / "docs/agent/notes/rq5/rq5-10-ngrc-frozen-draft.json"
+"""Path of the file of the frozen NGRC structures."""
 STRUCTURE_KEY = {"rossler_hyper": "hyper7"}
+"""Key in the structure file of a system with a key other than its name."""
 EDGE_EXTENSION = {"low": 1e-13, "high": 10.0}
+"""Penalty ``alpha`` added at each edge of the grid (dimensionless)."""
 STATES = 1000
-"""Test states scored (the T5a primary set, AM-3)."""
+"""Number of test states to score: the first 1000, the primary set of T5a."""
 H_STORE = 240
+"""Number of forecast steps of the stored errors (steps)."""
 
 
 def t5a_cells(system: str) -> tuple[CellSpec, ...]:
-    """Return the cells T5a and its T5f rows read: the core and the T5a variations.
+    """Return the cells of the hybrid comparison test and of its variations.
 
-    The horizon and higher-dimension rows reuse the core cell.
+    The cells are the core cell and the noise and library variations of
+    the robustness sweep that apply to t5a. The horizon and
+    higher-dimension variations use the core cell again.
     """
     cells = [CellSpec(system, BASE_NOISE, BASE_SIZE)]
     for row in VARIATIONS:
@@ -60,13 +75,15 @@ def t5a_cells(system: str) -> tuple[CellSpec, ...]:
 def structure_name(spec: CellSpec) -> str:
     """Return the key of a cell in the structure file.
 
-    The base cell is ``core``; a noise cell is ``rho<noise>`` and a size cell
-    is ``n<size>``.
+    The base cell is ``core``. A noise cell is ``rho<noise>``, and a size
+    cell is ``n<size>``. The ``D10`` variant of the core cell (embedding
+    dimension 10) is also ``core``.
 
     Raises
     ------
     ValueError
-        For a cell that varies noise and size together or has a variant.
+        For a cell that changes noise and size together, a variant other
+        than ``D10``, or a ``D10`` cell that is not the core cell.
     """
     if spec.variant and spec.variant != "D10":
         raise ValueError("variant cells have no NGRC structure")
@@ -86,12 +103,17 @@ def structure_name(spec: CellSpec) -> str:
 def load_structure(
     system: str, spec: CellSpec, draft: Mapping[str, object] | None = None
 ) -> NgrcConfig:
-    """Return the frozen structure of a cell (the penalty is a placeholder).
+    """Return the frozen structure of a cell.
+
+    The penalty ``alpha = 1e-6`` is a placeholder. A ``D10`` cell uses the
+    structure ``hyper10``. The default ``draft`` is the file ``DRAFT``.
 
     Raises
     ------
     KeyError
         For an unknown system or cell.
+    ValueError
+        From ``structure_name``, for a cell with no structure.
     """
     record = draft or json.loads(DRAFT.read_text())
     tag = STRUCTURE_KEY.get(system, system)
@@ -106,7 +128,10 @@ def load_structure(
 
 
 def pick_alpha(rows: Sequence[Mapping[str, float]]) -> Mapping[str, float]:
-    """Return the admissible row of lowest loss; ties go to the smaller alpha.
+    """Return the admissible row with the lowest loss.
+
+    A row is admissible if it is not excluded and its loss is finite. A tie
+    goes to the smaller ``alpha``.
 
     Raises
     ------
@@ -124,6 +149,17 @@ def pick_alpha(rows: Sequence[Mapping[str, float]]) -> Mapping[str, float]:
 def _score(
     config: NgrcConfig, data: tuning.TuneData, alphas: Sequence[float]
 ) -> list[dict[str, float]]:
+    """Score each penalty of ``alphas`` for one structure.
+
+    Each row has the penalty, the loss at step 30, the count of non-finite
+    errors at step 30, the fraction of divergent rollouts, and the flag
+    ``excluded``.
+
+    Raises
+    ------
+    MemoryError
+        From ``tuning.memory_guard``, if the free memory is too small.
+    """
     tuning.memory_guard(len(data.series), tuning.feature_count(config, 1))
     center = data.center if config.odd_only else None
     rows = []
@@ -145,7 +181,11 @@ def _score(
 def choose_penalty(
     config: NgrcConfig, data: tuning.TuneData
 ) -> tuple[Mapping[str, float], list[dict[str, float]], str]:
-    """Choose the penalty of one seed by the AM-17 loss, with one extension.
+    """Choose the penalty of one seed by the loss, with one grid extension.
+
+    If the choice is the smallest or the largest value of
+    ``tuning.ALPHA_GRID``, the value of ``EDGE_EXTENSION`` at that edge is
+    also scored, and the choice is made again over all rows.
 
     Returns
     -------
@@ -154,7 +194,13 @@ def choose_penalty(
     rows : list
         Every scored penalty, extension included.
     extension : str
-        ``""``, ``"low"`` or ``"high"``: the edge that triggered the extension.
+        ``""``, ``"low"`` or ``"high"``: the edge that caused the
+        extension, or none.
+
+    Raises
+    ------
+    ValueError
+        If no row is admissible.
     """
     rows = _score(config, data, tuning.ALPHA_GRID)
     chosen = pick_alpha(rows)
@@ -172,10 +218,12 @@ def choose_penalty(
 def clipped_errors(
     prediction: np.ndarray, truth: np.ndarray
 ) -> tuple[np.ndarray, dict[str, int]]:
-    """Return the errors against the truth after the v3 clip, and the counts.
+    """Return the errors against the truth after the clip of v3, and counts.
 
-    Non-finite predictions take the clip value, as for PLP; the counts of
-    clipped and non-finite entries are returned, never dropped silently.
+    The clip is that of the physics-based forecaster (PLP) in
+    ``ensemble.clip_errors``. A non-finite prediction takes the clip value.
+    The counts of the clipped and of the non-finite entries are returned.
+    No entry is dropped silently.
     """
     _, error, masks = clip_errors(prediction, prediction, truth)
     return error, {
@@ -198,7 +246,7 @@ def fit_cell(
     Parameters
     ----------
     study : lpcstudy.pipeline.Study
-        The seed's study (the device must match the store's).
+        The study of the seed. Its device must be that of the store.
     system : str
         System name.
     spec : CellSpec
@@ -206,25 +254,27 @@ def fit_cell(
     seed_id : str
         Development seed id.
     stored : mapping
-        The cell's ``deployable.npz`` arrays; the origins' windows and the
-        library series must equal ``history`` and ``training_series``.
+        The arrays of ``deployable.npz`` of the cell. The windows of the
+        origins must equal ``history``, and the library series must equal
+        ``training_series``.
     digest : str
-        The store's ``main_digest``.
+        The ``main_digest`` of the store.
     states : int
-        Test states to score.
+        Number of test states to score.
 
     Returns
     -------
     errors : np.ndarray
-        ``(states, E, H_STORE)``.
+        Clipped errors, ``(states, E, H_STORE)``, for ``E`` draws
+        (sigma_x).
     record : dict
         Structure, penalty table, choice, counts and timings.
 
     Raises
     ------
     ValueError
-        If the context digest, the library series or the windows differ from
-        the store's.
+        If the context digest, the library series or the windows differ
+        from those of the store, or if no penalty is admissible.
     """
     start = time.time()
     config = load_structure(system, spec)
@@ -280,12 +330,17 @@ def fit_cell(
 def run_cell(
     study: Study, root: Path, system: str, spec: CellSpec, seed_id: str
 ) -> dict[str, object]:
-    """Fit and store one cell; a stored cell is not refitted.
+    """Fit and store one cell. A cell with stored NGRC errors is skipped.
 
     Returns
     -------
     dict
         The stage record, or ``{"skipped": True}``.
+
+    Raises
+    ------
+    RQ5Refusal
+        If ``guard.resolve_seed`` refuses the seed.
     """
     resolve_seed(seed_id)
     directory = store.cell_directory(root, seed_id, system, spec.label)

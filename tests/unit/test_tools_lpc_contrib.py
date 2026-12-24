@@ -1,12 +1,23 @@
-"""Tests of ``tools/lpc_contrib.py``, the phase J A/B/D tool (WU-0048).
+"""Test ``tools/lpc_contrib.py``, the tool of phase J experiments A, B and D.
 
-The tool must refuse, before writing anything, a confirmatory request, a
-non-development run, a held-out replication seed (DEV-5 to DEV-9) without
-``--replication`` and a run whose ``run.meta.json`` has a non-zero exit code
-(exit 64). Its helpers: the leaf comparison of test (g) and the JSON-safe copy
-(no NaN or infinity in ``contrib.json``). References: hand-written fixtures.
-Tolerance: none (exit codes, counts and exact values). The end-to-end run on a
-smoke dump is in ``tests/integration/test_contribution_dump.py``.
+Phase J asks which of the four local predictability conditions carry
+information. Experiment A drops one condition at a time, B measures the
+pairwise interactions, and D measures the value beyond simpler predictors.
+See sections A, B and D of
+docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
+
+The tool must give exit 64, before it writes anything, for:
+
+- a confirmatory request;
+- a run that is not a development run;
+- a held-out replication seed (DEV-5 to DEV-9) without ``--replication``;
+- a run whose ``run.meta.json`` has a non-zero exit code.
+
+The tests also cover two helpers: the leaf comparison, which checks
+recomputed rows against the stored ones, and the JSON-safe copy (no NaN or
+infinity in ``contrib.json``). References: hand-written fixtures.
+Tolerance: none (exit codes, counts and exact values). The end-to-end run
+on a smoke dump is in ``tests/integration/test_contribution_dump.py``.
 """
 
 from __future__ import annotations
@@ -35,7 +46,7 @@ def fake_run(
     kind: str = "development",
     exit_code: int | None = 0,
 ) -> Path:
-    """A run folder with a minimal ``results.json`` (and ``run.meta.json``)."""
+    """Write a run folder with a minimal ``results.json`` and meta file."""
     path.mkdir(parents=True)
     (path / "results.json").write_text(
         json.dumps(
@@ -83,7 +94,7 @@ def call(*argv: str) -> subprocess.CompletedProcess:
 def test_refusals_exit_64_and_write_nothing(
     tmp_path: Path, seed_id: str, kind: str, exit_code: int | None
 ) -> None:
-    """Exit 64 and no output folder for every refused run."""
+    """Check exit 64 and no output folder for every refused run."""
     # Without a meta file the run passes the checks and is refused for its
     # missing dump: still 64 and nothing written.
     run = fake_run(tmp_path / "run", seed_id, kind, exit_code)
@@ -95,7 +106,7 @@ def test_refusals_exit_64_and_write_nothing(
 def test_confirmatory_word_is_refused_anywhere_in_the_arguments(
     tmp_path: Path,
 ) -> None:
-    """Any argument containing "confirmatory" (any case) is refused first."""
+    """Check that an argument with "confirmatory" in any case is refused."""
     run = fake_run(tmp_path / "run", "DEV-1")
     done = call(str(run), "--out", str(tmp_path / "Confirmatory-out"))
     assert done.returncode == 64
@@ -106,8 +117,11 @@ def test_confirmatory_word_is_refused_anywhere_in_the_arguments(
 def test_replication_flag_admits_a_held_out_seed_past_the_seed_check(
     tmp_path: Path,
 ) -> None:
-    """With ``--replication`` the seed check passes (the run then fails on
-    its missing dump, still with 64 and nothing written)."""
+    """Check that ``--replication`` lets a held-out seed pass the seed check.
+
+    The run then fails on its missing dump, still with 64 and nothing
+    written.
+    """
     run = fake_run(tmp_path / "run", "DEV-7")
     assert (
         lpc_contrib.check_run(run, replication=True)["provenance"]["seed_id"]
@@ -120,7 +134,11 @@ def test_replication_flag_admits_a_held_out_seed_past_the_seed_check(
 
 
 def test_compare_leaves_counts_equal_and_different_numbers() -> None:
-    """Shared keys only; numbers equal bitwise or NaN-NaN; strings equal."""
+    """Check that ``compare_leaves`` counts equal and different numbers.
+
+    It compares only shared keys. Numbers are equal if they are bitwise
+    equal or both NaN. Strings must be equal.
+    """
     mine = {
         "a": 1.0,
         "b": [1.0, 2.0],
@@ -133,7 +151,7 @@ def test_compare_leaves_counts_equal_and_different_numbers() -> None:
 
 
 def test_json_copy_has_no_non_finite_numbers() -> None:
-    """``inf`` and NaN become ``null``; NumPy scalars become Python ones."""
+    """Check that inf and NaN become ``null``, and NumPy scalars Python ones."""
     value = {
         "a": np.float64(np.inf),
         "b": [np.nan, 1.5],
@@ -153,12 +171,12 @@ def test_json_copy_has_no_non_finite_numbers() -> None:
     }
 
 
-# ------------------------------------------------- WU-0054: --sealed mode
-# Reference: the plan (WU-0054 (b)) and the pre-registration's pinned cache
-# (docs/study/preregistration_phase_j/lyapunov.json, sha256 written below by
-# hand). Synthetic seed and salt with a throwaway ledger only (the pattern of
-# tests/unit/test___main__.py); no sealed seed is read. The end-to-end sealed
-# run on a relabelled smoke copy is in
+# The --sealed mode, for the confirmatory round of phase J. Reference: the
+# contract of the mode, and the pinned cache of the pre-registration
+# (docs/study/preregistration_phase_j/lyapunov.json, its sha256 written below
+# by hand). The tests use a synthetic seed and salt with a throwaway ledger
+# only, as in tests/unit/test___main__.py. No sealed seed is read. The
+# end-to-end sealed run on a relabelled smoke copy is in
 # tests/integration/test_contribution_dump.py. Tolerance: none (exact).
 PINNED = REPO / "docs" / "study" / "preregistration_phase_j" / "lyapunov.json"
 PINNED_SHA = "852ce1f67cdcc55275f388c72817348b1b83e2146b4751c8c8aedc7a85453417"
@@ -169,7 +187,10 @@ FAKE_SALT = "0f" * 16
 def sealed_run(
     path: Path, seed_id: str = "CONF-5", cache: bytes | None = None
 ) -> Path:
-    """A sealed run folder: no seed value, the pinned cache (or ``cache``)."""
+    """Write a sealed run folder with no seed value and a Lyapunov cache.
+
+    The cache is the pinned one, or ``cache`` if it is given.
+    """
     run = fake_run(path, seed_id, "confirmatory")
     results = json.loads((run / "results.json").read_text())
     results["config"]["seed"] = None
@@ -182,8 +203,7 @@ def sealed_run(
 
 
 def ledger_with(path: Path, seed: int, seed_id: str) -> Path:
-    """A one-entry ledger holding the commitment of ``seed`` for
-    ``seed_id``."""
+    """Write a ledger of one entry, the commitment of ``seed`` for an id."""
     digest = hashlib.sha256(f"{seed}:{FAKE_SALT}".encode()).hexdigest()
     record = {
         "seq": 1,
@@ -202,7 +222,7 @@ def ledger_with(path: Path, seed: int, seed_id: str) -> Path:
 
 
 def test_pinned_hash_is_the_pre_registered_file() -> None:
-    """The constant is the hash of the pinned file (hand-copied above)."""
+    """Check that the constant is the hash of the pinned file (copied above)."""
     assert lpc_contrib.PINNED_LYAPUNOV_SHA256 == PINNED_SHA
     assert hashlib.sha256(PINNED.read_bytes()).hexdigest() == PINNED_SHA
 
@@ -210,10 +230,13 @@ def test_pinned_hash_is_the_pre_registered_file() -> None:
 def test_sealed_mode_accepts_a_sealed_run_and_refuses_the_rest(
     tmp_path: Path,
 ) -> None:
-    """``check_run(sealed=True)``: a sealed run with the pinned cache passes;
-    a development run, a sealed run with another cache or none, and a
-    sealed id of the wrong form are refused. Without ``sealed`` a sealed run
-    is still refused (development behavior unchanged)."""
+    """Check that ``check_run(sealed=True)`` accepts only a correct sealed run.
+
+    A sealed run with the pinned cache passes. A development run, a sealed
+    run with a different cache or no cache, and a sealed id of the wrong
+    form are refused. Without ``sealed``, a sealed run is still refused, so
+    the development behavior is unchanged.
+    """
     run = sealed_run(tmp_path / "ok")
     checked = lpc_contrib.check_run(run, False, sealed=True)
     assert checked["provenance"]["seed_id"] == "CONF-5"
@@ -239,10 +262,14 @@ def test_sealed_mode_accepts_a_sealed_run_and_refuses_the_rest(
 def test_master_seed_of_a_sealed_run_comes_from_the_verified_variables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Development: ``config.seed``. Sealed: the synthetic seed, verified
-    against the throwaway ledger's commitment for the run's id; refused
-    without the variables, with a commitment for another id only, or when
-    the sealed ``results.json`` holds a seed value."""
+    """Check where the master seed of a run comes from.
+
+    A development run uses ``config.seed``. A sealed run uses the synthetic
+    seed, checked against the commitment for the id of the run in the
+    throwaway ledger. The sealed run is refused without the variables, with
+    a commitment for a different id only, or when the sealed
+    ``results.json`` holds a seed value.
+    """
     monkeypatch.delenv("LPC_CONF_SEED", raising=False)
     monkeypatch.delenv("LPC_CONF_SALT", raising=False)
     dev_run = fake_run(tmp_path / "dev", "DEV-1")
@@ -275,8 +302,11 @@ def test_master_seed_of_a_sealed_run_comes_from_the_verified_variables(
 
 
 def test_relabel_replaces_every_development_label() -> None:
-    """Every string equal to the old label, at any depth, becomes the new
-    one; other strings are kept; the input is not modified."""
+    """Check that every string equal to the old label becomes the new one.
+
+    The change is at any depth. Other strings stay, and the input does not
+    change.
+    """
     old = "DEVELOPMENT (CONF-5): exploratory, not a hypothesis test"
     new = lpc_contrib.SEALED_LABEL.format(seed_id="CONF-5")
     record = {
@@ -301,10 +331,13 @@ def test_sealed_flag_refusals_write_nothing(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """``--sealed`` on a development run, with ``--replication``, or without
-    the seed variables: 64, nothing written. With the synthetic seed and
-    ledger the seed check passes and the run stops at its missing dump
-    (still 64, nothing written)."""
+    """Check that bad ``--sealed`` requests give 64 and write nothing.
+
+    The bad requests are ``--sealed`` on a development run, with
+    ``--replication``, or without the seed variables. With the synthetic
+    seed and ledger, the seed check passes and the run stops at its missing
+    dump, still with 64 and nothing written.
+    """
     monkeypatch.delenv("LPC_CONF_SEED", raising=False)
     monkeypatch.delenv("LPC_CONF_SALT", raising=False)
     out = tmp_path / "out"

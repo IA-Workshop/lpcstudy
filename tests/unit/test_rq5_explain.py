@@ -1,10 +1,15 @@
-"""Tests of ``lpcstudy/rq5/explain.py`` (T13, T14 and the T5d statistics).
+"""Tests of ``lpcstudy/rq5/explain.py``, the allocator explanations.
+
+See tests T13 and T14 and the statistics of test T5d in
+docs/agent/notes/rq5/plan-t5bde.md. The links "b1" to "b4" are the output
+keys of the links between the profile and the gains.
 
 References: closed-form Shapley values of an additive function and of a
 one-split stump, a brute-force neighbor search, ``scipy.stats.spearmanr``,
-and hand-built rankings for Kendall W and the deletion rate. Tolerance: 1e-12
-for closed forms in float64 (a few additions of O(1) terms); exact for ranks;
-4 Monte Carlo standard errors for the one sampled comparison, at a fixed seed.
+and hand-built rankings for Kendall W and the deletion rate. Tolerances:
+1e-12 for closed forms in float64 (a few additions of O(1) terms), exact
+for ranks, and 4 Monte Carlo standard errors for the one sampled
+comparison, at a fixed seed.
 """
 
 from __future__ import annotations
@@ -80,8 +85,10 @@ def test_conditional_resample_neighbors() -> None:
 
 
 def test_conditional_resample_copy_feature_and_marginal() -> None:
-    """With x0 equal to x1 the new x0 is a neighbor's x1; independent
-    features keep the marginal mean within 4 standard errors."""
+    """With x0 equal to x1, the new x0 is the x1 of a neighbor.
+
+    Independent features keep the marginal mean within 4 standard errors.
+    """
     rng = make_rng(3, "test-explain", "copy")
     n = 4000
     base = rng.normal(size=(n, 3))
@@ -101,7 +108,7 @@ def test_conditional_resample_copy_feature_and_marginal() -> None:
 
 
 def test_rank_agreement_against_scipy_and_exclusion() -> None:
-    """Per-origin Spearman equals scipy's; constant rows are excluded."""
+    """Spearman of each origin equals that of scipy, constant rows excluded."""
     rng = make_rng(4, "test-explain", "rank")
     phi = rng.normal(size=(6, 4))
     response = rng.normal(size=(6, 4))
@@ -127,7 +134,7 @@ def test_deletion_agreement_ties_half() -> None:
 
 
 def test_seed_stability_hand_cases() -> None:
-    """Identical seeds give W = 1; reversed ranks give W = 0 and rho = -1."""
+    """Identical seeds give W = 1, reversed ranks give W = 0 and rho = -1."""
     phi = np.tile(np.array([4.0, 3.0, 2.0, 1.0]), (5, 1))
     same = explain.seed_stability([phi, phi, phi])
     assert same["min_pairwise"] == 1.0
@@ -140,7 +147,7 @@ def test_seed_stability_hand_cases() -> None:
 
 
 def test_failure_links_values() -> None:
-    """B1, B2 equal scipy's Spearman; B4 equals the hand agreement."""
+    """Links b1 and b2 equal the Spearman of scipy, b4 the hand agreement."""
     rng = make_rng(5, "test-explain", "links")
     n = 90
     profile = rng.normal(size=(n, 4))
@@ -161,6 +168,7 @@ def test_failure_links_values() -> None:
 
 
 def _gate_data(on_cp: int, on_plp: int, n: int = 120) -> dict:
+    """Return gate data with ``on_cp`` CP and ``on_plp`` PLP responders."""
     return {
         "state": np.arange(n),
         "seed_index": np.zeros(n, dtype=int),
@@ -172,8 +180,9 @@ def _gate_data(on_cp: int, on_plp: int, n: int = 120) -> dict:
 def test_response_gates_hand_counts() -> None:
     """Hand counts on a built fixture of 120 states: 70 CP responders, 49 PLP.
 
-    Reference: counts read off the construction; a gain equal to the threshold
-    responds, and 49 < 50 fails the gate. No tolerance (integer counts).
+    Reference: counts read off the construction. A gain equal to the
+    threshold responds, and 49 < 50 fails the gate. No tolerance (integer
+    counts).
     """
     out = explain.response_gates(_gate_data(70, 49))
     assert out["cp"] == {"estimable": True, "distinct_states": {"on": 70, "off": 50}}
@@ -183,7 +192,7 @@ def test_response_gates_hand_counts() -> None:
 
 
 def test_response_gates_count_distinct_states() -> None:
-    """Repeated origins of one state count once; one state in two seeds counts twice."""
+    """Repeated origins of a state count once, a state in two seeds twice."""
     data = {
         "state": np.array([0, 0, 0, 1]),
         "seed_index": np.array([0, 0, 1, 0]),
@@ -194,7 +203,10 @@ def test_response_gates_count_distinct_states() -> None:
 
 
 def test_explain_failures_gates_each_intervention() -> None:
-    """CP runs while PLP reports not estimable with its counts; none estimable stops."""
+    """CP runs while PLP reports "not estimable" with its counts.
+
+    If neither is estimable, the stage stops.
+    """
     rng = make_rng(7, "test-explain", "gate")
     n = 120
     data = _gate_data(70, 0, n)

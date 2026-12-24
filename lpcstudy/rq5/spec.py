@@ -1,8 +1,9 @@
-"""The RQ5 experiment spec, the ``run()`` protocol and the manifest schema.
+"""Define the RQ5 test specification, the ``run()`` protocol and manifests.
 
-A manifest lists every cell the shared driver runs for one seed (AM-3, AM-39).
-It is plain JSON, validated on load: a duplicate cell, a non-positive noise or
-size, or an unsupported schema string raises.
+A *cell* is one run of the shared driver: a system at one noise level and
+library size. A *manifest* lists every cell that the driver runs for one
+seed. It is plain JSON, and the load checks it. A duplicate cell, a noise
+level or size that is not positive, or an unknown schema string raises.
 """
 
 from __future__ import annotations
@@ -15,11 +16,12 @@ from typing import Protocol
 from lpcstudy.rq5.guard import resolve_seed
 
 MANIFEST_SCHEMA = "lpcstudy.rq5-manifest/1"
+"""Schema string of a manifest file."""
 
 
 @dataclass(frozen=True)
 class CellSpec:
-    """One cell of the driver: a system at one noise level and library size.
+    """Hold one cell of the driver: a system, a noise level and a size.
 
     Attributes
     ----------
@@ -28,9 +30,9 @@ class CellSpec:
     noise : float
         Noise level as a fraction of ``sigma_x``.
     size : int
-        Library size ``n_lib``.
+        Library size ``n_lib`` (points).
     variant : str
-        Name of a variation row; empty for the base cell.
+        Name of a variation row. It is empty for the base cell.
     """
 
     system: str
@@ -40,14 +42,14 @@ class CellSpec:
 
     @property
     def label(self) -> str:
-        """Return the cell's directory name."""
+        """Return the directory name of the cell."""
         stem = f"rho{self.noise:g}_n{self.size}"
         return f"{stem}_{self.variant}" if self.variant else stem
 
 
 @dataclass(frozen=True)
 class Manifest:
-    """Every cell the driver runs for one seed.
+    """Hold every cell that the driver runs for one seed.
 
     Attributes
     ----------
@@ -61,6 +63,14 @@ class Manifest:
     cells: tuple[CellSpec, ...]
 
     def __post_init__(self) -> None:
+        """Make sure that the cells are unique and valid.
+
+        Raises
+        ------
+        ValueError
+            For a duplicate cell, an empty system name, a noise level that
+            is not positive, or a size below 1.
+        """
         keys = [(c.system, c.label) for c in self.cells]
         if len(set(keys)) != len(keys):
             raise ValueError("duplicate cell in manifest")
@@ -70,7 +80,7 @@ class Manifest:
 
 
 def manifest_to_dict(manifest: Manifest) -> dict[str, object]:
-    """Return the JSON-ready form of a manifest."""
+    """Return the manifest as a dictionary that JSON can encode."""
     return {
         "schema": MANIFEST_SCHEMA,
         "seed_id": manifest.seed_id,
@@ -87,12 +97,13 @@ def manifest_to_dict(manifest: Manifest) -> dict[str, object]:
 
 
 def manifest_from_dict(record: Mapping[str, object]) -> Manifest:
-    """Validate and build a manifest from its JSON form.
+    """Check and build a manifest from its JSON form.
 
     Raises
     ------
     ValueError
-        For a wrong schema string, a missing key, or an invalid cell.
+        For a wrong schema string, a missing key, or a cell that is not
+        valid.
     """
     if record.get("schema") != MANIFEST_SCHEMA:
         raise ValueError(f"unsupported manifest schema {record.get('schema')!r}")
@@ -113,16 +124,16 @@ def manifest_from_dict(record: Mapping[str, object]) -> Manifest:
 
 @dataclass(frozen=True)
 class RQ5Spec:
-    """One RQ5 test: its name, stages, systems and seed roles.
+    """Hold one RQ5 test: its name, stages and systems.
 
     Attributes
     ----------
     name : str
         Short name, such as ``"t5a"``.
     stages : tuple[str, ...]
-        Stage names accepted by ``run``.
+        Stage names that ``run`` accepts.
     systems : tuple[str, ...]
-        Systems the test covers.
+        Systems of the test.
     """
 
     name: str
@@ -132,14 +143,17 @@ class RQ5Spec:
     def check(
         self, seed_id: str, stage: str, arguments: Iterable[str] = ()
     ) -> int:
-        """Return the master seed after the guard and a stage check.
+        """Return the master seed after a check of the stage and the seed.
 
-        ``arguments`` are the raw command-line arguments screened by the guard.
+        ``guard.resolve_seed`` checks the seed and ``arguments``, the raw
+        command-line arguments.
 
         Raises
         ------
         ValueError
             If ``stage`` is not one of ``stages``.
+        RQ5Refusal
+            If ``guard.resolve_seed`` refuses the seed or an argument.
         """
         if stage not in self.stages:
             raise ValueError(f"unknown stage {stage!r} for {self.name}")
@@ -147,7 +161,7 @@ class RQ5Spec:
 
 
 class RQ5Run(Protocol):
-    """The ``run()`` protocol every RQ5 test module implements."""
+    """Define the ``run()`` protocol of each RQ5 test module."""
 
     def __call__(
         self, spec: RQ5Spec, seed_id: str, stage: str, out_dir: Path

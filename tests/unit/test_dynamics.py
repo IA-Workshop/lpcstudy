@@ -1,4 +1,4 @@
-"""Tests for ``lpcstudy.dynamics``: the observability and the delay map.
+"""Test ``lpcstudy.dynamics``: the observability factor and the delay map.
 
 The observability factor ``nu`` says how strongly observation noise is
 magnified when a state is recovered from a delay vector. The delay map takes
@@ -21,20 +21,23 @@ from lpcstudy.systems import SYSTEMS, make_flow_step, simulate_trajectory
 
 
 def test_regression_observability_matches_ad_jacobians() -> None:
-    """nu from the forward formula equals tr[W Q (A^T A)^{-1} Q^T W^T].
+    """Check nu from the forward formula against two AD Jacobians.
+
+    The reference is nu^2 = tr[W Q (A^T A)^{-1} Q^T W^T].
 
     Here A and Q are obtained by independent automatic differentiation (AD) of
     the forward delay map and of the flow over the window. Forming
     J = A Q^{-1} explicitly is avoided: cond(Q) is about 1e7, which makes
     J^T J numerically singular, and that is why the forward formula is used.
 
-    REGRESSION GUARD, not correctness evidence (WU-0013.2, DEF-0007). The
-    reference reuses the code's own formula for nu (``make_observability`` in
-    dynamics.py) and takes A from ``delay_map_forward``, which is code under
-    test and shares the delay-index expression with ``make_observability``.
-    The test therefore checks only that two AD routes (a tangent recursion in
-    a scan, and ``jax.jacfwd`` through a ``fori_loop``) agree, i.e. the
-    tangent bookkeeping (the prepended row 0, the scan offset, ``obs_scale``).
+    This is a regression guard, not correctness evidence. The reference uses
+    the own formula of the code for nu (``make_observability`` in
+    dynamics.py) again, and takes A from ``delay_map_forward``. That function
+    is code under test and shares the delay-index expression with
+    ``make_observability``. So the test checks only that two AD routes agree:
+    a tangent recursion in a scan, and ``jax.jacfwd`` through a
+    ``fori_loop``. That is, it checks the tangent bookkeeping (the prepended
+    row 0, the scan offset, ``obs_scale``).
     The correctness of nu is tested by
     ``test_observability_linear_system_matches_pinv`` and
     ``test_observability_scalar_geometric_closed_form``; the index convention
@@ -68,7 +71,9 @@ def test_regression_observability_matches_ad_jacobians() -> None:
 
 
 def test_observability_linear_system_matches_pinv() -> None:
-    """nu for a linear map s -> M s equals ||W J_G^+||_F (J_G formed directly).
+    """Check that nu for a linear map s -> M s equals ||W J_G^+||_F.
+
+    The test forms J_G directly.
 
     Here J_G^+ is the pseudo-inverse (the generalized matrix inverse).
 
@@ -131,7 +136,7 @@ def test_observability_linear_system_matches_pinv() -> None:
 
 @pytest.mark.parametrize("dim", [2, 3, 5])
 def test_observability_scalar_geometric_closed_form(dim: int) -> None:
-    """nu for the scalar map s -> lam s has a closed form.
+    """Check nu for the scalar map s -> lam s against a closed form.
 
     Reference: a closed form derived by hand. With m = 1,
     X_t[k] = lam^{(D-1-k) tau} s_old / sigma, so
@@ -159,7 +164,9 @@ def test_observability_scalar_geometric_closed_form(dim: int) -> None:
 
 
 def test_delay_map_forward_matches_delay_vectors() -> None:
-    """``delay_map_forward(s_old)`` equals ``delay_vectors`` of the path.
+    """Check that ``delay_map_forward(s_old)`` equals ``delay_vectors``.
+
+    The vectors are those of the path from s_old.
 
     Reference: the delay-vector definition
     X_t = (x_t, x_{t-tau}, ..., x_{t-(D-1)tau}), tested independently in

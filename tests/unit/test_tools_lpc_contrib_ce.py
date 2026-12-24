@@ -1,14 +1,17 @@
-"""Tests of ``tools/lpc_contrib_ce.py``, the phase J C/E tool (WU-0049).
+"""Test ``tools/lpc_contrib_ce.py``, the tool for phase J experiments C and E.
+
+The *A/D record* is the ``contrib.json`` that ``tools/lpc_contrib.py``
+writes for the same run. The tests check:
 
 * Refusals before anything is written (exit 64): a confirmatory request, a
-  held-out seed without ``--replication``, an A/D record of another seed or
-  run.
-* Figures regenerate byte for byte: the same record drawn twice gives
-  identical PNG files (Agg, no metadata), and ``--figures-from`` on a written
-  record reproduces them.
-* Every table of the cross-seed view has the DEVELOPMENT label before it.
+  held-out seed without ``--replication``, and an A/D record of another
+  seed or run.
+* Figures that are the same byte for byte: the same record drawn twice
+  gives identical PNG files (Agg, no metadata), and ``--figures-from`` on a
+  written record makes them again.
+* The DEVELOPMENT label before each table of the cross-seed view.
 
-References: hand-written fixtures. Tolerance: none (bytes, exit codes).
+References: fixtures written by hand. Tolerance: none (bytes, exit codes).
 The end-to-end run on a smoke dump is in
 ``tests/integration/test_contribution_dump.py``.
 """
@@ -36,6 +39,7 @@ LABEL = "DEVELOPMENT (DEV-0): exploratory, not a hypothesis test"
 
 
 def call(*argv: str) -> subprocess.CompletedProcess:
+    """Run the tool in a new isolated interpreter."""
     return subprocess.run(
         [sys.executable, "-I", str(TOOL), *argv],
         capture_output=True,
@@ -44,6 +48,7 @@ def call(*argv: str) -> subprocess.CompletedProcess:
 
 
 def fake_run(path: Path, seed_id: str) -> Path:
+    """Write a fake run directory with a results file."""
     path.mkdir(parents=True)
     (path / "results.json").write_text(
         json.dumps(
@@ -62,7 +67,10 @@ def fake_run(path: Path, seed_id: str) -> Path:
 
 
 def test_refusals_exit_64_and_write_nothing(tmp_path: Path) -> None:
-    """Confirmatory word, held-out seed: exit 64, no output folder."""
+    """Make sure that a confirmatory word or held-out seed exits 64.
+
+    No output folder is written.
+    """
     run = fake_run(tmp_path / "run", "DEV-1")
     done = call(str(run), "--out", str(tmp_path / "confirmatory"))
     assert done.returncode == 64 and not (tmp_path / "confirmatory").exists()
@@ -75,13 +83,13 @@ def test_refusals_exit_64_and_write_nothing(tmp_path: Path) -> None:
 def test_sealed_flag_refusals_write_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """WU-0054: ``--sealed`` with ``--replication``, without ``--abd``, or
-    with an A/D record not written with ``--sealed``: exit 64, nothing
-    written. The last case passes the seed check with a synthetic seed and
-    a throwaway ledger (in-process; no sealed seed is read).
+    """Make sure that each refusal of ``--sealed`` exits 64 and writes nothing.
 
-    Reference: the plan (WU-0054 (b)) and the hand-written label.
-    Tolerance: none (exit codes).
+    The refused cases are ``--sealed`` with ``--replication``, without
+    ``--abd``, or with an A/D record not written with ``--sealed``. The last
+    case passes the seed check with a synthetic seed and a temporary ledger,
+    in the same process. No sealed seed is read. Reference: the plan of the
+    sealed mode and the label written by hand. Tolerance: none (exit codes).
     """
     monkeypatch.delenv("LPC_CONF_SEED", raising=False)
     monkeypatch.delenv("LPC_CONF_SALT", raising=False)
@@ -152,7 +160,7 @@ def test_sealed_flag_refusals_write_nothing(
 
 
 def test_abd_record_of_another_seed_or_run_is_refused(tmp_path: Path) -> None:
-    """``check_abd`` refuses a foreign A/D record."""
+    """Make sure that ``check_abd`` refuses an A/D record of another run."""
     run = tmp_path / "run"
     record = {"run": {"seed_id": "DEV-1", "dir": str(run)}}
     tool.check_abd(record, run, "DEV-1")
@@ -163,7 +171,10 @@ def test_abd_record_of_another_seed_or_run_is_refused(tmp_path: Path) -> None:
 
 
 def synthetic_record() -> dict:
-    """A record with the fields the figures read (``None`` gaps included)."""
+    """Return a record with the fields that the figures read.
+
+    The record includes None gaps.
+    """
     rng = np.random.default_rng(4921)
     h = list(range(1, 241))
     curve = [[float(v) for v in rng.standard_normal(240)] for _ in range(3)]
@@ -239,7 +250,10 @@ def synthetic_record() -> dict:
 
 
 def test_figures_regenerate_byte_for_byte(tmp_path: Path) -> None:
-    """The same record drawn twice, and via ``--figures-from``: equal bytes."""
+    """Make sure that two draws of a record give equal figure bytes.
+
+    The second draw is through ``--figures-from``.
+    """
     record = synthetic_record()
     first = tool.write_figures(record, tmp_path / "a")
     second = tool.write_figures(json.loads(json.dumps(record)), tmp_path / "b")
@@ -256,7 +270,7 @@ def test_figures_regenerate_byte_for_byte(tmp_path: Path) -> None:
 
 
 def test_crossseed_tables_carry_the_label() -> None:
-    """Every table block of the cross-seed view follows a label paragraph."""
+    """Make sure that each table of the cross-seed view follows a label."""
     records = [
         {
             "run": {"seed_id": s},

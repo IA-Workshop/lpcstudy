@@ -1,21 +1,28 @@
-"""Tests of ``tools/lpc_replicate.py``, the M-6 replication rule (WU-0051b).
+"""Tests of ``tools/lpc_replicate.py``, the replication rule of phase J.
 
-* The contradiction table of every pair of reading words, per row type,
-  against a hand-written truth table derived from each word's definition in
-  the analysis code (``ablation.ratio_reading``, ``contribution.pair_rows``,
-  ``joint_decisions.retained_reading``, ``retention_comparison``,
-  ``c2_prediction``, ``mechanisms.h2a_reading``, ``h2e_part_reading``,
-  ``h3c_reading``). For the ratio table a second, independent reference:
-  each word written as a predicate of the true ratio, and two words
-  compatible iff some ratio on a grid that straddles every threshold
-  satisfies both.
-* The 4-of-5 count with undetermined and absent seeds; claim-free words never
-  count and never contradict.
-* The claim-level fallback, and its listing beneath a contradicted row (S4).
-* Point claims never contradict; a row of point readings reads "replicated
-  (point readings)" or "not replicated" (S3). E-H2a's claims at the margin
-  0.1 (S2). The C1 rows are checked against their D source (S4).
-* The refusals (exit 64, nothing written) and the rule-mode run on five
+The tool classifies each reading row as replicated across held-out seeds or
+not. The rule is M-6 (replication over 5 held-out seeds) and its addendum S1
+to S4 (tool semantics) in docs/agent/notes/2026-10-26-phase-j-math-spec.md.
+A *reading* is the fixed words for an interval. It is not a pass or fail
+verdict. The tests check:
+
+* The contradiction table of each pair of reading words, per row type,
+  against a hand-written truth table. The table comes from the definition of
+  each word in the analysis code (``ablation.ratio_reading``,
+  ``contribution.pair_rows``, ``joint_decisions.retained_reading``,
+  ``retention_comparison``, ``c2_prediction``, ``mechanisms.h2a_reading``,
+  ``h2e_part_reading``, ``h3c_reading``). The ratio table has a second,
+  independent reference: each word as a predicate of the true ratio. Two
+  words are compatible if and only if some ratio on a grid that straddles
+  each threshold satisfies both.
+* The 4-of-5 count with undetermined and absent seeds. Words with no claim
+  never count and never contradict.
+* The claim-level fallback, and its listing beneath a contradicted row.
+* Point claims never contradict. A row of point readings reads "replicated
+  (point readings)" or "not replicated". The claims of E-H2a are at the
+  margin 0.1. The C1 rows are checked against their source rows of
+  experiment D.
+* The refusals (exit 64, nothing written), and the rule-mode run on five
   synthetic held-out records.
 
 References: hand-written truth tables and fixtures. Tolerance: none (sets,
@@ -52,7 +59,7 @@ def unordered(pairs) -> set[frozenset]:
 
 
 def tool_table(claims: dict) -> set[frozenset]:
-    """Pairs (unordered, distinct names) whose claims contradict."""
+    """Return the pairs (unordered, distinct names) whose claims contradict."""
     return {
         frozenset((a, b))
         for a, b in itertools.combinations(claims, 2)
@@ -65,9 +72,9 @@ def assert_self_compatible(claims: dict) -> None:
         assert not tool.contradict(c, c), name
 
 
-# --------------------------------------------------------- claim algebra
+# Claim algebra
 def test_satisfiable_respects_open_and_closed_endpoints() -> None:
-    """Hand cases: [1, 1] is a point; (1, 1] and [1, 1) are empty."""
+    """Hand cases: [1, 1] is a point, and (1, 1] and [1, 1) are empty."""
     c = tool.Claim
     assert tool.satisfiable([c("x", ">=", 1.0), c("x", "<=", 1.0)])
     assert not tool.satisfiable([c("x", ">", 1.0), c("x", "<=", 1.0)])
@@ -78,7 +85,7 @@ def test_satisfiable_respects_open_and_closed_endpoints() -> None:
     assert not tool.implies([], c("x", ">", 0.0))
 
 
-# ------------------------------------------------------------ ratio rows
+# Ratio rows
 RATIO_WORDS = (
     "lowers",
     "negligible",
@@ -101,10 +108,12 @@ RATIO_CONTRADICTIONS = unordered(
         (NO_GAIN, NEEDED),
     ]
 )
-"""Hand-written: lowers = ratio < 1, negligible = ratio <= 1.05, small = 1 <
-ratio <= 1.05, substantial = ratio > 1.05, needed = ratio > 1, the fits-worse
-words on a loss-ratio row = ratio < 1; undetermined and not identifiable
-claim nothing."""
+"""The hand-written claim of each ratio word on the true ratio.
+
+lowers = ratio < 1, negligible = ratio <= 1.05, small = 1 < ratio <= 1.05,
+substantial = ratio > 1.05, needed = ratio > 1, and the fits-worse words on a
+loss-ratio row = ratio < 1. The words undetermined and not identifiable claim
+nothing."""
 RATIO_PREDICATES = {
     "lowers": lambda t: t < 1.0,
     "negligible": lambda t: t <= 1.05,
@@ -119,7 +128,7 @@ GRID = (0.5, 1.0 - 1e-9, 1.0, 1.0 + 1e-9, 1.02, 1.05, 1.05 + 1e-9, 2.0)
 
 
 def test_ratio_contradiction_table_matches_hand_and_brute_force() -> None:
-    """Every pair of the 1.05 table's words (and the B fits-worse alias)."""
+    """Check each word pair of the 1.05 table, and the B fits-worse alias."""
     claims = {w: tool.ratio_claims(w, "p") for w in RATIO_WORDS}
     brute = {
         frozenset((a, b))
@@ -137,7 +146,7 @@ def test_ratio_contradiction_table_matches_hand_and_brute_force() -> None:
 
 
 def test_pair_retained_and_difference_tables() -> None:
-    """B pair, C2 retained, C2 oracle-vs-deployable: one clash each."""
+    """The B pair, C2 retained and C2 oracle-vs-deployable rows clash once."""
     pair = dict(tool.PAIR)
     assert tool_table(pair) == unordered(
         [("interaction gain detected", NO_GAIN)]
@@ -177,7 +186,7 @@ def test_pair_retained_and_difference_tables() -> None:
 
 
 def test_dependence_bias_words_take_their_sign_from_the_interval() -> None:
-    """(f2): only detectable-above against detectable-below clash."""
+    """Dependence-bias check (f2): only detectable-above and -below clash."""
     detected = "dependence bias detectable (interval excludes 0)"
     rows = {
         "above": {"reading": detected, "dependence": {"ci": [0.1, 0.2]}},
@@ -204,11 +213,12 @@ def h2e_part(word: str, median: list, spearman: list) -> dict:
 
 
 def test_e_h2e_and_e_h2a_tables() -> None:
-    """E-H2e words clash; so do E-H2a's, at a horizon both seeds use (S2).
+    """E-H2e words clash, and so do E-H2a words at a horizon of both seeds.
 
     E-H2a "consistent" claims Spearman(m, I) > 0.1 (or < -0.1) at a
-    supporting horizon, "not consistent" claims |Spearman| < 0.1 at every
-    usable one: they clash iff a supporting H of one is usable in the other.
+    supporting horizon. "Not consistent" claims |Spearman| < 0.1 at each
+    usable horizon. They clash if and only if a supporting H of one seed is
+    usable in the other.
     """
     parts = {
         "consistent": h2e_part("consistent", [0.1, 0.3], [-0.3, -0.1]),
@@ -253,7 +263,7 @@ def test_e_h2e_and_e_h2a_tables() -> None:
         tool.Claim("Spearman(m, I)@60", ">", 0.1),
         tool.Claim("drift high - low I@60", ">", 0.0, "point"),
     )
-    # A supporting horizon inside the margin cannot come from S2's rule.
+    # A supporting horizon inside the margin cannot come from the E-H2a rule.
     for inside in ([0.05, 0.3], [0.1, 0.3], [-0.3, -0.1]):
         with pytest.raises(tool.Refusal):
             tool.h2a_claims(h2a("consistent", inside, ["60"]), "p")
@@ -272,8 +282,10 @@ def h3c(word: str, lorenz: str, rossler: str, share: float, pct: float,
 
 
 def test_e_h3c_and_c2_prediction_tables() -> None:
-    """E-H3c's claims are all point claims and never clash (S3); the C2
-    prediction clashes only where the two seeds read the same component."""
+    """E-H3c claims are point claims and never clash, unlike C2 predictions.
+
+    The C2 prediction clashes only where the two seeds read the same
+    component."""
     low = {"R": 0.4, "O": 0.4, "I": 0.4, "N": 0.4}
     high = {"R": 0.7, "O": 0.7, "I": 0.4, "N": 0.4}
     recs = {
@@ -289,8 +301,8 @@ def test_e_h3c_and_c2_prediction_tables() -> None:
     claims = {k: tool.h3c_claims(r) for k, r in recs.items()}
     assert all(c.basis == "point" for cs in claims.values() for c in cs)
     assert tool_table(claims) == set()
-    # Without S3 the point thresholds would clash: the sets themselves are
-    # unchanged, only contradict ignores them.
+    # If point claims counted, the point thresholds would clash. The sets
+    # themselves are unchanged, and only contradict ignores them.
     assert not tool.satisfiable(claims["consistent"] + claims["nc lorenz"])
 
     def c2(word: str, forward: str, reverse: dict) -> dict:
@@ -315,7 +327,7 @@ def test_e_h3c_and_c2_prediction_tables() -> None:
     assert tool_table(claims) == unordered([("consistent", "nc forward")])
 
 
-# ------------------------------------------------------------- counting
+# Counting
 def reading(word: str, table: dict | None = None) -> object:
     claims = (table or tool.RATIO)[word]
     return tool.Reading(word, claims, "p")
@@ -328,7 +340,7 @@ def classify(words: list, minimum: int = 4) -> dict:
 
 
 def test_four_of_five_with_undetermined_and_absent_seeds() -> None:
-    """Hand cases of M-6: claim-free words never count toward the 4."""
+    """Hand cases of the rule: words with no claim never count toward the 4."""
     u = "undetermined"
     out = classify(["small"] * 4 + [u])
     assert out["class"] == "replicated" and out["replicated_reading"] == "small"
@@ -360,7 +372,7 @@ def test_four_of_five_with_undetermined_and_absent_seeds() -> None:
 
 
 def test_claim_level_fallback() -> None:
-    """Weaker claims implied on at least 4 seeds and contradicted by none."""
+    """The fallback lists weaker claims that 4 seeds imply, none contradicts."""
     out = classify(["small", "small", "small", NEEDED, "undetermined"])
     assert out["class"] == "not replicated"
     assert out["replicated_claims"] == ["ratio > 1"]
@@ -374,7 +386,8 @@ def test_claim_level_fallback() -> None:
     out = classify(["substantial", "substantial", NEEDED, NEEDED, "small"])
     assert out["class"] == "contradicted"
     assert out["replicated_claims_within_contradicted_row"] == ["ratio > 1"]
-    # S4's example: four "small", one "lowers". The headline stays
+    # The example of the specification: four "small", one "lowers". The
+    # headline stays
     # contradicted; ratio <= 1.05 is listed beneath it.
     out = classify(["small"] * 4 + ["lowers"])
     assert out["class"] == "contradicted"
@@ -389,7 +402,7 @@ def test_claim_level_fallback() -> None:
     assert out["replicated_claims"] == []
 
 
-# ------------------------------------------------------------- refusals
+# Refusals
 def contrib_system(word: str) -> dict:
     return {
         "allocation": {
@@ -443,7 +456,7 @@ def five(tmp_path: Path, words=("small",) * 5, **kw) -> list[str]:
 
 
 def test_rule_mode_on_five_held_out_records(tmp_path: Path) -> None:
-    """Exit 0; the rule's label, before every table; the row replicated."""
+    """Exit 0, the rule label before each table, and the row replicated."""
     dirs = five(tmp_path, ("small",) * 4 + ("undetermined",))
     out = tmp_path / "out"
     assert tool.main([*dirs, "--out", str(out)]) == 0
@@ -510,7 +523,7 @@ def test_refusals_write_nothing(tmp_path: Path, case: str) -> None:
 
 
 def test_exploratory_admits_other_n_and_labels_it(tmp_path: Path) -> None:
-    """N = 3 with repeats runs only with --exploratory; minimum ceil(12/5)."""
+    """N = 3 with repeats runs only with --exploratory, minimum ceil(12/5)."""
     one = write_seed(tmp_path / "a", "DEV-1", dirty=True)
     dirs = [str(one)] * 3
     out = tmp_path / "out"
@@ -526,7 +539,7 @@ def test_exploratory_admits_other_n_and_labels_it(tmp_path: Path) -> None:
 def test_cli_refuses_forbidden_words_in_arguments(tmp_path: Path) -> None:
     """Either word anywhere in the arguments: exit 64.
 
-    The test's name avoids both words: ``tmp_path`` contains it.
+    The name of the test avoids both words, because ``tmp_path`` contains it.
     """
     assert not tool.FORBIDDEN.search(str(tmp_path))
     for bad in ("confirmatory", "CONF-1"):
@@ -540,7 +553,7 @@ def test_cli_refuses_forbidden_words_in_arguments(tmp_path: Path) -> None:
         assert not (tmp_path / bad).exists()
 
 
-# ----------------------------------------------------- point readings (S3)
+# Point readings
 def point_reading(word: str, rec: dict) -> object:
     return tool.Reading(word, tool.h3c_claims(rec), "p")
 
@@ -549,8 +562,8 @@ def test_point_readings_never_contradict_and_carry_their_label() -> None:
     """E-H3c rows: replicated (point readings) or not replicated, by word.
 
     Hand cases: 4 "not consistent" and 1 "consistent" (point thresholds on
-    opposite sides) read "replicated (point readings)"; a 3/2 split reads
-    "not replicated", not "contradicted"; no fallback claim from points.
+    opposite sides) read "replicated (point readings)". A 3/2 split reads
+    "not replicated", not "contradicted". Points give no fallback claim.
     """
     low = {"R": 0.4, "O": 0.4, "I": 0.4, "N": 0.4}
     yes = h3c("consistent", "consistent", "consistent", 0.2, 0.8, low)
@@ -575,7 +588,7 @@ def test_point_readings_never_contradict_and_carry_their_label() -> None:
 
 
 def test_mixed_e_h2a_rows_contradict_on_interval_claims_only() -> None:
-    """E-H2a: the drift (point) claims never decide; the Spearman ones do."""
+    """E-H2a: the drift (point) claims never decide, the Spearman claims do."""
     c = tool.Claim
     consistent = (
         c("Spearman(m, I)@60", ">", 0.1),
@@ -597,7 +610,7 @@ def test_mixed_e_h2a_rows_contradict_on_interval_claims_only() -> None:
     assert out["class"] == "replicated"
 
 
-# ------------------------------------------------------------- C1 (S4)
+# C1 rows, which must equal their source rows of experiment D
 def c1_records(word: str = "small", ratio: float = 1.02) -> tuple:
     contrib = {
         "systems": {
@@ -663,7 +676,7 @@ def c1_records(word: str = "small", ratio: float = 1.02) -> tuple:
 
 
 def test_c1_rows_must_equal_their_d_source() -> None:
-    """Equal word and ratio: 4 rows checked; a changed word or ratio refuses."""
+    """Equal word and ratio: 4 rows checked. A changed word or ratio refuses."""
     assert tool.check_c1(*c1_records(), "seed") == 4
     with pytest.raises(tool.Refusal):
         tool.check_c1(*c1_records(word="negligible"), "seed")

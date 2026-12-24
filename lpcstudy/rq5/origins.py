@@ -1,10 +1,18 @@
-"""Evaluation origins with matched noisy histories (AM-4).
+"""Build the forecast origins of one split, with matched noisy histories.
 
-Both methods read the same noisy values at the positions they share. Column
-``j`` of the existing evaluation noise sits at offset ``-j tau`` of the window,
-so ``windows[..., length - 1 - j * tau]`` equals the evaluation draw's input
-``j`` bitwise. The other positions take noise from one stream labeled
-``"rq5-window-fill"``. Verification noise is the existing ``"verify"`` stream.
+An *origin* is a start point of a forecast on the evaluation trajectory,
+with ``E`` noisy histories (noise draws). The *window* of an origin is the
+noisy history of ``W`` steps that ends at the origin. The windows and the
+delay vectors of the existing evaluation draws hold the same noisy values
+at the positions that they share. Thus:
+
+* Column ``j`` of the existing evaluation noise is at offset ``-j tau`` of
+  the window. Here ``tau`` is the delay (steps). So
+  ``windows[..., length - 1 - j * tau]`` is bit for bit the input ``j`` of
+  the evaluation draw.
+* The other positions take noise from one stream, labeled
+  ``"rq5-window-fill"``.
+* The verification noise is the existing ``"verify"`` stream.
 """
 
 from __future__ import annotations
@@ -21,12 +29,15 @@ PARTITIONS: dict[str, str] = {
     "calibration": "validation",
     "test": "heldout",
 }
+"""Name of the partition of each split, as the stored records give it."""
 FILL_LABEL = "rq5-window-fill"
+"""Random stream label of the noise at the window positions that are not in
+the delay vector."""
 
 
 @dataclass(frozen=True)
 class EvalOrigins:
-    """Origins of one split with their noisy histories and clean futures.
+    """Hold the origins of one split, their noisy windows and clean futures.
 
     Attributes
     ----------
@@ -39,13 +50,16 @@ class EvalOrigins:
     partition : str
         ``"train"``, ``"validation"`` or ``"heldout"``.
     times : np.ndarray
-        Origin indices into the evaluation trajectory, ``(n,)``.
+        Indices of the ``n`` origins in the evaluation trajectory, ``(n,)``.
     windows : np.ndarray
-        Noisy normalized observations ending at each origin, ``(n, E, W)``.
+        Noisy normalized observations that end at each origin,
+        ``(n, E, W)``: ``E`` noise draws, window length ``W`` (steps).
     future_clean : np.ndarray
         Noise-free observations at steps 1 to ``H_max``, ``(n, H_max)``.
+        ``H_max`` is the largest horizon (steps).
     verify_noise : np.ndarray
-        Verification noise, scaled by ``noise``, ``(n, E, H_max)``.
+        Verification noise, scaled by ``noise``, ``(n, E, H_max)``
+        (fraction of ``sigma_x``).
     noise : float
         Noise level as a fraction of ``sigma_x``.
     delay : int
@@ -68,19 +82,22 @@ class EvalOrigins:
 
 
 def window_length(ctx: SystemContext, length: int | None = None) -> int:
-    """Return the window length, checking it against the allowed range.
+    """Return the window length ``W`` after a check of its range.
+
+    The shortest window holds one delay vector: ``(D - 1) tau + 1`` steps,
+    with ``D`` the embedding dimension and ``tau`` the delay (steps).
 
     Parameters
     ----------
     ctx : SystemContext
         System context.
     length : int, optional
-        Requested length. Defaults to ``(D - 1) tau + 1``.
+        Requested length (steps). The default is ``(D - 1) tau + 1``.
 
     Returns
     -------
     int
-        The length ``W``.
+        The length ``W`` (steps).
 
     Raises
     ------
@@ -111,7 +128,7 @@ def build_origins(
     Parameters
     ----------
     study : Study
-        Supplies the master seed and the shared unit noise.
+        Gives the master seed and the shared unit noise.
     ctx : SystemContext
         System context.
     split : str
@@ -119,11 +136,11 @@ def build_origins(
     noise : float
         Noise level ``rho`` as a fraction of ``sigma_x``.
     n_draws : int
-        Noise draws ``E`` per origin.
+        Number ``E`` of noise draws for each origin.
     length : int, optional
-        Window length ``W``; see ``window_length``.
+        Window length ``W`` (steps). See ``window_length``.
     seed_id : str, optional
-        Recorded on the result.
+        Seed id to record in the result.
 
     Returns
     -------
@@ -133,8 +150,8 @@ def build_origins(
     Raises
     ------
     ValueError
-        For an unknown split, a bad length, or an origin without enough
-        history for the window.
+        For an unknown split, a length out of range, or an origin with less
+        history than the window needs.
     """
     if split not in PARTITIONS:
         raise ValueError(f"unknown split {split!r}")
@@ -170,7 +187,7 @@ def build_origins(
 def training_series(
     ctx: SystemContext, noise: float, size: int, horizon_max: int
 ) -> np.ndarray:
-    """Return the noisy library series that the analog forecaster sees.
+    """Return the noisy library series that the analog forecaster (CP) sees.
 
     Parameters
     ----------
@@ -179,19 +196,20 @@ def training_series(
     noise : float
         Noise level as a fraction of ``sigma_x``.
     size : int
-        Library size ``n_lib``.
+        Library size ``n_lib`` (points).
     horizon_max : int
-        Largest forecast horizon.
+        Largest forecast horizon (steps).
 
     Returns
     -------
     np.ndarray
-        The first ``history + size + horizon_max`` noisy values.
+        The first ``history + size + horizon_max`` noisy values. Here
+        ``history`` is ``(D - 1) tau`` (steps).
 
     Raises
     ------
     ValueError
-        If the stored library is too short.
+        If the stored library has fewer values than that.
     """
     length = ctx.history + size + horizon_max
     if length > len(ctx.library_clean):

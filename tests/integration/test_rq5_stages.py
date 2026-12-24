@@ -1,29 +1,36 @@
-"""End-to-end T5d and T5e stages on synthetic stores with known answers.
+"""Test the T5d and T5e stages end to end on synthetic stores.
 
-Reference: the construction. Each state has two bits (a: CP responsive, b: PLP
-responsive; type = state mod 4: a only, b only, both, none). With A5 weight
-0.5 and unit errors the baseline window loss is 1. Enhancing CP multiplies the
-CP error by 0.5 on ``a`` states (loss 0.5625, gain 0.4375). Enhancing PLP
-multiplies the PLP error by 0.25 on ``b`` states (loss 0.390625, gain
-0.609375). The deployable profile is the bits plus N(0, 0.05) noise, so a
-learner separates the types (gap 1, 20 sigma); the history is pure noise.
+T5d (explanation fidelity) and T5e (corrective decision utility) are tests
+of docs/agent/notes/rq5/plan-t5bde.md. The synthetic stores have known
+answers.
 
-T5e known answers (400 states, 2 draws, budget 0.25 of 800 origins, K = 200):
-the oracle takes 200 PLP origins of types b and both (gain 0.609375 each), so
-its mean gain is 200 * 0.609375 / 800 = 0.15234375 and its reduction equals it
-(baseline 1). The LPC policy must reach regret < 0.02 (a boosted learner on
-3200 rows misranks well under 2 % of the 400 candidates). The empirical policy
-sees noise and enhances PLP at random origins: expected gain 0.25 * 0.609375 *
-0.5 = 0.0762 with sd about 0.0053 by the binomial count of b-type picks, so its
-reduction must stay below 0.11 (6 sd). Decisions use no outcome: heldout
-actions are identical when the held-out outcome arrays are changed.
+Reference: the construction. Each state has two bits (a: CP responsive, b:
+PLP responsive. The type is state mod 4: a only, b only, both, none). With
+A5 weight 0.5 and unit errors the baseline window loss is 1. An enhanced CP
+multiplies the CP error by 0.5 on ``a`` states (loss 0.5625, gain 0.4375).
+An enhanced PLP multiplies the PLP error by 0.25 on ``b`` states (loss
+0.390625, gain 0.609375). The deployable profile is the bits plus N(0,
+0.05) noise, so a learner separates the types (gap 1, 20 sigma). The
+history is pure noise.
+
+T5e known answers (400 states, 2 draws, budget 0.25 of 800 origins, K =
+200): the oracle takes 200 PLP origins of types b and both (gain 0.609375
+each). So its mean gain is 200 * 0.609375 / 800 = 0.15234375 and its
+reduction equals it (baseline 1). The LPC policy must reach regret < 0.02
+(a boosted learner on 3200 rows misranks well under 2 % of the 400
+candidates). The empirical policy sees noise and enhances PLP at random
+origins: expected gain 0.25 * 0.609375 * 0.5 = 0.0762 with sd about 0.0053
+by the binomial count of b-type picks, so its reduction must stay below
+0.11 (6 sd). Decisions use no outcome: held-out actions are identical when
+the held-out outcome arrays change.
 
 T5d known answers: the allocator is a stump on profile column 0, so the
-Shapley values of columns 1 to 3 are 0 and column 0 carries all of f(x) - mean
-f; the response of columns 1 to 3 is exactly 0 and of column 0 positive
-whenever a drawn neighbor sits across the split (probability 1 - 2**-20 per
-origin). The per-origin Spearman is then 1 and the deletion rate 1, up to
-origins with every draw on the same side. B1, B2 and B5 are strongly positive
+Shapley values of columns 1 to 3 are 0 and column 0 carries all of f(x) -
+mean f. The response of columns 1 to 3 is exactly 0, and that of column 0
+is positive whenever a drawn neighbor sits across the split (probability 1
+- 2**-20 per origin). The per-origin Spearman is then 1 and the deletion
+rate 1, up to origins with every draw on the same side. The part-B links
+B1, B2 and B5 of T5d (output keys "b1" to "b5") are strongly positive,
 because the gains are two-valued functions of the bits.
 """
 
@@ -100,7 +107,10 @@ def trained(tmp_path_factory):
 
 
 def test_t5e_train_lpc_reaches_oracle(trained) -> None:
-    """Out-of-fold LPC decisions have low regret; the empirical ones stay near random."""
+    """Make sure that out-of-fold LPC decisions have low regret.
+
+    The empirical decisions stay near random.
+    """
     _, out, _, summary, _ = trained
     row = summary["systems"][SYSTEM]["budgets"]["0.25"]
     oracle_gain = 200 * GAIN_PLP / 800
@@ -111,7 +121,11 @@ def test_t5e_train_lpc_reaches_oracle(trained) -> None:
 
 
 def test_t5e_heldout_readings_and_references(trained) -> None:
-    """Held-out: LPC better than empirical, useful against random, oracle exact."""
+    """Make sure that the held-out T5e readings and references are correct.
+
+    LPC is better than empirical and useful against random, and the oracle is
+    exact.
+    """
     root, out, (t5e_spec, _), _, _ = trained
     result = policy.run(t5e_spec, "DEV-1", "heldout", out / "t5e", 60)
     summary = result["systems"][SYSTEM]
@@ -146,7 +160,11 @@ def test_t5e_decisions_ignore_outcomes(trained, tmp_path) -> None:
 
 
 def test_t5d_train_known_structure(trained) -> None:
-    """Fidelity 1, deletion 1, stable ranking, B1, B2, B5 consistent, B4 near 1."""
+    """Make sure that T5d training finds the known structure.
+
+    Fidelity is 1, deletion 1, the ranking is stable, the links B1, B2 and B5
+    are consistent, and B4 is near 1.
+    """
     summary = trained[4]["systems"][SYSTEM]
     part = summary["allocation"]
     assert part["fidelity"]["mean"] == pytest.approx(1.0, abs=1e-9)
@@ -163,7 +181,10 @@ def test_t5d_train_known_structure(trained) -> None:
 
 
 def test_t5d_heldout_and_missing_model(trained) -> None:
-    """Held-out reads the saved models; a system without one is not estimable."""
+    """Make sure that held-out T5d reads the saved models.
+
+    A system without a model is not estimable.
+    """
     root, out, (_, t5d_spec), _, _ = trained
     spec = RQ5Spec("t5d", ("train", "heldout"), (SYSTEM, "chua"))
     for seed in (*t5b_train.TRAIN_SEEDS, *diagnosis.HELD_OUT_SEEDS):

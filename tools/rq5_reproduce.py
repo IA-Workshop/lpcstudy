@@ -1,28 +1,40 @@
 #!/usr/bin/env python3
-"""Reproduce the DEV-1 deployable hybrid through ``lpcstudy.rq5`` (AM-6).
+"""Reproduce the DEV-1 deployable hybrid through ``lpcstudy.rq5``.
 
-DEVELOPMENT tool: every number it writes is labeled
-``DEVELOPMENT (DEV-n): not a hypothesis test``. It runs the three core cells
-with ``rq5.baseline.run_hybrid`` and the moment cells with
-``rq5.moments.grouped_moments``, then applies the tiered rule of AM-6 against
-two stored references (``states/<system>.npz`` and ``results.json``):
+This is a development tool. Each number that it writes has the label
+``DEVELOPMENT (DEV-n): not a hypothesis test``. It runs the three core
+cells with ``rq5.baseline.run_hybrid`` and the moment cells with
+``rq5.moments.grouped_moments``. Then it applies a tiered reproduction
+rule against two stored references, each a ``states/<system>.npz`` and a
+``results.json``:
 
 * ``phasej``: the DEV-1 phase J run (4000 test states);
 * ``full``: the DEV-1 full-preset run (the first 1000 test states).
 
-Tiers.
-CP side, bitwise and mandatory: ``cp_err_full``, ``eps_s``, ``oracle_state``
-and, when the reference has the same number of test states, the
-``context.main_digest`` (a digest of a trajectory whose length depends on
-``n_test`` cannot match a reference with another ``n_test``; the prefix
-leaves then carry the check). The regrouped moments ``E_C``, ``E_P``, ``C`` are
-held to the summation-error bound of AM-6b (``sum_bound``), not to bitwise
-equality, because regrouping changes the order of the reduction.
-PLP side, bitwise if the estimator ``weights_digest`` equals the reference's;
-a difference with equal digests is classed DEF-0033 and listed. Otherwise
-tier T3: report the maximum difference and every differing leaf, and require
-the A5 test MSE at H_ref and the mean ``w_star`` at H_ref to lie inside the
-reference's block-bootstrap 95% interval. A T3 failure stops the work.
+The *CP side* is the analog forecaster (context parroting), which copies
+the future of the nearest past delay vector. The *PLP side* is the
+physics-based forecaster (latent-state propagation). The tiers:
+
+* CP side, bitwise and mandatory: ``cp_err_full``, ``eps_s``,
+  ``oracle_state``, and ``context.main_digest`` if the reference has the
+  same number of test states. The digest is of a trajectory whose length
+  depends on ``n_test``, so it cannot match a reference with a different
+  ``n_test``. Then the leading rows of the leaves carry the check.
+* CP side, regrouped moments ``E_C``, ``E_P``, ``C``: these must stay in
+  the summation-error bound ``sum_bound``. A new grouping changes the
+  order of the reduction, so bitwise equality is not required.
+* PLP side, bitwise if the estimator ``weights_digest`` equals that of the
+  reference. A difference with equal digests is a known GPU effect, and
+  the tool lists it. See DEF-0033 (GPU state-estimate differences) in
+  docs/agent/records/defects.md.
+* PLP side, *tier T3* if the digests differ: report the maximum
+  difference and each differing leaf. The test MSE of the deployable LPC
+  regime hybrid (rung A5) at H_ref and the mean ``w_star`` at H_ref must
+  be in the 95% block-bootstrap interval of the reference. A T3 failure
+  stops the work.
+
+See AM-6 and AM-6b (tiered reproduction rule) in
+docs/agent/notes/rq5/plan-master.md.
 
 Usage (GPU, under the lock, in the background)::
 
@@ -31,13 +43,16 @@ Usage (GPU, under the lock, in the background)::
         python tools/rq5_reproduce.py --seed-id DEV-1 --preset phasej \\
         --reference-phasej DIR --reference-full DIR --out runs/dev/rq5/reproduce
 
-Offline re-evaluation of a stored ``reproduction.json`` (no GPU)::
+Offline evaluation again of a stored ``reproduction.json`` (no GPU)::
 
     python tools/rq5_reproduce.py --reevaluate reproduction.json \\
         --reference-phasej DIR --reference-full DIR --out DIR
 
-Exit codes: 0 all required checks pass; 1 a CP leaf differs or T3 fails;
-64 a refused seed or argument.
+Exit codes:
+
+* 0: all required checks pass.
+* 1: a CP leaf differs, or T3 fails.
+* 64: the tool refused a seed or an argument.
 """
 
 from __future__ import annotations
@@ -67,12 +82,19 @@ from lpcstudy.rq5.moments import combine_groups, grouped_moments  # noqa: E402
 from lpcstudy.seeds import SeedRefusal, with_seed  # noqa: E402
 from lpcstudy.statistics import block_resample_indices  # noqa: E402
 
+# Label of every number that the tool writes.
 LABEL = "DEVELOPMENT (DEV-1): not a hypothesis test"
+# Number of leading test states in the moment cells.
 MOMENT_STATES = 1000
+# Number of draw groups of the second moment cell. The first has 1 group.
 MOMENT_GROUPS = 8
+# Number of bootstrap resamples of the T3 interval.
 BOOTSTRAP_DRAWS = 2000
+# Confidence level of the T3 interval (dimensionless).
 LEVEL = 0.95
+# Unit roundoff u of float64 (dimensionless).
 UNIT_ROUNDOFF = 2.0**-53
+# Logger of this tool.
 LOG = logging.getLogger("rq5_reproduce")
 
 
@@ -83,7 +105,8 @@ def reference_arrays(directory: Path, system: str) -> dict[str, np.ndarray]:
 
 
 def digests_of(directory: Path, system: str) -> dict[str, object]:
-    """Return the reference's main digest and estimator weight digests."""
+    """Return the main digest and the estimator weight digests of a reference.
+    """
     record = json.loads((directory / "results.json").read_text())["systems"]
     block = record[system]
     return {
@@ -97,13 +120,16 @@ def digests_of(directory: Path, system: str) -> dict[str, object]:
 
 
 def compare(new: np.ndarray, ref: np.ndarray) -> dict[str, object]:
-    """Compare two arrays on their common leading rows, bitwise.
+    """Compare two arrays bitwise on their common leading rows.
 
     Returns
     -------
     dict
-        ``rows`` compared, ``differing`` entries (different bytes), ``total``
-        entries and the maximum absolute difference of the differing ones.
+        ``rows``: the number of rows compared. ``comparable``: False if the
+        shapes of those rows differ, and then no other key. ``differing``:
+        the number of entries with different bytes. ``total``: the number
+        of entries. ``max_abs``: the largest absolute difference of the
+        differing entries.
     """
     rows = min(len(new), len(ref))
     a = np.ascontiguousarray(new[:rows])
@@ -128,11 +154,11 @@ def compare(new: np.ndarray, ref: np.ndarray) -> dict[str, object]:
 def sum_bound(terms: int) -> float:
     """Return the relative bound on two float64 means of ``terms`` terms.
 
-    A recursive sum of ``n`` terms has error at most
-    ``gamma_{n-1} * sum|x_i|`` with ``gamma_k = k u / (1 - k u)`` and
-    ``u = 2**-53``; the division by ``n`` adds one rounding. Two different
-    orders of the same terms therefore differ by at most ``2 gamma_n`` times
-    ``mean|x_i|``, an upper bound for any reduction order or blocking.
+    A recursive sum of ``n`` terms has an error of at most
+    ``gamma_{n-1} * sum|x_i|``, with ``gamma_k = k u / (1 - k u)`` and
+    ``u = 2**-53``. The division by ``n`` adds one rounding. Thus two orders
+    of the same terms differ by at most ``2 gamma_n`` times ``mean|x_i|``.
+    This bound holds for any reduction order or blocking.
 
     Parameters
     ----------
@@ -142,7 +168,7 @@ def sum_bound(terms: int) -> float:
     Returns
     -------
     float
-        ``2 gamma_n``.
+        ``2 gamma_n``, a relative bound (dimensionless).
     """
     k = terms * UNIT_ROUNDOFF
     return 2.0 * k / (1.0 - k)
@@ -151,7 +177,24 @@ def sum_bound(terms: int) -> float:
 def bounded(
     new: np.ndarray, ref: np.ndarray, scale: np.ndarray, terms: int
 ) -> dict[str, object]:
-    """Check ``|new - ref| <= sum_bound(terms) * scale`` state by state."""
+    """Check ``|new - ref| <= sum_bound(terms) * scale`` state by state.
+
+    Parameters
+    ----------
+    new, ref : np.ndarray
+        The new and the reference moments, one per state (squared error
+        units).
+    scale : np.ndarray
+        The scale of each state, floored at 1e-300 (squared error units).
+    terms : int
+        Number of terms in the reduction.
+
+    Returns
+    -------
+    dict
+        The bound, the largest ratio to the bound, the number of
+        violations, and ``pass``.
+    """
     bound = sum_bound(terms)
     ratio = np.abs(new - ref) / np.maximum(scale, 1e-300) / bound
     return {
@@ -164,7 +207,7 @@ def bounded(
 
 
 def a5_leaf(study: Study, result: HybridResult) -> np.ndarray:
-    """Return the A5 tree leaf of every test (state, draw)."""
+    """Return the regime-tree leaf of rung A5 for each test (state, draw)."""
     cfg = study.config
     cell = result.cell
     profile = deployable_profile(
@@ -179,7 +222,8 @@ def a5_leaf(study: Study, result: HybridResult) -> np.ndarray:
 
 
 def new_leaves(study: Study, result: HybridResult) -> dict[str, np.ndarray]:
-    """Return the new run's arrays under the reference's leaf names."""
+    """Return the arrays of the new run under the leaf names of a reference.
+    """
     cfg = study.config
     cell = result.cell
     test = cell.splits["test"]
@@ -203,7 +247,11 @@ def new_leaves(study: Study, result: HybridResult) -> dict[str, np.ndarray]:
 def reference_leaves(
     states: dict[str, np.ndarray], href: int
 ) -> dict[str, np.ndarray]:
-    """Return the reference's arrays under the same leaf names."""
+    """Return the arrays of a reference under the leaf names of the new run.
+
+    The reference horizon column comes from ``core/ref_index`` in the
+    stored states. The argument ``href`` does not change the result.
+    """
     col = href - 1
     return {
         "cp_err_full": states["split/test/cp_err_full"],
@@ -223,14 +271,21 @@ def reference_leaves(
 
 
 def _w_star(states: dict[str, np.ndarray], col: int) -> np.ndarray:
-    """Return the stored oracle weight at the reference horizon column."""
+    """Return the stored oracle weight at the reference horizon column.
+
+    The column is ``core/ref_index``. The argument ``col`` is not used.
+    """
     return states["core/w_star"][:, int(states["core/ref_index"])]
 
 
 def interval(
     values: np.ndarray, block: int, seed: int, system: str
 ) -> tuple[float, float]:
-    """Return the block-bootstrap 95% interval of the mean of ``values``."""
+    """Return the block-bootstrap interval of the mean of ``values``.
+
+    The level is ``LEVEL`` (95%). ``block`` is the block length in states.
+    The random stream depends on ``seed`` and ``system``.
+    """
     rng = make_rng(seed, "rq5", "reproduce", "boot", system)
     means = np.array(
         [
@@ -248,10 +303,12 @@ def interval(
 def moment_cells(
     study: Study, result: HybridResult, states: dict[str, np.ndarray]
 ) -> dict[str, object]:
-    """Run the A4 moment cells (groups 1 and 8) and compare them.
+    """Run the moment cells with 1 and 8 draw groups, and compare them.
 
-    The moments are compared with the reference and between groupings under
-    ``sum_bound`` (AM-6b); ``eps_s`` stays bitwise.
+    The function compares the 1-group moments with the reference, and the
+    8-group moments with the 1-group moments, under ``sum_bound``. The
+    scale is ``E_C`` for ``E_C``, ``E_P`` for ``E_P`` and
+    ``sqrt(E_C E_P)`` for ``C``. The ``eps_s`` comparison stays bitwise.
     """
     cfg = study.config
     cell = result.cell
@@ -307,7 +364,10 @@ def moment_cells(
 
 
 def moment_pass(cells: dict[str, object]) -> bool:
-    """Return whether every moment comparison of ``cells`` meets its bound."""
+    """Return True if each moment comparison of ``cells`` passes.
+
+    The ``eps_s`` comparison must also have no differing entry.
+    """
     flags = []
     for key, value in cells.items():
         if isinstance(value, dict):
@@ -325,10 +385,12 @@ def check_system(
     seed: int,
     moment_only: bool = False,
 ) -> dict[str, object]:
-    """Run one system's core cell and moment cells and apply the tiers.
+    """Run the core and moment cells of one system, and apply the tiers.
 
-    With ``moment_only`` the per-leaf and T3 comparisons are skipped and only
-    the moment cells (AM-6b bound, per state) decide ``cp_pass``.
+    With ``moment_only``, the tool skips the leaf and T3 comparisons. Then
+    only the moment cells (``sum_bound``, state by state) decide ``cp_pass``.
+    The output key ``a5_leaf_agreement_R4`` is the fraction of test
+    (state, draw) pairs with the same A5 tree leaf as the reference.
     """
     cfg = study.config
     start = time.time()
@@ -425,11 +487,13 @@ def check_system(
 def aggregate_leaf(
     stored: dict[str, object], scale: np.ndarray, terms: int, relative: bool
 ) -> dict[str, object]:
-    """Bound a stored max difference by the largest per-state scale.
+    """Compare a stored maximum difference with the bound at the largest scale.
 
-    The offline form of ``bounded``: only the maximum difference was stored,
-    so it is compared with ``sum_bound(terms) * max(scale)``. It is necessary
-    but weaker than the per-state check of a live run.
+    This is the offline form of ``bounded``. The record holds only the
+    maximum difference, so the function compares it with
+    ``sum_bound(terms) * max(scale)``. This check is necessary, but it is
+    weaker than the check state by state of a live run. With ``relative``,
+    the stored value is a relative difference.
     """
     bound = sum_bound(terms)
     top = float(scale.max())
@@ -451,7 +515,13 @@ def reevaluate(
     terms: int,
     n_test: int,
 ) -> dict[str, object]:
-    """Recompute ``cp_pass`` of a stored reproduction under AM-6b, offline."""
+    """Calculate ``cp_pass`` of a stored reproduction again, offline.
+
+    The function applies the summation-error bound to the stored maximum
+    differences (``aggregate_leaf``). It applies the ``main_digest`` rule
+    only if the reference has ``n_test`` test states. It keeps the old
+    values as ``cp_pass_original`` and ``passed_original``.
+    """
     for system, report in record["systems"].items():
         cells = report["moment_cells"]
         states = reference_arrays(next(iter(references.values())), system)
@@ -506,7 +576,14 @@ def reevaluate(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the reproduction; return the exit code."""
+    """Run the reproduction, or evaluate a stored one again.
+
+    Returns
+    -------
+    int
+        0 if all checks pass, 1 if one fails, ``EXIT_REFUSED`` (64) for a
+        refused seed.
+    """
     args = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
         description=__doc__.split("\n")[0], allow_abbrev=False

@@ -1,79 +1,103 @@
 #!/usr/bin/env python3
-"""Phase J replication rule M-6, applied mechanically (WU-0051b, WU-0051c).
+"""Classify each reading row of phase J as replicated across seeds or not.
 
-DEVELOPMENT: phase J replication (held-out development seeds), not a
-hypothesis test. The tool reads, for each of N seeds, the A/B/D record
-``contrib.json`` (``tools/lpc_contrib.py``) and the C/E record ``ce.json``
-(``tools/lpc_contrib_ce.py``) of one analysis commit, lines up every reading
-row across the seeds, and classifies each row by the rule of the math spec
-(``docs/agent/notes/2026-10-26-phase-j-math-spec.md``, M-6, with the
-addendum of WU-0045c, S1 to S4):
+DEVELOPMENT: this is the phase J replication on held-out development seeds,
+not a hypothesis test. Phase J measures what the four local predictability
+conditions (LPC) add to two decisions: the *allocation* (the CP weight of a
+state) and the *horizon*. The conditions are recurrence (R), observability
+(O), instability (I) and noise sensitivity (N). The experiments are A (drop
+one condition), B (pairwise interactions), C (one profile for both
+decisions, parts C1 to C3), D (a ladder of simpler predictors) and E
+(mechanisms). See section 4 of
+docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
 
-* **contradicted**: some pair of seeds has jointly unsatisfiable interval
-  claims (the plan's "seed-dependent");
+For each of N seeds, the tool reads two records of one analysis commit: the
+A/B/D record ``contrib.json`` (``tools/lpc_contrib.py``) and the C/E record
+``ce.json`` (``tools/lpc_contrib_ce.py``). A *reading row* is one reading
+word of one quantity. Its key is (system, family, decision, profile,
+horizon, item). The tool lines up each row across the seeds and classifies
+it. See rule M-6 (replication over 5 held-out seeds) and its addendum S1 to
+S4 (tool semantics) in docs/agent/notes/2026-10-26-phase-j-math-spec.md.
+
+* **contradicted**: some pair of seeds has interval claims that cannot both
+  hold (the plan calls this "seed-dependent").
 * **replicated**: otherwise, if one claim-bearing reading occurs on at least
-  4 of the 5 seeds;
+  4 of the 5 seeds.
 * **replicated (point readings)**: the same, for a row whose claim-bearing
-  readings carry point claims only (S3); such a row is never contradicted;
-* **not replicated**: otherwise (typically imprecision).
+  readings carry only point claims. Such a row is never contradicted.
+* **not replicated**: otherwise (typically because of imprecision).
 
-Claim-level fallback (M-6, S4): every atomic interval claim (for example
-``ratio > 1``) that at least 4 seeds' claims imply and no seed's claims
-contradict. It is listed as "replicated claim" for a row that is not
-replicated, and as "replicated claim within a contradicted row" beneath a
-contradicted one, whose headline stays "contradicted".
+*Claim-level fallback*: each atomic interval claim (for example
+``ratio > 1``) that the claims of at least 4 seeds imply and that the claims
+of no seed contradict. It is listed as "replicated claim" for a row that is
+not replicated. Beneath a contradicted row it is listed as "replicated claim
+within a contradicted row", and the class of the row stays "contradicted".
 
 Claims
-    Every reading word maps to a conjunction of claims ``quantity op value``
-    on the true value of the row's quantity, derived from the rule that
-    produced the word. Each claim has a basis: ``interval`` (a bound of the
-    row's interval), ``test`` (a Holm-adjusted one-sided test) or ``point``
-    (a point estimate against a threshold: E-H3c, all parts, and E-H2a's
-    drift). Two readings contradict iff the union of their non-point claims
-    is unsatisfiable (:func:`contradict`). Point claims count only through
-    the word and never enter :func:`contradict` or the fallback (S3).
+    Each reading word maps to a conjunction of *claims* ``quantity op
+    value`` on the true value of the quantity of the row. The rule that
+    produced the word gives the claims. Each claim has a *basis*:
+    ``interval`` (a bound of the interval of the row), ``test`` (a
+    Holm-adjusted one-sided test) or ``point`` (a point estimate against a
+    threshold: all parts of E-H3c, and the drift of E-H2a). Two readings
+    *contradict* if and only if the union of their non-point claims cannot
+    be satisfied (:func:`contradict`). Point claims count only through the
+    word. They never enter :func:`contradict` or the fallback. The
+    *dependence-bias check* (family "check (f2)") compares the realized
+    per-draw score of a deployable rule with its moment-substituted value.
 
-    Non-detections can never be replicated (S1). A word with no claim
-    ("undetermined", "not identifiable", every "not determined (...)", and
-    the non-detections "no interaction gain detected", "no difference
-    detected", "no detectable dependence bias", "realized-noise outlier, no
-    detectable dependence bias") never contradicts and never counts toward
-    the minimum. A replicable null needs an equivalence claim, an interval
-    inside a margin fixed in advance; the vocabulary has three:
+    A non-detection can never be replicated. A word with no claim never
+    contradicts and never counts toward the minimum. These words are
+    "undetermined", "not identifiable", each "not determined (...)", and the
+    non-detections "no interaction gain detected", "no difference detected",
+    "no detectable dependence bias" and "realized-noise outlier, no
+    detectable dependence bias". A null that can replicate needs an
+    *equivalence claim*: an interval inside a margin fixed in advance. The
+    vocabulary has three:
 
-    * the ratio rows' "negligible" (ratio <= 1.05): A, the B loss ratio, D,
-      the horizon ratios;
-    * E-H2a "not consistent" (-0.1 < Spearman(m, I) < 0.1 at every usable H);
-    * C2 "loses most" (retained < 0.5).
+    * "negligible" on the ratio rows (ratio <= 1.05): the A rows, the B loss
+      ratio, the D rows and the horizon ratios.
+    * "not consistent" of E-H2a (-0.1 < Spearman(m, I) < 0.1 at every usable
+      horizon H).
+    * "loses most" of C2 (retained < 0.5).
 
-    :data:`VOCABULARY` lists every word with its claims; a word that is not
-    in it, or a ``reading`` leaf that no row covers, is refused, so a change
-    of the analysis cannot drop a row silently.
+    :data:`VOCABULARY` lists each word with its claims. The tool refuses a
+    word that no claim table holds, and a ``reading`` leaf that no row
+    covers. Thus a change of the analysis cannot drop a row silently.
 
 C1 rows
-    C1 copies D's vs-full ladder rows (``joint_decisions.c1_rows``). On every
-    seed the tool checks that each C1 row's word and ratio (allocation; C1
-    stores no interval) or word and pinball loss (horizon) equal those of
-    its source in ``contrib.json``, and refuses otherwise (S4). C1 rows are
-    shown for display and left out of the family counts.
+    C1 copies the vs-full ladder rows of D (``joint_decisions.c1_rows``).
+    On each seed, the tool makes sure that each C1 row equals its source in
+    ``contrib.json``, and refuses otherwise. For allocation it compares the
+    word, the ratio and the MSE of the rung (C1 stores no interval). For the
+    horizon it compares the word and the pinball loss, and the Lyapunov-rank
+    Harrell's C. The tool shows the C1 rows and leaves them out of the
+    family counts.
 
 Usage::
 
     python tools/lpc_replicate.py <dir> <dir> ... --out <dir> [--exploratory]
 
-Each ``<dir>`` holds one seed's ``contrib.json`` and ``ce.json``. Writes
-``replication.json`` and ``replication.md``.
+Each ``<dir>`` holds the ``contrib.json`` and ``ce.json`` of one seed. The
+tool writes ``replication.json`` and ``replication.md``.
 
-Refusals (exit 64, nothing written): an argument containing "confirmatory"
-or "CONF-" (any case); a record whose text contains either; a seed id that is
-not ``DEV-n``; records of different analysis commits (contrib and ce, every
-seed) or of different presets; a C/E record of another seed or run, or
-without its A/D record; an unknown reading word or an uncovered reading leaf;
-a C1 row that differs from its D source.
-Without ``--exploratory`` also: N other than 5, a seed set other than the
-held-out DEV-5 to DEV-9, a record with uncommitted analysis code. With
-``--exploratory`` any N >= 2 runs, the minimum is ``ceil(4 N / 5)``, repeated
-seeds are allowed and counted, and the output is labeled as not the rule.
+The tool refuses (exit 64, nothing written) if one of these holds:
+
+* an argument contains "confirmatory" or "CONF-" (any case);
+* the text of a record contains either;
+* a seed id is not ``DEV-n``;
+* the records are of different analysis commits (contrib and ce, every
+  seed) or of different presets;
+* a C/E record is of another seed or run, or has no A/D record;
+* a reading word is unknown, or a reading leaf is not covered;
+* a C1 row differs from its D source.
+
+Without ``--exploratory``, the tool also refuses N other than 5, a seed set
+other than the held-out DEV-5 to DEV-9, and a record made with uncommitted
+analysis code.
+With ``--exploratory``, any N >= 2 runs, the minimum is ``ceil(4 N / 5)``,
+repeated seeds are allowed and counted, and the output is labeled as not
+the rule.
 """
 
 from __future__ import annotations
@@ -102,29 +126,46 @@ from lpcstudy.mechanisms import (  # noqa: E402
     UNIMODAL_BC,
 )
 
+# A reason to stop before anything is written (exit 64).
 Refusal = base.Refusal
+# Label of the record and of each table in rule mode.
 LABEL = (
     "DEVELOPMENT: phase J replication (held-out development seeds), "
     "not a hypothesis test"
 )
 HELD_OUT = tuple(f"DEV-{k}" for k in range(5, 10))
-"""The replication seeds of phase J (plan DV-4, section 10)."""
+"""The held-out replication seeds of phase J.
+
+See DV-4 (five new development seeds) in section 1.1 of
+docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
+"""
+# Number of seeds that the rule needs.
 RULE_SEEDS = 5
+# Fewest seeds with the same claim-bearing reading for "replicated".
 RULE_MINIMUM = 4
 SYSTEMS = ("lorenz63", "rossler", "chua")
 PAIR_NAMES = ("RO", "RI", "RN", "OI", "ON", "IN")
-"""B's six pairs, in ``contribution.PAIRS`` order."""
+"""The six condition pairs of experiment B, in ``contribution.PAIRS`` order."""
+# Words that mark a confirmatory seed or run. Any match is a refusal.
 FORBIDDEN = re.compile(r"confirmatory|conf-", re.IGNORECASE)
 
 
-# ------------------------------------------------------------------ claims
 @dataclass(frozen=True)
 class Claim:
-    """``quantity op value`` on the true value of a row's quantity.
+    """Hold one claim ``quantity op value`` on the true value of a quantity.
 
-    ``basis`` says what established it in the seed: ``interval`` (a bound of
-    the row's interval), ``test`` (a Holm-adjusted one-sided test) or
-    ``point`` (a point estimate against a threshold, E-H2a drift, E-H3c).
+    Attributes
+    ----------
+    quantity : str
+        Name of the quantity of the row.
+    op : str
+        One of ``<``, ``<=``, ``>`` and ``>=``.
+    value : float
+        Threshold (units of the quantity).
+    basis : str
+        What gave the claim on the seed: ``interval`` (a bound of the
+        interval of the row), ``test`` (a Holm-adjusted one-sided test) or
+        ``point`` (a point estimate against a threshold).
     """
 
     quantity: str
@@ -133,14 +174,21 @@ class Claim:
     basis: str = "interval"
 
     def text(self) -> str:
+        """Return the claim as the text ``quantity op value``."""
         return f"{self.quantity} {self.op} {self.value:g}"
 
 
+# The negation of each comparison operator.
 NEGATION = {"<": ">=", "<=": ">", ">": "<=", ">=": "<"}
 
 
 def satisfiable(claims) -> bool:
-    """True if some value of every quantity meets all the claims on it."""
+    """Return True if each quantity has a value that meets all its claims.
+
+    For each quantity, the claims give a lower and an upper bound, each open
+    or closed. The claims can be satisfied if and only if the bounds leave
+    a nonempty interval.
+    """
     by_quantity: dict[str, list[Claim]] = defaultdict(list)
     for claim in claims:
         by_quantity[claim.quantity].append(claim)
@@ -160,27 +208,31 @@ def satisfiable(claims) -> bool:
 
 
 def interval_claims(claims) -> tuple[Claim, ...]:
-    """The claims that can establish a contradiction (S3: not ``point``)."""
+    """Return the claims that can make a contradiction (basis not point)."""
     return tuple(c for c in claims if c.basis != "point")
 
 
 def contradict(first, second) -> bool:
-    """Two claim sets contradict iff their non-point union is unsatisfiable.
+    """Return True if the non-point union of two claim sets is unsatisfiable.
 
-    Point claims (a point estimate against a threshold) make no claim about
-    the true value, so they never establish a contradiction (S3).
+    A point claim compares a point estimate with a threshold. It says
+    nothing about the true value, so it never makes a contradiction.
     """
     return not satisfiable(interval_claims((*first, *second)))
 
 
 def implies(claims, claim: Claim) -> bool:
-    """``claims`` imply ``claim`` iff ``claims`` and its negation clash."""
+    """Return True if ``claims`` imply ``claim``.
+
+    The claims imply ``claim`` if and only if they cannot be satisfied
+    together with its negation.
+    """
     negation = Claim(claim.quantity, NEGATION[claim.op], claim.value)
     return not satisfiable((*claims, negation))
 
 
-# -------------------------------------------------------------- vocabulary
 def _c(quantity: str, op: str, value: float, basis: str = "interval"):
+    """Return a ``Claim`` with ``value`` as a float."""
     return Claim(quantity, op, float(value), basis)
 
 
@@ -194,33 +246,46 @@ RATIO = {
     "not identifiable": (),
     NO_GAIN: (_c("ratio", "<", 1),),
 }
-"""The 1.05 table (``ablation.ratio_reading``): bound claims on the ratio.
+"""Claims on the ratio for each word of the 1.05 table.
 
-``NO_GAIN`` replaces "lowers" on a B loss-ratio row (addendum R1): the same
-claim, ``ratio < 1``.
+The 1.05 table is the reading of a ratio interval with the margin
+``RATIO_MARGIN`` = 1.05 (``ablation.ratio_reading``). On a B loss-ratio
+row, ``NO_GAIN`` replaces "lowers", with the same claim ``ratio < 1``.
 """
 PAIR = {
     "interaction gain detected": (_c("delta", ">", 0, "test"),),
     "no interaction gain detected": (),
     NO_GAIN: (_c("delta", "<", 0),),
 }
-"""B's pair rows: Delta = L(additive) - L(additive + pair)."""
+"""Claims of the B pair rows on ``Delta = L(additive) - L(additive + pair)``.
+
+``L`` is the loss of the decision (units of that loss).
+"""
 RETAINED = {
     "keeps most": (_c("retained", ">", RETAIN_LEVEL),),
     "loses most": (_c("retained", "<", RETAIN_LEVEL),),
 }
-"""C2's retained skill; every "not determined (...)" word carries none."""
+"""Claims of C2 on the retained skill (dimensionless).
+
+Each "not determined (...)" word has no claim.
+"""
 RETAINED_DIFFERENCE = {
     "deployable retains less": (_c("difference", "<", 0),),
     "deployable retains more": (_c("difference", ">", 0),),
     "no difference detected": (),
 }
-"""C2 oracle against deployable: retained(deployable) - retained(oracle)."""
+"""Claims of C2 on ``retained(deployable) - retained(oracle)``.
+
+The difference is dimensionless.
+"""
+# Words of the dependence-bias check (f2) with no claim.
 BIAS_NONE = (
     "no detectable dependence bias",
     "realized-noise outlier, no detectable dependence bias",
 )
+# Word of the dependence-bias check (f2) for a detected bias.
 BIAS_DETECTED = "dependence bias detectable (interval excludes 0)"
+# The two claim-bearing words of an E mechanism.
 E_WORDS = ("consistent", "not consistent")
 
 VOCABULARY: dict[str, dict[str, str]] = {
@@ -295,17 +360,36 @@ VOCABULARY: dict[str, dict[str, str]] = {
         "not determined (...)": "none",
     },
 }
-"""Every reading word the tools emit, with its claims (documentation)."""
+"""Each reading word that the tools write, with its claims as text.
+
+The record and the Markdown report show this table. The claim tables above
+decide the claims.
+"""
 
 
 def ratio_claims(word: str, path: str) -> tuple[Claim, ...]:
+    """Return the claims of a word of the 1.05 table.
+
+    Raises
+    ------
+    Refusal
+        If the word is not in ``RATIO``. ``path`` locates the word.
+    """
     if word not in RATIO:
         raise Refusal(f"unknown ratio reading {word!r} at {path}")
     return RATIO[word]
 
 
 def table_claims(table: dict, word: str, path: str) -> tuple[Claim, ...]:
-    """Claims of a word of a C2 table; any "not determined (...)" has none."""
+    """Return the claims of a word of a C2 table, or of an E word.
+
+    A "not determined" or "not determined (...)" word has no claim.
+
+    Raises
+    ------
+    Refusal
+        If the word is in neither group. ``path`` locates the word.
+    """
     if word in table:
         return table[word]
     if word == "not determined" or word.startswith("not determined ("):
@@ -314,7 +398,23 @@ def table_claims(table: dict, word: str, path: str) -> tuple[Claim, ...]:
 
 
 def _side(ci: list, quantity: str, margin: float = 0.0) -> tuple:
-    """The claim of an interval beyond ``+-margin`` (``()`` if it is not)."""
+    """Return the claim of an interval that lies beyond ``+-margin``.
+
+    Parameters
+    ----------
+    ci : list
+        Lower and upper bound. None marks a missing bound.
+    quantity : str
+        Name of the quantity.
+    margin : float
+        Margin around 0 (units of the quantity).
+
+    Returns
+    -------
+    tuple
+        One claim ``> margin`` or ``< -margin``, or ``()`` if the interval
+        does not lie beyond the margin.
+    """
     lower, upper = ci
     if lower is not None and lower > margin:
         return (_c(quantity, ">", margin),)
@@ -324,6 +424,17 @@ def _side(ci: list, quantity: str, margin: float = 0.0) -> tuple:
 
 
 def bias_claims(row: dict, path: str) -> tuple[Claim, ...]:
+    """Return the claims of a row of the dependence-bias check (f2).
+
+    A detected bias gives the claim ``bias > 0`` or ``bias < 0``, the side
+    of its interval.
+
+    Raises
+    ------
+    Refusal
+        If the word is unknown, or if the word is "detectable" and the
+        interval contains 0.
+    """
     word = row["reading"]
     if word in BIAS_NONE:
         return ()
@@ -336,11 +447,22 @@ def bias_claims(row: dict, path: str) -> tuple[Claim, ...]:
 
 
 def h2a_claims(block: dict, path: str) -> tuple[Claim, ...]:
-    """E-H2a (``mechanisms.h2a_reading``, addendum S2).
+    """Return the claims of E-H2a, "directional amplification".
 
-    "consistent": at each supporting H, Spearman(m, I) > 0.1 or < -0.1
-    (interval, the side that established it) and the drift difference > 0
-    (point). "not consistent": -0.1 < Spearman < 0.1 at every usable H.
+    The reading is ``mechanisms.h2a_reading``. The *amplification mismatch*
+    ``m(H) = ln[E_C(H)/E_C(1)] - ln[E_P(H)/E_P(1)]`` (dimensionless). The
+    claims for each word are:
+
+    * "consistent": at each supporting horizon H, Spearman(m, I) > 0.1 or
+      < -0.1 (interval, the side that the interval gives), and the drift
+      difference is more than 0 (point).
+    * "not consistent": -0.1 < Spearman(m, I) < 0.1 at each usable H.
+
+    Raises
+    ------
+    Refusal
+        If a supporting H has an interval inside the margin, or if the
+        word is unknown.
     """
     rec = block["reading"]
     word = rec["reading"]
@@ -368,7 +490,19 @@ def h2a_claims(block: dict, path: str) -> tuple[Claim, ...]:
 
 
 def h2e_part_claims(part: dict, path: str) -> tuple[Claim, ...]:
-    """E-H2e, one state set (``mechanisms.h2e_part_reading``)."""
+    """Return the claims of one state set of E-H2e.
+
+    E-H2e is "library size and correlation". The reading is
+    ``mechanisms.h2e_part_reading``. ``Delta corr`` is the change of the
+    CP-PLP error correlation between two library sizes, and ``Delta R`` is
+    the change of R (both dimensionless).
+
+    Raises
+    ------
+    Refusal
+        If the word is "not consistent" and no interval bound gives it, or
+        if the word is unknown.
+    """
     word = part["reading"]
     median = part["median_delta_corr"]["ci"]
     spearman = part["spearman_delta_corr_delta_R"]["ci"]
@@ -390,7 +524,16 @@ def h2e_part_claims(part: dict, path: str) -> tuple[Claim, ...]:
 
 
 def h2e_level_claims(level: dict, path: str) -> tuple[Claim, ...]:
-    """The final E-H2e reading: both parts' claims when they agree."""
+    """Return the claims of the final E-H2e reading of one noise level.
+
+    For "consistent" or "not consistent", these are the claims of both
+    parts, which agree. The part name prefixes each quantity.
+
+    Raises
+    ------
+    Refusal
+        If a word is unknown.
+    """
     word = level["reading"]
     if word in E_WORDS:
         return tuple(
@@ -402,6 +545,17 @@ def h2e_level_claims(level: dict, path: str) -> tuple[Claim, ...]:
 
 
 def h3c_lorenz_claims(rec: dict, word: str) -> tuple[Claim, ...]:
+    """Return the point claims of the Lorenz-63 part of E-H3c.
+
+    The quantities are the share of the per-state loss in the top 1 % of
+    states, and the median I percentile of those states (dimensionless).
+    For "not consistent", only the claims that hold are given.
+
+    Raises
+    ------
+    Refusal
+        If the word is unknown.
+    """
     share = rec["lorenz63_tail_share"]
     pct = rec["lorenz63_top_median_I_percentile"]
     if word == "consistent":
@@ -420,6 +574,17 @@ def h3c_lorenz_claims(rec: dict, word: str) -> tuple[Claim, ...]:
 
 
 def h3c_rossler_claims(rec: dict, word: str) -> tuple[Claim, ...]:
+    """Return the point claims of the Rossler part of E-H3c.
+
+    The quantity is the bimodality coefficient BC of each condition
+    (Sarle, dimensionless). For "not consistent", only the conditions with
+    ``BC > UNIMODAL_BC`` give a claim.
+
+    Raises
+    ------
+    Refusal
+        If the word is unknown.
+    """
     bc = rec["rossler_bimodality"]
     if word == "consistent":
         return tuple(
@@ -435,7 +600,19 @@ def h3c_rossler_claims(rec: dict, word: str) -> tuple[Claim, ...]:
 
 
 def h3c_claims(rec: dict) -> tuple[Claim, ...]:
-    """E-H3c overall (``mechanisms.h3c_reading``)."""
+    """Return the point claims of the overall E-H3c reading.
+
+    E-H3c is "why A5 against A4 varies by system", and the reading is
+    ``mechanisms.h3c_reading``. Both words claim the width ordering of the
+    intervals: Lorenz-63 widest, Rossler narrowest. "consistent" adds the
+    claims of both parts. "not consistent" adds the claims of each part
+    that reads "not consistent".
+
+    Raises
+    ------
+    Refusal
+        If the word is unknown.
+    """
     word = rec["reading"]
     if word not in E_WORDS:
         return table_claims({}, word, "E_H3c_reading")
@@ -456,7 +633,18 @@ def h3c_claims(rec: dict) -> tuple[Claim, ...]:
 
 
 def prediction_claims(c2: dict, path: str) -> tuple[Claim, ...]:
-    """C2 prediction check (``joint_decisions.c2_prediction``)."""
+    """Return the claims of the C2 prediction check "both lose most".
+
+    The reading is ``joint_decisions.c2_prediction``. "consistent" claims
+    retained < ``RETAIN_LEVEL`` for each determined component.
+    "not consistent" claims retained > ``RETAIN_LEVEL`` for each component
+    that reads "keeps most".
+
+    Raises
+    ------
+    Refusal
+        If the word is unknown.
+    """
     word = c2["prediction_check"]["reading"]
     rows = {"forward": c2["forward"]["retained"]["reading"]} | {
         f"reverse@{h}": r["retained"]["reading"]
@@ -477,37 +665,56 @@ def prediction_claims(c2: dict, path: str) -> tuple[Claim, ...]:
     return table_claims({}, word, path)
 
 
-# ---------------------------------------------------------------- the rows
 @dataclass(frozen=True)
 class Reading:
-    """One seed's reading of one row."""
+    """Hold the reading of one row on one seed.
+
+    Attributes
+    ----------
+    word : str
+        The reading word.
+    claims : tuple[Claim, ...]
+        The claims of the word.
+    path : str
+        Location of the word in the records.
+    """
 
     word: str
     claims: tuple[Claim, ...]
     path: str
 
 
+# Names of the fields of a row key, in key order.
 ROW_FIELDS = ("system", "family", "decision", "profile", "horizon", "item")
 
 
 class Rows:
-    """The reading rows of one seed, keyed by their identity."""
+    """Hold the reading rows of one seed, keyed by their row key."""
 
     def __init__(self) -> None:
+        """Start with no rows."""
         self.rows: dict[tuple, Reading] = {}
 
     def add(self, key: tuple, word: str, claims, path: str) -> None:
+        """Add one row.
+
+        Raises
+        ------
+        Refusal
+            If the key is already present.
+        """
         if key in self.rows:
             raise Refusal(f"row {key} appears twice ({path})")
         self.rows[key] = Reading(word, tuple(claims), path)
 
     def ratio(self, key: tuple, row: dict, path: str) -> None:
+        """Add one row of the 1.05 table."""
         word = row["reading"]
         self.add(key, word, ratio_claims(word, path), path)
 
 
 def contrib_rows(record: dict, rows: Rows) -> None:
-    """Every reading row of an A/B/D record (``contrib.json``)."""
+    """Add each reading row of an A/B/D record (``contrib.json``)."""
     for system, res in record["systems"].items():
         root = f"contrib/systems/{system}"
         for hkey, blocks in res["allocation"].items():
@@ -558,11 +765,16 @@ def contrib_rows(record: dict, rows: Rows) -> None:
 
 
 def _k(key: tuple, family: str, item: str) -> tuple:
-    """``(system, family, decision, profile, horizon, item)``."""
+    """Return the full row key from a base key, a family and an item.
+
+    The row key is ``(system, family, decision, profile, horizon, item)``.
+    ``key`` gives the system, the decision, the profile and the horizon.
+    """
     return (key[0], family, *key[2:5], item)
 
 
 def _ladder(rows: Rows, key: tuple, ladder: dict, stat: str, p: str) -> None:
+    """Add the vs-full and vs-below ladder rows of D."""
     for rung, row in ladder["vs_full"].items():
         rows.ratio(
             _k(key, "D vs full", f"{rung}: {stat.replace('_', ' ')} vs F"),
@@ -578,10 +790,15 @@ def _ladder(rows: Rows, key: tuple, ladder: dict, stat: str, p: str) -> None:
 
 
 def _pairs(rows: Rows, key: tuple, part: str, rec: dict, p: str) -> None:
-    """B: six pair rows and six loss-ratio rows of one part.
+    """Add the six pair rows and six loss-ratio rows of B for one part.
 
-    A part without pairs (a single-class training set) reads "undetermined";
-    its twelve rows get that word, which carries no claim.
+    A part without pairs (a single-class training set) reads
+    "undetermined". Its twelve rows get that word, which has no claim.
+
+    Raises
+    ------
+    Refusal
+        If the part-level word has claims, or if a pair word is unknown.
     """
     for name in PAIR_NAMES:
         k_pair = _k(key, "B pair", f"{part} {name}: Delta")
@@ -602,7 +819,7 @@ def _pairs(rows: Rows, key: tuple, part: str, rec: dict, p: str) -> None:
 
 
 def ce_rows(record: dict, rows: Rows) -> None:
-    """Every reading row of a C/E record (``ce.json``)."""
+    """Add each reading row of a C/E record (``ce.json``)."""
     for system, res in record["systems"].items():
         root = f"ce/systems/{system}"
         c1 = res.get("C1", {})
@@ -679,6 +896,7 @@ def ce_rows(record: dict, rows: Rows) -> None:
 
 
 def _c2_rows(rows: Rows, system: str, c2: dict, root: str) -> None:
+    """Add the C2 rows of one system: retained skill, ratios, prediction."""
     for kind in ("oracle", "deployable"):
         if kind not in c2:
             continue
@@ -732,11 +950,13 @@ def _c2_rows(rows: Rows, system: str, c2: dict, root: str) -> None:
 
 
 def _retained(rows: Rows, key: tuple, row: dict, path: str) -> None:
+    """Add one C2 retained-skill row."""
     rows.add(key, row["reading"],
              table_claims(RETAINED, row["reading"], path), path)
 
 
 def _c3_rows(rows: Rows, system: str, c3: dict, root: str) -> None:
+    """Add the C3 ratio rows of one system: policies and horizon models."""
     for name, pol in c3["policies"].items():
         for h, m in pol["mse"].items():
             if "reading" in m.get("ratio_to_A2", {}):
@@ -757,7 +977,10 @@ def _c3_rows(rows: Rows, system: str, c3: dict, root: str) -> None:
 
 
 def reading_leaves(value, path: str) -> set[str]:
-    """Paths of every string leaf under a key ``reading`` (completeness)."""
+    """Return the path of each string leaf with the key ``reading``.
+
+    The caller compares these paths with the rows to find uncovered leaves.
+    """
     found: set[str] = set()
     if isinstance(value, dict):
         for k, v in value.items():
@@ -771,7 +994,13 @@ def reading_leaves(value, path: str) -> set[str]:
 
 
 def seed_rows(contrib: dict, ce: dict) -> dict[tuple, Reading]:
-    """Every reading row of one seed; refuse a ``reading`` leaf left over."""
+    """Return each reading row of one seed.
+
+    Raises
+    ------
+    Refusal
+        If a ``reading`` leaf of the records is not a row.
+    """
     rows = Rows()
     contrib_rows(contrib, rows)
     ce_rows(ce, rows)
@@ -785,9 +1014,12 @@ def seed_rows(contrib: dict, ce: dict) -> dict[tuple, Reading]:
     return rows.rows
 
 
-# ---------------------------------------------------------------- the rule
 def atomic(claims) -> list[Claim]:
-    """The distinct single claims (fallback candidates), basis dropped."""
+    """Return the distinct single claims, which are the fallback candidates.
+
+    Two claims are the same if quantity, operator and value agree. The
+    basis is not compared.
+    """
     seen = {}
     for c in claims:
         seen.setdefault((c.quantity, c.op, c.value), c)
@@ -795,17 +1027,18 @@ def atomic(claims) -> list[Claim]:
 
 
 POINT_CLASS = "replicated (point readings)"
-"""S3: a row whose claim-bearing readings carry point claims only."""
+"""Class of a replicated row whose claim-bearing readings are point claims."""
 WITHIN = "replicated claim within a contradicted row"
-"""S4: the label of a fallback claim beneath a contradicted row."""
+"""Label of a fallback claim beneath a contradicted row."""
 
 
 def fallback(present: list, minimum: int) -> list[str]:
-    """Atomic interval claims implied on ``minimum`` seeds, contradicted by
-    none.
+    """Return the claim-level fallback of one row as text.
 
-    Point claims are ignored (S3). A claim implied by a stronger passing
-    claim on the same quantity is dropped.
+    A fallback claim is an atomic interval claim that the claims of at
+    least ``minimum`` seeds imply and that no seed contradicts. Point claims
+    are ignored. A claim that a stronger passing claim implies is dropped.
+    ``present`` holds the pairs (seed index, reading) of the seeds.
     """
     own = [interval_claims(r.claims) for _, r in present]
     passing = []
@@ -825,16 +1058,17 @@ def fallback(present: list, minimum: int) -> list[str]:
 
 
 def classify(readings: list[Reading | None], minimum: int) -> dict:
-    """The M-6 class of one row from its seeds' readings (``None``: absent).
+    """Return the class of one row from the readings of its seeds.
 
-    Contradicted if any pair of present readings has unsatisfiable interval
-    claims; else replicated if one claim-bearing word occurs at least
-    ``minimum`` times; else not replicated. A row whose claim-bearing
-    readings carry point claims only reads "replicated (point readings)" or
-    "not replicated", never "contradicted" (S3). The claim-level fallback is
-    listed for a row that is not replicated ("replicated claims") and
-    beneath a contradicted row ("replicated claims within a contradicted
-    row"), whose class stays "contradicted" (S4).
+    A reading of None marks a seed without the row. The row is
+    "contradicted" if a pair of present readings has interval claims that
+    cannot both hold. Otherwise it is "replicated" if one claim-bearing
+    word occurs at least ``minimum`` times, and "not replicated" if not. A
+    row whose claim-bearing readings have only point claims reads
+    "replicated (point readings)" or "not replicated", never
+    "contradicted". The fallback is listed for a row that is not
+    replicated, and beneath a contradicted row, whose class stays
+    "contradicted".
     """
     present = [(i, r) for i, r in enumerate(readings) if r is not None]
     pairs = [
@@ -877,11 +1111,22 @@ def classify(readings: list[Reading | None], minimum: int) -> dict:
 
 
 def check_c1(contrib: dict, ce: dict, where: str) -> int:
-    """S4: every C1 row equals its source in ``contrib.json``; the count.
+    """Make sure that each C1 row equals its source in ``contrib.json``.
 
-    Allocation: word, ratio and MSE of the rung equal the D vs-full row
-    (C1 stores no interval, so there is none to differ). Horizon: word and
-    pinball loss of the rung, and the Lyapunov-rank C. Refuses otherwise.
+    For allocation, the word, the ratio and the MSE of the rung must equal
+    the D vs-full row. C1 stores no interval, so no interval can differ.
+    For the horizon, the word and the pinball loss of the rung must equal
+    D, and the Lyapunov-rank Harrell's C must equal its source.
+
+    Returns
+    -------
+    int
+        The number of C1 rows checked.
+
+    Raises
+    ------
+    Refusal
+        If a C1 row differs from its source. ``where`` names the seed.
     """
     checked = 0
     for system, res in ce["systems"].items():
@@ -925,9 +1170,23 @@ def check_c1(contrib: dict, ce: dict, where: str) -> int:
     return checked
 
 
-# ----------------------------------------------------------------- checks
 def check_records(records: list[dict], exploratory: bool) -> dict:
-    """The refusals of the module docstring; the run's metadata."""
+    """Make sure that the records meet the conditions of the rule or mode.
+
+    The conditions are the refusals of the module docstring, except the
+    reading words, the leaves and the C1 rows.
+
+    Returns
+    -------
+    dict
+        Metadata of the run: label, mode, seed count, minimum, seeds,
+        repeated seeds, commits, preset and directories.
+
+    Raises
+    ------
+    Refusal
+        If a condition fails.
+    """
     n = len(records)
     seeds = []
     for rec in records:
@@ -995,7 +1254,14 @@ def check_records(records: list[dict], exploratory: bool) -> dict:
 
 
 def load(directory: Path) -> dict:
-    """One seed's two records; refuse a forbidden word in either text."""
+    """Return the two records of one seed.
+
+    Raises
+    ------
+    Refusal
+        If the text of a record contains "confirmatory" or "conf-" (any
+        case).
+    """
     out = {"dir": directory}
     for key, name in (("contrib", "contrib.json"), ("ce", "ce.json")):
         text = (directory / name).read_text()
@@ -1006,9 +1272,14 @@ def load(directory: Path) -> dict:
     return out
 
 
-# --------------------------------------------------------------- assemble
 def replicate(records: list[dict], exploratory: bool) -> dict:
-    """The replication record: metadata, every row classified, a summary."""
+    """Return the replication record: metadata, rows, classes and summary.
+
+    Raises
+    ------
+    Refusal
+        If the records fail a check.
+    """
     meta = check_records(records, exploratory)
     meta["c1_rows_checked"] = [
         check_c1(r["contrib"], r["ce"], str(r["dir"])) for r in records
@@ -1032,7 +1303,7 @@ def replicate(records: list[dict], exploratory: bool) -> dict:
     summary: dict[str, Counter] = defaultdict(Counter)
     for row in rows:
         if row["family"] == C1_FAMILY:
-            continue  # duplicates of D vs full, checked (S4)
+            continue  # copies of D vs full, checked by check_c1
         counts = summary[row["family"]]
         counts[row["class"]] += 1
         counts["rows"] += 1
@@ -1071,12 +1342,18 @@ def replicate(records: list[dict], exploratory: bool) -> dict:
     }
 
 
-# ---------------------------------------------------------------- markdown
+# The four row classes, in the column order of the summary table.
 CLASSES = ("replicated", POINT_CLASS, "contradicted", "not replicated")
+# Family name of the C1 rows, which the counts leave out.
 C1_FAMILY = "C1"
 
 
 def markdown(record: dict) -> str:
+    """Return the Markdown report of a replication record.
+
+    The report has the summary by family, the claims of each word, and one
+    table of rows for each family.
+    """
     label = record["label"]
     seeds = record["seeds"]
     lines = [
@@ -1174,8 +1451,8 @@ def markdown(record: dict) -> str:
     return base.label_tables("\n".join(lines) + "\n", label)
 
 
-# -------------------------------------------------------------------- main
 def main(argv: list[str] | None = None) -> int:
+    """Run the command line and return the exit code: 0, or 64 on refusal."""
     argv = sys.argv[1:] if argv is None else argv
     if any(FORBIDDEN.search(a) for a in argv):
         print("lpc_replicate: refused: confirmatory", file=sys.stderr)

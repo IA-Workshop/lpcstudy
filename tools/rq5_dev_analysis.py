@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-"""Development analyses on DEV-1 to DEV-4 (RQ5-15). CPU only.
+"""Run the RQ5 development analyses on the design seeds DEV-1 to DEV-4.
 
-DEVELOPMENT tool. Outputs go under ``runs/dev/rq5/analysis/`` and every record
-carries the development label and "provisional thresholds". The analysis root
-holds a symlink per seed to the store, so the stages that write beside the
-cells find them. Stages: the train stages ``t5b``, ``t5d``, ``t5e`` and the secondaries ``t5b2`` and ``t5c``.
+This is a development tool for the CPU only. It writes its outputs under
+``runs/dev/rq5/analysis/``. Each record has the development label and
+"provisional thresholds". The analysis root holds one symbolic link to the
+store for each seed, so the stages that write beside the cells find them.
+
+The stages are named after the tests of docs/agent/notes/rq5/report.md:
+
+* ``t5b``, ``t5d``, ``t5e``: the train stages of failure diagnosis,
+  explanation fidelity and corrective decision utility;
+* ``t5b2``: the secondary analyses of failure diagnosis;
+* ``t5a``: external predictive competitiveness, on the four seeds;
+* ``t5c``: the analysis of the shifts of the best CP weight;
+* ``t5f``: the persistence pipeline check of one seed.
 """
 
 from __future__ import annotations
@@ -23,8 +32,11 @@ from lpcstudy.rq5 import diagnosis, explain, persistence, policy, shift, store, 
 from lpcstudy.rq5.spec import RQ5Spec, manifest_to_dict  # noqa: E402
 from lpcstudy.rq5.guard import EXIT_REFUSED, RQ5Refusal, refuse_arguments, resolve_seed  # noqa: E402
 
+# Root directory of the development analyses.
 ANALYSIS = REPO / "runs/dev/rq5/analysis"
+# The four design seeds.
 SEEDS = ("DEV-1", "DEV-2", "DEV-3", "DEV-4")
+# Spec and run function of each train stage.
 RUNNERS = {
     "t5b": (diagnosis.SPEC, diagnosis.run),
     "t5d": (explain.SPEC, explain.run),
@@ -33,12 +45,13 @@ RUNNERS = {
 
 
 def t5f_check(seed_id: str, tests: list[str]) -> dict[str, object]:
-    """Run the T5f persistence analysis on one design seed.
+    """Run the persistence analysis (test T5f) on one design seed.
 
-    Checks the manifest against the stored one and the store, then reads every
-    applicable variation of ``tests`` against the base with
-    ``persistence.analyze``. The seed is also in the training pool, so this is a
-    pipeline check and not a held-out result.
+    The function compares the manifest with the stored manifest and lists
+    the cells that are missing in the store. Then ``persistence.analyze``
+    reads each applicable variation of ``tests`` against the base. The seed
+    is also in the training pool, so the result is a pipeline check, not a
+    held-out result.
     """
     manifest = sweep.build_manifest(seed_id)
     stored = json.loads((REPO / f"runs/dev/rq5/manifest-{seed_id}.json").read_text())
@@ -57,7 +70,13 @@ def t5f_check(seed_id: str, tests: list[str]) -> dict[str, object]:
 
 
 def main(argv: list[str]) -> int:
-    """Run one train stage."""
+    """Run one stage and return the exit code.
+
+    Returns
+    -------
+    int
+        0, or ``EXIT_REFUSED`` if ``refuse_arguments`` refuses ``argv``.
+    """
     try:
         refuse_arguments(argv)
     except RQ5Refusal as err:

@@ -1,48 +1,62 @@
-"""Tests of ``tools/rehearsal_diagnostics.py`` (WU-0003.8; plan B2 row .8,
-acceptance c1 to c7).
+"""Test the rehearsal diagnostics tool ``tools/rehearsal_diagnostics.py``.
 
-The tool reads a finished rehearsal run and prints diagnostics D1 to D6 (how
-dependent the test states are, which block length to use, how noisy the
-per-state errors are, and how large the finite-M bias is). These tests check it
-on synthetic arrays in the dump schema ``lpcstudy.states/1``. No real run output
-was available when they were written, so no real-data check is made here (that
-waited for the rehearsal, R1). This is a DEVELOPMENT file; the tool needs owner
-review before freeze (it is statistics code). The references, none of them the
-tool's own output:
+The tool reads a finished development *rehearsal* run and prints the
+diagnostics D1 to D6 and the Levenberg-Marquardt (LM) fit readings of
+section C4. The diagnostics tell how dependent the test states are, which
+bootstrap block length to use, how noisy the per-state errors are, and how
+large the bias from a finite number M of noise draws is. The tool module
+docstring defines each diagnostic and gives the v3 title of each hypothesis
+ID (H1a to H3c, Q-N) of docs/study/proposal_and_methods_v3.md (v3). The
+*influence series* of a statistic has one number per test state, in time
+order: the first-order change of the statistic from that state. The *case
+value* of a criterion is the lag-1 autocorrelation of its influence series
+at a latent serial correlation phi = 0.3 in the coverage simulation.
 
-* c1: the **numerical Gateaux derivative** of each smooth functional at the
-  empirical measure, ``(T(w_eps) - T(w_0))/eps`` with ``w_eps = (1 - eps)/n +
-  eps 1{j = i}`` and ``eps = 1e-6``. (A Gateaux derivative is the response of a
-  statistic ``T`` to adding a little weight at one state; the influence series
-  is that response.) The functional is written in the test from its definition
-  with weights (weighted least squares by scaling rows with ``sqrt(w)``,
-  weighted R^2, weighted ratio). The fitted models (Q-N) are held fixed. The
-  comparison is ``max_i |psi_i - G_i| <= 1e-4 max_i |G_i|``. The one-sided
-  difference has truncation error ``eps T''/2`` (about ``1e-6 psi^2``, at most
-  1e-5 of ``max |G|`` at ``|psi|`` up to 10) and round-off ``u/eps`` (about
-  1e-10), so 1e-4 is 10 times the truncation. Sign types are compared with hand
-  values (tie-free: the exact rank score; with ties: the mid-rank rule, which
-  does not sum to 0 at an atom).
-* c2: the autocorrelation of an alternating +-1 series (a closed form).
-* c3: ``V*(b)`` against a naive loop over the blocks with ``math.fsum``
-  (relative 1e-12: about ``n`` unit round-offs with n <= 500 gives 5e-14, with a
-  margin of 20).
-* c4, c5: ``beta_5`` at 0 and 0.3 (closed forms in the plan), a central
-  difference of it, and the trigamma identity ``psi'(z) - psi'(z + 1) = 1/z^2``.
-* c6: the model of ``m5_d5split.py`` (seed 20261017) re-implemented here, the
-  order law ``m(M) = c (M^-p - 800^-p)``, and hand-built three-way readings
-  (dyadic numbers, which are exact in floating point).
-* c7: constructed sets where ``f_b`` and the split-half mean bias are decided by
-  hand.
+The tests use synthetic arrays in the *dump* schema ``lpcstudy.states/1``
+(the per-state arrays that a run saves). No real run output was available
+when the tests were written, so no test here uses real data. The tool is
+statistics code, so the owner reviews it before the freeze. The test names
+carry the acceptance-check codes (c1, a1, e1, r1 and others) of the tool
+plan, docs/agent/records/work/WU-0003-dev-rehearsal.md. The *mathematics
+note* is docs/agent/notes/2026-10-14-math-wu0003.md, and the mathematics
+note on the H1a influence series is
+docs/agent/notes/2026-10-14-math-wu0003-ma1.md. The references are
+independent of the output of the tool:
 
-The synthetic world builds a dump and a results tree whose every compared
-statistic is computed in this file by an independent route (``np.corrcoef`` of
-``lstsq`` residuals, ``scipy.stats.spearmanr`` per row, loops for the ranges,
-``np.polyfit`` for the slope). A full run must therefore give exit 0, and a
-perturbed leaf exit 1. Each test takes under 5 s (n = 80 states, 100 resamples,
-50 permutations).
+* Influence series (c1): the numerical *Gateaux derivative* of each smooth
+  statistic ``T`` at the empirical measure. This is the response of ``T`` to
+  a small extra weight at one state: ``(T(w_eps) - T(w_0))/eps``, with
+  ``w_eps = (1 - eps)/n + eps 1{j = i}`` and ``eps = 1e-6``. The test writes
+  each statistic from its definition with weights (weighted least squares
+  with rows scaled by ``sqrt(w)``, weighted R^2, weighted ratio). The fitted
+  models of Q-N stay fixed. The check is ``max_i |psi_i - G_i| <= 1e-4 max_i
+  |G_i|``. The one-sided difference has a truncation error ``eps T''/2``
+  (about ``1e-6 psi^2``, at most 1e-5 of ``max |G|`` for ``|psi|`` up to 10)
+  and a round-off ``u/eps`` (about 1e-10). Thus 1e-4 is 10 times the
+  truncation. The sign-type series are compared with hand values: the exact
+  rank score without ties, and the mid-rank rule with ties. The mid-rank
+  rule does not sum to 0 at an atom.
+* Autocorrelation (c2): an alternating +-1 series, in closed form.
+* Block variance (c3): ``V*(b)`` against a naive loop over the blocks with
+  ``math.fsum``. The relative bound is 1e-12: about ``n`` unit round-offs
+  for n <= 500 give 5e-14, which leaves a margin of 20.
+* Factor beta_5 (c4, c5): ``beta_5`` at 0 and 0.3 (closed forms in the
+  plan), a central difference of it, and the trigamma identity
+  ``psi'(z) - psi'(z + 1) = 1/z^2``.
+* Finite-M bias (c6): the model of ``m5_d5split.py`` (seed 20261017),
+  written again here, the order law ``m(M) = c (M^-p - 800^-p)``, and
+  three-way readings built by hand on dyadic numbers, which are exact in
+  floating point.
+* Near-bound share (c7): constructed sets where a hand count decides
+  ``f_b`` and the split-half mean bias.
+
+The *synthetic world* is a dump and a results tree. This file computes each
+compared statistic of the world by an independent route: ``np.corrcoef`` of
+``lstsq`` residuals, ``scipy.stats.spearmanr`` for each row, loops for the
+ranges, and ``np.polyfit`` for the slope. A full run thus gives MATCH for each
+leaf, and a perturbed leaf gives exit 1. Each test takes less than 5 s (n = 80
+states, 100 resamples, 50 permutations).
 """
-
 from __future__ import annotations
 
 import copy
@@ -68,26 +82,28 @@ rd = importlib.util.module_from_spec(_SPEC)
 sys.modules["rehearsal_diagnostics"] = rd
 _SPEC.loader.exec_module(rd)
 
+# Master seed of the random arrays of these tests.
 SEED = 20261030
 STACK = rd.stack_record()
-"""The stack fields of this process (Python, packages, CPU, BLAS). The world's
-provenance carries them, so a run through ``main`` is on the same stack as
-the tool (amendment 10, J2).
+"""Stack fields of this process (Python, packages, CPU, BLAS). The provenance
+of the synthetic world carries them, so a run through ``main`` is on the
+same stack as the tool.
 """
 
 
 def rng_for(label: str) -> np.random.Generator:
-    """A generator from ``make_rng``, the project's only random source."""
+    """Return a generator from ``make_rng``, the only random source."""
     return make_rng(SEED, "test_rehearsal_diagnostics", label)
 
 
-# -------------------------------------------------------------------------- c1
+# Influence series against the numerical Gateaux derivative.
 EPS = 1e-6
 
 
 def gateaux(functional, n: int) -> np.ndarray:
-    """``(T(w_eps) - T(w_0))/eps`` at every point, where ``T`` is a function of
-    a weight vector.
+    """Compute ``(T(w_eps) - T(w_0))/eps`` at every point.
+
+    The functional ``T`` maps a weight vector to a number.
     """
     base = np.full(n, 1.0 / n)
     t0 = functional(base)
@@ -100,7 +116,7 @@ def gateaux(functional, n: int) -> np.ndarray:
 
 
 def assert_gateaux(psi: np.ndarray, truth: np.ndarray) -> None:
-    """The c1 comparison.
+    """Make sure that psi agrees with the numerical Gateaux derivative.
 
     Check ``max |psi - G| <= 1e-4 max |G|`` and that psi sums to 0 (within 1e-12
     of the sum of ``|psi|``).
@@ -112,8 +128,9 @@ def assert_gateaux(psi: np.ndarray, truth: np.ndarray) -> None:
 def weighted_corr_residuals(
     w: np.ndarray, y: np.ndarray, x: np.ndarray, q: np.ndarray
 ) -> float:
-    """Weighted partial correlation by weighted least squares (rows scaled by
-    ``sqrt(w)``).
+    """Compute the weighted partial correlation by weighted least squares.
+
+    The rows are scaled by ``sqrt(w)``.
     """
     design = np.column_stack([np.ones(len(y)), q])
     root = np.sqrt(w)[:, None]
@@ -130,8 +147,9 @@ def weighted_corr_residuals(
 
 
 def test_c1_partial_correlation_influence_equals_gateaux_derivative() -> None:
-    """psi of the partial correlation (H2a(ii)) equals the Gateaux derivative, n
-    = 50, with a domain.
+    """Psi of the H2a(ii) partial correlation equals the Gateaux derivative.
+
+    The sample has n = 50 states and a domain mask.
 
     Reference: the weighted partial correlation functional above, over the
     domain rows only (the states outside it carry no weight and psi 0).
@@ -162,8 +180,10 @@ def test_c1_partial_correlation_influence_equals_gateaux_derivative() -> None:
 def test_c1_slope_ratio_difference_and_delta_r2_influences_equal_gateaux() -> (
     None
 ):
-    """psi of the OLS slope (H1b), a ratio of means (H3c, H2d), a mean (H2c,
-    H2b) and Delta R^2 (Q-N).
+    """Psi of four more statistics equals the Gateaux derivative.
+
+    The statistics are the ordinary least squares (OLS) slope of H1b, a ratio
+    of means (H3c, H2d), a mean (H2c, H2b) and the Delta R^2 of Q-N.
 
     Reference: the weighted functionals written from their definitions; the Q-N
     models are fixed arrays (``pred3``, ``pred4``), the domain a boolean mask.
@@ -197,9 +217,7 @@ def test_c1_slope_ratio_difference_and_delta_r2_influences_equal_gateaux() -> (
     assert np.all(psi[~dom] == 0.0)
 
     def gain(w: np.ndarray) -> float:
-        """Weighted gain in R^2 of the fixed model F4 over F3 for a weight
-        vector ``w``.
-        """
+        """Compute the weighted R^2 gain of the fixed model F4 over F3."""
         yy = target[rows]
         ybar = np.sum(w * yy)
         total = np.sum(w * (yy - ybar) ** 2)
@@ -220,8 +238,9 @@ def test_c1_slope_ratio_difference_and_delta_r2_influences_equal_gateaux() -> (
 def test_c1_sign_type_is_the_exact_rank_score_and_the_mid_rank_rule_with_ties() -> (
     None
 ):
-    """``psi_sign`` equals hand values: odd and even samples, ties, and a domain
-    mask.
+    """``psi_sign`` equals hand values for odd and even samples and ties.
+
+    A domain mask is also used.
 
     Reference: the rule ``1{v < m} + 1/2 1{v = m} - 1/2`` evaluated by hand.
 
@@ -269,14 +288,15 @@ def test_c1_sign_type_is_the_exact_rank_score_and_the_mid_rank_rule_with_ties() 
         rd.psi_sign(np.array([1.0, 2.0]), np.array([False, False]))
 
 
-# ---------------------------------------------------------------------- c2, c3
+# Autocorrelation and the moving-block variance.
 def test_c2_acf_of_alternating_series_is_minus_n_minus_one_over_n() -> None:
-    """acf(1) of +-1, +-1, ... with even n is -(n - 1)/n; acf(2) is +(n - 2)/n
-    (closed forms).
+    """The acf of an alternating +-1 series with even n has a closed form.
+
+    The closed forms are acf(1) = -(n - 1)/n and acf(2) = +(n - 2)/n.
 
     Reference: the sum ``sum x_t x_{t+k} = (-1)^k (n - k)`` over ``sum x_t^2 =
     n`` for a series of mean 0. Tolerance 1e-12 (a handful of exact additions of
-    integers; the division rounds once).
+    integers, and the division rounds one time).
     """
     for n in (20, 50, 500):
         x = np.where(np.arange(n) % 2 == 0, 1.0, -1.0)
@@ -286,7 +306,7 @@ def test_c2_acf_of_alternating_series_is_minus_n_minus_one_over_n() -> None:
 
 
 def test_acf_refuses_a_constant_or_short_series_and_nonfinite_values() -> None:
-    """Constant, short or NaN input raises ``NotComputable`` (PRIME.4)."""
+    """Constant, short or NaN input raises ``NotComputable``."""
     for bad, why in (
         (np.ones(30), "constant"),
         (np.arange(10.0), "not longer"),
@@ -297,8 +317,9 @@ def test_acf_refuses_a_constant_or_short_series_and_nonfinite_values() -> None:
 
 
 def naive_block_variance(x: list[float], b: int) -> float:
-    """``b`` times the population variance of the overlapping block means, by
-    explicit loops.
+    """Compute ``b`` times the population variance of the block means.
+
+    The blocks overlap. The function uses explicit loops.
     """
     means = [math.fsum(x[i : i + b]) / b for i in range(len(x) - b + 1)]
     center = math.fsum(means) / len(means)
@@ -306,8 +327,7 @@ def naive_block_variance(x: list[float], b: int) -> float:
 
 
 def test_c3_block_variance_equals_a_naive_loop() -> None:
-    """V*(b) (sliding windows) and the row-wise cumulative-sum form equal the
-    loop.
+    """V*(b) by sliding windows and by cumulative sums equals the loop.
 
     Tolerance: relative 1e-12.
 
@@ -327,11 +347,13 @@ def test_c3_block_variance_equals_a_naive_loop() -> None:
         rd.block_variance(np.ones(4), 5)
 
 
-# ---------------------------------------------------------------------- c4, c5
+# The factor beta_5 and the projection by the trigamma function.
 def test_c4_beta_five_closed_values_slope_and_standard_error() -> None:
-    """beta_5(0) = 1 exactly, beta_5(0.3) = 0.8685 +- 5e-5; the slope is -0.4 at
-    0 and matches a central difference; the delta-method SE at n = 500 is
-    |slope| sqrt((1 - phi^2)/n).
+    """Check the closed values, the slope and the standard error of beta_5.
+
+    The values are beta_5(0) = 1 exactly and beta_5(0.3) = 0.8685 +- 5e-5.
+    The slope is -0.4 at 0 and matches a central difference. The
+    delta-method SE at n = 500 is |slope| sqrt((1 - phi^2)/n).
 
     Reference: the plan's values (0.8685 from the polynomial 1 + 2(0.24 + 0.054
     + 0.0108 + 0.00162) = 1.61284 times 0.7/1.3). The central difference with h
@@ -363,8 +385,10 @@ def test_c4_beta_five_closed_values_slope_and_standard_error() -> None:
 
 
 def test_c5_trigamma_identity_and_the_e_to_four_projection() -> None:
-    """psi'(1) - psi'(2) = 1 to 1e-12; psi'(z) - psi'(z + 1) = 1/z^2; the
-    projection from E = 2.
+    """Check the trigamma identity and the projection from E = 2 draws.
+
+    The identity gives psi'(1) - psi'(2) = 1 to 1e-12 and psi'(z) -
+    psi'(z + 1) = 1/z^2.
 
     Reference: the identity (it follows from psi'(z) = sum_{k >= 0} 1/(z +
     k)^2). A log-SD of 1.5 at E = 2 projects to sqrt(2.25 - 1) = 1.118034; at E
@@ -383,24 +407,26 @@ def test_c5_trigamma_identity_and_the_e_to_four_projection() -> None:
     assert rd.logsd_at_draws(0.9, 2) is None
 
 
-# -------------------------------------------------------------------- readings
+# Readings of the autocorrelation and the coverage.
 def test_acf_readings_and_the_e2_coverage_rule_by_hand() -> None:
-    """The C9 reading (thresholds 0.15 for n <= 500 and 0.11, the case values)
-    and the E2 coverage.
+    """Check the acf(1) reading and the coverage rule by hand.
 
-    Reference: amendment 5 E2 and B1 7.D1 applied by hand. H3c (case 0.16, table
-    0.9402/0.9772 at phi = 0 and 0.9265/0.9715 at phi = 0.3): acf1 0.10 and 0.13
-    are within the 0.15 threshold (phi = 0 rows apply), 0.16 is realistic. The
-    coverage is ``cov0 + (cov0.3 - cov0) l/l_c`` from l = 0: at l = 0.08 (half
-    the case value) 0.9402 - 0.5 x 0.0137 = 0.93335 and 0.9772 - 0.5 x 0.0057 =
-    0.97435; at l = 0 or below it is cov0 (clamped); at l = 0.16 it is cov0.3;
-    above (0.20) it is "<= cov0.3 (beyond the tabulated stress)" with no
-    extrapolation. H2a(ii) (case 0.09) at 0.10: both readings hold, phi = 0.3
-    governs, and 0.10 is beyond the case value. H1d is tabulated (case 0.09,
-    C6). Q-N and H1b: "coverage not tabulated", phi = 0 reading only. acf1 =
-    -0.2 gets neither reading. The false-trigger rate is ``2 norm.sf(thr
-    sqrt(n))`` (scipy's tail, independent of the tool's ``erfc``). Tolerance
-    1e-12.
+    The reading uses the thresholds 0.15 for n <= 500 and 0.11 above, and
+    the case values. The coverage is interpolated in the lag-1 value.
+
+    Reference: the coverage rule of the tool plan, applied by hand. H3c (case
+    0.16, table 0.9402/0.9772 at phi = 0 and 0.9265/0.9715 at phi = 0.3): acf1
+    0.10 and 0.13 are within the 0.15 threshold (phi = 0 rows apply), 0.16 is
+    realistic. The coverage is ``cov0 + (cov0.3 - cov0) l/l_c`` from l = 0: at
+    l = 0.08 (half the case value) 0.9402 - 0.5 x 0.0137 = 0.93335 and 0.9772 -
+    0.5 x 0.0057 = 0.97435; at l = 0 or below it is cov0 (clamped); at l = 0.16
+    it is cov0.3; above (0.20) it is "<= cov0.3 (beyond the tabulated stress)"
+    with no extrapolation. H2a(ii) (case 0.09) at 0.10: both readings hold, phi
+    = 0.3 governs, and 0.10 is beyond the case value. H1d is tabulated (case
+    0.09, simulation case C6). Q-N and H1b: "coverage not tabulated", phi = 0
+    reading only. acf1 = -0.2 gets neither reading. The false-trigger rate is
+    ``2 norm.sf(thr sqrt(n))`` (scipy's tail, independent of the tool's
+    ``erfc``). Tolerance 1e-12.
     """
     assert rd.acf_reading("H3c", 0.10, 500)[0].startswith("phi = 0 rows apply")
     assert rd.acf_reading("H3c", 0.16, 500)[0].startswith(
@@ -443,9 +469,9 @@ def test_acf_readings_and_the_e2_coverage_rule_by_hand() -> None:
     assert rd.coverage_at("H1d", 0.045)["cov95"] == pytest.approx(
         0.9470 + (0.9439 - 0.9470) * 0.5
     )
-    # amendment 9, I1: H1d at 98.3% has cov0.3 (0.9800) > cov0 (0.9794): the
-    # anchor is cov0, so the
-    # printed coverage is 0.9794 throughout and "<= 0.9794" above the case value
+    # H1d at 98.3% has cov0.3 (0.9800) > cov0 (0.9794). The anchor is cov0, so
+    # the printed coverage is 0.9794 throughout, and "<= 0.9794" above the
+    # case value. The coverage never rises with the lag.
     for lag in (0.0, 0.03, 0.09):
         assert rd.coverage_at("H1d", lag)["cov983"] == 0.9794
     assert (
@@ -479,7 +505,7 @@ def test_acf_readings_and_the_e2_coverage_rule_by_hand() -> None:
 
 
 def test_d2_variance_summary_and_the_a5_rule() -> None:
-    """V*(b) ratios and the A5 trigger on hand series.
+    """Check the V*(b) ratios and the trigger of the "A5 rule" on hand series.
 
     Reference: ``naive_block_variance`` for V*(5), V*(10), V*(20) of an AR(1)
     series with phi = 0.7 drawn from ``make_rng`` (E V*(10)/V*(5) = 1.43 there,
@@ -507,8 +533,9 @@ def test_d2_variance_summary_and_the_a5_rule() -> None:
 
 
 def test_permutation_null_equals_a_naive_loop_with_the_induced_order() -> None:
-    """The pooled null and the observed statistic equal explicit loops, series
-    of two lengths.
+    """The pooled null and the observed statistic equal explicit loops.
+
+    The series have two different lengths.
 
     Reference: the contract is ``keys = rng.random((P, n_max))``; permutation
     ``p`` orders series ``i`` (first ``n_i`` states) by ``keys[p, :n_i]``. The
@@ -542,10 +569,11 @@ def test_permutation_null_equals_a_naive_loop_with_the_induced_order() -> None:
         rd.permutation_null([], 5, rng_for("x"))
 
 
-# -------------------------------------------------------------------- criteria
+# Series of the individual criteria.
 def test_leading_ranges_and_segment_ranges_by_hand() -> None:
-    """H2a(i): the leading small-error segment, eligibility (at least two), the
-    range.
+    """Check the H2a(i) leading small-error segment, eligibility and range.
+
+    A state is eligible if its segment has at least two horizons.
 
     Reference: three states, three horizons, decided by hand. State 0: small at
     all three, w = (0.1, 0.5, 0.2): range 0.4, eligible. State 1: small only at
@@ -576,8 +604,9 @@ def test_leading_ranges_and_segment_ranges_by_hand() -> None:
 
 
 def test_per_state_spearman_ties_constants_and_levels() -> None:
-    """H2b(i): per-state Spearman with average ranks, constant rows score 0 and
-    are counted.
+    """Check the per-state Spearman correlation of H2b(i) with average ranks.
+
+    A constant row scores 0, and the tool counts it.
 
     Reference: ``scipy.stats.spearmanr`` per non-constant row; hand values for
     the rest: a nondecreasing row against increasing levels is +1; (1, 0, 0, 0)
@@ -606,8 +635,9 @@ def test_per_state_spearman_ties_constants_and_levels() -> None:
 
 
 def test_quadratic_controls_and_weight_helpers_by_hand() -> None:
-    """Quadratic controls (centered columns) and the oracle weight / unclipped
-    optimum formulas.
+    """Check the quadratic controls and the formulas for w* and u by hand.
+
+    The quadratic controls use centered columns.
 
     Reference: hand arithmetic. Seeds (0,0), (2,4), (4,2) center to (-2,-2),
     (0,2), (2,0): the five columns of the first row are -2, -2, 4, 4, 4. Moments
@@ -634,10 +664,12 @@ def test_quadratic_controls_and_weight_helpers_by_hand() -> None:
     ).tolist() == [0.0]
 
 
-# -------------------------------------------------------------------------- D3
+# D3: the spread of the per-state MSE.
 def test_d3_log_sd_hybrid_state_part_and_exclusions() -> None:
-    """log-SD (ddof 1) against ``statistics``-style loops, non-positive values
-    counted, V_i(w).
+    """Check the log-SD, the count of non-positive values, and V_i(w).
+
+    The log-SD uses ddof 1 and is compared with loops in the style of the
+    ``statistics`` module.
 
     Reference: hand arithmetic. ln of (1, e, e^2, e^3) is (0, 1, 2, 3), whose
     sample SD is sqrt(5/3); a zero entry is excluded and counted. V_i(w) = w^2
@@ -660,10 +692,12 @@ def test_d3_log_sd_hybrid_state_part_and_exclusions() -> None:
     ).tolist() == [4.5]
 
 
-# -------------------------------------------------------------------------- D4
+# D4: split-half reliability and attenuation.
 def test_d4_interior_attenuation_on_a_hand_world() -> None:
-    """A from the delta method on states with known v and var(y~); the
-    not-delta-valid exclusion.
+    """Check the attenuation A from the delta method on a hand world.
+
+    The states have known v and var(y~). The test also checks the exclusion
+    of states where the delta method is not valid.
 
     Reference: controls are all 0 (the residual is the centered logit), so
     var(y~) is the population variance of ``log(w/(1 - w))`` over the valid
@@ -718,8 +752,9 @@ def test_d4_interior_attenuation_on_a_hand_world() -> None:
 
 
 def test_d4_spearman_brown_value_and_negative_reliability_gives_none() -> None:
-    """The Spearman-Brown value 2 r/(1 + r) with r the correlation of the two
-    half logits.
+    """Check the Spearman-Brown value 2 r/(1 + r).
+
+    Here r is the correlation of the two half logits.
 
     Reference: ``np.corrcoef`` of the two half logits written in the test (with
     controls 0 the residual of each is its centered value, which a correlation
@@ -749,8 +784,10 @@ def test_d4_spearman_brown_value_and_negative_reliability_gives_none() -> None:
 
 
 def test_d4_zero_reliability_by_hand() -> None:
-    """Indicator reliability from the split-half covariance, Spearman-Brown,
-    Pearson form.
+    """Check the reliability of the zero indicator by hand.
+
+    The reliability comes from the split-half covariance, in the
+    Spearman-Brown form and in the Pearson form.
 
     Reference: counts by hand on 10 states. Zero in half A: states 0, 1, 2; in
     half B: 0, 1, 3; in the 200-draw weight: 0, 1. Cov = P(both) - P(A) P(B) =
@@ -761,7 +798,7 @@ def test_d4_zero_reliability_by_hand() -> None:
     """
 
     def weights(zeros: list[int]) -> np.ndarray:
-        """A weight vector of 0.5 with exact zeros at the given states."""
+        """Return weights of 0.5 with exact zeros at the given states."""
         w = np.full(10, 0.5)
         w[zeros] = 0.0
         return w
@@ -780,10 +817,11 @@ def test_d4_zero_reliability_by_hand() -> None:
         rd.zero_reliability(weights([0]), weights([1]), weights([]))
 
 
-# ---------------------------------------------------------------------- D5, D6
+# D5 and D6: finite-M bias by split-half Richardson extrapolation.
 def d5_script_model(seed: int, n: int, frac_sep: float, c: float):
-    """The generator of ``m5_d5split.py`` re-implemented here (states and the
-    three estimates).
+    """Generate the states and the three estimates of ``m5_d5split.py``.
+
+    This is a new implementation of the generator of that script.
     """
     rng = make_rng(seed, "m5_d5split", frac_sep, c)
     base = rng.uniform(0.05, 0.6, n)
@@ -800,8 +838,9 @@ def d5_script_model(seed: int, n: int, frac_sep: float, c: float):
 
 
 def test_c6_d5_shift_and_richardson_match_the_script_model() -> None:
-    """Delta_sh and B on the model of ``m5_d5split.py`` (seed 20261017) equal
-    the script's formula.
+    """Delta_sh and B on the ``m5_d5split.py`` model equal the script formula.
+
+    The model uses seed 20261017.
 
     Reference: the script's expression ``(med rg(a) + med rg(b))/2 - med rg(m)``
     on arrays drawn by the re-implemented generator (master seed 20261017
@@ -811,8 +850,8 @@ def test_c6_d5_shift_and_richardson_match_the_script_model() -> None:
     1) matches to 1e-12. The script prints the constant as the rounded 2.414,
     which differs from 1/(sqrt 2 - 1) = 2.41421356 by 8.8e-5 relative; that
     rounding is what the second assertion bounds (1e-4), so the script's own B
-    and the tool's agree to the rounding of its constant, not to 1e-12 (open
-    question in the Log).
+    and the tool's agree to the rounding of its constant, not to 1e-12. This
+    difference is an open question.
     """
     rg = lambda x: x.max(1) - x.min(1)  # noqa: E731
     for c, sep in ((0.0, 0.6), (0.5, 0.2), (0.9, 0.6)):
@@ -833,9 +872,11 @@ def test_c6_d5_shift_and_richardson_match_the_script_model() -> None:
 
 
 def test_c6_v4_order_is_recovered_exactly_on_the_power_law() -> None:
-    """p-hat = p on m(M) = c (M^-p - 800^-p) at M = 50 and 200; outside [0.3,
-    1.5] or a non-positive shift is "order not determined" (None), never a
-    number.
+    """The order estimate p-hat equals p on the power law, exactly.
+
+    The law is m(M) = c (M^-p - 800^-p) at M = 50 and 200. An order outside
+    [0.3, 1.5] or a non-positive shift is "order not determined" (None),
+    never a number.
 
     Reference: the algebra (M1^-p - M2^-p)/(M2^-p - M3^-p) = 4^p for M = 50,
     200, 800. Tolerance 1e-12 relative (a log of a ratio of differences of
@@ -852,8 +893,9 @@ def test_c6_v4_order_is_recovered_exactly_on_the_power_law() -> None:
 
 
 def test_c6_three_way_reading_is_exact_on_dyadic_inputs() -> None:
-    """The three-way reading and its boundaries, on dyadic numbers so every sum
-    is exact.
+    """Check the three-way reading and its boundaries on dyadic numbers.
+
+    With dyadic numbers, each sum is exact.
 
     Reference: the definition. limit = 0.5. (bias 0, se 0.125): 0.25 < 0.5,
     below. (0.25, 0.125): |b| + 2se = 0.5 is not < 0.5, and |b| - 2se = 0 < 0.5:
@@ -869,12 +911,14 @@ def test_c6_three_way_reading_is_exact_on_dyadic_inputs() -> None:
 
 
 def test_full_halfwidth_projection_and_observed() -> None:
-    """hw_full: observed on a full run; else x sqrt(n_run/n_full) x 1.014 when B
-    goes 500 to 2000.
+    """Check the full-run half-width ``hw_full``, observed or projected.
 
-    Reference: M3 (0.717 = sqrt(0.5) x 1.014 for the test states; sqrt(0.3) x
-    1.014 = 0.555 for the sweep). Another B gives the n factor only, and the
-    note says so. Tolerance 1e-12.
+    On a full run, hw_full is the observed value. Otherwise it is the run value
+    times sqrt(n_run/n_full) times 1.014 when B goes from 500 to 2000.
+
+    Reference: section M3 of the mathematics note (0.717 = sqrt(0.5) x 1.014
+    for the test states; sqrt(0.3) x 1.014 = 0.555 for the sweep). Another B
+    gives the n factor only, and the note says so. Tolerance 1e-12.
     """
     cfg = {
         "name": "pilot",
@@ -906,8 +950,9 @@ def test_full_halfwidth_projection_and_observed() -> None:
 def test_c7_near_clip_share_and_the_split_half_mean_bias_on_a_constructed_set() -> (
     None
 ):
-    """The E6 near-bound rule and the Richardson bias of a mean change decided
-    by hand.
+    """Check the near-bound rule and the Richardson bias of a mean change.
+
+    A hand count decides both values.
 
     Reference: five states with u = (0.05, 0.5, 0.97, 0.3, -0.2) and s = (0.02,
     0.1, 0.02, 0.1, 0.05). Near a bound means min(|u|, |1 - u|) <= 2 s: state 0:
@@ -932,7 +977,7 @@ def test_c7_near_clip_share_and_the_split_half_mean_bias_on_a_constructed_set() 
     )
 
 
-# ------------------------------------------------------------------- the world
+# The synthetic world: a dump and the results tree that matches it.
 LT, N, NS, NV = 30, 80, 50, 12
 HORIZONS = np.array([7, 15, 30, 60, 120])
 REF = 2
@@ -956,8 +1001,9 @@ CFG = {
 
 
 def make_moments(rng: np.random.Generator, n: int, n_h: int):
-    """Realizable-looking second moments (|C| < sqrt(E_C E_P), so the curvature
-    is positive).
+    """Make realizable second moments with a positive curvature.
+
+    The moments satisfy |C| < sqrt(E_C E_P).
     """
     scale = 0.02 * np.exp(rng.normal(0, 1, (n, 1)))
     grow = np.array([1.0, 3.0, 8.0, 30.0, 300.0])[:n_h]
@@ -968,20 +1014,20 @@ def make_moments(rng: np.random.Generator, n: int, n_h: int):
 
 
 def make_halves(rng: np.random.Generator, full: np.ndarray):
-    """Two halves that average to ``full`` (within 2%), so (A + B)/2 = full."""
+    """Make two halves within 2% of ``full``, with (A + B)/2 = full."""
     u = rng.uniform(-0.02, 0.02, full.shape)
     return full * (1.0 + u), full * (1.0 - u)
 
 
 def oracle_w(e_c, e_p, c):
-    """The oracle weight written in the test: (E_P - C)/(E_C + E_P - 2 C),
-    clipped to [0, 1].
-    """
+    """Compute w* = clip((E_P - C)/(E_C + E_P - 2 C), 0, 1) in the test."""
     return np.clip((e_p - c) / (e_c + e_p - 2.0 * c), 0.0, 1.0)
 
 
 def make_group(rng: np.random.Generator, n: int) -> dict[str, np.ndarray]:
-    """One sweep group: H_ref moments, their halves, the weight and the error
+    """Make one sweep group of the synthetic world.
+
+    The group has the H_ref moments, their halves, the weight and the error
     correlation.
     """
     e_c, e_p, c = (a[:, 0] for a in make_moments(rng, n, 1))
@@ -1012,8 +1058,9 @@ PILOT_MEDIANS = (
     )
     ** 2
 )
-"""Squared ``median_seed_by_n_lib`` of the DEV-0 pilot P1, Lorenz-63, rho = 1%:
-a pilot-shaped input.
+"""Squared ``median_seed_by_n_lib`` of the DEV-0 pilot P1, Lorenz-63, rho = 1%.
+
+It is an input with the shape of the pilot data.
 """
 PILOT_MU = 0.4894689705779842
 KAPPA = np.linspace(0.6, 2.5, 5)
@@ -1025,8 +1072,10 @@ def gamma_columns(
     n: int,
     kappa: np.ndarray = KAPPA,
 ) -> np.ndarray:
-    """``n`` states of five columns with the given medians and Gamma(kappa_j)
-    shapes (MA-1 world).
+    """Make ``n`` states of five columns with Gamma(kappa_j) shapes.
+
+    The columns have the given medians. This is the Gamma world of the
+    mathematics note on the H1a influence series.
     """
     q = sps.gamma.ppf(0.5, kappa)
     return (
@@ -1037,8 +1086,9 @@ def gamma_columns(
 
 
 def make_h1_arrays(rng: np.random.Generator) -> dict:
-    """The ``h1a/`` and ``h1c/`` groups of schema /2 for the world (NS sweep
-    states, N test states).
+    """Make the ``h1a/`` and ``h1c/`` groups of dump schema /2 for the world.
+
+    The groups use NS sweep states and N test states.
     """
     out = {
         "h1a/noise_levels": np.array([0.01, 0.02]),
@@ -1059,8 +1109,9 @@ def make_h1_arrays(rng: np.random.Generator) -> dict:
 
 
 def build_world(rng: np.random.Generator) -> tuple[dict, dict, dict]:
-    """A dump (as a dict), the results tree that matches it, and the
-    hand-computed extras.
+    """Build a dump, the results tree that matches it, and hand extras.
+
+    The dump is a dict.
 
     Every statistic placed in the results tree is computed here by a route
     independent of the tool: loops for the ranges, scipy's spearmanr per row,
@@ -1099,10 +1150,9 @@ def build_world(rng: np.random.Generator) -> tuple[dict, dict, dict]:
     )
     d["core/g_H_ref"] = np.exp(rng.normal(1, 0.5, N))
     d["core/N"] = np.exp(rng.normal(-2, 0.7, N))
-    # the deployable profile of E = 2 draws: strictly increasing transforms of
-    # noisy proxies of the
-    # oracle quantities (log(x/rho), log(x/rho), x steps_per_lyapunov, log(x +
-    # c))
+    # The deployable profile of E = 2 draws: strictly increasing transforms of
+    # noisy proxies of the oracle quantities (log(x/rho), log(x/rho),
+    # x steps_per_lyapunov, log(x + c)).
     proxy = [
         d["core/eps_s"],
         d["core/delta"],
@@ -1168,19 +1218,20 @@ def build_world(rng: np.random.Generator) -> tuple[dict, dict, dict]:
 
 
 def r2(y, f):
-    """R^2 written in the test: 1 - SS_res/SS_tot."""
+    """Compute R^2 = 1 - SS_res/SS_tot in the test."""
     return 1.0 - np.sum((y - f) ** 2) / np.sum((y - y.mean()) ** 2)
 
 
 def chi2_4_cdf(x: float) -> float:
-    """The chi-square CDF with 4 degrees of freedom in closed form: ``1 -
-    exp(-x/2) (1 + x/2)``.
+    """Compute the chi-square CDF with 4 degrees of freedom in closed form.
+
+    The closed form is ``1 - exp(-x/2) (1 + x/2)``.
     """
     return 1.0 - math.exp(-x / 2.0) * (1.0 + x / 2.0)
 
 
 def chi2_4_ppf(p: float) -> float:
-    """The quantile by bisection on the closed-form CDF (no scipy)."""
+    """Compute the quantile by bisection on the closed-form CDF (no scipy)."""
     lo, hi = 0.0, 200.0
     for _ in range(200):
         mid = 0.5 * (lo + hi)
@@ -1189,7 +1240,7 @@ def chi2_4_ppf(p: float) -> float:
 
 
 def chi2_4_pdf(x: float) -> float:
-    """``x exp(-x/2)/4``."""
+    """Compute the chi-square density ``x exp(-x/2)/4`` with 4 degrees."""
     return x * math.exp(-x / 2.0) / 4.0
 
 
@@ -1201,9 +1252,10 @@ def lm_block(
     iters: float = 7.0,
     nodec: float = 0.0,
 ) -> dict:
-    """An ``lm`` summary block in the production schema whose median is exactly
-    the chi-square relation's prediction for ``above`` (so the relation check
-    has z = 0).
+    """Make an ``lm`` summary block in the production schema.
+
+    Its median is exactly the prediction of the chi-square relation for
+    ``above``, so the relation check has z = 0.
     """
     q = chi2_4_ppf(0.5 / (1.0 - (above - 0.001)))
     return {
@@ -1223,8 +1275,9 @@ def lm_block(
 def lm_cell(
     rho: float, n_oracle: int, n_eval: int = 0, system: str = "lorenz63"
 ) -> dict:
-    """A cell with in-band values (the middle of the pilot band) and, for the
-    core, an eval kind.
+    """Make a cell with values in the middle of the pilot band.
+
+    The core cell also has an eval kind.
     """
     band = rd.LM_BANDS[system][rho]
     above, late = sum(band["above"]) / 2, sum(band["late"]) / 2
@@ -1251,8 +1304,10 @@ def lm_cell(
 
 
 def lm_cells() -> dict:
-    """The cells of the world: the core, the noise sweep at the core library,
-    the library sweeps.
+    """Make the cells of the world.
+
+    The cells are the core, the noise sweep at the core library, and the
+    library sweeps.
     """
     cells = {"base|rho=0.01|n_lib=10000|core": lm_cell(0.01, 280000, 2800)}
     for rho in (0.005, 0.02, 0.05):
@@ -1264,8 +1319,9 @@ def lm_cells() -> dict:
 
 
 def h1a_leaves(d: dict) -> dict:
-    """The H1a leaves by the production fit (``analysis._fit_seed_law``) and
-    plain numpy.
+    """Compute the H1a leaves by the production fit and plain NumPy.
+
+    The production fit is ``analysis._fit_seed_law``.
     """
     inverse_all = d["h1a/inverse_dim"]
     keep = np.isfinite(inverse_all)
@@ -1299,8 +1355,9 @@ def h1a_leaves(d: dict) -> dict:
 
 
 def build_results(d: dict) -> dict:
-    """The results leaves that the tool recomputes, by independent routes (see
-    ``build_world``).
+    """Compute the results leaves that the tool computes again.
+
+    The routes are independent of the tool (see ``build_world``).
     """
     sysd: dict = {}
     w, e_c, e_p = d["core/w_star"], d["core/E_C"], d["core/E_P"]
@@ -1327,8 +1384,9 @@ def build_results(d: dict) -> dict:
     q = np.column_stack([x1, x2, x1**2, x2**2, x1 * x2])
 
     def partial(target, rows):
-        """Partial correlation of ``target`` with ``lam`` on the given rows, by
-        residuals and ``corrcoef``.
+        """Compute the partial correlation of ``target`` with ``lam``.
+
+        It uses the given rows, the residuals and ``corrcoef``.
         """
         design = np.column_stack([np.ones(rows.sum()), q[rows]])
         res = []
@@ -1458,8 +1516,12 @@ def build_results(d: dict) -> dict:
 
 
 def write_run(tmp_path: Path, d: dict, res: dict) -> Path:
-    """Write ``results.json`` and ``states/lorenz63.npz`` and return the run
-    directory.
+    """Write ``results.json`` and ``states/lorenz63.npz``.
+
+    Returns
+    -------
+    Path
+        The run directory.
     """
     tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "results.json").write_text(json.dumps(res))
@@ -1471,15 +1533,18 @@ def write_run(tmp_path: Path, d: dict, res: dict) -> Path:
 def test_a_full_run_on_a_consistent_world_reproduces_every_leaf_and_lists_h1a_h1c(
     tmp_path, capsys
 ) -> None:
-    """End to end: labeled DEVELOPMENT, every recomputed leaf is MATCH, H1a and
-    H1c are the only "not computable" lines (their arrays are not in the
-    schema), so the exit code is 2.
+    """Run the tool end to end on the consistent world.
+
+    The report is labeled DEVELOPMENT, and each recomputed leaf is MATCH.
+    The only "not computable" line is the pilot-equivalent V4 of D5, because
+    the world has 12 V4 states, not 40. Thus the exit code is 2. The tool
+    computes H1a and H1c from the schema /2 groups of the world.
 
     Reference: the results tree of ``build_world``, computed in this file by
     independent routes. The run must print D1 to D6 for the system and the
     run-level D1/D2 lines, compute the primaries (H2a(i), H2a(ii) zero and
     interior (and one if triggered), H2b(i), H2b(ii), H3c) and H1d, and record
-    the seed and options in the JSON and prominently in the text (R9).
+    the seed and options in the JSON and prominently in the text.
     """
     d, res, _ = build_world(rng_for("world"))
     run_dir = write_run(tmp_path, d, res)
@@ -1520,8 +1585,8 @@ def test_a_full_run_on_a_consistent_world_reproduces_every_leaf_and_lists_h1a_h1
     ]
     assert [line.split(":")[1].strip() for line in nc] == [
         "lorenz63 D5 pilot-equivalent V4"
-    ]  # E5: the world has 12 V4 states, not 40;
-    # H1a and H1c are computed from the schema /2 groups of the world (row .8c)
+    ]  # the world has 12 V4 states, not 40.
+    # The tool computes H1a and H1c from the schema /2 groups of the world.
     assert (
         out.count(": MATCH") >= 28
     )  # 20 earlier leaves, H1d: 4 rho + 4 exclusion counts
@@ -1588,8 +1653,7 @@ def test_a_full_run_on_a_consistent_world_reproduces_every_leaf_and_lists_h1a_h1
 def test_a_perturbed_results_leaf_is_a_mismatch_with_exit_1(
     tmp_path, capsys
 ) -> None:
-    """A results leaf that differs from the dump's recomputation by 1e-6
-    relative is a MISMATCH.
+    """A results leaf 1e-6 relative from the dump value is a MISMATCH.
 
     Reference: the unperturbed run is MATCH (previous test); the H3c ratio is
     changed by 1e-6 of itself, 10^6 times the 1e-12 tolerance. Exit 1 takes
@@ -1621,10 +1685,11 @@ def test_a_perturbed_results_leaf_is_a_mismatch_with_exit_1(
 def test_a_missing_array_prints_not_computable_and_every_other_diagnostic_still_runs(
     tmp_path, capsys
 ) -> None:
-    """Removing ``core/E_C_A`` (read by D4) and ``core/w_star_B`` (read by D5
-    and the H2a(i) series) makes those diagnostics not computable, each
-    listed with the array's name; the diagnostics that do not need them still
-    print; exit 2.
+    """A missing array makes only the diagnostics that read it not computable.
+
+    The test removes ``core/E_C_A`` (read by D4) and ``core/w_star_B`` (read by
+    D5 and the H2a(i) series). The report lists each of those diagnostics
+    with the name of the array. The other diagnostics still print. Exit 2.
 
     Reference: the schema dependencies in the tool's docstring. Nothing is
     skipped silently.
@@ -1657,9 +1722,11 @@ def test_a_missing_array_prints_not_computable_and_every_other_diagnostic_still_
 def test_a_system_without_a_dump_file_is_listed_and_a_non_dev_seed_is_refused(
     tmp_path, capsys
 ) -> None:
-    """No ``states/<system>.npz``: "not computable" for the system (exit 2). A
-    seed id that is not ``DEV-n`` is refused before anything is read from the
-    dump (exit 2, message on stderr).
+    """Check a system without a dump file and a seed id that is not DEV-n.
+
+    Without ``states/<system>.npz``, the system is "not computable" (exit 2).
+    The tool refuses a seed id that is not ``DEV-n`` before it reads the dump
+    (exit 2, message on stderr).
 
     Reference: the contract of the module docstring.
     """
@@ -1682,8 +1749,10 @@ def test_a_system_without_a_dump_file_is_listed_and_a_non_dev_seed_is_refused(
 def test_constant_h2b_states_and_nonfinite_h1b_states_are_counted_against_the_results(
     tmp_path, capsys
 ) -> None:
-    """The tie-convention count of H2b(i) and the non-finite exclusion of H1b
-    are recomputed and compared.
+    """Compare the H2b(i) count of constant states and the H1b exclusions.
+
+    The tool computes the count of the tie convention of H2b(i) and the
+    non-finite exclusions of H1b again, and compares them.
 
     Reference: by hand. Making state 0's weight the same at all four noise
     levels (so its rank denominator is 0) gives n_constant_states = 1 (the world
@@ -1734,12 +1803,14 @@ def test_constant_h2b_states_and_nonfinite_h1b_states_are_counted_against_the_re
 def test_a_dump_of_another_run_is_refused_or_a_mismatch(
     tmp_path, capsys
 ) -> None:
-    """A dump whose ``meta/seed_id`` differs from the run's is REFUSED (exit 2,
-    stderr); a differing ``meta/preset`` is a MISMATCH (exit 1); a dump
-    without ``meta/preset`` is "not computable".
+    """Check a dump from a different run.
 
-    Reference: the contract of R8 (every recorded seed id agrees and is DEV-n)
-    and of the dump's provenance check.
+    A dump whose ``meta/seed_id`` differs from that of the run is REFUSED
+    (exit 2, stderr). A different ``meta/preset`` is a MISMATCH (exit 1). A
+    dump without ``meta/preset`` is "not computable".
+
+    Reference: the contract that each recorded seed id agrees and is DEV-n,
+    and the provenance check of the dump.
     """
     d, res, _ = build_world(rng_for("world"))
     d["meta/seed_id"] = np.array("DEV-2")
@@ -1798,8 +1869,9 @@ def test_a_dump_of_another_run_is_refused_or_a_mismatch(
 def test_every_recorded_seed_id_must_be_present_agree_and_be_a_development_id(
     tmp_path, capsys
 ) -> None:
-    """R8: config.seed_id, provenance.seed_id and provenance.seed_kind are all
-    required.
+    """The tool requires config.seed_id, provenance.seed_id and seed_kind.
+
+    Each recorded seed id must be present, agree, and be a development id.
 
     Reference: the contract. A disagreeing pair (DEV-1 and DEV-2), a missing
     provenance id, a missing config id, ``seed_kind`` 'confirmatory' or absent
@@ -1829,8 +1901,9 @@ def test_every_recorded_seed_id_must_be_present_agree_and_be_a_development_id(
 
 
 def test_a_wrong_schema_is_not_computable(tmp_path, capsys) -> None:
-    """A dump with another schema version is refused for that system (never read
-    as 1).
+    """The tool refuses a dump with an unknown schema version for its system.
+
+    It never reads such a dump as schema 1.
     """
     d, res, _ = build_world(rng_for("world"))
     d["meta/schema"] = np.array("lpcstudy.states/4")
@@ -1860,8 +1933,9 @@ def test_a_wrong_schema_is_not_computable(tmp_path, capsys) -> None:
 def test_check_matches_within_the_relative_tolerance_and_needs_equality_at_zero() -> (
     None
 ):
-    """``check``: |dump - leaf| <= tol |leaf|; an exact 0 leaf needs equality; a
-    missing leaf is "not computable".
+    """Check the rule of ``check``: ``|dump - leaf| <= tol |leaf|``.
+
+    A leaf of exactly 0 needs equality. A missing leaf is "not computable".
 
     Reference: the definition. 1.0 against 1.0 + 5e-13 passes at 1e-12 and fails
     at 1e-13; 0 against 1e-300 fails at any tol (no floor).
@@ -1894,9 +1968,11 @@ def test_check_matches_within_the_relative_tolerance_and_needs_equality_at_zero(
 
 
 def test_the_tool_draws_randomness_only_through_make_rng() -> None:
-    """No ``default_rng``, ``random.`` or ``PRNGKey`` in the tool (a source
-    scan); its generators come from ``make_rng(seed, system, label)``, and
-    equal seeds give equal reports.
+    """The tool draws randomness only through ``make_rng``.
+
+    A scan of the tool source finds no ``default_rng``, ``random.`` or
+    ``PRNGKey``. Its generators come from ``make_rng(seed, system, label)``,
+    and equal seeds give equal reports.
 
     Reference: the plan's rule (randomness only via ``lpcstudy.data.make_rng``);
     the scan is of the tool's source text. Determinism: two ``bootstrap_se``
@@ -1920,8 +1996,9 @@ def test_the_tool_draws_randomness_only_through_make_rng() -> None:
 
 
 def test_d5_v4_levels_by_hand(tmp_path) -> None:
-    """The V4 check on a constructed dump: ranges, shifts, order, 2 m(200),
-    deviations.
+    """Check the V4 levels on a constructed dump by hand.
+
+    The test checks the ranges, shifts, order, 2 m(200) and deviations.
 
     Tolerance: relative 1e-12 (the only rounding is a log).
 
@@ -2039,8 +2116,9 @@ def test_d6_on_a_constructed_pair_of_library_cells(tmp_path) -> None:
 def test_dump_loads_an_npz_without_pickles_and_names_the_missing_array(
     tmp_path,
 ) -> None:
-    """``Dump.load`` reads an ``.npz`` (string and numeric arrays) with
-    ``allow_pickle=False``.
+    """``Dump.load`` reads an ``.npz`` file with ``allow_pickle=False``.
+
+    The file has string and numeric arrays.
 
     Reference: the arrays that were saved. A missing key raises ``Missing``
     naming the key and the file.
@@ -2062,10 +2140,11 @@ def test_dump_loads_an_npz_without_pickles_and_names_the_missing_array(
         dump["core/y"]
 
 
-# ----------------------------------------------------------------- fix round 1
+# More checks of D1 to D6: weighted Spearman, failures and bounds.
 def weighted_spearman(w: np.ndarray, x: np.ndarray, y: np.ndarray) -> float:
-    """Spearman at a weighted measure: Pearson of the weighted mid-distribution
-    functions.
+    """Compute the Spearman correlation at a weighted measure.
+
+    It is the Pearson correlation of the weighted mid-distribution functions.
 
     ``F(x_j) = sum_i w_i (1{x_i < x_j} + 1{x_i = x_j}/2)``, likewise ``G``; the
     weighted Pearson correlation of ``(F, G)`` written with weighted means (it
@@ -2084,16 +2163,17 @@ def weighted_spearman(w: np.ndarray, x: np.ndarray, y: np.ndarray) -> float:
 def test_r2_spearman_influence_equals_gateaux_derivative_with_and_without_ties() -> (
     None
 ):
-    """psi of the Spearman correlation (H1d) equals the Gateaux derivative of
-    the weighted-rank correlation, n = 50, on a tie-free sample and on a
-    sample with many ties, and with a domain.
+    """Psi of the H1d Spearman correlation equals the Gateaux derivative.
 
-    Reference: ``weighted_spearman`` above (weighted mid-distribution functions;
-    the ranks move with the weights, so the derivative includes the rank-change
-    terms). The value equals ``scipy.stats.spearmanr`` to 1e-12; sum psi = 0
-    within 1e-12 of sum |psi| (c1 rules); the result is unchanged, exactly, by
-    strictly increasing transforms of either variable (the transforms of
-    ``core/profile``). Tolerance of the derivative as in c1.
+    The derivative is that of the weighted-rank correlation, with n = 50. The
+    test uses a sample without ties, a sample with many ties, and a domain.
+
+    Reference: ``weighted_spearman`` above (weighted mid-distribution
+    functions; the ranks move with the weights, so the derivative includes the
+    rank-change terms). The value equals ``scipy.stats.spearmanr`` to 1e-12;
+    sum psi = 0 within 1e-12 of sum |psi| (the rules of check c1); the result
+    is unchanged, exactly, by strictly increasing transforms of either variable
+    (the transforms of ``core/profile``). Tolerance of the derivative as in c1.
     """
     rng = rng_for("r2-spearman")
     n = 50
@@ -2126,11 +2206,13 @@ def test_r2_spearman_influence_equals_gateaux_derivative_with_and_without_ties()
 def test_r1_a_non_finite_half_width_is_not_computable_and_never_reads_below_10(
     tmp_path, capsys
 ) -> None:
-    """An interval at (-inf, inf) (failed resamples) or NaN makes the D5 and D6
-    readings "not computable"; nothing reads "below 10%" and exit is 2.
+    """A non-finite interval makes the D5 and D6 readings "not computable".
 
-    Reference: the finding's probe. ``three_way_reading(0.03, 0.004, 0.1 *
-    inf)`` read "below 10%"; now every non-finite input raises
+    The interval is (-inf, inf) from failed resamples, or NaN. No reading is
+    "below 10%", and the exit code is 2.
+
+    Reference: a probe. ``three_way_reading(0.03, 0.004, 0.1 * inf)`` must not
+    read "below 10%". Every non-finite input raises
     ``NotComputable``, as does ``full_halfwidth`` of an infinite or NaN
     half-width. End to end the world's H2a range interval is [-inf, inf] and its
     H2b(ii) interval [nan, nan]: both readings are "not computable: ...
@@ -2169,10 +2251,12 @@ def test_r1_a_non_finite_half_width_is_not_computable_and_never_reads_below_10(
 
 
 def build_d5_dump(n: int = 300):
-    """A constructed dump for the whole D5 estimator: the model of
-    ``m5_d5split.py`` as ``w_star``, ``w_star_A``, ``w_star_B`` at 1, 2 and 4
-    LT, with states that are ineligible (not small at 1 LT), non-contiguous
-    (small only at 1 LT and 4 LT) or short (small at 1 and 2 LT).
+    """Build a dump for the whole D5 estimator.
+
+    The dump holds the ``m5_d5split.py`` model as ``w_star``, ``w_star_A`` and
+    ``w_star_B`` at 1, 2 and 4 Lyapunov times (LT). Some states are
+    ineligible (not small at 1 LT), some are not contiguous (small only at
+    1 LT and 4 LT), and some are short (small at 1 and 2 LT).
     """
     a, b, m = d5_script_model(20261017, n, 0.3, 0.5)
     e_c, e_p = np.full((n, 3), 0.01), np.full((n, 3), 0.01)
@@ -2194,15 +2278,15 @@ def build_d5_dump(n: int = 300):
 
 
 def loop_d5(a, b, m, e_c, e_p) -> tuple[float, float, int, float]:
-    """The D5 estimator by explicit loops: leading segment, eligibility, the
-    three medians.
+    """Compute the D5 estimator by explicit loops.
+
+    The loops find the leading segment, the eligibility and the three
+    medians.
     """
     n = len(m)
 
     def segment(i: int) -> int:
-        """Length (0 to 3) of the leading run of small-error horizons of state
-        ``i``.
-        """
+        """Return the length (0 to 3) of the small-error run at the start."""
         length = 0
         while (
             length < 3
@@ -2215,9 +2299,7 @@ def loop_d5(a, b, m, e_c, e_p) -> tuple[float, float, int, float]:
     rows = [i for i in range(n) if segment(i) >= 2]
 
     def med(w) -> float:
-        """Median over the eligible states of the range of ``w`` over the
-        leading segment.
-        """
+        """Return the median over eligible states of the segment range of w."""
         return float(
             np.median(
                 [
@@ -2232,19 +2314,22 @@ def loop_d5(a, b, m, e_c, e_p) -> tuple[float, float, int, float]:
 
 
 def test_r3_the_whole_d5_estimator_equals_an_independent_loop_value() -> None:
-    """Eligibility, the fixed segments, the half-draw ranges and the medians
-    over the eligible states.
+    """The whole D5 estimator equals an independent loop.
+
+    The test covers the eligibility, the fixed segments, the half-draw ranges
+    and the medians over the eligible states.
 
     Reference: ``loop_d5`` (explicit loops over states: the leading small-error
-    segment from the 200-draw moments, eligible iff at least two horizons, the
-    range of each of the three weight sets over that fixed segment, medians over
-    the eligible states, ``Delta_sh = (med A + med B)/2 - med 200`` and ``B =
-    Delta_sh/(sqrt 2 - 1)``), on the model of ``m5_d5split.py`` placed in a dump
-    with ineligible, non-contiguous and short states (the generator is this
-    file's ``make_rng`` re-implementation, not the script's own stream: the
-    plan's "match the script" cannot hold bitwise under the make_rng rule, a
-    planner point). Tolerance 1e-12 relative (medians of the same floats; the
-    Richardson factor is one division).
+    segment from the 200-draw moments, eligible if and only if it has at least
+    two horizons, the range of each of the three weight sets over that fixed
+    segment, medians over the eligible states, ``Delta_sh = (med A + med B)/2 -
+    med 200`` and ``B = Delta_sh/(sqrt 2 - 1)``), on the model of
+    ``m5_d5split.py`` placed in a dump with ineligible, non-contiguous and
+    short states (the generator is this file's ``make_rng`` implementation, not
+    the stream of the script. The plan asks to "match the script", but this
+    cannot hold bitwise when all randomness comes from ``make_rng``). Tolerance
+    1e-12 relative (medians of the same floats; the Richardson factor is one
+    division).
     """
     d, parts = build_d5_dump()
     shift, bias, n_eligible, med_full = loop_d5(*parts)
@@ -2273,8 +2358,8 @@ def test_r3_the_whole_d5_estimator_equals_an_independent_loop_value() -> None:
     assert any(
         "D5 V4 check" in line for line in rep.incomplete
     )  # the V4 arrays are absent here
-    # an infinite interval: the shift is still computed and printed, the reading
-    # is not computable
+    # An infinite interval: the tool still computes and prints the shift, and
+    # the reading is not computable.
     res["H2a"]["range_ci"] = [-math.inf, math.inf]
     rep2 = rd.Report()
     rd.section_d5(
@@ -2293,18 +2378,20 @@ def test_r3_the_whole_d5_estimator_equals_an_independent_loop_value() -> None:
 def test_r4_the_reproduction_floor_removes_false_mismatches_and_hides_no_real_one() -> (
     None
 ):
-    """Delta R^2 near 0: the tool's ``mean(gain)/SST`` and production's
-    ``R^2(F4) - R^2(F3)`` differ by round-off (about 1e-14 absolute); the
+    """The reproduction floor removes false mismatches and hides no real one.
+
+    Near Delta R^2 = 0, ``mean(gain)/SST`` of the tool and ``R^2(F4) -
+    R^2(F3)`` of the package differ by round-off (about 1e-14 absolute). The
     check is ``tol max(|leaf|, scale)`` with ``scale = max(|R^2_3|,
     |R^2_4|)``.
 
     Reference: 200 probes (n = 500, |Delta R^2| about 1e-4, ``make_rng``): the
     old bound ``1e-12 |leaf|`` is exceeded on some (so the probe is exercising
-    the case), the new bound on none. Mutation test: a leaf off by a relative
-    1e-6 (7e-11 absolute at 7e-5, against an allowed 4e-13), by 1e-9 absolute,
-    or by 1% is a MISMATCH; off by 1e-14 absolute is a MATCH; the same for the
-    class with tolerance 1e-9 and scale 1 (a partial correlation): 1e-6
-    mismatches, 1e-11 matches.
+    the case), and the bound with the scale on none. Mutation test: a leaf off
+    by a relative 1e-6 (7e-11 absolute at 7e-5, against an allowed 4e-13), by
+    1e-9 absolute, or by 1% is a MISMATCH; off by 1e-14 absolute is a MATCH;
+    the same for the class with tolerance 1e-9 and scale 1 (a partial
+    correlation): 1e-6 mismatches, 1e-11 matches.
     """
     rng = rng_for("r4")
     old_fail = new_fail = 0
@@ -2324,9 +2411,7 @@ def test_r4_the_reproduction_floor_removes_false_mismatches_and_hides_no_real_on
     assert old_fail >= 1 and new_fail == 0
 
     def verdict(mine: float, leaf: float, tol: float, scale: float) -> bool:
-        """Whether ``check`` accepts ``mine`` against ``leaf`` (True: no
-        MISMATCH).
-        """
+        """Return True if ``check`` accepts ``mine`` against ``leaf``."""
         rep = rd.Report()
         ctx = rd.Context(
             "s", rd.Dump({}, "mem"), {"a": {"b": leaf}}, {}, rep, 1, 2, 2
@@ -2347,8 +2432,9 @@ def test_r4_the_reproduction_floor_removes_false_mismatches_and_hides_no_real_on
 def test_r4_a_near_zero_delta_r2_in_the_world_is_a_match_and_a_one_percent_error_is_not(
     tmp_path, capsys
 ) -> None:
-    """End to end with a Q-N target whose gain is about 1e-5, the leaf computed
-    by the test's route.
+    """Run end to end with a Q-N target whose gain is about 1e-5.
+
+    The test computes the leaf by its own route.
 
     Reference: ``r2(F4) - r2(F3)`` (this file). The run reports MATCH for it,
     and the same run with the leaf off by 1% of itself reports MISMATCH (exit
@@ -2395,8 +2481,9 @@ def test_r4_a_near_zero_delta_r2_in_the_world_is_a_match_and_a_one_percent_error
 
 
 def test_r2_h1d_leaf_mutation_is_a_mismatch(tmp_path, capsys) -> None:
-    """H1d's reproduction check reads ``H1d/rows/<name>/spearman``: a leaf off
-    by 1e-6 is a MISMATCH.
+    """A change of 1e-6 in the H1d Spearman leaf is a MISMATCH.
+
+    The reproduction check of H1d reads ``H1d/rows/<name>/spearman``.
 
     Reference: the unperturbed leaf is the test's ``scipy.stats.spearmanr`` of
     the proxy with the oracle (MATCH in the full-run test); perturbing it by
@@ -2424,10 +2511,13 @@ def test_r2_h1d_leaf_mutation_is_a_mismatch(tmp_path, capsys) -> None:
 def test_r5_a_failure_inside_a_section_names_what_is_skipped_and_continues(
     capsys,
 ) -> None:
-    """D3: a missing weight array loses only that rule's state part (named), the
-    rule's own log-SD and the other rules still print, and the non-positive
-    count of the state part is reported. D6: a missing ``bootstrap_block`` is
-    named, the shifts and f_b still print, no reading is made.
+    """A failure in a section names what it skips, and the section continues.
+
+    D3: a missing weight array loses only the state part of that rule, and the
+    report names it. The log-SD of the rule and the other rules still print.
+    The report gives the count of non-positive values of the state part. D6:
+    the report names a missing ``bootstrap_block``. The shifts and f_b still
+    print, and the tool makes no reading.
 
     Reference: the contract (every skipped item is named "not computable" with
     its reason).
@@ -2455,7 +2545,8 @@ def test_r5_a_failure_inside_a_section_names_what_is_skipped_and_continues(
     for rule in ("A1", "A2", "A3", "A4", "A5"):
         assert f"  {rule}: log-SD" in text
     assert set(rep.data["s"]["D3"]["rules"]) == {"A1", "A2", "A3", "A4", "A5"}
-    # a zero state part is counted, not dropped: A1 with E_P = 0 on one state
+    # The tool counts a zero state part and keeps it: A1 with E_P = 0 on one
+    # state.
     d["core/E_P"][3, 0] = 0.0
     rep = rd.Report()
     rd.section_d3(rd.Context("s", rd.Dump(d, "mem"), {}, {}, rep, 1, 2, 2))
@@ -2488,11 +2579,13 @@ def test_r5_a_failure_inside_a_section_names_what_is_skipped_and_continues(
 def test_r6_unexpected_exceptions_exit_2_with_the_partial_report(
     tmp_path, capsys, monkeypatch
 ) -> None:
-    """A corrupt archive and an unexpected exception exit 2 (not the MISMATCH
-    code), print what was computed so far and an INTERNAL ERROR line naming
-    the place.
+    """An unexpected exception exits 2 and prints the partial report.
 
-    Reference: the finding. A garbage ``.npz`` raises inside ``np.load``; a
+    A corrupt archive and an unexpected exception exit 2, not with the
+    MISMATCH code. The report shows the results so far and an INTERNAL ERROR
+    line that names the place.
+
+    Reference: a garbage ``.npz`` raises inside ``np.load``; a
     patched ``run_level_lines`` raises ``RuntimeError`` after the systems were
     done: the header, the system block and the exception line are all printed.
     """
@@ -2510,9 +2603,7 @@ def test_r6_unexpected_exceptions_exit_2_with_the_partial_report(
     run_dir = write_run(tmp_path / "b", d, res)
 
     def boom(rep):
-        """Stand-in for ``run_level_lines`` that fails after the systems are
-        done.
-        """
+        """Replace ``run_level_lines`` and fail after the systems are done."""
         raise RuntimeError("simulated defect")
 
     monkeypatch.setattr(rd, "run_level_lines", boom)
@@ -2524,11 +2615,13 @@ def test_r6_unexpected_exceptions_exit_2_with_the_partial_report(
 
 
 def test_r7_run_level_lines_reproduce_the_plans_probabilities() -> None:
-    """The run-level D2 line: P(at least one) = 1 - prod(1 - r_i) over the
-    primary series, 0.97 for the pilot's 18 (12 at n = 500, 6 at n = 300) and
-    0.83 for the full preset's 18 at n = 1000.
+    """The run-level D2 line gives the probabilities of the plan.
 
-    Reference: the plan's numbers (B1 7.D2) and the per-series rates 0.164,
+    P(at least one) = 1 - prod(1 - r_i) over the primary series. It is 0.97
+    for the 18 series of the pilot (12 at n = 500, 6 at n = 300), and 0.83
+    for the 18 series of the full preset at n = 1000.
+
+    Reference: the numbers of the plan and the per-series rates 0.164,
     0.210, 0.094, hand products. The D1 line counts every series, not only
     primaries.
     """
@@ -2536,8 +2629,9 @@ def test_r7_run_level_lines_reproduce_the_plans_probabilities() -> None:
     def log_of(
         ns: list[int], fired: list[bool], within: list[bool]
     ) -> rd.Report:
-        """A report whose series log has the given lengths, trigger flags and
-        within-threshold flags.
+        """Make a report with the given lengths and flags in its series log.
+
+        The flags are the trigger flags and the within-threshold flags.
         """
         rep = rd.Report()
         for k, (n, f, w) in enumerate(zip(ns, fired, within)):
@@ -2600,7 +2694,7 @@ def test_r13_run_level_lines_do_not_read_favorably_over_gaps() -> None:
     The run-level D1 and D2 sentences name the gaps and never say "none fired"
     over an empty set.
 
-    Reference: the review finding's probe. One computed primary series is within
+    Reference: a probe. One computed primary series is within
     its threshold and not firing, while an H2b(i) series and H1a are not
     computed: D1 says the phi = 0 rows apply "to these computed series only" and
     names both gaps; D2 names the uncomputed primary. With no primary series
@@ -2674,12 +2768,14 @@ def test_r13_run_level_lines_do_not_read_favorably_over_gaps() -> None:
 def test_r9_default_options_are_not_flagged_and_the_notice_is_always_printed(
     tmp_path, capsys
 ) -> None:
-    """With the default seed, resamples and permutations the report has no
-    "NON-DEFAULT" flag and ``options.default`` is true; the NOTICE (seed,
-    options, "not allowed", owner question) is printed either way.
+    """Default options get no flag, and the tool always prints the notice.
 
-    Reference: the finding R9 (the owner's decision; only the wording and the
-    record are the tool's).
+    With the default seed, resamples and permutations, the report has no
+    "NON-DEFAULT" flag and ``options.default`` is True. The NOTICE (seed,
+    options, "not allowed", owner question) prints in both cases.
+
+    Reference: the owner question on the diagnostic seed and the options. The
+    decision is the owner's. Only the wording and the record are the tool's.
     """
     d, res, _ = build_world(rng_for("world"))
     json_path = tmp_path / "o.json"
@@ -2702,10 +2798,12 @@ def test_r9_default_options_are_not_flagged_and_the_notice_is_always_printed(
 
 
 def test_r10_e6_f_b_bins_pooled_s_and_the_wu0008_bound_by_hand() -> None:
-    """E6: ``f_b`` per bin and per cell with ``s_i`` and with the pooled
-    ``s_bin``, the larger governing, the near rule ``min(|u|, |1 - u|) <= 2
-    s``, and the WU-0008 bound, on ten states that hit every bin and every
-    edge.
+    """Check the bins of ``f_b``, the pooled ``s`` and the bias bound by hand.
+
+    The test computes ``f_b`` for each bin and each cell, with ``s_i`` and with
+    the pooled ``s_bin``, and the larger governs. The near rule is
+    ``min(|u|, |1 - u|) <= 2 s``. The bias bound is ``0.40 (1/n) sum_near s``.
+    The ten states hit every bin and every edge.
 
     Reference: by hand. (w, u, s): 0 (0.0, -0.3, 0.05): 0.3 <= 0.1? no; 1 (0.0,
     0.0, 0): 0 <= 0 yes; 2 (0.05, 0.05, 0.01): 0.05 <= 0.02 no; 3 (0.1, 0.1,
@@ -2775,7 +2873,7 @@ def test_r10_e6_f_b_bins_pooled_s_and_the_wu0008_bound_by_hand() -> None:
 def test_e6_the_paired_bound_is_the_sum_of_the_two_cells_without_cancellation() -> (
     None
 ):
-    """Section D6 prints the paired bound as the sum of the two cells' bounds.
+    """D6 prints the paired bound as the sum of the bounds of the two cells.
 
     Reference: the two cells of the constructed D6 world of ``test_d6_...`` have
     f_b = 0 and bound 0 (u = 0.25 and 0.5 are far from a bound relative to s),
@@ -2797,8 +2895,8 @@ def test_e6_the_paired_bound_is_the_sum_of_the_two_cells_without_cancellation() 
         d[f"{g}/w_star_href"] = np.clip(
             (e_p - c) / (2.0 + e_p - 2.0 * c), 0.0, 1.0
         )
-    # a state of the 10^4 cell near the bound: C = E_P - 0.01 c-wise gives u =
-    # 0.01/c
+    # A state of the 10^4 cell near the bound: C = E_P - 0.01 c-wise gives
+    # u = 0.01/c.
     g = "sweep/rho=0.01|n_lib=10000"
     for tag in ("", "_A", "_B"):
         d[f"{g}/C{tag}"][0] = 0.99 + (
@@ -2819,8 +2917,8 @@ def test_e6_the_paired_bound_is_the_sum_of_the_two_cells_without_cancellation() 
     rd.section_d6(rd.Context("s", rd.Dump(d, "mem"), res, cfg, rep, 3, 20, 10))
     fb = rep.data["s"]["D6"]["f_b"]
     assert fb[1000]["bound"] == 0.0
-    # state 0: u = (1 - 0.99)/(2 + 1 - 1.98) = 0.01/1.02; halves C = 1.0 and
-    # 0.98: u_A = 0/...,
+    # State 0: u = (1 - 0.99)/(2 + 1 - 1.98) = 0.01/1.02. The halves have
+    # C = 1.0 and 0.98, so u_A = 0/...
     u_full = 0.01 / 1.02
     u_a = (1.0 - 1.0) / (3.0 - 2.0)
     u_b = (1.0 - 0.98) / (3.0 - 1.96)
@@ -2832,10 +2930,11 @@ def test_e6_the_paired_bound_is_the_sum_of_the_two_cells_without_cancellation() 
     )
 
 
-# ----------------------------------------------------------------- fix round 2
+# Pilot-equivalent V4, option flags, the JSON output and failure counts.
 def v4_dump(n_v4: int) -> dict:
-    """A V4 block of ``n_v4`` states (all eligible at 1, 2 and 4 LT) with known
-    half-widths.
+    """Make a V4 block of ``n_v4`` states with known half-widths.
+
+    All states are eligible at 1, 2 and 4 LT.
     """
     rng = rng_for(f"v4-{n_v4}")
     w_hat = rng.uniform(0.2, 0.8, (3, n_v4, 3))
@@ -2856,10 +2955,12 @@ def v4_dump(n_v4: int) -> dict:
 def test_e5_pilot_equivalent_v4_is_the_median_of_the_first_40_states_or_not_computable() -> (
     None
 ):
-    """E5: with 45 V4 states the first-40 value equals ``np.median`` of the
-    first 40 per-state half-widths exactly (and differs from the all-states
-    value); with 39 it is "not computable" and the label says nothing about
-    40; the all-states value is always printed.
+    """The pilot-equivalent V4 is the median of the first 40 states.
+
+    With 45 V4 states, the first-40 value equals ``np.median`` of the first 40
+    per-state half-widths exactly, and differs from the all-states value.
+    With 39 states it is "not computable", and the label says nothing about
+    40. The all-states value always prints.
 
     Reference: ``np.median`` on the arrays the test put in (exact: the same
     floats).
@@ -2905,13 +3006,15 @@ def test_e5_pilot_equivalent_v4_is_the_median_of_the_first_40_states_or_not_comp
 def test_e8_non_default_options_are_flagged_beside_each_affected_reading(
     tmp_path, capsys
 ) -> None:
-    """E8: with a non-default seed, resamples or permutations the D2 permutation
-    line, the D5 and D6 SE and reading lines, and the summary say
-    "non-default option"; the default report has none.
+    """The report flags a non-default option beside each affected reading.
 
-    Reference: the contract of amendment 5 E8 (the seed affects D2, D5 and D6;
-    resamples D5 and D6; permutations D2). A changed permutations count alone
-    flags D2 and not D5/D6.
+    With a non-default seed, resamples or permutations, the D2 permutation
+    line, the D5 and D6 SE and reading lines, and the summary say
+    "non-default option". The default report has no flag.
+
+    Reference: the contract of the tool plan. The seed affects D2, D5 and D6,
+    the resamples D5 and D6, and the permutations D2. A changed permutations
+    count alone flags D2 and not D5/D6.
     """
     d, res, _ = build_world(rng_for("world"))
     rd.main(
@@ -2929,7 +3032,7 @@ def test_e8_non_default_options_are_flagged_beside_each_affected_reading(
     lines = out.splitlines()
 
     def flagged(prefix: str) -> list[str]:
-        """The report lines that contain ``prefix``."""
+        """Return the report lines that contain ``prefix``."""
         return [ln for ln in lines if prefix in ln or ln.startswith(prefix)]
 
     for prefix in ("pooled mean log V*(10)/V*(5)", "  Delta_sh", "  reading: "):
@@ -2954,12 +3057,14 @@ def test_e8_non_default_options_are_flagged_beside_each_affected_reading(
 def test_r14_a_failed_json_write_exits_2_with_a_message_and_keeps_the_mismatch_code(
     tmp_path, capsys
 ) -> None:
-    """R14: ``--json`` into a folder that does not exist prints one stderr line
-    and does not crash (a traceback would exit 1, the MISMATCH code); the
-    report is already on stdout; exit 2 for a run without mismatch, 1 if
-    there is one.
+    """A failed JSON write exits 2 with a message and keeps the MISMATCH code.
 
-    Reference: the finding's probe.
+    ``--json`` into a folder that does not exist prints one stderr line and
+    does not crash. A traceback would exit 1, the MISMATCH code. The report
+    is already on stdout. The exit code is 2 for a run without a mismatch,
+    and 1 for a run with one.
+
+    Reference: a probe.
     """
     d, res, _ = build_world(rng_for("world"))
     bad = tmp_path / "missing" / "out.json"
@@ -2999,10 +3104,13 @@ def test_r14_a_failed_json_write_exits_2_with_a_message_and_keeps_the_mismatch_c
 def test_r15_the_q_n_scale_does_not_collapse_when_both_r2_are_near_zero() -> (
     None
 ):
-    """A no-skill target (F3 = the mean of y plus small noise, R^2 about -3e-5):
-    the old scale ``max(|R^2_3|, |R^2_4|)`` false-mismatches some correct
-    cases, the tool's scale (``max`` of those and ``SS_3/SST``, ``SS_4/SST``,
-    the sizes of the terms) none.
+    """The Q-N scale does not collapse when both R^2 values are near zero.
+
+    The target has no skill: F3 is the mean of y plus small noise, and R^2 is
+    about -3e-5. The scale ``max(|R^2_3|, |R^2_4|)`` gives false mismatches on
+    some correct cases. The scale of the tool is the ``max`` of those values
+    and of ``SS_3/SST`` and ``SS_4/SST``, the sizes of the terms. It gives
+    none.
 
     Reference: 200 probes (n = 500, ``make_rng``): production's ``(1 - SS_4/SST)
     - (1 - SS_3/SST)`` against the tool's ``psi_delta_r2`` value, bound ``1e-12
@@ -3029,14 +3137,17 @@ def test_r15_the_q_n_scale_does_not_collapse_when_both_r2_are_near_zero() -> (
 def test_r16_a_reading_needs_fewer_failed_resamples_than_the_production_threshold() -> (
     None
 ):
-    """The D5/D6 reading is "not computable" once the failed resamples reach the
-    count at which the production interval at 1 - 0.05/3 is infinite: 5 of
-    500, 17 of 2000.
+    """A reading needs fewer failed resamples than the production threshold.
+
+    The D5 or D6 reading is "not computable" when the failed resamples reach
+    the count at which the production interval at 1 - 0.05/3 is infinite:
+    5 of 500, and 17 of 2000.
 
     Reference: ``lpcstudy.statistics.percentile_interval`` itself (an
-    independent implementation of the threshold): with F failures among B values
-    its bounds are infinite iff F reaches the tool's ``failure_threshold(B)``;
-    hand values 5 and 17. A reading with one fewer failure is made.
+    independent implementation of the threshold): with F failures among B
+    values its bounds are infinite if and only if F reaches the tool's
+    ``failure_threshold(B)``; hand values 5 and 17. A reading with one fewer
+    failure is made.
     """
     from lpcstudy.statistics import percentile_interval
 
@@ -3069,12 +3180,13 @@ def test_r16_a_reading_needs_fewer_failed_resamples_than_the_production_threshol
         )
 
 
-# --------------------------------------------------------------------- row .8b
+# C4: the LM fit readings against their bands.
 def test_e1_band_table_equals_the_note_entry_by_entry_and_the_full_ends() -> (
     None
 ):
-    """e1: ``LM_BANDS`` is the table of note section M6 (pilot, oracle kind),
-    transcribed.
+    """``LM_BANDS`` is a copy of the band table of section M6.
+
+    Section M6 of the mathematics note gives the table (pilot, oracle kind).
 
     Reference: the note itself, parsed here from its markdown table (system,
     rho, the two fraction intervals, the no-decrease upper end, the iteration
@@ -3130,8 +3242,9 @@ def test_e1_band_table_equals_the_note_entry_by_entry_and_the_full_ends() -> (
 
 
 def test_e1_poisson_interval_matches_an_independent_pmf_sum() -> None:
-    """e1: the eval kind's 99% Poisson interval ``[ppf(0.005, n lo), ppf(0.995,
-    n hi)]``.
+    """Check the 99% Poisson interval of the eval kind against a pmf sum.
+
+    The interval is ``[ppf(0.005, n lo), ppf(0.995, n hi)]``.
 
     Reference: the smallest k with ``cdf(k) >= p`` from the pmf summed with
     ``lgamma`` here (not scipy); the hand case mean 4 (n = 1000, lo = hi =
@@ -3140,8 +3253,9 @@ def test_e1_poisson_interval_matches_an_independent_pmf_sum() -> None:
     """
 
     def ppf(p: float, mean: float) -> int:
-        """Smallest k whose Poisson cdf reaches ``p``, from the pmf summed with
-        ``lgamma``.
+        """Return the smallest k whose Poisson cdf reaches ``p``.
+
+        The cdf is the pmf summed with ``lgamma``.
         """
         total = 0.0
         for k in range(1000):
@@ -3164,7 +3278,9 @@ def test_e1_poisson_interval_matches_an_independent_pmf_sum() -> None:
 def test_e2_chi2_relation_matches_closed_forms_and_passes_at_half_the_band_fails_at_double() -> (
     None
 ):
-    """e2: ``Q = chi2.ppf(0.5/(1 - (f - 0.001)))`` and ``SE_iid =
+    """Check the chi-square relation against closed forms.
+
+    The relation is ``Q = chi2.ppf(0.5/(1 - (f - 0.001)))`` and ``SE_iid =
     sqrt(0.25/n)/chi2.pdf(Q)``.
 
     Reference: the chi-square law with 4 dof in closed form (CDF ``1 -
@@ -3190,7 +3306,7 @@ def test_e2_chi2_relation_matches_closed_forms_and_passes_at_half_the_band_fails
         chi2_4_ppf(0.5 / (1 - 0.0227))
     ) * 4 == pytest.approx(
         0.025, abs=0.002
-    )  # the note's "0.025" for the core oracle
+    )  # the "0.025" of the note for the core oracle
     with pytest.raises(rd.NotComputable):
         rd.chi2_relation(3.4, 1.5, 100)
 
@@ -3198,8 +3314,9 @@ def test_e2_chi2_relation_matches_closed_forms_and_passes_at_half_the_band_fails
 def test_e3_nlib_summaries_must_be_bitwise_equal_and_one_ulp_is_a_defect(
     tmp_path, capsys
 ) -> None:
-    """e3: the library-sweep cells at one rho have bitwise equal ``lm``
-    summaries.
+    """The library-sweep cells at one rho have bitwise equal ``lm`` summaries.
+
+    A difference of one unit in the last place (ulp) is a defect.
 
     Reference: construction (the world's cells are copies of one block per rho).
     A change of one ulp (``np.nextafter``) of ``median_residual`` of one cell,
@@ -3256,13 +3373,15 @@ def test_e3_nlib_summaries_must_be_bitwise_equal_and_one_ulp_is_a_defect(
 def test_e4_a_value_outside_its_band_is_a_finding_and_a_missing_input_is_not_computable() -> (
     None
 ):
-    """e4: outside a band or the relation is a FINDING (information, exit 0 for
-    the section alone); a missing input is "not computable" (exit 2).
+    """A value outside its band is a FINDING, and a missing input is not.
+
+    A value outside a band or the relation is a FINDING (information, exit 0
+    for the section alone). A missing input is "not computable" (exit 2).
 
     Reference: the world's in-band cells give no finding (and the relation z =
     0). Oracle ``fraction_above_chi2`` of 0.3 at rho = 1% (band [0.011, 0.047])
-    is a finding, as is a median off the relation by 3 x (4 SE) / 4 ... exactly:
-    median + 2 x (4 SE). The eval kind uses the Poisson interval: a count just
+    is a finding. A median at the prediction plus 2 x (4 SE) is also a
+    finding. The eval kind uses the Poisson interval: a count just
     inside passes and one beyond fails. A full-preset run takes the full ends.
     Missing leaves, a missing cell, the smoke preset and a null median are not
     computable.
@@ -3287,7 +3406,7 @@ def test_e4_a_value_outside_its_band_is_a_finding_and_a_missing_input_is_not_com
     ) / n  # one beyond the interval
     core["eval"]["fraction_above_chi2"] = (
         above_hi / n
-    )  # exactly on the interval's end
+    )  # exactly on the end of the interval
     rep = rd.Report()
     rd.section_c4(rep, "lorenz63", {"handling": {"cells": cells}}, cfg)
     text = "\n".join(rep.lines)
@@ -3324,16 +3443,17 @@ def test_e4_a_value_outside_its_band_is_a_finding_and_a_missing_input_is_not_com
     assert attempt_result is None and "handling/cells" in rep.incomplete[0]
 
 
-# --------------------------------------------------------------------- row .8c
+# H1a and H1c influence series.
 def model_log(x: np.ndarray, th: np.ndarray) -> np.ndarray:
-    """``log(e^(a - b x) + e^c)`` written here (the fit model of H1a)."""
+    """Compute the H1a fit model ``log(e^(a - b x) + e^c)``."""
     return np.log(np.exp(th[0] - th[1] * x) + np.exp(th[2]))
 
 
 def gradient_of_F(th: np.ndarray, y: np.ndarray) -> np.ndarray:
-    """Gradient of ``F = 1/2 sum (g - y)^2`` for the fit model, written here
-    from the derivatives of ``g``: ``(p, -x p, 1 - p)`` with ``p = e^(a - b
-    x)/(e^(a - b x) + e^c)``.
+    """Compute the gradient of ``F = 1/2 sum (g - y)^2`` for the fit model.
+
+    The derivatives of ``g`` are ``(p, -x p, 1 - p)`` with
+    ``p = e^(a - b x)/(e^(a - b x) + e^c)``.
     """
     x = np.log(SIZES)
     p = 1.0 / (1.0 + np.exp(th[2] - th[0] + th[1] * x))
@@ -3342,10 +3462,12 @@ def gradient_of_F(th: np.ndarray, y: np.ndarray) -> np.ndarray:
 
 
 def tight_reference(y: np.ndarray, start: np.ndarray) -> np.ndarray:
-    """The minimizer of ``F`` to machine precision by a route unlike the tool's:
-    ``fsolve`` on the gradient, then Newton steps whose Hessian is a central
-    difference of the gradient (only the rate of convergence depends on it;
-    the fixed point is where the exact gradient vanishes).
+    """Find the minimizer of ``F`` to machine precision by a different route.
+
+    The route is ``fsolve`` on the gradient, then Newton steps with a central
+    difference of the gradient as the Hessian. Only the rate of convergence
+    depends on that Hessian. The fixed point is where the exact gradient is
+    zero.
     """
     import warnings
 
@@ -3371,7 +3493,7 @@ def tight_reference(y: np.ndarray, start: np.ndarray) -> np.ndarray:
 def weights_by_differences(
     medians: np.ndarray, theta: np.ndarray, h: float = 1e-5
 ) -> np.ndarray:
-    """``A_j = (1/2) d b*/d log m_j`` by central differences of the fit."""
+    """Compute ``A_j = (1/2) d b*/d log m_j`` by central differences."""
     y = np.log(medians)
     out = np.empty(5)
     for j in range(5):
@@ -3383,7 +3505,7 @@ def weights_by_differences(
 
 
 def tool_fit(medians: np.ndarray) -> np.ndarray:
-    """The tool's tight refit started from the production fit."""
+    """Return the tight refit of the tool, started from the production fit."""
     return rd.h1a_fit_tight(
         np.log(SIZES), np.log(medians), rd.production_fit(SIZES, medians)
     )
@@ -3392,23 +3514,28 @@ def tool_fit(medians: np.ndarray) -> np.ndarray:
 RESIDUAL_MEDIANS = PILOT_MEDIANS * np.exp(
     np.array([0.10, -0.12, 0.09, -0.07, 0.11])
 )
-"""A cell with large residuals (0.1 in log, as the worst pilot cells), where the
-curvature term matters.
+"""A cell with large residuals, where the curvature term matters.
+
+The residuals are 0.1 in log, as in the worst pilot cells.
 """
 
 
 def test_a1_a2_fit_weights_sum_to_zero_and_equal_differences_of_the_tight_fit() -> (
     None
 ):
-    """a1: ``|sum_j A_j| <= 1e-11 max|A|``; a2: ``A_j`` against central
-    differences of a tight fit, h = 1e-5 in log m_j, ``<= 1e-8 max|A|``.
+    """The fit weights sum to zero and equal differences of the tight fit.
+
+    Check a1 is ``|sum_j A_j| <= 1e-11 max|A|``. Check a2 compares ``A_j``
+    with central differences of a tight fit, h = 1e-5 in log m_j, to
+    ``<= 1e-8 max|A|``.
 
     Reference: the identity sum A = 0 (a common shift of y is absorbed by (a,
-    c)); and the fit differentiated numerically by ``tight_reference`` (fsolve +
-    Newton on the exact gradient written in this file, not the tool's solver).
-    The tolerances are MA-1's: cond(H) u about 1.5e-12 for a1; truncation and
-    round-off each about 1e-10 for a2. Two cells: the pilot cell and one with
-    residuals of 0.1 in log.
+    c)); and the fit differentiated numerically by ``tight_reference`` (fsolve
+    + Newton on the exact gradient written in this file, not the tool's
+    solver). The tolerances come from the mathematics note on the H1a influence
+    series: cond(H) u is about 1.5e-12 for a1, and the truncation and the
+    round-off are each about 1e-10 for a2. Two cells: the pilot cell and one
+    with residuals of 0.1 in log.
     """
     for medians in (PILOT_MEDIANS, RESIDUAL_MEDIANS):
         theta = tool_fit(medians)
@@ -3422,9 +3549,12 @@ def test_a1_a2_fit_weights_sum_to_zero_and_equal_differences_of_the_tight_fit() 
 
 
 def test_a5_dropping_the_residual_curvature_term_fails_a2() -> None:
-    """a5: the Gauss-Newton Hessian (``curvature=False``) errs by at least
-    1.5e-2 of max|A| on a pilot-shaped input, the exact one by under 1e-8
-    (the mutation the plan asks for).
+    """Without the residual curvature term, the fit weights fail check a2.
+
+    On an input with the shape of the pilot data, the Gauss-Newton Hessian
+    (``curvature=False``) has an error of at least 1.5e-2 of max|A|. The
+    exact Hessian has an error of less than 1e-8. The plan asks for this
+    mutation test.
     """
     medians = RESIDUAL_MEDIANS
     theta = tool_fit(medians)
@@ -3441,17 +3571,19 @@ def test_a5_dropping_the_residual_curvature_term_fails_a2() -> None:
 def test_a3_psi_equals_the_population_gateaux_derivative_on_the_gamma_world() -> (
     None
 ):
-    """a3: ``psi`` against the numerical Gateaux derivative of ``T(F) = (1/2)
-    b*(F)/mu(F)``.
+    """Psi equals the population Gateaux derivative on the Gamma world.
 
-    Reference (MA-1 3.1, rebuilt under ``make_rng``): column j has the law ``m_j
-    G_j/med(G_j)`` with ``G_j ~ Gamma(kappa_j)``, so the medians are the
+    The statistic is ``T(F) = (1/2) b*(F)/mu(F)``.
+
+    Reference: the Gamma world of section 3.1 of the mathematics note on the
+    H1a influence series, built again with ``make_rng``. Column j has the law
+    ``m_j G_j/med(G_j)`` with ``G_j ~ Gamma(kappa_j)``, so the medians are the
     pilot's; contamination at a state x: ``median_j(eps) = Q_j((1/2 - eps 1{x_j
     < m_j})/(1 - eps))`` (exact ``gamma.ppf``), ``mu(eps) = (1 - eps) mu + eps
     v_x``; central difference h = 1e-5 of the tight fit (``tight_reference``).
-    The analytic ``psi`` uses the true densities ``g_j = q f(q)`` of ``log X_j``
-    at its median. Tolerance 1e-8 of max|psi|: truncation 2.15e-9 (MA-1),
-    round-off 1e-10.
+    The analytic ``psi`` uses the true densities ``g_j = q f(q)`` of ``log
+    X_j`` at its median. Tolerance 1e-8 of max|psi|: the truncation is 2.15e-9
+    (from the note), and the round-off is 1e-10.
     """
     rng = rng_for("a3")
     medians, mu = PILOT_MEDIANS, PILOT_MU
@@ -3466,9 +3598,7 @@ def test_a3_psi_equals_the_population_gateaux_derivative_on_the_gamma_world() ->
     h = 1e-5
 
     def functional(eps: float, x: np.ndarray, v: float) -> float:
-        """The population statistic ``(1/2) b*/mu`` after contaminating the law
-        at a point.
-        """
+        """Compute ``(1/2) b*/mu`` after the law is contaminated at a point."""
         p = (0.5 - eps * (x < medians)) / (1.0 - eps)
         contaminated = medians * sps.gamma.ppf(p, KAPPA) / q
         th = tight_reference(np.log(contaminated), theta)
@@ -3485,8 +3615,11 @@ def test_a3_psi_equals_the_population_gateaux_derivative_on_the_gamma_world() ->
 
 
 def test_a4_hand_case_with_one_tie_at_the_median() -> None:
-    """a4: seven states (odd, so a state equals each column median), given A, g,
-    R, mu: ``psi`` equals the formula written out in loops, 1e-12 relative.
+    """Psi equals the hand formula on seven states with one tie at the median.
+
+    Seven is odd, so a state equals each column median. With A, g, R and mu
+    given, ``psi`` equals the formula written out in loops, to 1e-12
+    relative.
 
     Reference: ``psi_i = (sum_j A_j s_ij/g_j - R (v_i - mu))/mu`` with ``s =
     +1/2`` above the column median, ``-1/2`` below and 0 at it (the tie of an
@@ -3527,14 +3660,16 @@ def test_a4_hand_case_with_one_tie_at_the_median() -> None:
 
 
 def test_a6_every_not_computable_condition_is_triggered_and_named() -> None:
-    """a6: exponent at a bound, a refit that differs, ``lambda_min <= 0``,
-    ``cond > 1e8``, a zero density spread and too few states each raise
-    ``NotComputable`` naming the reason.
+    """Each "not computable" condition of H1a raises with its reason.
+
+    The conditions are an exponent at a bound, a refit that differs,
+    ``lambda_min <= 0``, ``cond > 1e8``, a zero density spread and too few
+    states. Each raises ``NotComputable`` and names the reason.
 
     Reference: constructed inputs whose violation is asserted first (the Hessian
     eigenvalues and condition number are computed in the test with numpy). The
     refit condition injects a production fit 1e-3 away from the minimizer (the
-    tolerance is 4e-5 of the interval scale 0.5, i.e. 2e-5).
+    tolerance is 4e-5 of the interval scale 0.5, that is 2e-5).
     """
     rng = rng_for("a6")
     rows = gamma_columns(rng, PILOT_MEDIANS, 60)
@@ -3592,9 +3727,11 @@ def test_a6_every_not_computable_condition_is_triggered_and_named() -> None:
 def test_a6_end_to_end_a_flagged_cell_is_not_computable_and_the_rest_runs(
     tmp_path, capsys
 ) -> None:
-    """The leaf ``n_exponent_at_bound.point = 1`` of one rho makes that cell
-    "not computable" (named, listed in the summary by name), the other rho
-    and H1c still run, exit 2.
+    """An H1a cell with the exponent at a bound is not computable.
+
+    The leaf ``n_exponent_at_bound.point = 1`` of one rho makes that cell
+    "not computable". The report names it, also in the summary. The other
+    rho and H1c still run. Exit 2.
     """
     d, res, _ = build_world(rng_for("world"))
     res["systems"]["lorenz63"]["H1a"]["by_noise"]["0.02"][
@@ -3625,11 +3762,14 @@ def test_a6_end_to_end_a_flagged_cell_is_not_computable_and_the_rest_runs(
 def test_a7_reproduction_mismatches_are_defects_and_the_series_is_not_used(
     tmp_path, capsys
 ) -> None:
-    """a7: the leaves ``median_seed_by_n_lib`` (bitwise),
+    """A reproduction mismatch of H1a or H1c is a defect.
+
+    The tool computes again from the dump the leaves ``median_seed_by_n_lib``
+    (bitwise),
     ``inverse_dim_reference``, ``fitted_inverse_dim`` (through the production
-    fit, bitwise) and the H1c median are recomputed from the dump: a one-ulp
-    change of the median or of the fit is a MISMATCH (exit 1) and that cell's
-    series is dropped; the unperturbed world is all MATCH (full-run test).
+    fit, bitwise) and the H1c median. A change of one ulp of the median or of
+    the fit is a MISMATCH (exit 1), and the tool does not use the series of
+    that cell. The world without changes is all MATCH (full-run test).
 
     Reference: ``np.nextafter`` on the leaves the test built by the production
     ``_fit_seed_law``.
@@ -3657,8 +3797,8 @@ def test_a7_reproduction_mismatches_are_defects_and_the_series_is_not_used(
         ]
     )
     out = capsys.readouterr().out
-    # the fitted_inverse_dim leaf (the ratio leaf is untouched, so it still
-    # matches) and the CP median
+    # The fitted_inverse_dim leaf (the ratio leaf has no change, so it still
+    # matches) and the CP median.
     assert code == 1 and out.count(": MISMATCH") == 2
     names = set(json.loads(json_path.read_text())["lorenz63"]["D1"])
     assert (
@@ -3669,9 +3809,11 @@ def test_a7_reproduction_mismatches_are_defects_and_the_series_is_not_used(
 
 
 def test_a8_h1c_sign_type_hand_case_on_the_compacted_eligible_array() -> None:
-    """a8: eleven eligible finite ratios (odd) with a three-fold tie at the
-    median, three ineligible states between them: the series is the compacted
-    rank score, exact.
+    """The H1c sign-type series is the rank score of the eligible states.
+
+    Eleven eligible finite ratios (odd) have a three-fold tie at the median,
+    with three ineligible states between them. The series is the rank score
+    of the compacted eligible array, exactly.
 
     Reference: by hand. Kept values in time order (2, 4, 9, 4, 1, 6, 4, 8, 3, 5,
     7): sorted 1, 2, 3, 4, 4, 4, 5, 6, 7, 8, 9, median 4 (the 6th). Score ``1{r
@@ -3742,11 +3884,14 @@ def test_a8_h1c_sign_type_hand_case_on_the_compacted_eligible_array() -> None:
 def test_a9_the_predicted_rates_for_24_series_are_0_993_and_0_91_and_the_acf_rate_0_11() -> (
     None
 ):
-    """a9: the run-level D2 line prints N and ``1 - prod(1 - r_i)`` for the 24
-    series of F3: 0.993 for the pilot set (12 at n = 500, 6 at 300 and 6 H1a
-    at the nominal sweep size 300) and 0.91 for the full set (24 at n =
-    1000); the D1 line's predicted P(some |acf(1)| above its threshold) is
-    about 0.11 at the pilot (0.064 for the 18, M4.2).
+    """Check the predicted familywise rates for the 24 series.
+
+    The run-level D2 line prints N and ``1 - prod(1 - r_i)`` for the 24 series
+    (the 18 primary series plus 6 of H1a). The value is 0.993 for the pilot
+    set (12 at n = 500, 6 at 300, and 6 H1a at the nominal sweep size 300),
+    and 0.91 for the full set (24 at n = 1000). The D1 line predicts that
+    P(some |acf(1)| above its threshold) is about 0.11 at the pilot. It is
+    0.064 for the 18 primary series (section M4.2 of the mathematics note).
 
     Reference: the products by hand from the per-series rates 0.164, 0.210,
     0.094. H1a is looked up at ``n_rate`` (its nominal size), not at its
@@ -3754,8 +3899,9 @@ def test_a9_the_predicted_rates_for_24_series_are_0_993_and_0_91_and_the_acf_rat
     """
 
     def log_of(spec: list[tuple[int, int | None]]) -> rd.Report:
-        """A report whose series log has the given (n, n_rate) pairs, all
-        primary and quiet.
+        """Make a report whose series log has the given (n, n_rate) pairs.
+
+        All series are primary and quiet.
         """
         rep = rd.Report()
         for k, (n, n_rate) in enumerate(spec):
@@ -3795,9 +3941,11 @@ def test_a9_the_predicted_rates_for_24_series_are_0_993_and_0_91_and_the_acf_rat
 def test_h1a_h1c_are_named_when_the_dump_is_schema_1_without_their_groups(
     tmp_path, capsys
 ) -> None:
-    """A dump without the ``h1a/`` and ``h1c/`` groups (schema /1): both
-    criteria are "not computable" by name in the summary with the E1
-    sentence, exit 2; everything else runs.
+    """Without the H1a and H1c groups, the report names both criteria.
+
+    In a dump without the ``h1a/`` and ``h1c/`` groups (schema /1), both
+    criteria are "not computable" by name in the summary, with the sentence
+    on what the rehearsal cannot diagnose. Exit 2. All else runs.
     """
     d, res, _ = build_world(rng_for("world"))
     d = {k: v for k, v in d.items() if not k.startswith(("h1a/", "h1c/"))}
@@ -3825,9 +3973,10 @@ def test_h1a_h1c_are_named_when_the_dump_is_schema_1_without_their_groups(
 
 
 def test_h1a_h1c_coverage_labels() -> None:
-    """The D1 reading of H1a and H1c says "coverage not tabulated" with the phi
-    = 0 reading only (amendment 6 F1, F2); C3's case value 0.19 is not
-    borrowed (no case value, no interpolation).
+    """The D1 reading of H1a and H1c says "coverage not tabulated".
+
+    The reading uses only the rows for phi = 0. The tool does not borrow the
+    case value 0.19 of simulation case C3: no case value, no interpolation.
     """
     for name, text in (
         (
@@ -3846,9 +3995,9 @@ def test_h1a_h1c_coverage_labels() -> None:
         assert rd.CASE_VALUE.get(name) is None
 
 
-# ----------------------------------------------------------------- fix round 3
+# Required inputs of C4, and the D2 owner flag over gaps.
 def c4_run(cells: dict, cfg: dict | None = None) -> rd.Report:
-    """Run the C4 section on the given cells and return the report."""
+    """Run section C4 on the given cells and return the report."""
     rep = rd.Report()
     rd.section_c4(
         rep,
@@ -3860,11 +4009,13 @@ def c4_run(cells: dict, cfg: dict | None = None) -> rd.Report:
 
 
 def test_r17_a_required_kind_without_estimates_is_not_computable() -> None:
-    """The oracle kind of every target cell and the eval kind of the core cell
-    are required: an absent or zero ``n_estimates`` is "not computable" (exit
-    2); the eval kind of the sweep cells is skipped in one stated line.
+    """A required kind without estimates is not computable.
 
-    Reference: the finding's three probes (core oracle 0, core eval 0, core
+    The oracle kind of each target cell and the eval kind of the core cell are
+    required. An absent or zero ``n_estimates`` is "not computable" (exit 2).
+    The tool skips the eval kind of the sweep cells, in one stated line.
+
+    Reference: three probes (core oracle 0, core eval 0, core
     oracle key deleted).
     """
     core = "base|rho=0.01|n_lib=10000|core"
@@ -3905,12 +4056,15 @@ def test_r17_a_required_kind_without_estimates_is_not_computable() -> None:
 def test_r18_expected_library_sweep_cells_are_derived_from_the_configuration() -> (
     None
 ):
-    """Every ``library_sweep_noises`` x ``library_sizes`` cell (the core cell
-    excepted) must exist with an ``lm`` summary: each absent one is "not
-    computable", also when the group shrinks to a single cell; a rho with a
-    single library size by design is stated, not skipped.
+    """The tool derives the expected library-sweep cells from the configuration.
 
-    Reference: the finding's probes (delete the n_lib = 31623 cell; delete the
+    Each ``library_sweep_noises`` x ``library_sizes`` cell, except the core
+    cell, must exist with an ``lm`` summary. Each absent cell is "not
+    computable", also when the group becomes a single cell. The report
+    states a rho that has a single library size by design, and does not skip
+    it.
+
+    Reference: probes (delete the n_lib = 31623 cell; delete the
     ``lm`` of three of the five rho = 0.02 cells; a group reduced to one cell).
     """
     cells = lm_cells()
@@ -3958,12 +4112,14 @@ def test_r18_expected_library_sweep_cells_are_derived_from_the_configuration() -
 def test_r19_the_d2_owner_flag_does_not_read_clean_over_gaps_and_carries_the_option_flag(
     monkeypatch,
 ) -> None:
-    """The per-system flag: a bare "no reading fired" only when every primary
-    series and the permutation null were computed; over gaps it says "among
-    the computed readings; not computed: ..."; with nothing computed, "not
-    determined"; always the non-default-option flag.
+    """The D2 owner flag does not read clean over gaps.
 
-    Reference: the finding's probes. The readings are made quiet by patching the
+    The flag of each system says only "no reading fired" when the tool
+    computed each primary series and the permutation null. Over gaps it says
+    "among the computed readings; not computed: ...". With nothing computed
+    it says "not determined". It always carries the non-default-option flag.
+
+    Reference: probes. The readings are made quiet by patching the
     three triggers, so the wording is what is tested.
     """
     d, res, _ = build_world(rng_for("world"))
@@ -3985,7 +4141,7 @@ def test_r19_the_d2_owner_flag_does_not_read_clean_over_gaps_and_carries_the_opt
     )
 
     def flag(dump: dict, seed: int = rd.TOOL_SEED) -> str:
-        """The D2 owner-flag line printed for a dump and a seed."""
+        """Return the D2 owner-flag line for a dump and a seed."""
         rep = rd.Report()
         ctx = rd.Context(
             "lorenz63",
@@ -4025,9 +4181,11 @@ def test_r19_the_d2_owner_flag_does_not_read_clean_over_gaps_and_carries_the_opt
 
 
 def test_r20_the_chi2_relation_exists_only_for_a_share_below_one_half() -> None:
-    """``chi2_relation`` needs ``0.5/(1 - share) < 1``, i.e. ``f - 0.001 <
-    0.5``: f = 0.501, 0.6 and 1.5 are "not computable" (never NaN, never a
-    FINDING); just below the limit it is defined.
+    """The chi-square relation exists only for a share below one half.
+
+    ``chi2_relation`` needs ``0.5/(1 - share) < 1``, that is ``f - 0.001 <
+    0.5``. The values f = 0.501, 0.6 and 1.5 are "not computable" (never NaN,
+    never a FINDING). Just below the limit the relation is defined.
 
     Reference: the quantile's domain. At the cell level an oracle
     ``fraction_above_chi2`` of 0.6 gives a band FINDING and a "not computable"
@@ -4057,18 +4215,21 @@ def test_r20_the_chi2_relation_exists_only_for_a_share_below_one_half() -> None:
     )
 
 
-# ----------------------------------------------------------------- amendment 9
+# Coverage that does not rise with the lag, and the indicator parts.
 def test_i1_the_printed_coverage_never_rises_with_the_lag_and_only_h1d_983_changes() -> (
     None
 ):
-    """I1: for every criterion and both levels the coverage is non-increasing in
-    the lag-1, from cov0 at l <= 0 to the anchor ``min(cov0, cov0.3)`` at the
-    case value and beyond; only H1d at 98.3% has an anchor that differs from
-    the table's cov0.3.
+    """The printed coverage never rises with the lag.
 
-    Reference: the WU-0006 table in amendment 5 E2 (read here as numbers) and
-    the monotonicity premise of E2. A grid of lags from -0.1 to 0.6; exact
-    equality at the anchors.
+    For each criterion and both levels, the coverage does not increase with
+    the lag-1 value. It goes from cov0 at l <= 0 to the anchor
+    ``min(cov0, cov0.3)`` at the case value and above. Only H1d at 98.3% has
+    an anchor that differs from cov0.3 of the table.
+
+    Reference: the coverage table of the simulation in
+    ``tests/slow/wu0006_harness.py``, read here as numbers, and the premise of
+    the coverage rule that coverage does not rise with the lag. A grid of lags
+    from -0.1 to 0.6; exact equality at the anchors.
     """
     table = rd.COVERAGE
     changed = []
@@ -4096,9 +4257,11 @@ def test_i1_the_printed_coverage_never_rises_with_the_lag_and_only_h1d_983_chang
 def test_i2_the_one_part_takes_c7_and_is_primary_and_the_indicator_parts_say_so(
     tmp_path, capsys
 ) -> None:
-    """I2: the zero and "one" parts print "C7 borrowed (indicator part)" and the
-    C7 coverage; the interior part does not; a triggered "one" part is a
-    primary series.
+    """The indicator parts of H2a(ii) borrow the coverage of simulation case C7.
+
+    The zero and "one" parts print "C7 borrowed (indicator part)" and the C7
+    coverage. The interior part does not. A triggered "one" part is a primary
+    series.
 
     Reference: the world's w* has more than 5% at 1 (the run prints an "H2a(ii)
     one" series, as ``build_world`` also puts its leaf in the results); C7 is
@@ -4141,10 +4304,12 @@ def test_i2_the_one_part_takes_c7_and_is_primary_and_the_indicator_parts_say_so(
 
 
 def hand_acf_any(ns: list[int]) -> float:
-    """``1 - prod(1 - p_i)``, ``p_i = 2 norm.sf(thr_i sqrt(n_i))`` with the
-    threshold 0.15 for n <= 500 and 0.11 above: the probability that some
-    |acf(1)| exceeds its threshold under no dependence (scipy's normal tail,
-    independent of the tool's ``erfc``).
+    """Compute the probability that some |acf(1)| exceeds its threshold.
+
+    The value is ``1 - prod(1 - p_i)`` with ``p_i = 2 norm.sf(thr_i
+    sqrt(n_i))``, under no dependence. The threshold is 0.15 for n <= 500 and
+    0.11 above. The normal tail of scipy is independent of ``erfc`` in the
+    tool.
     """
     return 1.0 - math.prod(
         1.0 - 2.0 * sps.norm.sf((0.15 if n <= 500 else 0.11) * math.sqrt(n))
@@ -4155,18 +4320,21 @@ def hand_acf_any(ns: list[int]) -> float:
 def test_i2_the_27_series_rates_are_0_996_pilot_0_93_full_and_0_116_acf() -> (
     None
 ):
-    """With the three "one" parts triggered N = 27: the tool prints N and ``1 -
-    prod(1 - r_i)``.
+    """Check the predicted rates for 27 series.
+
+    With the three "one" parts triggered, N = 27. The tool prints N and
+    ``1 - prod(1 - r_i)``.
 
     Reference: the products by hand from r = 0.164 (n = 500), 0.210 (300), 0.094
     (1000): pilot 15 series at 500, 6 at 300 (H2b) and 6 H1a at the nominal 300:
     1 - 0.836^15 x 0.79^12 = 0.996; full 27 at 1000: 1 - 0.906^27 = 0.93; the
-    acf rate at the pilot is about 0.116 (amendment 9).
+    acf rate at the pilot is about 0.116.
     """
 
     def log_of(spec) -> rd.Report:
-        """A report whose series log has the given (n, n_rate) pairs, all
-        primary and quiet.
+        """Make a report whose series log has the given (n, n_rate) pairs.
+
+        All series are primary and quiet.
         """
         rep = rd.Report()
         for k, (n, n_rate) in enumerate(spec):
@@ -4200,8 +4368,7 @@ def test_i2_the_27_series_rates_are_0_996_pilot_0_93_full_and_0_116_acf() -> (
     assert full.data["run_level"]["predicted_acf_any"] == pytest.approx(
         hand_acf_any([1000] * 27), rel=1e-12
     )
-    # the figures recorded by the planner after the correction (amendment 10),
-    # to 4 digits
+    # The figures of the plan, to 4 digits.
     for ns, expected in (
         ([500] * 15 + [300] * 12, 0.1175),
         ([1000] * 27, 0.0135),
@@ -4211,11 +4378,9 @@ def test_i2_the_27_series_rates_are_0_996_pilot_0_93_full_and_0_116_acf() -> (
         assert round(hand_acf_any(ns), 4) == expected
 
 
-# ----------------------------------------------------------------- fix round 4
+# Parts that cannot be computed, the H1a reference leaf, and the density.
 def quiet_d2(monkeypatch) -> None:
-    """Make the three D2 triggers quiet, so that the wording of the flag is what
-    is tested.
-    """
+    """Make the three D2 triggers quiet, so that the test checks the wording."""
     monkeypatch.setattr(
         rd,
         "variance_summary",
@@ -4254,13 +4419,15 @@ def d1_d2_report(d: dict, res: dict) -> rd.Report:
 def test_r22_a_part_that_cannot_be_computed_is_recorded_and_named_in_the_d2_lines(
     monkeypatch,
 ) -> None:
-    """A failed H2a(ii) part (primary), H2c rule, Q-N target or H1d pair is
-    entered in ``rep.uncomputed``: the per-system D2 flag says "among the
-    computed readings; not computed: ...", the run-level D2 line says "k
-    computed of m expected" and names the part, and the run-level D1 says
+    """The D2 lines record and name each part that cannot be computed.
+
+    A failed H2a(ii) part (primary), H2c rule, Q-N target or H1d pair goes
+    into ``rep.uncomputed``. The D2 flag of the system says "among the
+    computed readings; not computed: ...". The run-level D2 line says "k
+    computed of m expected" and names the part. The run-level D1 says
     "computed series".
 
-    Reference: the finding's probe (``psi_partial_corr`` made to raise on its
+    Reference: a probe (``psi_partial_corr`` made to raise on its
     first call, the zero part; a dump without ``core/state_mse/A1``; without a
     Q-N array; with a constant H1d oracle).
     """
@@ -4270,9 +4437,7 @@ def test_r22_a_part_that_cannot_be_computed_is_recorded_and_named_in_the_d2_line
     calls = {"n": 0}
 
     def flaky(*args, **kwargs):
-        """Fail on the first call with ``NotComputable``, then behave like the
-        real function.
-        """
+        """Raise ``NotComputable`` on the first call, then call the real one."""
         calls["n"] += 1
         if calls["n"] == 1:
             raise rd.NotComputable("simulated")
@@ -4310,14 +4475,15 @@ def test_r22_a_part_that_cannot_be_computed_is_recorded_and_named_in_the_d2_line
 def test_r24_inverse_dim_reference_is_checked_at_gamma_n_and_a_shared_failure_withdraws_both_series(
     tmp_path, capsys
 ) -> None:
-    """The leaf ``inverse_dim_reference`` is compared with ``gamma_n = nu/(1 -
-    nu)``, ``nu = n 2^-53`` (3.3e-14 at n = 300, 5.6e-15 at 50): a relative
-    change of 5e-13 (invisible at the former 1e-12) is a MISMATCH, and then
-    no H1a series is used (both rho are withdrawn from D1, D2 and the
-    permutation reading).
+    """The tool checks ``inverse_dim_reference`` to the relative bound gamma_n.
 
-    Reference: a7 of the plan (gamma_n relative); the unperturbed world is all
-    MATCH.
+    The bound is ``gamma_n = nu/(1 - nu)`` with ``nu = n 2^-53`` (3.3e-14 at
+    n = 300, 5.6e-15 at 50). A relative change of 5e-13, which a bound of
+    1e-12 cannot see, is a MISMATCH. Then the tool uses no H1a series: it
+    removes both rho from D1, D2 and the permutation reading.
+
+    Reference: check a7 of the plan (relative bound gamma_n). The world
+    without changes is all MATCH.
     """
     d, res, _ = build_world(rng_for("world"))
     leaf = res["systems"]["lorenz63"]["H1a"]["inverse_dim_reference"]
@@ -4352,7 +4518,9 @@ def test_r24_inverse_dim_reference_is_checked_at_gamma_n_and_a_shared_failure_wi
 def test_r25_sbg_density_returns_the_density_within_the_predicted_bias() -> (
     None
 ):
-    """The value of ``sbg_density`` on an exact-quantile normal sample.
+    """``sbg_density`` gives the density within the predicted bias.
+
+    The sample is a normal sample at exact quantiles.
 
     Reference: the closed forms. For the sample ``x_k = Phi^-1((k - 1/2)/n)``
     numpy's linear quantile at ``q`` is ``Phi^-1(q + (1/2 - q)/n)`` up to a
@@ -4388,16 +4556,20 @@ def test_r25_sbg_density_returns_the_density_within_the_predicted_bias() -> (
     assert abs(slipped + (math.pi / 3) * h**2) > bound
 
 
-# ------------------------------------------------------------ amendment 10, J2
+# Reproduction of the H1a fit on the same stack and on a different stack.
 def h1a_scale(res: dict, g: str = "0.01") -> float:
-    """``s = max(|lo|, |hi|)`` of ``ci_inverse_dim`` of the world's H1a cell."""
+    """Return ``s = max(|lo|, |hi|)`` of ``ci_inverse_dim`` of an H1a cell."""
     lo, hi = res["systems"]["lorenz63"]["H1a"]["by_noise"][g]["ci_inverse_dim"]
     return max(abs(lo), abs(hi))
 
 
 def run_world(tmp_path: Path, res: dict, d: dict, capsys) -> tuple[int, str]:
-    """Write a run, report it through ``main`` with small options, and return
-    (exit code, stdout).
+    """Write a run and report it through ``main`` with small options.
+
+    Returns
+    -------
+    tuple of (int, str)
+        The exit code and the stdout text.
     """
     code = rd.main(
         [
@@ -4414,9 +4586,11 @@ def run_world(tmp_path: Path, res: dict, d: dict, capsys) -> tuple[int, str]:
 def test_j2_same_stack_is_bitwise_and_one_ulp_is_a_mismatch(
     tmp_path, capsys
 ) -> None:
-    """Branch 1: the provenance is copied from the tool's own process; a leaf
-    equal to the refit passes ("SAME stack" header, MATCH), a leaf one ulp
-    off is a MISMATCH, exit 1.
+    """On the same stack, the check is bitwise, and one ulp is a MISMATCH.
+
+    Branch 1 of the stack rule: the test copies the provenance from the
+    process of the tool. A leaf equal to the refit passes ("SAME stack"
+    header, MATCH). A leaf one ulp off is a MISMATCH, exit 1.
 
     Reference: the stack record of this process; ``np.nextafter`` on the leaf.
     """
@@ -4441,13 +4615,16 @@ def test_j2_same_stack_is_bitwise_and_one_ulp_is_a_mismatch(
 def test_j2_different_stack_within_the_bound_is_not_computable_and_beyond_is_a_mismatch(
     tmp_path, capsys
 ) -> None:
-    """Branches 2 and 3: with ``packages.scipy`` edited, a leaf off by 2e-5 s is
-    "not computable: bitwise reproduction needs the run's stack" (exit 2,
-    never 0, no MISMATCH), off by 8e-5 s a MISMATCH (exit 1). The series
-    stays (anchored by the tight refit, itself within the bound).
+    """On a different stack, the bound decides "not computable" or MISMATCH.
 
-    Reference: the plan's three-branch table with ``s = max(|lo|, |hi|)`` of
-    ``ci_inverse_dim``.
+    Branches 2 and 3 of the stack rule, with ``packages.scipy`` edited. A leaf
+    off by 2e-5 s is "not computable: bitwise reproduction needs the run's
+    stack" (exit 2, never 0, no MISMATCH). A leaf off by 8e-5 s is a MISMATCH
+    (exit 1). The series stays, because the tight refit, itself within the
+    bound, anchors it.
+
+    Reference: the three-branch table of the plan with ``s = max(|lo|, |hi|)``
+    of ``ci_inverse_dim``.
     """
     d, res, _ = build_world(rng_for("world"))
     res["provenance"]["packages"]["scipy"] = "0.0.0"
@@ -4472,11 +4649,13 @@ def test_j2_different_stack_within_the_bound_is_not_computable_and_beyond_is_a_m
 def test_j2_a_missing_or_errored_field_counts_as_a_different_stack(
     tmp_path, capsys
 ) -> None:
-    """Branch 4: with ``cpu.model`` absent, or ``blas.error`` non-null, a leaf
-    one ulp off follows branch 2 (not computable, exit 2), not branch 1
-    (MISMATCH).
+    """A missing or failed stack field counts as a different stack.
 
-    Reference: the plan's acceptance case 4.
+    Branch 4 of the stack rule: with ``cpu.model`` absent, or ``blas.error``
+    not null, a leaf one ulp off follows branch 2 (not computable, exit 2),
+    not branch 1 (MISMATCH).
+
+    Reference: acceptance case 4 of the plan.
     """
     for edit in (
         lambda p: p["cpu"].pop("model"),
@@ -4495,9 +4674,11 @@ def test_j2_a_missing_or_errored_field_counts_as_a_different_stack(
 
 
 def test_j2_the_bound_is_inclusive_and_the_next_float_is_beyond() -> None:
-    """Branch 5: exactly ``4e-5 s`` is within, the next float above it is
-    beyond; on the same stack any difference is a mismatch and an equal value
-    matches.
+    """The bound is inclusive, and the next float above it is outside.
+
+    Branch 5 of the stack rule: exactly ``4e-5 s`` is within, and the next
+    float above it is outside. On the same stack, each difference is a
+    mismatch and an equal value matches.
 
     Reference: the definition (``fit_rule``); ``np.nextafter``.
     """
@@ -4521,13 +4702,15 @@ def test_j2_the_bound_is_inclusive_and_the_next_float_is_beyond() -> None:
 
 
 def test_j2_compare_stack_field_by_field() -> None:
-    """Each compared field of the provenance, edited alone, makes the stack
-    different; a missing or null field or a non-null error is "unusable"
-    (also different); an environment variable recorded as null is a value
-    (unset on both sides: same), a missing key is unusable.
+    """Compare the stack field by field.
 
-    Reference: the plan's field list (python, numpy, scipy, cpu model and isa,
-    blas libraries, numpy simd, ``OPENBLAS_CORETYPE``,
+    Each compared field of the provenance, edited alone, makes the stack
+    different. A missing or null field, or an error that is not null, is
+    "unusable" (also different). An environment variable recorded as null
+    is a value (unset on both sides: same). A missing key is unusable.
+
+    Reference: the field list of the plan (python, numpy, scipy, cpu model and
+    isa, blas libraries, numpy simd, ``OPENBLAS_CORETYPE``,
     ``NPY_DISABLE_CPU_FEATURES``).
     """
     own = copy.deepcopy(STACK)
@@ -4575,10 +4758,12 @@ def test_j2_compare_stack_field_by_field() -> None:
         assert result["same"] is False and status[field] == "unusable", field
 
 
-# ----------------------------------------------------------------- fix round 5
+# Ties in the H1d Spearman reproduction.
 def test_tiebreak_interval_equals_brute_force_over_all_tie_orders() -> None:
-    """The extremes of Spearman over the tie-breaks of ``x`` equal an
-    enumeration of every order.
+    """The tie-break interval of Spearman equals a brute-force search.
+
+    The extremes over the tie-breaks of ``x`` equal an enumeration of each
+    order.
 
     Reference: ``itertools.permutations`` inside each tied group,
     ``scipy.stats.spearmanr`` per order (exact up to round-off, 1e-12). x has
@@ -4613,10 +4798,12 @@ def test_tiebreak_interval_equals_brute_force_over_all_tie_orders() -> None:
 
 
 def test_h1d_reproduction_decision_with_the_three_r1_numbers() -> None:
-    """The decision on the recorded R1 case (a documented hand case, the arrays
-    are not copied): for each system the leaf differs from the dump value by
-    3.5e-6, 1.1e-5, 8.6e-5 (allowed 6e-13) and lies inside the tie-break
-    interval, so the verdict is "tie_bound", never "match".
+    """Check the H1d reproduction decision on the three numbers of the run.
+
+    The numbers are from the first rehearsal run, as a documented hand case
+    (the arrays are not copied). For each system, the leaf differs from the
+    dump value by 3.5e-6, 1.1e-5 and 8.6e-5 (allowed 6e-13) and is inside the
+    tie-break interval. Thus the verdict is "tie_bound", never "match".
 
     Reference: the numbers of the note ``2026-10-17-h1d-spearman-mismatch.md``
     (leaf, dump value, interval), and the same leaf moved outside the interval
@@ -4646,10 +4833,11 @@ def test_h1d_reproduction_decision_with_the_three_r1_numbers() -> None:
 
 
 def tie_world(collapse: bool):
-    """A small dump whose N-hat profile column ``log(x + 0.01)`` collapses two
-    raw values (1.0e-14 and 1.0000001e-14: float64 cannot tell them apart
-    after the transform) and the results rows computed from the RAW proxies,
-    as production does.
+    """Build a small dump whose N-hat profile column has a tie.
+
+    The column ``log(x + 0.01)`` makes two raw values equal (1.0e-14 and
+    1.0000001e-14: float64 cannot tell them apart after the transform). The
+    results rows come from the RAW proxies, as in the package.
     """
     rng = rng_for("tie-world")
     n = 14
@@ -4687,7 +4875,7 @@ def tie_world(collapse: bool):
 
 
 def run_h1d(d: dict, res: dict) -> rd.Report:
-    """Run the H1d series builder on a dump and results; return the report."""
+    """Run the H1d series builder on a dump and results. Return the report."""
     rep = rd.Report()
     ctx = rd.Context("s", rd.Dump(d, "mem"), res, {}, rep, 1, 2, 2)
     rd.series_h1d(ctx)
@@ -4697,12 +4885,14 @@ def run_h1d(d: dict, res: dict) -> rd.Report:
 def test_h1d_a_transform_that_creates_ties_is_not_computable_inside_the_interval_and_a_mismatch_outside() -> (
     None
 ):
-    """A constructed column collapsing two raw values: the production leaf (raw,
-    distinct ranks) differs from the dump value and lies inside the tie-break
-    interval, so "not computable exactly: the transform created ties" (exit
-    2, no MISMATCH); the same leaf pushed outside the interval is a MISMATCH
-    (exit 1); a column without ties is compared exactly as before; the other
-    three rows (whose columns have no ties here) MATCH.
+    """Ties from a transform give "not computable" in the interval only.
+
+    A constructed column makes two raw values equal. The production leaf
+    (raw, distinct ranks) differs from the dump value and is inside the
+    tie-break interval. So the result is "not computable exactly: the
+    transform created ties" (exit 2, no MISMATCH). The same leaf moved
+    outside the interval is a MISMATCH (exit 1). A column without ties is
+    compared exactly. The other three rows, without ties here, MATCH.
 
     Reference: the raw arrays of the test, ``scipy.stats.spearmanr`` of the raw
     proxy against the oracle (as production), and the interval from
@@ -4743,7 +4933,7 @@ def test_h1d_a_transform_that_creates_ties_is_not_computable_inside_the_interval
     assert not rep.incomplete
     d2, res2, _, _ = tie_world(
         collapse=False
-    )  # no ties created: the exact reproduction as before
+    )  # no ties: the exact reproduction
     rep = run_h1d(d2, res2)
     assert rep.exit_code() == 0 and not rep.defects and not rep.incomplete
     res2["H1d"]["rows"]["nhat"]["spearman"] += 1e-6
@@ -4751,10 +4941,11 @@ def test_h1d_a_transform_that_creates_ties_is_not_computable_inside_the_interval
     assert rep.exit_code() == 1 and "H1d nhat Spearman" in rep.defects[0]
 
 
-# ----------------------------- WU-0003.8d (OF-3 and the block-sensitive label)
+# The block-sensitive label and the governing D2 reading.
 STEP = np.concatenate([np.ones(20), -np.ones(20)])
-"""n = 40, +1 for 20 states then -1 for 20: V*(5) and V*(10) in closed form
-(hand-worked below).
+"""Step series of n = 40: +1 for 20 states, then -1 for 20.
+
+Its V*(5) and V*(10) have closed forms, worked by hand below.
 """
 STEP_V5, STEP_V10 = 164.0 / 36.0, 244.0 / 31.0
 """Hand count of the step series' block variances. The mean is 0.
@@ -4767,11 +4958,11 @@ STEP_V5, STEP_V10 = 164.0 / 36.0, 244.0 / 31.0
   x 24.4/31.
 """
 STEP_FACTOR = math.sqrt(STEP_V10 / STEP_V5)
-"""sqrt(8784/5084) = 1.31445..."""
+"""Widening factor sqrt(V*(10)/V*(5)) = sqrt(8784/5084) = 1.31445..."""
 
 
 def step_context(tree: dict) -> rd.Context:
-    """A context with an empty dump, for the block-sensitivity tests."""
+    """Make a context with an empty dump, for the block-sensitivity tests."""
     return rd.Context(
         "lorenz63",
         rd.Dump({}, "mem"),
@@ -4786,9 +4977,8 @@ def step_context(tree: dict) -> rd.Context:
 
 F = STEP_FACTOR
 SENSITIVITY_CASES = [
-    # (criterion, part, results tree as production writes it, n_states, recorded
-    # verdict,
-    #  hand-worked widened interval, widened verdict)
+    # (criterion, part, results tree as the package writes it, n_states,
+    # recorded verdict, hand-worked widened interval, widened verdict)
     (
         "H3c",
         "",
@@ -4960,7 +5150,7 @@ SENSITIVITY_CASES = [
 
 
 def test_wu0003_8d_hand_worked_block_variances_of_the_step_series() -> None:
-    """The closed-form V*(5) and V*(10) of the +1/-1 step series equal the tool.
+    """The tool gives the closed-form V*(5) and V*(10) of the step series.
 
     The widening factor is sqrt(8784/5084).
 
@@ -5001,14 +5191,16 @@ def test_wu0003_8d_widen_interval_is_the_hand_formula() -> None:
 def test_wu0003_8d_block_sensitivity_matches_the_hand_worked_verdicts(
     criterion, part, tree, n_states, recorded, widened, wide_verdict
 ) -> None:
-    """Widened bounds and verdicts of every criterion, worked by hand from v3
-    section 2.
+    """Check the widened bounds and verdicts of each criterion by hand.
+
+    The verdict rules come from v3, section 2.
 
     Reference: the widening factor sqrt(V*(10)/V*(5)) = 1.31445 of the step
-    series (closed form) and the verdict rules written out: H2a(i) pass iff hi <
-    0.1; H2a(ii) pass iff inside the open band (-0.1, 0.1); H2b and H3c
-    one-sided (lo > 0 / hi < 1.05); H1a inside the closed band [0.75, 1.25];
-    fail iff the interval lies wholly outside; fewer than 50 states is
+    series (closed form) and the verdict rules written out. H2a(i) passes if
+    and only if hi < 0.1. H2a(ii) passes if and only if the interval is in
+    the open band (-0.1, 0.1). H2b and H3c are one-sided (lo > 0, hi < 1.05).
+    H1a passes inside the closed band [0.75, 1.25]. A verdict is fail if and
+    only if the interval is fully outside. Fewer than 50 states is
     inconclusive. Each widened bound is at least 2e-4 from its edge, so the
     factor's round-off (1e-15) cannot change a verdict; bounds are compared at
     1e-12.
@@ -5023,9 +5215,11 @@ def test_wu0003_8d_block_sensitivity_matches_the_hand_worked_verdicts(
 
 
 def test_wu0003_8d_a_ratio_below_one_does_not_shrink_the_interval() -> None:
-    """factor = sqrt(max(1, ratio)): the alternating series has V*(10) = 0
-    (every even block sums to 0), so the factor is exactly 1 and the interval
-    is returned unchanged.
+    """A ratio below one does not make the interval smaller.
+
+    The factor is sqrt(max(1, ratio)). The alternating series has V*(10) = 0
+    (each even block sums to 0), so the factor is exactly 1, and the
+    interval does not change.
 
     Reference: hand count. x = +1, -1, ... (n = 40): a block of 10 sums to 0 so
     V*(10) = 0; a block of 5 sums to +-1 so its means are +-0.2 (half each) and
@@ -5071,9 +5265,10 @@ def test_wu0003_8d_a_ratio_below_one_does_not_shrink_the_interval() -> None:
 def test_wu0003_8d_missing_or_unusable_inputs_are_not_computable_never_skipped(
     change, message
 ) -> None:
-    """Every input problem raises ``NotComputable`` with its reason (PRIME.4);
-    the constant series (V*(5) = 0) and a criterion without a verdict rule do
-    too.
+    """Each input problem raises ``NotComputable`` with its reason.
+
+    The constant series (V*(5) = 0) and a criterion without a verdict rule
+    also raise.
 
     Reference: the specification above (a reason for each class of missing
     input).
@@ -5100,8 +5295,9 @@ def test_wu0003_8d_missing_or_unusable_inputs_are_not_computable_never_skipped(
 
 
 def test_wu0003_8d_the_verdict_bands_are_the_production_ones() -> None:
-    """The tool's copies of the production bands equal ``lpcstudy.analysis``'s
-    constants.
+    """The copies of the verdict bands in the tool equal those of the package.
+
+    The package constants are in ``lpcstudy.analysis``.
 
     Reference: the module constants themselves (the production source of the
     bands); the closed or open edges are exercised by the hand-worked cases
@@ -5121,14 +5317,13 @@ def test_wu0003_8d_the_verdict_bands_are_the_production_ones() -> None:
 
 
 def stub_sensitivity(monkeypatch, sensitive: bool | None) -> None:
-    """Replace the per-part computation: sensitive, not sensitive, or not
-    computable (None).
+    """Replace the per-part computation with a fixed result.
+
+    The result is sensitive, not sensitive, or not computable (None).
     """
 
     def stub(ctx, s):
-        """A stand-in for ``block_sensitivity`` that returns a fixed row or
-        raises.
-        """
+        """Replace ``block_sensitivity``: return a fixed row or raise."""
         if sensitive is None:
             raise rd.NotComputable("simulated missing input")
         return {
@@ -5149,10 +5344,12 @@ def stub_sensitivity(monkeypatch, sensitive: bool | None) -> None:
 def test_wu0003_8d_the_label_is_counted_printed_and_has_no_effect_on_the_exit_code(
     monkeypatch,
 ) -> None:
-    """A BLOCK-SENSITIVE part, a not-block-sensitive part and a not-computable
-    part are each printed, counted in the section's summary, the run-level
-    line and the JSON data, and none of them adds to ``rep.incomplete`` or
-    ``rep.defects`` (exit code unchanged).
+    """The block-sensitive label is counted and printed, with no exit effect.
+
+    The report prints a BLOCK-SENSITIVE part, a part that is not block
+    sensitive and a part that is not computable. It counts each in the
+    section summary, the run-level line and the JSON data. None of them adds
+    to ``rep.incomplete`` or ``rep.defects``, so the exit code stays.
 
     Reference: the specification (informational label); the counts are the
     number of primary series of the world, read from ``series_log`` of a run
@@ -5205,12 +5402,15 @@ def test_wu0003_8d_the_label_is_counted_printed_and_has_no_effect_on_the_exit_co
 def test_wu0003_8d_a_primary_part_without_a_series_is_counted_not_computable_in_the_label(
     monkeypatch,
 ) -> None:
-    """H3c cannot be built (dump without ``core/state_mse/A5``): the label rows
-    list "H3c" as not computable with the reason "no influence series",
-    beside the computed ones; no new entry in ``rep.incomplete`` beyond the
-    one the missing series already made.
+    """A primary part without a series is not computable in the label.
 
-    Reference: the same world with and without the array (the r19 construction).
+    Without ``core/state_mse/A5`` the tool cannot build H3c. The label rows
+    list "H3c" as not computable, with the reason "no influence series",
+    beside the computed rows. The only entry in ``rep.incomplete`` is the one
+    that the missing series already made.
+
+    Reference: the same world with and without the array, as in the D2
+    owner-flag test.
     """
     d, res, _ = build_world(rng_for("world"))
     quiet_d2(monkeypatch)
@@ -5235,22 +5435,25 @@ def test_wu0003_8d_a_primary_part_without_a_series_is_counted_not_computable_in_
 def test_wu0003_8d_of3_the_pooled_permutation_reading_governs_the_d2_headline(
     monkeypatch,
 ) -> None:
-    """OF-3: the headline "block length 5 is a design question" fires iff the
-    pooled permutation reading fires; the A5 rule and beta5 are printed as
+    """The pooled permutation reading governs the D2 headline.
+
+    The headline "block length 5 is a design question" fires if and only if
+    the pooled permutation reading fires. The "A5 rule" and beta5 print as
     information and decide nothing.
 
-    Reference: the owner's ruling (amendments note 31, section 31): four states
-    of the three readings and their expected wording: permutation fires with the
-    others quiet; permutation quiet with A5 and beta5 firing on every primary
-    series; permutation not computable (A5 firing); all quiet (the wording of
-    r19, unchanged). ``--json``: ``D2_design_question`` follows the governing
+    Reference: the owner ruling. See DEC-0030 item 8 (block-length rulings) in
+    docs/agent/records/decisions.md. Four states of the three readings and
+    their expected wording: permutation fires with the others quiet;
+    permutation quiet with A5 and beta5 firing on every primary series;
+    permutation not computable (A5 firing); all quiet (the wording of the D2
+    owner-flag test). ``--json``: ``D2_design_question`` follows the governing
     reading (True, False, None) and ``D2_any_reading_fired`` keeps the old
     meaning.
     """
     d, res, _ = build_world(rng_for("world"))
 
     def flag_of(rep: rd.Report) -> str:
-        """The D2 owner-flag line of a report."""
+        """Return the D2 owner-flag line of a report."""
         return [x for x in rep.lines if "D2 owner flag" in x][0]
 
     quiet_d2(monkeypatch)
@@ -5307,7 +5510,7 @@ def test_wu0003_8d_of3_the_pooled_permutation_reading_governs_the_d2_headline(
     )
 
     def broken(ctx, prim):
-        """Stand-in for the permutation reading that is not computable."""
+        """Replace the permutation reading with one that is not computable."""
         raise rd.NotComputable("simulated")
 
     monkeypatch.setattr(rd, "_permutation_reading", broken)
@@ -5332,16 +5535,17 @@ def test_wu0003_8d_the_run_level_governing_line_reads_the_permutation_per_system
 ):
     """The run-level governing line and its data.
 
-    Reference: hand cases of the line's specification. (a) the R1 values of the
-    analysis note (p = 0.86, 0.18, 0.41, none fired): "fired on 0 of 3",
-    smallest p 0.1800, "design question: no". (b) one system fired, one not
-    computed: "YES ... (lorenz63)", "1 of 1", the other named. (c) nothing
-    computed: "not determined".
+    Reference: hand cases of the specification of the line. (a) The values of
+    the first rehearsal run in the analysis note (p = 0.86, 0.18, 0.41, none
+    fired): "fired on 0 of 3", smallest p 0.1800, "design question: no". (b)
+    one system fired, one not computed: "YES ... (lorenz63)", "1 of 1", the
+    other named. (c) nothing computed: "not determined".
     """
 
     def line_of(perms: dict) -> tuple[str, dict]:
-        """The governing line and its data for the given per-system permutation
-        results.
+        """Return the governing line and its data for the permutation results.
+
+        The results are for each system.
         """
         rep = rd.Report()
         rep.data["run_level"] = {}
@@ -5393,7 +5597,8 @@ def test_wu0003_8d_the_run_level_block_sensitive_line_names_parts_and_gaps() -> 
     """The run-level label line lists the labeled parts and the not-computable
     ones.
 
-    Reference: hand cases (R1 of the analysis note: one part labeled, "rossler
+    Reference: hand cases (the first rehearsal run in the analysis note: one
+    part labeled, "rossler
     H1a rho=0.02"; here with 24 entries, one of them not computable).
     """
     rep = rd.Report()
@@ -5423,15 +5628,18 @@ def test_wu0003_8d_the_run_level_block_sensitive_line_names_parts_and_gaps() -> 
     }
 
 
-# ------------------------------------------ WU-0003.8d fix round 1 (review R1)
+# Edge cases of the block-sensitive label.
 def test_wu0003_8d_r1_a_point_outside_its_interval_is_not_computable_not_a_label() -> (
     None
 ):
-    """H1a point 0.70 with the recorded interval [0.749, 1.10] (inconclusive:
-    0.749 < 0.75): scaling the sides about the point by f = 1.31445 gives
-    [0.76441, 1.22578], which PASSES the closed band [0.75, 1.25]; widening
-    would then "improve" the verdict. The part is not computable (counted,
-    printed, no exit effect) and no BLOCK-SENSITIVE label is raised.
+    """A point outside its interval is not computable, and gets no label.
+
+    The H1a point is 0.70 with the recorded interval [0.749, 1.10]
+    (inconclusive: 0.749 < 0.75). To scale the sides about the point by f =
+    1.31445 gives [0.76441, 1.22578], which PASSES the closed band [0.75,
+    1.25]. Thus the widening would "improve" the verdict. The part is not
+    computable (counted, printed, no exit effect) and no BLOCK-SENSITIVE label
+    is raised.
 
     Reference: hand arithmetic. lower' = 0.70 + f x 0.049 = 0.76441, upper' =
     0.70 + f x 0.40 = 1.22578; both strictly inside [0.75, 1.25] by more than
@@ -5514,9 +5722,13 @@ def test_wu0003_8d_r1_a_point_outside_its_interval_is_not_computable_not_a_label
 def test_wu0003_8d_r1_an_infinite_bound_stays_infinite_and_inconclusive(
     criterion, tree, widened
 ) -> None:
-    """A3 failed resamples put an infinite bound in the interval: the baseline
-    is inconclusive, the infinite bound stays infinite after widening, the
-    finite one moves by f, and nothing is labeled.
+    """An infinite bound stays infinite, and the verdict stays inconclusive.
+
+    By the failure rule, failed resamples put an infinite bound in the
+    interval. See DEC-0008 A3 (verdict guards) in
+    docs/agent/records/decisions.md. The baseline is inconclusive. The infinite
+    bound stays infinite after the widening, the finite bound moves by f, and
+    the tool labels nothing.
 
     Reference: hand arithmetic (H3c [0.9, inf] -> [1 - 0.1 f, inf]; H2b(i)
     [-inf, 0.3] -> [-inf, 0.2 + 0.1 f]); no finite bound crosses an edge that
@@ -5535,10 +5747,12 @@ def test_wu0003_8d_r1_an_infinite_bound_stays_infinite_and_inconclusive(
 def test_wu0003_8d_r1_a_widened_verdict_that_is_not_baseline_or_inconclusive_is_not_computable(
     monkeypatch,
 ) -> None:
-    """The invariant "widened verdict is the baseline or inconclusive" is
-    checked in code: a rule that returned a different verdict for the widened
-    interval (simulated: pass at the baseline, fail after) is not computable,
-    never a label.
+    """A widened verdict that is not the baseline or inconclusive is refused.
+
+    The code checks the invariant "widened verdict is the baseline or
+    inconclusive". A rule that gives a different verdict for the widened
+    interval (simulated: pass at the baseline, fail after) is not
+    computable, never a label.
 
     Reference: the specification (more variance cannot flip pass to fail); the
     simulation replaces ``criterion_verdict`` by a function that answers "pass"

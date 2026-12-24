@@ -1,14 +1,22 @@
-"""T5c: state-specific shifts of the best CP weight (plan-t5cf C1 and C3).
+"""Predict how the best CP weight of each state moves when a condition changes.
 
-For each state the oracle label is the change of the minimum-MSE weight on CP
-between a baseline and a modified condition, ``dw* = w*(modified) - w*(base)``.
-The module holds the pure arithmetic (targets, clip categories, degeneracy
-flags, group combination, the paired jackknife, the metrics) and the analysis
-that fits matched predictors of ``dw*`` and reads them without a verdict.
+The study blends an analog forecaster (CP) and a physics-based forecaster
+(PLP) as ``w e_C + (1 - w) e_P``. Here ``e_C`` and ``e_P`` are their errors.
+The best weight ``w*`` is the minimizer ``u`` of the mean squared error over
+noise draws, clipped to [0, 1] (Theorem P1, proposal_and_methods_v3.md).
+A *condition* is a pair (noise level, library size). The *shift* of a state
+is ``dw* = w*(modified) - w*(base)`` between two conditions. *Oracle* values
+use the true state. *Deployable* values use only the observations.
 
-Every number is a development reading: ``contribution.LABEL`` plus
-"provisional thresholds" (AM-5). Oracle moments are read only through
-``store.read_oracle`` (AM-34).
+The module computes the labels ``dw*`` and their standard errors. It fits
+and scores matched predictors of ``dw*`` from the deployable profile of the
+four local predictability conditions (LPC) and from the noisy delay vector
+(empirical). See test T5c in docs/agent/notes/rq5/plan-t5cf.md, section 3.
+
+Every number is a development estimate with a *reading*: fixed words for
+its interval, not a pass or fail verdict. Its label is ``contribution.LABEL``
+plus "provisional thresholds". Oracle data come only from
+``store.read_oracle``, so they cannot enter a predictor.
 """
 
 from __future__ import annotations
@@ -29,24 +37,49 @@ from lpcstudy.rq5.spec import CellSpec, RQ5Spec
 from lpcstudy.rq5.sweep import labeled_subset
 from lpcstudy.statistics import block_resample_indices, percentile_interval
 
+# Smallest |dw*| that counts as a meaningful shift, in weight units
+# (dimensionless).
 DELTA = 0.10
+# Other meaningful-shift thresholds, read as sensitivity rows (dimensionless).
 SENSITIVITY_DELTAS = (0.05, 0.20)
+# Label-noise guard (output keys "b1_*"): above this RMS standard error of
+# dw*, the MAE ratio rows read "undetermined" (dimensionless).
 GUARD_B1 = 0.05
+# Length of a bootstrap block, in consecutive test states.
 BLOCK = 5
+# Number of bootstrap resamples.
 RESAMPLES = 2000
+# Confidence level of the bootstrap intervals (dimensionless).
 LEVEL = 0.95
+# Floor on the curvature before division, as in oracle.oracle_weight
+# (squared error units).
 KAPPA_FLOOR = 1e-300
+# A curvature below this fraction of E_C + E_P flags the state as
+# near-degenerate (dimensionless).
 RELATIVE_FLOOR = 0.01
+# Fewest meaningful test states for a determined ratio reading.
 MIN_MEANINGFUL = 50
+# Fewest true switches for a determined switch reading.
 MIN_SWITCHES = 20
+# Accepted range of SE(half the draws) / SE(all draws). The expected
+# value is sqrt(2) (dimensionless).
 SE_RATIO_BAND = (1.2, 1.7)
+# Primary horizon H_ref, in steps (30 steps = 1 Lyapunov time).
 REFERENCE_HORIZON = 30
+# Number of draw groups G of the oracle moments.
 GROUPS = 8
+# Clip categories of a state, base then modified condition: I is interior
+# (0 < u < 1), B is at a bound of [0, 1]. BB-same is at the same bound in
+# both conditions, BB-cross at opposite bounds.
 CATEGORIES = ("II", "IB", "BI", "BB-same", "BB-cross")
+# Baseline and modified condition (noise as a fraction of sigma_x, library
+# size in points) of each modification: a larger library, or more noise.
 MODIFICATIONS = {
     "lib": (CellSpec("", 0.01, 10_000), CellSpec("", 0.01, 100_000)),
     "noise": (CellSpec("", 0.01, 10_000), CellSpec("", 0.02, 10_000)),
 }
+# Words of this test for each reading of ablation.ratio_reading_reason. The
+# ratio is the MAE or MSE of a rival predictor over that of the LPC predictor.
 WORDING = {
     "lowers": "empirical better",
     "negligible": "no practical difference",
@@ -55,19 +88,25 @@ WORDING = {
     "needed, size not determined": "LPC better, size undetermined",
     "undetermined": "undetermined",
 }
+# Predictor inputs: the deployable profile, the noisy delay vector, both
+# together ("xf"), and the oracle profile (a reference, not deployable).
 INPUT_SETS = ("lpc", "empirical", "xf", "oracle")
+# Suffix of the development label of every result.
 THRESHOLDS_NOTE = "provisional thresholds"
 
 
 @dataclass(frozen=True)
 class PairMoments:
-    """The three second moments that fix the best weight.
+    """Hold the three second moments of the errors that fix the best weight.
+
+    The expectation ``E`` is the mean over the noise draws of a state.
 
     Attributes
     ----------
     sq_cp, sq_plp, cross : np.ndarray
-        ``E[e_C^2]``, ``E[e_P^2]`` and ``E[e_C e_P]``; shape ``(n,)`` for a
-        state, or ``(n, G)`` for the draw groups.
+        ``E[e_C^2]``, ``E[e_P^2]`` and ``E[e_C e_P]`` (squared error units).
+        The shape is ``(n,)`` for ``n`` states, or ``(n, G)`` for ``G``
+        groups of draws.
     """
 
     sq_cp: np.ndarray
@@ -77,22 +116,25 @@ class PairMoments:
 
 @dataclass(frozen=True)
 class ShiftTargets:
-    """Oracle labels of one modification at one horizon.
+    """Hold the oracle labels of one modification at one horizon.
+
+    Each field has one value per state. Suffix ``_base`` is the baseline
+    condition, suffix ``_mod`` the modified condition.
 
     Attributes
     ----------
     kappa_base, kappa_mod : np.ndarray
-        Curvature of the error quadratic in each condition.
+        Curvature ``kappa`` of the error quadratic (squared error units).
     u_base, u_mod : np.ndarray
-        Unclipped minimizers.
+        Unclipped minimizers ``u`` of the error quadratic (dimensionless).
     w_base, w_mod : np.ndarray
-        Weights clipped to ``[0, 1]``.
+        Best weights ``w* = clip(u, 0, 1)`` (dimensionless).
     delta_w, delta_u : np.ndarray
-        Clipped and unclipped shifts.
+        Shifts ``w_mod - w_base`` and ``u_mod - u_base`` (dimensionless).
     category : np.ndarray
-        Codes into ``CATEGORIES``.
+        Clip category, as an index into ``CATEGORIES``.
     flagged : np.ndarray
-        Near-degenerate curvature in either condition.
+        True if the curvature is near-degenerate in either condition.
     """
 
     kappa_base: np.ndarray
@@ -108,27 +150,36 @@ class ShiftTargets:
 
 
 def curvature_of(moments: PairMoments) -> np.ndarray:
-    """Return ``E[(e_C - e_P)^2]`` with the operations of ``oracle.curvature``."""
+    """Return the curvature ``kappa = E[(e_C - e_P)^2]`` (squared error units).
+
+    The operations are those of ``oracle.curvature``, so the result is the
+    same bit for bit.
+    """
     return moments.sq_cp + moments.sq_plp - 2.0 * moments.cross
 
 
 def unclipped_weight(moments: PairMoments) -> tuple[np.ndarray, np.ndarray]:
     """Return the curvature and the unclipped minimizer ``u`` of one condition.
 
-    The arithmetic is that of ``oracle.oracle_weight`` with ``clip=False``
-    (Theorem P1: ``u = E[e_P (e_P - e_C)] / E[(e_C - e_P)^2]``).
+    Theorem P1 gives ``u = E[e_P (e_P - e_C)] / E[(e_C - e_P)^2]``. The
+    arithmetic is that of ``oracle.oracle_weight`` with ``clip=False``. The
+    division uses the curvature floored at ``KAPPA_FLOOR``.
     """
     curv = curvature_of(moments)
     return curv, (moments.sq_plp - moments.cross) / np.maximum(curv, KAPPA_FLOOR)
 
 
 def clip_category(u_base: np.ndarray, u_mod: np.ndarray) -> np.ndarray:
-    """Return the clip category of each state as a code into ``CATEGORIES``.
+    """Return the clip category of each state as an index into ``CATEGORIES``.
 
-    A state is at a bound when ``u <= 0`` (``w* = 0``) or ``u >= 1``
-    (``w* = 1``). II is interior in both conditions, IB interior then clipped,
-    BI clipped then interior, BB-same clipped at one bound in both, BB-cross at
-    opposite bounds.
+    A state is at a bound if ``u <= 0`` (then ``w* = 0``) or ``u >= 1``
+    (then ``w* = 1``). Otherwise it is interior. The categories are:
+
+    * II: interior in both conditions.
+    * IB: interior at baseline, at a bound after the modification.
+    * BI: at a bound at baseline, interior after the modification.
+    * BB-same: at the same bound in both conditions.
+    * BB-cross: at opposite bounds.
     """
     low_base, high_base = u_base <= 0.0, u_base >= 1.0
     low_mod, high_mod = u_mod <= 0.0, u_mod >= 1.0
@@ -143,10 +194,11 @@ def clip_category(u_base: np.ndarray, u_mod: np.ndarray) -> np.ndarray:
 
 
 def degenerate_flags(moments: PairMoments) -> np.ndarray:
-    """Flag near-degenerate curvature of one condition.
+    """Flag the states with a near-degenerate curvature in one condition.
 
-    A state is flagged if ``kappa < 1e-300`` or
-    ``kappa / (E_C + E_P) < 0.01``; a zero denominator is flagged.
+    A state is flagged if ``kappa < 1e-300`` or if
+    ``kappa / (E_C + E_P) < 0.01``. A state with ``E_C + E_P = 0`` is also
+    flagged.
     """
     curv = curvature_of(moments)
     total = moments.sq_cp + moments.sq_plp
@@ -157,7 +209,7 @@ def degenerate_flags(moments: PairMoments) -> np.ndarray:
 
 
 def shift_targets(base: PairMoments, modified: PairMoments) -> ShiftTargets:
-    """Return the shift targets of a modification from the two conditions."""
+    """Return the shift labels from the moments of the two conditions."""
     kappa_base, u_base = unclipped_weight(base)
     kappa_mod, u_mod = unclipped_weight(modified)
     w_base = np.clip(u_base, 0.0, 1.0)
@@ -177,14 +229,20 @@ def shift_targets(base: PairMoments, modified: PairMoments) -> ShiftTargets:
 
 
 def combine_groups(values: np.ndarray) -> np.ndarray:
-    """Return the mean over the group axis (axis 1) of equal-size groups."""
+    """Return the mean over the group axis (axis 1) of equal-size groups.
+
+    Raises
+    ------
+    ValueError
+        If ``values`` has no axis 1, or axis 1 is empty.
+    """
     if values.ndim < 2 or values.shape[1] < 1:
         raise ValueError("need a group axis of length >= 1")
     return values.mean(axis=1)
 
 
 def combine_moments(groups: PairMoments) -> PairMoments:
-    """Return the moments of the pooled draws from per-group moments."""
+    """Return the moments of all draws together from the moments per group."""
     return PairMoments(
         combine_groups(groups.sq_cp),
         combine_groups(groups.sq_plp),
@@ -193,32 +251,44 @@ def combine_moments(groups: PairMoments) -> PairMoments:
 
 
 def _leave_out(groups: PairMoments) -> PairMoments:
+    """Return, for each group ``g``, the moments of the other groups.
+
+    The result has the shape ``(n, G)`` of the input. Column ``g`` is the
+    mean over all groups except ``g``.
+
+    Raises
+    ------
+    ValueError
+        If there are fewer than 2 groups.
+    """
     count = groups.sq_cp.shape[1]
     if count < 2:
         raise ValueError("a jackknife needs at least 2 groups")
 
     def drop(values: np.ndarray) -> np.ndarray:
+        """Return the mean over the other groups, for each group."""
         return (values.sum(axis=1, keepdims=True) - values) / (count - 1)
 
     return PairMoments(drop(groups.sq_cp), drop(groups.sq_plp), drop(groups.cross))
 
 
 def jackknife_se(base: PairMoments, modified: PairMoments) -> np.ndarray:
-    """Return the paired leave-one-group-out standard error of ``dw*``.
+    """Return the paired leave-one-group-out jackknife standard error of dw*.
 
-    Group ``g`` is deleted from both conditions at once, so the common random
-    numbers cancel as they do in the estimate (AM-35):
-    ``SE = sqrt((G - 1) / G * sum_g (dw_(-g) - mean)^2)``.
+    Both conditions use the same noise draws (common random numbers). The
+    jackknife deletes group ``g`` from both conditions together, so the
+    shared noise cancels as it does in ``dw*``. With ``dw_(-g)`` the shift
+    without group ``g``, ``SE = sqrt((G - 1) / G * sum_g (dw_(-g) - mean)^2)``.
 
     Parameters
     ----------
     base, modified : PairMoments
-        Group moments of shape ``(n, G)`` over the same draws.
+        Moments per group, shape ``(n, G)``, from the same draws.
 
     Returns
     -------
     np.ndarray
-        Standard errors ``(n,)``.
+        Standard error of each state, shape ``(n,)`` (dimensionless).
     """
     _, u_base = unclipped_weight(_leave_out(base))
     _, u_mod = unclipped_weight(_leave_out(modified))
@@ -229,17 +299,23 @@ def jackknife_se(base: PairMoments, modified: PairMoments) -> np.ndarray:
 
 
 def label_noise_floor(se: np.ndarray, mask: np.ndarray | None = None) -> float:
-    """Return ``mean(SE) * sqrt(2/pi)``, the MAE of a perfect predictor.
+    """Return the label-noise floor ``mean(SE) * sqrt(2/pi)``.
 
-    The factor assumes a Gaussian error of the label; the heavy tail of the
-    shift makes it approximate.
+    The floor is the MAE of a perfect predictor against noisy labels. The
+    factor assumes a Gaussian label error. The shift has a heavy tail, so
+    the floor is approximate. The mean is over ``mask``, or over all states
+    if ``mask`` is None. The result is NaN if no state is selected.
     """
     chosen = se if mask is None else se[mask]
     return float(np.mean(chosen) * np.sqrt(2.0 / np.pi)) if chosen.size else np.nan
 
 
 def label_noise_guard(se: np.ndarray, mask: np.ndarray | None = None) -> dict:
-    """Return guard B1: RMS SE and whether it exceeds 0.05."""
+    """Return the label-noise guard: the RMS SE and if it is more than 0.05.
+
+    The RMS is over ``mask``, or over all states if ``mask`` is None. The
+    output keys are ``rms_se``, ``fires`` and ``n_states``.
+    """
     chosen = se if mask is None else se[mask]
     rms = float(np.sqrt(np.mean(chosen**2))) if chosen.size else np.nan
     return {"rms_se": rms, "fires": bool(rms > GUARD_B1), "n_states": int(chosen.size)}
@@ -248,10 +324,13 @@ def label_noise_guard(se: np.ndarray, mask: np.ndarray | None = None) -> dict:
 def se_ratio_check(
     se_half: np.ndarray, se_full: np.ndarray, mask: np.ndarray
 ) -> dict:
-    """Compare SE at half the draws with SE at all draws (AM-36).
+    """Compare the SE from half of the draws with the SE from all draws.
 
-    Reports the median and RMS ratio over ``mask``; a ratio outside
-    ``[1.2, 1.7]`` marks guard B1 unreliable (sqrt(2) is expected).
+    The SE decreases as one over the square root of the draw count, so the
+    expected ratio is sqrt(2). The function gives the median and the RMS
+    of the ratio over the ``mask`` states with a nonzero ``se_full``. If
+    either value is outside [1.2, 1.7], the label-noise guard is unreliable
+    (key ``b1_unreliable``). With no such state, the guard is unreliable.
     """
     ok = mask & (se_full > 0.0)
     if not ok.any():
@@ -269,22 +348,29 @@ def se_ratio_check(
 
 
 def mean_abs_error(pred: np.ndarray, target: np.ndarray) -> np.ndarray:
-    """Return per-state ``mean_j |pred_ij - target_i|`` for ``pred (n, r)``."""
+    """Return the MAE of each state, ``mean_j |pred_ij - target_i|``.
+
+    ``pred`` has shape ``(n, r)``: ``r`` predictions (rows) for each state.
+    """
     return np.mean(np.abs(pred - target[:, None]), axis=1)
 
 
 def mean_sq_error(pred: np.ndarray, target: np.ndarray) -> np.ndarray:
-    """Return per-state ``mean_j (pred_ij - target_i)^2`` for ``pred (n, r)``."""
+    """Return the MSE of each state, ``mean_j (pred_ij - target_i)^2``.
+
+    ``pred`` has shape ``(n, r)``: ``r`` predictions (rows) for each state.
+    """
     return np.mean((pred - target[:, None]) ** 2, axis=1)
 
 
 def direction_accuracy(
     pred: np.ndarray, target: np.ndarray, delta: float
 ) -> tuple[float, int]:
-    """Return the share of meaningful states whose predicted sign is right.
+    """Return the fraction of meaningful states with the correct sign.
 
     A state is meaningful if ``|target| >= delta``. A predicted shift of
-    exactly 0 counts as wrong.
+    exactly 0 counts as wrong. The second value is the number of meaningful
+    states. With no meaningful state the fraction is NaN.
     """
     meaningful = np.abs(target) >= delta
     count = int(meaningful.sum())
@@ -295,15 +381,20 @@ def direction_accuracy(
 
 
 def three_class(values: np.ndarray, delta: float) -> np.ndarray:
-    """Return -1 (down, ``<= -delta``), 0 (none) or +1 (up, ``>= delta``)."""
+    """Return the class of each shift: -1 down, 0 none, or +1 up.
+
+    A shift is down if it is ``<= -delta`` and up if it is ``>= delta``.
+    """
     return np.where(values >= delta, 1, np.where(values <= -delta, -1, 0))
 
 
 def macro_f1(true: np.ndarray, pred: np.ndarray) -> tuple[float, int]:
-    """Return the macro F1 over classes (-1, 0, 1) and the classes left out.
+    """Return the macro F1 over the classes -1, 0, 1 and the classes left out.
 
-    A class with no true member has no recall and is left out of the mean; its
-    number is returned. A class with true members and no hit scores 0.
+    The macro F1 is the mean of the F1 score of each class. A class with no
+    true member has no recall, so the mean leaves it out. The second value
+    is the number of classes left out. A class with true members and no
+    correct prediction scores 0. With no class left, the F1 is NaN.
     """
     scores = []
     for label in (-1, 0, 1):
@@ -320,18 +411,24 @@ def macro_f1(true: np.ndarray, pred: np.ndarray) -> tuple[float, int]:
 def switch_flags(
     w_base: np.ndarray, w_mod: np.ndarray, delta: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return which states switch preference, and which sit on a tie.
+    """Return the states that switch forecaster, and the states with a tie.
 
-    The preferred forecaster is CP above 0.5 and PLP below. A state switches if
-    the preference flips and ``|w_mod - w_base| >= delta``. A tie is a weight of
-    exactly 0.5 in either condition; it never counts as a flip.
+    The preferred forecaster is CP if the weight is above 0.5, and PLP if it
+    is below. A state *switches* if the preference changes and
+    ``|w_mod - w_base| >= delta``. A *tie* is a weight of exactly 0.5 in
+    either condition. A tie never counts as a change of preference.
     """
     flips = ((w_base > 0.5) & (w_mod < 0.5)) | ((w_base < 0.5) & (w_mod > 0.5))
     return flips & (np.abs(w_mod - w_base) >= delta), (w_base == 0.5) | (w_mod == 0.5)
 
 
 def switch_scores(true: np.ndarray, pred: np.ndarray) -> dict[str, float]:
-    """Return the F1 of the switch class and the balanced accuracy."""
+    """Return the F1 of the switch class and the balanced accuracy.
+
+    The balanced accuracy is the mean of the recall and the specificity.
+    Each score is NaN if it is not defined: F1 with no true and no predicted
+    switch, balanced accuracy if all states are of one class.
+    """
     hits = int(np.sum(true & pred))
     denominator = int(true.sum() + pred.sum())
     f1 = 2.0 * hits / denominator if denominator else float("nan")
@@ -351,26 +448,25 @@ def shift_metrics(
     targets: ShiftTargets,
     delta: float = DELTA,
 ) -> dict[str, object]:
-    """Return the per-state errors and the classification scores of one row.
+    """Return the errors and the classification scores of one predictor.
 
     Parameters
     ----------
-    pred_shift : np.ndarray
-        Predicted shift per state and draw ``(n, r)``.
-    pred_base : np.ndarray
-        Predicted baseline weight ``(n, r)``, used for switches only.
+    pred_shift, pred_base : np.ndarray
+        Predicted shift and baseline weight of each state and draw ``(n, r)``.
+        Only the switches use the baseline weight, clipped to [0, 1].
     targets : ShiftTargets
         Oracle labels of the same states.
     delta : float
-        Meaningful shift.
+        Smallest meaningful shift (dimensionless).
 
     Returns
     -------
     dict
-        ``mae`` and ``mse`` per state, ``direction`` (accuracy, count),
-        ``f1`` (macro, classes left out), ``switch`` (F1, balanced accuracy)
-        and the predicted ``switch_flags``. Classification uses the mean over
-        the draws of a state.
+        ``mae`` and ``mse`` of each state. From the mean over the draws:
+        ``direction`` (accuracy, count), ``f1`` (macro F1, classes left out),
+        ``switch`` (F1, balanced accuracy), the predicted ``switch_flags``
+        and the ``classes``.
     """
     mean_shift = pred_shift.mean(axis=1)
     weight = np.clip(pred_base.mean(axis=1), 0.0, 1.0)
@@ -390,26 +486,24 @@ def shift_metrics(
 
 @dataclass
 class ShiftData:
-    """Everything the analysis of one (system, modification, horizon) needs.
+    """Hold the data of one analysis: a system, a modification and a horizon.
 
     Attributes
     ----------
     targets : ShiftTargets
-        Labels of all states.
+        Labels of all states, training and test.
     se : np.ndarray
-        Paired jackknife SE of ``delta_w`` per state.
+        Paired jackknife SE of ``delta_w`` of each state (dimensionless).
     se_half : np.ndarray or None
-        The same at half the draws (AM-36).
-    is_test : np.ndarray
-        Test-state mask.
-    order : np.ndarray
-        Time index of each state.
+        The same SE from the first half of the draw groups.
+    is_test, order : np.ndarray
+        True for a test state, and the time index of each state.
     inputs : dict[str, np.ndarray]
-        Input sets ``(n, r, p)``, keys from ``INPUT_SETS``.
+        Predictor inputs ``(n, r, p)``, ``p`` features, keys ``INPUT_SETS``.
     seed_id : str
-        Development seed id, for the label.
+        Development seed ID, for the label.
     fraction : float
-        Share of the training states used, the earliest in time order.
+        Fraction of the training states to use, the earliest in time order.
     """
 
     targets: ShiftTargets
@@ -423,7 +517,7 @@ class ShiftData:
 
 
 def train_mask(data: ShiftData) -> np.ndarray:
-    """Return the training states: non-test, the earliest ``fraction`` of them."""
+    """Return a mask of the earliest ``fraction`` of the non-test states."""
     mask = ~data.is_test
     if data.fraction >= 1.0:
         return mask
@@ -437,11 +531,13 @@ def train_mask(data: ShiftData) -> np.ndarray:
 def transfer_data(
     sources: Sequence[ShiftData], target: ShiftData, recalibration: int = 0
 ) -> ShiftData:
-    """Train on ``sources`` and the first ``recalibration`` states of ``target``.
+    """Return data that trains on ``sources`` and tests on ``target``.
 
-    The rows are the sources' non-test states, the target's earliest
-    ``recalibration`` non-test states (time order), then the target's test
-    states, which are the only test rows. Each part keeps its own time order.
+    The training rows are the non-test states of each source, then the
+    earliest ``recalibration`` non-test states of ``target`` in time order.
+    The test rows are the test states of ``target``, and only those. Each
+    part keeps its own time order. An offset on ``order`` puts each part
+    after the previous part.
     """
     rows = np.nonzero(~target.is_test)[0]
     chosen = np.zeros_like(target.is_test)
@@ -472,11 +568,13 @@ def transfer_data(
 
 
 def shift_jobs(data: ShiftData, name: str) -> dict[str, ctb.FitJob]:
-    """Return the shift job and the baseline-weight job of one input set.
+    """Return the shift fit job and the baseline-weight fit job of one input.
 
-    The shift job minimizes squared loss on ``delta_w``. The baseline job
-    follows the phase J allocation fit: target ``u_base``, weight
-    ``kappa / mean kappa`` and the ``kappa_excess`` loss.
+    The shift job minimizes the squared loss on ``delta_w``. The baseline
+    job has the form of the allocation fit of the Phase J contribution
+    study (ROADMAP.md, section 10). Its target is ``u_base``, its sample
+    weight is ``kappa / mean(kappa)``, and its loss is ``kappa_excess``.
+    That loss is the excess MSE of a weight over ``w*``, from Theorem P1.
     """
     train, test = train_mask(data), data.is_test
     x_train, x_test = data.inputs[name][train], data.inputs[name][test]
@@ -497,12 +595,15 @@ def shift_jobs(data: ShiftData, name: str) -> dict[str, ctb.FitJob]:
 
 
 def assert_matched(first: ctb.FitJob, second: ctb.FitJob) -> None:
-    """Raise unless two jobs share states, order, weights, domain and target (A5).
+    """Make sure that two fit jobs differ only in their inputs.
+
+    Matched jobs have the same task, loss, training states, time order,
+    sample weights, domain and target.
 
     Raises
     ------
     ValueError
-        On any difference other than the inputs.
+        If the jobs differ in anything other than the inputs.
     """
     same = (
         first.task == second.task
@@ -526,7 +627,11 @@ def assert_matched(first: ctb.FitJob, second: ctb.FitJob) -> None:
 def _fit_rows(
     data: ShiftData, learner: ctb.Learner
 ) -> tuple[dict[str, dict[str, np.ndarray]], dict[str, object]]:
-    """Fit every input set and return predictions and the learner record."""
+    """Fit every input set and return the predictions and the learner record.
+
+    The record holds the chosen settings, the failed jobs, the count of
+    failed folds, and the count of baseline predictions outside [0, 1].
+    """
     predictions: dict[str, dict[str, np.ndarray]] = {}
     record = {"settings": {}, "failed": [], "folds_failed": 0, "base_clips": 0}
     jobs = {name: shift_jobs(data, name) for name in data.inputs}
@@ -549,6 +654,7 @@ def _fit_rows(
 
 
 def _constant_rows(data: ShiftData) -> dict[str, np.ndarray]:
+    """Return the constant predictor: the training means of dw* and w_base."""
     train, test = train_mask(data), data.is_test
     width = data.inputs["lpc"].shape[1]
     size = (int(test.sum()), width)
@@ -562,6 +668,11 @@ def _masked_ratio(
     numerator: np.ndarray, denominator: np.ndarray, mask: np.ndarray,
     indices: np.ndarray | None,
 ) -> np.ndarray | float:
+    """Return the ratio of the masked sums, on all states or per resample.
+
+    If ``indices`` is None, return one float. Otherwise return one ratio for
+    each row of ``indices`` (one bootstrap resample).
+    """
     if indices is None:
         return float(np.sum(mask * numerator) / np.sum(mask * denominator))
     top = np.sum((mask * numerator)[indices], axis=1)
@@ -573,7 +684,11 @@ def _ratio_row(
     numerator: np.ndarray, denominator: np.ndarray, mask: np.ndarray,
     indices: np.ndarray, n_states: int, guarded: bool,
 ) -> dict[str, object]:
-    """Return a ratio of masked means, its interval and its wording."""
+    """Return a ratio of masked means, its interval, reading and wording.
+
+    If ``guarded`` is True, the label-noise guard fired. Then the reading is
+    "undetermined" with the reason "label noise".
+    """
     value = _masked_ratio(numerator, denominator, mask, None)
     draws = _masked_ratio(numerator, denominator, mask, indices)
     lower, upper, failed = percentile_interval(np.asarray(draws), LEVEL)
@@ -589,6 +704,13 @@ def _ratio_row(
 def _difference_row(
     values: Callable[[np.ndarray], float], indices: np.ndarray, point: float
 ) -> dict[str, object]:
+    """Return a difference, its bootstrap interval and its reading.
+
+    ``values`` maps one resample of indices to the difference. The reading
+    is "LPC higher" if the interval is above 0, "LPC lower" if it is below
+    0, "no difference shown" if it contains 0, and "undetermined" if a bound
+    is not finite.
+    """
     draws = np.array([values(index) for index in indices])
     lower, upper, failed = percentile_interval(draws, LEVEL)
     if not (np.isfinite(lower) and np.isfinite(upper)):
@@ -608,24 +730,25 @@ def _difference_row(
 def handling_record(
     counters: Mapping[str, np.ndarray], targets: ShiftTargets, delta: float
 ) -> dict[str, object]:
-    """Return the handling counts of one analysis (A8).
+    """Return the counts of each clip, replacement and flag of one analysis.
 
     Parameters
     ----------
     counters : mapping
-        ``handled_base`` and ``handled_mod`` ``(n, len(DRAW_COUNTERS))``
-        and ``clip_base`` and ``clip_mod`` ``(len(ENTRY_COUNTERS),)``, each
-        summed over the groups.
+        ``handled_base`` and ``handled_mod`` ``(n, len(DRAW_COUNTERS))``,
+        and ``clip_base`` and ``clip_mod`` ``(len(ENTRY_COUNTERS),)``. Each
+        is a sum over the draw groups.
     targets : ShiftTargets
         The labels.
     delta : float
-        Meaningful shift, for the tie and switch counts.
+        Smallest meaningful shift, for the switch rule of the tie count.
 
     Returns
     -------
     dict
-        Totals of every draw counter and clip entry per condition, the clip
-        category counts, the degeneracy flags and the ties.
+        For each condition, the total of each draw counter and each clip
+        entry. Also the clip category counts, the degeneracy flags, the
+        states under ``KAPPA_FLOOR`` and the ties.
     """
     record: dict[str, object] = {}
     for tag in ("base", "mod"):
@@ -651,6 +774,7 @@ def handling_record(
 
 
 def _subset_rows(data: ShiftData) -> dict[str, np.ndarray]:
+    """Return masks of the test states: all, the II category, and unflagged."""
     test = data.is_test
     return {
         "all": np.ones(int(test.sum()), dtype=bool),
@@ -669,31 +793,33 @@ def analyze_shift(
     counters: Mapping[str, np.ndarray] | None = None,
     draws_out: dict[str, np.ndarray] | None = None,
 ) -> dict[str, object]:
-    """Fit matched predictors of ``dw*`` and read them (no verdict).
+    """Fit matched predictors of ``dw*``, score them, and read the scores.
+
+    A ratio reads "undetermined" if the label-noise guard fires (MAE only),
+    or if fewer than ``MIN_MEANINGFUL`` test states have a meaningful shift.
 
     Parameters
     ----------
     data : ShiftData
         States of one system, modification and horizon.
     learner : Learner
-        The matched learner (grid and folds shared by every row).
+        The learner of every predictor, with one grid and one fold split.
     rng_factory : callable
-        Returns a fresh generator for the bootstrap, so every row of every
-        call shares one index set.
+        Returns a new bootstrap generator, so all rows share one index set.
     delta : float
-        Primary meaningful shift; ``SENSITIVITY_DELTAS`` are also read.
+        Primary meaningful shift. The ``SENSITIVITY_DELTAS`` are also read.
     resamples, block : int
-        Moving-block bootstrap size and block length, in test states.
+        Moving-block bootstrap size, and block length in test states.
     counters : mapping, optional
         Inputs of ``handling_record``.
     draws_out : dict, optional
-        Receives the resampled primary ratio under ``"primary"``.
+        If given, receives the resampled primary ratio under ``"primary"``.
 
     Returns
     -------
     dict
-        Label, guards, rows, readings and handling. The primary contrast is
-        ``ratio_emp_lpc`` (MAE of the empirical row over the LPC row).
+        Label, guards, rows, readings and handling. The primary ratio
+        ``mae_empirical_over_lpc`` is MAE(empirical) / MAE(LPC).
     """
     test = data.is_test
     targets = ShiftTargets(*(getattr(data.targets, f)[test] for f in ShiftTargets.__dataclass_fields__))
@@ -746,6 +872,7 @@ def analyze_shift(
         )
     readings: dict[str, object] = {}
     for tag, mask in subsets.items():
+        # The unflagged subset is a sensitivity row only if a state is flagged.
         if tag == "unflagged" and not targets.flagged.any():
             continue
         weights = mask.astype(float)
@@ -777,10 +904,12 @@ def _delta_rows(
     indices: np.ndarray,
     primary: float,
 ) -> dict[str, object]:
-    """Return LPC-minus-rival differences of the classification scores.
+    """Return the classification scores of LPC minus those of each rival.
 
-    One block per delta (the primary and the sensitivity values). Each
-    difference has a paired bootstrap interval from the shared ``indices``.
+    The result has one block for each meaningful-shift threshold: the
+    primary value and the ``SENSITIVITY_DELTAS``. Each difference has a
+    paired bootstrap interval from the shared ``indices``. A switch score
+    with fewer than ``MIN_SWITCHES`` true switches reads "undetermined".
     """
     mean_shift = {n: p["shift"].mean(axis=1) for n, p in rows.items()}
     weight = {n: np.clip(p["base"].mean(axis=1), 0.0, 1.0) for n, p in rows.items()}
@@ -797,6 +926,7 @@ def _delta_rows(
         n_switch = int(true_switch.sum())
 
         def score(name: str, stat: str, index: np.ndarray) -> float:
+            """Return score ``stat`` of predictor ``name`` on ``index``."""
             if stat == "direction":
                 return direction_accuracy(
                     mean_shift[name][index], targets.delta_w[index], delta
@@ -822,7 +952,10 @@ def _delta_rows(
 
 
 def _plain(value: object) -> object:
-    """Return a JSON-ready copy: arrays and NumPy scalars become Python values."""
+    """Return a copy for JSON: arrays and NumPy scalars become Python values.
+
+    A float that is not finite becomes None, because JSON has no NaN.
+    """
     if isinstance(value, dict):
         return {str(k): _plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -839,6 +972,11 @@ def _plain(value: object) -> object:
 def load_condition(
     root: Path, seed_id: str, system: str, spec: CellSpec
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """Return the deployable and the oracle arrays of one stored condition.
+
+    ``spec`` gives the noise level, library size and variant. The system of
+    ``spec`` is replaced by ``system``.
+    """
     directory = store.cell_directory(
         root, seed_id, system,
         CellSpec(system, spec.noise, spec.size, spec.variant).label,
@@ -847,6 +985,7 @@ def load_condition(
 
 
 def _moments(oracle: Mapping[str, np.ndarray], column: int) -> PairMoments:
+    """Return the group moments ``(n, G)`` at one horizon column."""
     return PairMoments(
         oracle["oracle_sq_cp"][:, :, column],
         oracle["oracle_sq_plp"][:, :, column],
@@ -855,6 +994,7 @@ def _moments(oracle: Mapping[str, np.ndarray], column: int) -> PairMoments:
 
 
 def _first(moments: PairMoments, count: int) -> PairMoments:
+    """Return the moments of the first ``count`` draw groups."""
     return PairMoments(
         moments.sq_cp[:, :count], moments.sq_plp[:, :count], moments.cross[:, :count]
     )
@@ -869,7 +1009,12 @@ def shift_data(
     inputs: dict[str, np.ndarray],
     fraction: float = 1.0,
 ) -> tuple[ShiftData, dict[str, np.ndarray]]:
-    """Return the shift data of one horizon column and the handling counters."""
+    """Return the shift data of one horizon column and the handling counters.
+
+    ``base_dep`` is the deployable data of the baseline cell. ``base_ora``
+    and ``mod_ora`` are the oracle data of the two conditions. The half-draw
+    SE uses the first half of the groups, and at least 2 groups.
+    """
     base_groups = _moments(base_ora, column)
     mod_groups = _moments(mod_ora, column)
     targets = shift_targets(combine_moments(base_groups), combine_moments(mod_groups))
@@ -894,7 +1039,7 @@ def shift_data(
 
 
 def condition_inputs(base_dep: Mapping[str, np.ndarray], base_ora: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
-    """Return the four input sets of a base cell."""
+    """Return the four input sets of ``INPUT_SETS`` from the baseline cell."""
     return {
         "lpc": base_dep["profile_deployable"],
         "empirical": base_dep["delay_eval"],
@@ -913,40 +1058,53 @@ def run(
     resamples: int = RESAMPLES,
     grid: tuple[ctb.Setting, ...] = ctb.GRID,
 ) -> dict[str, object]:
-    """Analyze the stored T5c cells of one seed and write the readings.
+    """Analyze the stored shift-test cells of one seed and write the readings.
 
-    Reads ``<out_dir>/<seed_id>/<system>/<cell>/`` of the baseline and the two
-    modified conditions of ``MODIFICATIONS``. Cell keys (the driver writes
-    them): ``deployable.npz`` holds ``state_index``, ``is_test``,
-    ``profile_deployable`` ``(n, E, 4)`` and ``delay_eval`` ``(n, E, p)`` in the
-    baseline cell; ``oracle.npz`` holds ``oracle_sq_cp``, ``oracle_sq_plp`` and
-    ``oracle_cross`` ``(n, G, nH)``, ``oracle_horizons``, ``oracle_handled``
-    ``(n, K)`` (summed over the groups), ``oracle_clip_entries`` ``(3,)`` and
-    ``profile_oracle`` ``(n, r, 4)`` (repeated over the draws). The key table
-    is in the docstring of ``lpcstudy.rq5.driver``.
+    The function reads the cells ``<out_dir>/<seed_id>/<system>/<cell>/`` of
+    the baseline and of the two modified conditions of ``MODIFICATIONS``.
+    ``lpcstudy.rq5.driver`` writes them, and its docstring has the key table.
+    The keys that this function uses are:
+
+    * ``deployable.npz`` of the baseline cell: ``state_index``, ``is_test``,
+      ``profile_deployable`` ``(n, E, 4)`` and ``delay_eval`` ``(n, E, p)``.
+    * ``oracle.npz``: ``oracle_sq_cp``, ``oracle_sq_plp`` and
+      ``oracle_cross`` ``(n, G, nH)``, ``oracle_horizons``,
+      ``oracle_handled`` ``(n, K)`` (sum over the groups),
+      ``oracle_clip_entries`` ``(3,)``, and ``profile_oracle`` ``(n, r, 4)``
+      (the same for each draw).
+
+    Here ``E`` is the number of evaluation draws, ``p`` the delay-vector
+    length, ``nH`` the number of horizons and ``K`` ``len(DRAW_COUNTERS)``.
 
     Parameters
     ----------
     spec : RQ5Spec
         Names the systems and the allowed stages.
     seed_id : str
-        A development id passed by ``lpcstudy.rq5.guard``.
+        A development seed ID, as checked by ``lpcstudy.rq5.guard``.
     stage : str
         One of ``spec.stages``.
     out_dir : Path
-        Store root; the result goes to ``<out_dir>/<seed_id>/t5c_analysis.json``.
+        Store root. The result goes to
+        ``<out_dir>/<seed_id>/t5c_analysis.json``.
     resamples : int
         Bootstrap size (2000 for a reported result).
     grid : tuple[Setting, ...]
-        Learner grid.
+        Hyperparameter grid of the learner.
 
     Returns
     -------
     dict
-        The record that was written. If ``out_dir/overrides.json`` exists, one
-        seed is read at the condition it names (``rq5.variation``) and the
-        primary summary is returned.
+        The record that the function wrote. If ``out_dir/overrides.json``
+        exists, ``rq5.variation`` reads the seed at the condition that the
+        file names, and the function returns the primary summary.
+
+    Raises
+    ------
+    FileExistsError
+        If the result file exists already.
     """
+    # Import here: rq5.variation imports this module (circular import).
     from lpcstudy.rq5 import variation
 
     seed = spec.check(seed_id, stage)
@@ -977,7 +1135,10 @@ def run(
                     base_dep, base_ora, mod_ora, column, seed_id, inputs
                 )
 
+                # Same labels each time, so every horizon and modification
+                # uses the same bootstrap indices.
                 def factory() -> np.random.Generator:
+                    """Return the bootstrap generator of this system."""
                     return make_rng(seed, system, "bootstrap", "rq5-t5c")
 
                 per_horizon[str(int(horizon))] = analyze_shift(

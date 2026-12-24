@@ -1,30 +1,25 @@
-"""Forecast ensembles: CP and PLP forecasts over observation-noise draws.
+"""Issue CP and PLP forecasts over many draws of the observation noise.
 
-The study compares an analog forecaster (CP) with a physics-based forecaster
-(PLP). Observations are noisy, so for every sampled state ``s_t`` we repeat
-the experiment under many noise realizations ("draws") ``r``. The query delay
-vector (a short window of past observations) is
-``X_t^{(r)} = G(s_t) + rho * z^{(r)}``, where ``rho`` is the noise level and
-``z`` is standard normal. From it:
+The study design is docs/study/proposal_and_methods_v3.md (v3). *CP* is the
+analog forecaster (context parroting). It copies the future of the nearest
+past delay vector. *PLP* is the physics-based forecaster (latent-state
+propagation). It estimates the hidden state, then integrates the known
+equations. A *state* ``s_t`` is a start point of a forecast on the
+trajectory. A *draw* ``r`` is one realization of the observation noise.
 
-* CP finds the closest analog(s) ``i*`` among the admissible library indices
-  and copies their (noisy) futures; the analog's latent state is
-  ``a^{(r)} = s_{i*}``.
-* PLP estimates the state ``s_hat^{(r)} = psi(X_t^{(r)})`` and integrates the
-  model forward.
+A *delay vector* is a short window of past observations. The noisy query
+of draw ``r`` is ``X_t^(r) = G(s_t) + rho * z^(r)``. Here ``G(s_t)`` is the
+clean delay vector, ``rho`` is the noise level (fraction of sigma_x), and
+``z`` is standard normal. CP finds the nearest analog ``i*`` in the library
+and copies its noisy future. Its latent state is ``a^(r) = s_(i*)``. PLP
+estimates the state ``s_hat^(r) = psi(X_t^(r))`` and integrates the model.
 
-Errors are measured against the noise-free truth ``h(Phi^H s_t)`` and clipped
-at ``ERROR_CLIP`` (in units of ``sigma_x``), so that a rare blow-up of an
-off-attractor estimate cannot dominate a second moment. Every clip or
-replacement is counted (PRIME.4) and reported, never done silently.
-
-The oracle quantities need only the per-state first and second moments over
-draws, which are accumulated chunk by chunk to save memory.
-
-This module is fed by ``data`` (the system context), ``embedding``,
-``dynamics`` and ``estimation``. It feeds ``pipeline`` (which builds the
-cells), ``oracle`` and ``allocation`` (which use the moments), and
-``validation`` and ``clip_sensitivity``.
+The CP and PLP errors ``e_C`` and ``e_P`` are against the noise-free truth.
+They are clipped at ``ERROR_CLIP``, and each clip or replacement is counted
+and reported. The oracle needs only the first and second moments of each
+state over the draws, which this module sums chunk by chunk. The callers
+are ``pipeline``, ``oracle``, ``allocation``, ``validation`` and
+``clip_sensitivity``.
 """
 
 from __future__ import annotations
@@ -48,20 +43,24 @@ from .embedding import delay_vectors
 from .estimation import StateEstimator
 
 ERROR_CLIP: float = 10.0
+"""Clip level of a forecast error (units of sigma_x).
+
+The clip keeps a rare blow-up of an off-attractor estimate from dominating
+a second moment. The clip is part of the estimand (v3, section 4).
+"""
 
 THREADS_DEFAULT: int = 4
-"""Worker threads of a k-d tree query when ``LPC_THREADS`` is unset."""
+"""Worker threads of a k-d tree query when ``LPC_THREADS`` is not set."""
 
 
 def worker_count() -> int:
     """Return the number of worker threads for k-d tree queries.
 
-    The number comes from the environment variable ``LPC_THREADS``, the same
-    cap that the wrappers ``tools/run_tests.sh`` and ``tools/run_preset.sh``
-    export (DEF-0012, RSRC.11). It must be an integer from 1 to 99 and is read
-    at each call. Unset or empty means 4, as the shell expression
-    ``${LPC_THREADS:-4}`` does there. The worker count changes the speed of a
-    query and no value it returns.
+    The number comes from the environment variable ``LPC_THREADS``. The
+    wrappers ``tools/run_tests.sh`` and ``tools/run_preset.sh`` export the
+    same thread cap. The function reads the variable at each call. If it is
+    not set or empty, the count is 4, as ``${LPC_THREADS:-4}`` in the
+    wrappers. The count changes the speed of a query, not its values.
 
     Returns
     -------
@@ -71,8 +70,8 @@ def worker_count() -> int:
     Raises
     ------
     ValueError
-        If ``LPC_THREADS`` is set and is not an integer from 1 to 99 (there is
-        no fallback, PRIME.4).
+        If ``LPC_THREADS`` is set and is not an integer from 1 to 99. There
+        is no fallback value.
     """
     text = os.environ.get("LPC_THREADS", "")
     if text == "":
@@ -94,17 +93,17 @@ DRAW_COUNTERS: tuple[str, ...] = (
     "lm_nonfinite_cost",
     "lm_nonfinite_jacobian",
 )
-"""Names of the columns of the per-state ``handled`` array (DEF-0001).
+"""Names of the columns of the ``handled`` array, one row for each state.
 
-Each column counts (state, draw) pairs and does not change when we keep only
-some of the states *or* only some of the horizons (D1 of the mathematics
-review, option (b)). The first four are horizon-free (an estimate, or the
-gains of an estimate). The next two are taken at ``H_ref``, which every
-horizon set contains. Only ``evaluation_draws`` fills the ``gain_*`` columns.
-The last two (WU-0005.4, S3 and S4 of DEF-0001) are horizon-free, one per
-estimate: the Levenberg-Marquardt loop (the iterative state-estimation
-refinement) met a non-finite cost, or zeroed a non-finite Jacobian entry, at
-least once.
+Each column counts (state, draw) pairs. A column does not change when a
+caller keeps only some states or only some horizons. The first four columns
+do not depend on the horizon: they count events of an estimate or of its
+gains. The next two are taken at the reference horizon ``H_ref``, which
+every horizon set contains. Only ``evaluation_draws`` fills the ``gain_*``
+columns. The last two do not depend on the horizon. They count the
+estimates where the Levenberg-Marquardt refinement of the state estimate
+met a non-finite cost, or set a non-finite Jacobian entry to zero, at least
+one time.
 """
 
 ENTRY_COUNTERS: tuple[str, ...] = (
@@ -112,27 +111,31 @@ ENTRY_COUNTERS: tuple[str, ...] = (
     "error_clips_plp",
     "error_clips_nonfinite",
 )
-"""Totals over (state, draw, horizon) error entries.
+"""Names of the totals over the (state, draw, horizon) error entries.
 
-They depend on the horizon set, so they are not columns of ``handled``, and
-every subset of states or horizons drops them (``clip_entries``).
+The totals depend on the horizon set, so they are not columns of
+``handled``. Each subset of states or horizons drops them
+(``clip_entries``).
 """
 
 DRAW_COLUMN: dict[str, int] = {name: i for i, name in enumerate(DRAW_COUNTERS)}
+"""Column index in ``handled`` of each name in ``DRAW_COUNTERS``."""
 
 
 @dataclass(frozen=True)
 class ClipMasks:
-    """Which error entries ``clip_errors`` clipped, judged on the raw values.
+    """Hold the error entries that ``clip_errors`` clipped.
+
+    The masks use the errors before the clip.
 
     Attributes
     ----------
     cp, plp, nonfinite : np.ndarray
-        Boolean arrays shaped like the errors. ``cp``: a CP error with
-        ``|e| > clip``. ``plp``: a finite PLP error with ``|e| > clip``.
-        ``nonfinite``: a PLP error that is NaN or infinite (replaced by
-        ``+clip`` for NaN and +inf, and by ``-clip`` for -inf). The three are
-        disjoint, and an error of exactly ``+-clip`` is in none of them.
+        Boolean arrays with the shape of the errors. ``cp`` marks a CP error
+        with ``|e| > clip``. ``plp`` marks a finite PLP error with
+        ``|e| > clip``. ``nonfinite`` marks a PLP error that is NaN or
+        infinite. NaN and +inf become ``+clip``, -inf becomes ``-clip``. The
+        three masks are disjoint. An error of exactly ``+-clip`` is in none.
     """
 
     cp: np.ndarray
@@ -158,27 +161,29 @@ def clip_errors(
 ) -> tuple[np.ndarray, np.ndarray, ClipMasks]:
     """Return the errors against the noise-free truth, clipped and counted.
 
-    The CP error is ``np.clip`` of ``cp - truth``. The PLP error is
-    ``nan_to_num`` (NaN and +inf become ``+clip``, -inf becomes ``-clip``) and
-    then ``np.clip``. A NaN CP error is not clipped (``np.clip`` keeps it) and
-    so is not counted; it propagates visibly. The clip is part of the estimand
-    (v3 section 4), so the counts are reported, not acted on (E1 to E3).
+    The CP error is ``np.clip`` of ``cp - truth``. For the PLP error,
+    ``nan_to_num`` first sets NaN and +inf to ``+clip`` and -inf to
+    ``-clip``, then ``np.clip`` applies. ``np.clip`` keeps a NaN CP error,
+    so it is not counted and stays visible downstream. The clip is part of
+    the estimand (v3, section 4), so the counts are reported only.
 
     Parameters
     ----------
     cp, plp : np.ndarray
-        Forecasts, shape ``(n, M, nH)``.
+        Forecasts, shape ``(n, M, nH)``: ``n`` states, ``M`` draws and
+        ``nH`` horizons (units of sigma_x).
     truth : np.ndarray
-        Noise-free truth, broadcastable to the forecasts (``(n, 1, nH)``).
+        Noise-free truth, with a shape that broadcasts to the forecasts,
+        such as ``(n, 1, nH)`` (units of sigma_x).
     clip : float, optional
-        Clip level in units of ``sigma_x``.
+        Clip level (units of sigma_x).
 
     Returns
     -------
     cp_err, plp_err : np.ndarray
-        Clipped errors.
+        Clipped errors (units of sigma_x).
     masks : ClipMasks
-        The entries that were clipped, judged on the values before clipping.
+        The clipped entries, found from the errors before the clip.
     """
     cp_raw = cp - truth
     plp_raw = plp - truth
@@ -196,17 +201,17 @@ def clip_errors(
 
 @dataclass
 class AnalogLibrary:
-    """Nearest-neighbor search over the delay vectors of the analog library.
+    """Hold the nearest-neighbor search over the library delay vectors.
 
-    The library is a long noisy trajectory. CP looks up the library vector
-    closest to the query and copies what happened next.
+    The library is a long noisy trajectory. CP finds the library vector
+    nearest to the query and copies the observations after it.
 
     Attributes
     ----------
     indices : np.ndarray
-        Admissible library time indices.
+        Admissible library time indices (steps).
     noisy_series : np.ndarray
-        Noisy normalized library observations.
+        Noisy normalized library observations (units of sigma_x).
     tree : cKDTree
         Search tree over the admissible delay vectors.
     """
@@ -226,12 +231,12 @@ class AnalogLibrary:
         ctx : SystemContext
             System context.
         noise : float
-            Observation-noise level (fraction of ``sigma_x``).
+            Observation-noise level (fraction of sigma_x).
         size : int
-            Library size ``n_lib`` (the first ``n_lib`` admissible points;
-            libraries are nested across sizes).
+            Library size ``n_lib``: the first ``n_lib`` admissible points.
+            So a smaller library is a part of each larger library.
         horizon_max : int
-            Largest forecast horizon.
+            Largest forecast horizon (steps).
 
         Returns
         -------
@@ -249,13 +254,14 @@ class AnalogLibrary:
         Parameters
         ----------
         lib_idx : np.ndarray
-            Library time indices, shape ``(n, k)``.
+            Library time indices, shape ``(n, k)``: ``n`` queries and ``k``
+            analogs.
 
         Returns
         -------
         np.ndarray
-            Mean over the ``k`` analogs of the delay vector, per query, shape
-            ``(n, D)``.
+            Mean delay vector of the ``k`` analogs of each query, shape
+            ``(n, D)`` for the embedding dimension ``D``.
         """
         return self.tree.data[lib_idx - self.indices[0]].mean(axis=1)
 
@@ -267,14 +273,16 @@ class AnalogLibrary:
         Parameters
         ----------
         vectors : np.ndarray
-            Query delay vectors, shape ``(n, D)``.
+            Query delay vectors, shape ``(n, D)``: ``n`` queries, embedding
+            dimension ``D``.
         n_analogs : int
             Number of analogs ``k``.
 
         Returns
         -------
         tuple[np.ndarray, np.ndarray]
-            Time indices ``(n, k)`` and distances ``(n, k)``.
+            Time indices (steps) and distances (units of sigma_x), each of
+            shape ``(n, k)``.
         """
         dist, pos = self.tree.query(
             vectors, k=n_analogs, workers=worker_count()
@@ -286,21 +294,23 @@ class AnalogLibrary:
 
 @dataclass
 class ForecastSetup:
-    """Everything needed to issue CP and PLP forecasts at one noise level.
+    """Hold the inputs of the CP and PLP forecasts at one noise level.
+
+    The two private fields cache the compiled functions by step count.
 
     Attributes
     ----------
     ctx : SystemContext
         System context.
     noise : float
-        Observation-noise level ``rho``.
+        Observation-noise level ``rho`` (fraction of sigma_x).
     estimator : StateEstimator
-        State estimator ``psi`` (a learned initial guess plus model
-        refinement).
+        State estimator ``psi``: a learned initial guess, then a refinement
+        with the model.
     model_step : Callable
-        Flow map used by PLP (the nominal or a misspecified model).
+        Flow map of PLP: the nominal model or a misspecified model.
     n_analogs : int
-        Number of analogs averaged by CP (``k``).
+        Number ``k`` of analogs that CP averages.
     """
 
     ctx: SystemContext
@@ -312,7 +322,11 @@ class ForecastSetup:
     _amp: dict[int, Callable] = field(default_factory=dict, repr=False)
 
     def paths(self, n_steps: int) -> Callable:
-        """Return the compiled PLP observation-path function for ``n_steps``."""
+        """Return the compiled function of the PLP observation path.
+
+        The path has ``n_steps`` steps. The function is compiled at the
+        first call and cached.
+        """
         if n_steps not in self._paths:
             self._paths[n_steps] = make_observation_paths(
                 self.model_step,
@@ -324,10 +338,12 @@ class ForecastSetup:
         return self._paths[n_steps]
 
     def amplification(self, n_steps: int) -> Callable:
-        """Return the compiled model amplification ``g_H`` function.
+        """Return the compiled function of the model amplification ``g_H``.
 
-        The amplification measures how much the model stretches a small error
-        in the state. It gives the deployable growth proxies.
+        The amplification is the factor by which the model stretches a small
+        error in the state over ``H`` steps (dimensionless). It gives the
+        deployable growth proxies. The function covers ``n_steps`` steps and
+        is cached.
         """
         if n_steps not in self._amp:
             self._amp[n_steps] = make_amplification(
@@ -342,43 +358,44 @@ class ForecastSetup:
 
 @dataclass
 class DrawBatch:
-    """Per-draw forecasts for a chunk of states.
+    """Hold the forecasts of each draw for a chunk of states.
+
+    Shapes use ``n`` states, ``M`` draws, ``nH`` horizons, the embedding
+    dimension ``D`` and the state dimension ``m``. *Whitened* coordinates
+    give each state component unit variance.
 
     Attributes
     ----------
     cp_err, plp_err : np.ndarray
-        Errors against the noise-free truth, shape ``(n, M, nH)``.
+        Errors against the noise-free truth, ``(n, M, nH)`` (sigma_x).
     analog_seed_sq, est_seed_sq : np.ndarray
-        Squared whitened seeds ``||a - s||^2`` and ``||s_hat - s||^2``, shape
-        ``(n, M)``. (Whitened means rescaled so the state components have unit
-        variance.)
+        Squared whitened seed errors ``||a - s||^2`` and ``||s_hat - s||^2``,
+        ``(n, M)`` (dimensionless).
     distance : np.ndarray
-        Recurrence distance ``R`` (to the nearest analog), shape ``(n, M)``.
-    inputs : np.ndarray
-        Noisy delay vectors, shape ``(n, M, D)``.
+        Recurrence distance ``R`` to the nearest analog, ``(n, M)``.
+    inputs, analog_vecs : np.ndarray
+        Noisy query delay vectors and delay vectors of the retrieved
+        analogs, ``(n, M, D)``.
     est_states : np.ndarray
-        Estimated physical states ``s_hat``, shape ``(n, M, m)``.
+        Estimated physical states ``s_hat``, ``(n, M, m)``.
     est_nu : np.ndarray
-        Observability factor ``nu`` at the estimate, shape ``(n, M)``.
-    analog_vecs : np.ndarray
-        Delay vectors of the retrieved analogs, shape ``(n, M, D)``.
+        Observability factor ``nu`` at the estimate, ``(n, M)``.
     handled : np.ndarray or None
-        Per-state counts of handled (state, draw) pairs, shape
-        ``(n, len(DRAW_COUNTERS))``, int64. The ``gain_*`` columns are 0 here;
-        ``evaluation_draws`` fills them.
+        Counts of handled draws of each state, ``(n, len(DRAW_COUNTERS))``,
+        int64. The ``gain_*`` columns are 0 here. ``evaluation_draws``
+        fills them.
     clip_entries : dict[str, int] or None
-        Totals ``error_clips_cp``, ``_plp`` and ``_nonfinite`` of this batch
-        (``ENTRY_COUNTERS``).
+        The ``ENTRY_COUNTERS`` totals of this batch.
     lm_residual, lm_accepted, lm_late : np.ndarray or None
-        Levenberg-Marquardt diagnostics per estimate, shape ``(n, M)``
-        (WU-0005.4, NVVUQ.10): the final cost, the accepted iterations and the
-        ``late_progress`` flag. ``None`` for batches built by hand.
+        Levenberg-Marquardt diagnostics of each estimate, ``(n, M)``: the
+        final cost, the accepted iterations and the ``late_progress`` flag.
     clip_sign_ref : np.ndarray or None
-        Sign of every clipped PLP error at ``H_ref``, shape ``(n, M)``, int8
-        (WU-0002.11e): ``+1`` or ``-1`` where the stored error is ``+clip`` or
-        ``-clip`` (a finite error beyond the clip, or a non-finite one), 0
-        elsewhere. ``None`` without a reference horizon and for batches built
-        by hand.
+        Sign of each clipped PLP error at ``H_ref``, ``(n, M)``, int8: +1 or
+        -1 where the stored error is ``+clip`` or ``-clip``, else 0. A
+        clipped error is finite and past the clip, or not finite.
+
+    A field with the default None is not computed: the batch was built by
+    hand, or (``clip_sign_ref``) no reference horizon was given.
     """
 
     cp_err: np.ndarray
@@ -399,26 +416,29 @@ class DrawBatch:
 
 
 LM_FIELDS: tuple[str, ...] = ("lm_residual", "lm_accepted", "lm_late")
-"""Per-estimate Levenberg-Marquardt arrays on batches, moments and draws."""
+"""Names of the Levenberg-Marquardt arrays, one value for each estimate.
+
+Batches, moments and evaluation draws carry these arrays.
+"""
 
 
 def stack_optional(parts: list[np.ndarray | None]) -> np.ndarray | None:
-    """Concatenate arrays that are all present, or return ``None`` if none is.
+    """Concatenate the parts if all are arrays, or return None if none is.
 
     Parameters
     ----------
     parts : list
-        Arrays (or ``None``) in row order.
+        Arrays or None, in row order.
 
     Returns
     -------
     np.ndarray or None
-        The concatenation; ``None`` if every part is ``None``.
+        The concatenation, or None if each part is None.
 
     Raises
     ------
     ValueError
-        If only some parts are ``None`` (there is no silent partial stacking).
+        If only some parts are None. A partial stack is not made.
     """
     present = [p is not None for p in parts]
     if any(present) and not all(present):
@@ -429,7 +449,7 @@ def stack_optional(parts: list[np.ndarray | None]) -> np.ndarray | None:
 def _reference_column(
     horizons: np.ndarray, reference_horizon: int | None
 ) -> int | None:
-    """Return the column of ``H_ref`` in ``horizons`` (``None`` if not given).
+    """Return the column of ``H_ref`` in ``horizons``, or None if not given.
 
     Raises
     ------
@@ -455,7 +475,7 @@ def forecast_draws(
     horizons: np.ndarray,
     reference_horizon: int | None = None,
 ) -> DrawBatch:
-    """Issue CP and PLP forecasts for a chunk of states under several draws.
+    """Issue CP and PLP forecasts for a chunk of states and many draws.
 
     Parameters
     ----------
@@ -464,22 +484,22 @@ def forecast_draws(
     library : AnalogLibrary
         Analog library.
     split : str
-        Split name (it selects the time indices).
+        Split name. It selects the time indices.
     states_idx : np.ndarray
-        Positions within the split, shape ``(n,)``.
+        Positions in the split, shape ``(n,)``.
     unit_noise : np.ndarray
         Standard-normal query noise, shape ``(n, M, D)``.
     horizons : np.ndarray
-        Forecast horizons in steps (sorted, ``>= 1``).
+        Forecast horizons, sorted and ``>= 1`` (steps).
     reference_horizon : int, optional
-        ``H_ref`` in steps, for the two ``error_clips_*_href`` columns of
-        ``handled``. With ``None`` those two columns are 0 and mean "not
-        computed" (every pipeline caller passes the value).
+        ``H_ref`` (steps), for the two ``error_clips_*_href`` columns of
+        ``handled``. If None, those columns are 0, which means "not
+        computed". Each pipeline caller gives the value.
 
     Returns
     -------
     DrawBatch
-        Per-draw errors, seeds, inputs and the handling counts.
+        Errors, seed errors and inputs of each draw, and the counts.
 
     Raises
     ------
@@ -524,6 +544,7 @@ def forecast_draws(
     handled = np.zeros((n_states, len(DRAW_COUNTERS)), dtype=np.int64)
 
     def per_state(flags: np.ndarray) -> np.ndarray:
+        """Return the number of flagged draws of each state."""
         return flags.reshape(n_states, n_draws).sum(axis=1)
 
     handled[:, DRAW_COLUMN["invariant_mean_replacements"]] = per_state(
@@ -542,8 +563,8 @@ def forecast_draws(
         handled[:, DRAW_COLUMN["error_clips_nonfinite_href"]] = masks.nonfinite[
             :, :, ref_col
         ].sum(axis=1)
-        # WU-0002.11e: the sign of each clipped PLP error at H_ref (the stored
-        # +-clip).
+        # The sign of each clipped PLP error at H_ref (the stored +-clip),
+        # for the clip-sensitivity block.
         clipped_ref = masks.plp[:, :, ref_col] | masks.nonfinite[:, :, ref_col]
         clip_sign = np.where(
             clipped_ref, np.sign(plp_err[:, :, ref_col]), 0.0
@@ -571,27 +592,27 @@ def forecast_draws(
 
 
 def retrieval_spread(analog_vecs: np.ndarray, noise: float) -> np.ndarray:
-    """Return the noise sensitivity of analog retrieval (the fourth LPC).
+    """Return the noise sensitivity ``N`` of the analog retrieval.
 
-    The formula is
-    ``N = sqrt( mean_r ||V_r - mean_r V_r||^2 / D ) / rho``, where ``V_r`` is
-    the delay vector of the analog retrieved under noise draw ``r``. So
-    ``N = 0`` when observation noise never changes the retrieved analog, and
-    ``N ~ 1`` when the retrieved analog wanders by about one noise standard
-    deviation per coordinate.
+    ``N`` is the fourth local predictability condition (Theorem P2(c),
+    v3). The formula is ``N = sqrt(mean_r ||V_r - mean_r V_r||^2 / D) / rho``.
+    Here ``V_r`` is the delay vector of the analog retrieved in draw ``r``.
+    ``N = 0`` if the noise never changes the retrieved analog. ``N`` is
+    about 1 if the analog moves by about one noise standard deviation in
+    each coordinate.
 
     Parameters
     ----------
     analog_vecs : np.ndarray
-        Retrieved analog delay vectors, shape ``(..., R, D)``, over ``R``
-        noise draws.
+        Retrieved analog delay vectors, shape ``(..., R, D)``, for ``R``
+        draws.
     noise : float
-        Noise level ``rho``.
+        Noise level ``rho`` (fraction of sigma_x).
 
     Returns
     -------
     np.ndarray
-        Noise sensitivity, shape ``(...)``.
+        Noise sensitivity, shape ``(...)`` (dimensionless).
     """
     centered = analog_vecs - analog_vecs.mean(axis=-2, keepdims=True)
     dim = analog_vecs.shape[-1]
@@ -601,35 +622,34 @@ def retrieval_spread(analog_vecs: np.ndarray, noise: float) -> np.ndarray:
 def draw_correlation(
     cp_err: np.ndarray, plp_err: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Correlate the CP and PLP errors over the noise draws, per state.
+    """Return the correlation of the CP and PLP errors over the draws.
 
-    This is the quantity for H2e (Methods v2 M11). It is a two-pass Pearson
-    correlation over the draw axis: both errors are first centered by their
-    own mean, then ``corr = sum(c p) / (sqrt(sum c^2) sqrt(sum p^2))``. The
-    one-pass moment formula ``(E[cp] - E[c]E[p]) / (sd_c sd_p)`` loses almost
-    all its digits for a nearly constant error, so it is not used.
+    The correlation of each state and horizon is the input of H2e, "CP and
+    PLP errors become correlated as the library grows" (v3, section 2).
+    It is a two-pass Pearson correlation over the draws. Each error is first
+    centered on its mean, then ``corr = sum(c p) / (sqrt(sum c^2)
+    sqrt(sum p^2))``. The one-pass formula ``(E[cp] - E[c]E[p]) / (sd_c sd_p)``
+    loses almost all digits for a nearly constant error.
 
-    A state whose CP error is constant over the draws (the same analog is
-    retrieved for every draw, so the errors are bitwise equal) has no
-    variance, hence no correlation: its value is set to exactly 0.0 (Methods
-    v2 section M11) and flagged in ``cp_constant``. The same holds for a
-    PLP-constant state (DEC-0011 O2), flagged in ``plp_constant``. Constancy
-    is the exact test ``np.ptp(err, axis=1) == 0``. A state that is not
-    constant but whose variance underflows gives NaN, which the caller counts
-    and never replaces.
+    An error that is constant over the draws has no correlation. For CP,
+    this occurs when each draw retrieves the same analog. Then the value is
+    exactly 0.0, and ``cp_constant`` or ``plp_constant`` flags the state
+    (Methods v2, section M11, in methods_experimental_procedures_v2.md).
+    The test is ``np.ptp(err, axis=1) == 0``. A variance that is not zero
+    but underflows gives NaN. The caller counts each NaN and keeps it.
 
     Parameters
     ----------
     cp_err, plp_err : np.ndarray
-        Errors against the noise-free truth, both of shape ``(n, M, nH)``
-        with ``M >= 2`` draws.
+        Errors against the noise-free truth, shape ``(n, M, nH)``, with
+        ``M >= 2`` draws (units of sigma_x).
 
     Returns
     -------
     corr : np.ndarray
-        Correlation, shape ``(n, nH)``; 0.0 where either error is constant.
+        Correlation, ``(n, nH)``, 0.0 where an error is constant.
     cp_constant, plp_constant : np.ndarray
-        Boolean ``(n, nH)``: the CP (PLP) error is constant over the draws.
+        Boolean, ``(n, nH)``: the CP or PLP error is constant over the draws.
 
     Raises
     ------
@@ -661,67 +681,59 @@ CORRELATION_FIELDS: tuple[str, ...] = (
     "cp_constant",
     "plp_constant",
 )
-"""The ``(n, nH)`` fields of ``EnsembleMoments`` set by ``draw_correlation``.
-"""
+"""Names of the ``(n, nH)`` moment fields that ``draw_correlation`` sets."""
 
 
 @dataclass
 class EnsembleMoments:
-    """Per-state moments over the oracle noise draws.
+    """Hold the moments of each state over the oracle noise draws.
 
-    A moment is an average over draws. The "oracle" draws are the ones used
-    to compute the exact (state-by-state) optimal weights, which the study
-    uses as a reference.
+    A moment is a mean over the draws. The *oracle* draws give the exact
+    best weight of each state, which the study uses as a reference. Shapes
+    use ``n`` states, ``M`` draws and ``nH`` horizons. A field with the
+    default None was not computed, as in moments that a test builds by hand.
 
     Attributes
     ----------
     horizons : np.ndarray
-        Horizons (steps), shape ``(nH,)``.
+        Horizons, ``(nH,)`` (steps).
     mean_cp, mean_plp, sq_cp, sq_plp, cross : np.ndarray
-        ``E[e_C]``, ``E[e_P]``, ``E[e_C^2]``, ``E[e_P^2]`` and ``E[e_C e_P]``,
-        each of shape ``(n, nH)``.
-    analog_seed : np.ndarray
-        ``epsilon_s`` (the root-mean-square whitened analog mismatch), shape
-        ``(n,)``.
-    est_seed : np.ndarray
-        ``delta`` (the root-mean-square whitened estimation error), shape
-        ``(n,)``.
+        ``E[e_C]``, ``E[e_P]`` (sigma_x) and ``E_C``, ``E_P``, ``C``
+        (squared error units), each ``(n, nH)``.
+    analog_seed, est_seed : np.ndarray
+        Root-mean-square whitened analog mismatch ``epsilon_s`` and
+        estimation error ``delta``, ``(n,)`` (dimensionless).
     noise_sens : np.ndarray
-        Oracle noise sensitivity ``N(s)``: the root-mean-square spread over
-        noise draws of the retrieved analog's delay vector, per delay
-        coordinate, in units of ``rho``, shape ``(n,)``.
+        Oracle noise sensitivity ``N(s)``, ``(n,)``: the root-mean-square
+        spread of the retrieved analog delay vector over the draws, in each
+        coordinate, in units of ``rho`` (dimensionless).
     kept : dict[str, np.ndarray]
-        Per-draw arrays retained for learned allocators (may be empty).
+        Arrays of each draw kept for the learned allocator. It can be empty.
     err_corr : np.ndarray or None
-        Correlation over the oracle draws of the CP and PLP errors, shape
-        ``(n, nH)`` (``draw_correlation``; H2e). ``None`` for moments built
-        without it.
+        Correlation of the CP and PLP errors over the draws, ``(n, nH)``,
+        from ``draw_correlation`` (dimensionless).
     cp_constant, plp_constant : np.ndarray or None
-        Boolean ``(n, nH)``: the CP (PLP) error is constant over the draws, so
-        ``err_corr`` was set to 0.0 there.
+        Boolean, ``(n, nH)``: the CP or PLP error is constant over the
+        draws, so ``err_corr`` is 0.0 there.
     handled : np.ndarray or None
-        Per-state handling counts, shape ``(n, len(DRAW_COUNTERS))``, int64
-        (DEF-0001). Every column is unchanged by a row subset and by the
-        horizon slicing of the sweep views. ``None`` for moments built without
-        it (hand-built moments in tests).
+        Handling counts of each state, ``(n, len(DRAW_COUNTERS))``, int64.
+        A row subset and the horizon slices of the sweep views do not change
+        a column.
     clip_entries : dict[str, int] or None
-        ``ENTRY_COUNTERS`` totals over (state, draw, horizon) of the
-        computation that made these moments. ``None`` after any subset (a view
-        has no valid totals) and for hand-built moments.
+        ``ENTRY_COUNTERS`` totals over (state, draw, horizon). Each subset
+        sets it to None, because a view has no valid totals.
     lm_residual, lm_accepted, lm_late : np.ndarray or None
-        Levenberg-Marquardt diagnostics of every oracle estimate, shape
-        ``(n, M)`` (WU-0005.4, NVVUQ.10): final cost, accepted iterations,
-        ``late_progress``. They do not depend on the horizon, so a row subset
-        slices them and a horizon subset leaves them. ``None`` for hand-built
-        moments.
+        Levenberg-Marquardt diagnostics of each oracle estimate, ``(n, M)``:
+        final cost, accepted iterations and ``late_progress``.
     clip_cross_ref : np.ndarray or None
-        Shape ``(n,)``, float64 (WU-0002.11e): per state,
-        ``(1/M) sum over the clipped PLP draws at H_ref of sign * e_C``. It is
-        the one number the clip sensitivity needs besides the counts in
-        ``handled`` (the change of the cross moment per unit clip level at
-        ``H_ref``). Like ``handled`` it refers to ``H_ref`` only, so a row
-        subset slices it and a horizon subset leaves it. ``None`` for
-        hand-built moments and when no reference horizon was given.
+        Float64, ``(n,)``: ``(1/M) sum of sign * e_C`` over the draws with a
+        clipped PLP error at ``H_ref``. It is the change of the cross moment
+        for each unit of clip level at ``H_ref``. With the counts in
+        ``handled``, it is all that the clip sensitivity needs. None also if
+        no reference horizon was given.
+
+    The diagnostics, ``handled`` and ``clip_cross_ref`` do not depend on the
+    horizon. A row subset slices them, and a horizon subset keeps them.
     """
 
     horizons: np.ndarray
@@ -745,11 +757,14 @@ class EnsembleMoments:
     clip_cross_ref: np.ndarray | None = None
 
     def at(self, horizon: int) -> int:
-        """Return the column index of a horizon."""
+        """Return the column index of a horizon (steps)."""
         return int(np.nonzero(self.horizons == horizon)[0][0])
 
     def subset(self, rows: np.ndarray) -> "EnsembleMoments":
-        """Restrict to a subset of states (``clip_entries`` is dropped)."""
+        """Return the moments of a subset of states.
+
+        The subset has no ``clip_entries``: the field is None.
+        """
         return EnsembleMoments(
             horizons=self.horizons,
             mean_cp=self.mean_cp[rows],
@@ -782,7 +797,7 @@ def ensemble_moments(
     reference_horizon: int | None = None,
     half_out: dict[str, np.ndarray] | None = None,
 ) -> EnsembleMoments:
-    """Accumulate the oracle moments over noise draws, chunk by chunk.
+    """Sum the oracle moments over the noise draws, chunk by chunk.
 
     Parameters
     ----------
@@ -793,45 +808,50 @@ def ensemble_moments(
     split : str
         Split name.
     unit_noise : np.ndarray
-        Standard-normal query noise, shape ``(n, M, D)`` (common random
-        numbers).
+        Standard-normal query noise, shape ``(n, M, D)``, used as common
+        random numbers.
     horizons : np.ndarray
-        Horizons at which moments are kept.
+        Horizons of the moments (steps).
     keep_horizons : np.ndarray, optional
-        Horizons at which per-draw errors are retained (must be a subset of
-        ``horizons``); used to train the error-predictor allocator.
+        Horizons at which the errors of each draw are kept, for the training
+        of the error-predictor allocator. They are a subset of ``horizons``.
     keep_draws : int, optional
-        Number of draws per state retained.
+        Number of draws kept for each state.
     chunk_traj : int, optional
-        Maximum number of trajectories integrated at once.
+        Largest number of trajectories integrated at one time.
     reference_horizon : int, optional
-        ``H_ref`` in steps for the ``H_ref`` clip columns of ``handled`` (see
-        ``forecast_draws``).
+        ``H_ref`` (steps), for the ``H_ref`` clip columns of ``handled``, as
+        in ``forecast_draws``.
     half_out : dict[str, np.ndarray], optional
-        If given (the opt-in state dump, WU-0003.7b), it is filled with the
-        second moments of the two halves of the oracle draws, from the same
-        draws and the same chunks as the moments (no new random number, and no
-        change to the returned moments). The keys are ``sq_cp_A``,
-        ``sq_plp_A``, ``cross_A`` and the same with ``_B``, each of shape
-        ``(n, nH)`` (draws ``[0, M // 2)`` for ``A`` and ``[M // 2, M)`` for
-        ``B``); ``abs_cross`` ``(n, nH)``, the mean absolute cross term
-        ``mean |e_C e_P|`` over all the draws (the exact scale of the
-        round-off bound of the cross moment; the two squares are positive, so
-        their moments are their own scale); and ``n_draws`` ``(2,)`` int64,
-        the sizes of the halves. For even ``M`` the mean of the two halves is
-        the full moment.
+        If given, the function fills it for the optional state dump. See
+        Notes.
 
     Returns
     -------
     EnsembleMoments
-        Moments, seeds and the handling counts (``handled`` per state,
-        ``clip_entries`` totals; independent of ``chunk_traj``).
+        Moments, seed errors, ``handled`` and the ``clip_entries`` totals.
+        The values do not depend on ``chunk_traj``.
 
     Raises
     ------
     ValueError
         If ``half_out`` is given and there are fewer than two draws, or if
         ``reference_horizon`` is given and is not one of ``horizons``.
+
+    Notes
+    -----
+    ``half_out`` gets the second moments of the two halves of the oracle
+    draws, from the same draws and chunks. It draws no new random number
+    and does not change the returned moments. Half ``A`` is draws
+    ``[0, M // 2)`` and half ``B`` is ``[M // 2, M)``. The keys are:
+
+    * ``sq_cp_A``, ``sq_plp_A``, ``cross_A`` and the same with ``_B``,
+      each ``(n, nH)``. For an even ``M``, the mean of the halves is the
+      full moment.
+    * ``abs_cross``, ``(n, nH)``: ``mean |e_C e_P|`` over all draws. It is
+      the exact scale of the round-off bound of the cross moment. The two
+      squares are positive, so their moments are their own scale.
+    * ``n_draws``, ``(2,)``, int64: the sizes of the halves.
     """
     n_states, n_draws, _ = unit_noise.shape
     if half_out is not None and n_draws < 2:
@@ -952,47 +972,47 @@ def ensemble_moments(
 
 @dataclass
 class EvaluationDraws:
-    """Independent evaluation realizations with deployable features.
+    """Hold the evaluation draws and their deployable features.
 
-    These draws are independent of the oracle draws. They mimic what a real
-    forecaster sees, so every feature here can be computed from data alone.
+    The evaluation draws are independent of the oracle draws. They copy what
+    a real forecaster sees, so each feature uses only the observations.
+    Shapes use ``n`` states, ``E`` draws, ``nH`` horizons and the embedding
+    dimension ``D``. A field with the default None is absent in draws that a
+    test builds by hand.
 
     Attributes
     ----------
     horizons : np.ndarray
         Horizons (steps).
     cp_err, plp_err : np.ndarray
-        Errors against the noise-free truth, shape ``(n, E, nH)``.
+        Errors against the noise-free truth, ``(n, E, nH)`` (sigma_x).
     verify_noise : np.ndarray
-        Verification noise ``rho * z`` on the observed truth, shape
-        ``(n, E, nH)``.
+        Noise ``rho * z`` of the verifying observation, ``(n, E, nH)``.
     distance : np.ndarray
-        Recurrence distance ``R``, shape ``(n, E)``.
+        Recurrence distance ``R``, ``(n, E)``.
     est_nu : np.ndarray
-        Observability factor at the estimate, ``nu(s_hat)``, shape ``(n, E)``.
+        Observability factor ``nu(s_hat)`` at the estimate, ``(n, E)``.
     growth_proxy : np.ndarray
-        ``Lambda_hat`` per step from the model at ``s_hat``, shape ``(n, E)``.
+        Growth rate ``Lambda_hat`` of the model at ``s_hat``, ``(n, E)``
+        (1/step).
     gain_proxy : np.ndarray
-        Model amplification ``g_H(s_hat)`` at ``horizons``, shape
-        ``(n, E, nH)``.
+        Model amplification ``g_H(s_hat)`` at ``horizons``, ``(n, E, nH)``.
     inputs : np.ndarray
-        Noisy delay vectors, shape ``(n, E, D)``.
+        Noisy delay vectors, ``(n, E, D)``.
     noise_sens : np.ndarray
-        Deployable noise sensitivity ``N_hat`` (a parametric bootstrap of
-        analog retrieval around the observed delay vector), shape ``(n, E)``.
+        Deployable noise sensitivity ``N_hat``, ``(n, E)``: a parametric
+        bootstrap of the retrieval around the observed delay vector.
     handled : np.ndarray or None
-        Per-state handling counts, shape ``(n, len(DRAW_COUNTERS))``, int64,
-        including the ``gain_*`` columns. ``None`` for hand-built draws.
+        Handling counts of each state, ``(n, len(DRAW_COUNTERS))``, int64,
+        with the ``gain_*`` columns.
     clip_entries : dict[str, int] or None
-        ``ENTRY_COUNTERS`` totals of the computation; ``None`` after a subset.
+        ``ENTRY_COUNTERS`` totals. A subset sets it to None.
     lm_residual, lm_accepted, lm_late : np.ndarray or None
-        Levenberg-Marquardt diagnostics of every evaluation estimate, shape
-        ``(n, E)`` (WU-0005.4, NVVUQ.10). ``None`` for hand-built draws.
+        Levenberg-Marquardt diagnostics of each estimate, ``(n, E)``.
     clip_sign_ref : np.ndarray or None
-        Sign of every clipped PLP error at ``H_ref``, shape ``(n, E)``, int8,
-        as in ``DrawBatch`` (WU-0002.11e). It refers to ``H_ref`` only, so a
-        row subset slices it and the horizon slicing of the sweep views leaves
-        it. ``None`` for hand-built draws.
+        Sign of each clipped PLP error at ``H_ref``, ``(n, E)``, int8, as in
+        ``DrawBatch``. It is only for ``H_ref``, so a row subset slices it
+        and the horizon slices of the sweep views keep it.
     """
 
     horizons: np.ndarray
@@ -1013,13 +1033,13 @@ class EvaluationDraws:
     clip_sign_ref: np.ndarray | None = None
 
     def subset(self, rows: np.ndarray) -> "EvaluationDraws":
-        """Restrict to a subset of states.
+        """Return the draws of a subset of states.
 
-        ``clip_entries`` is dropped, and a field that is ``None`` stays
-        ``None``.
+        ``clip_entries`` becomes None, and a field that is None stays None.
         """
 
         def pick(name: str, value):
+            """Return the subset of one field."""
             if name == "horizons":
                 return value
             return (
@@ -1034,28 +1054,29 @@ class EvaluationDraws:
 def sanitize_gains(
     gains: np.ndarray, window: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Replace non-finite gains of the evaluation draws and flag the draws.
+    """Replace the non-finite gains of the evaluation draws and flag them.
 
-    These are inventory sites E5 and D2. The values are those of
-    ``np.nan_to_num(gains, nan=1e300, posinf=1e300)``. A draw is *replaced* if
-    any of its gains is not finite, and *floored* if any gain of the first
-    ``window`` horizons (the ones ``growth_exponent`` takes the logarithm of)
-    is below the ``1e-300`` floor of that logarithm, after the replacement.
+    The values are ``np.nan_to_num(gains, nan=1e300, posinf=1e300)``. A draw
+    is *replaced* if a gain of the draw is not finite. A draw is *floored*
+    if, after the replacement, a gain of the first ``window`` horizons is
+    below ``1e-300``. ``growth_exponent`` takes the logarithm of these gains,
+    with ``1e-300`` as its floor.
 
     Parameters
     ----------
     gains : np.ndarray
-        Amplification ``g_H`` per draw, shape ``(N, amp_steps)``.
+        Amplification ``g_H`` of each draw, shape ``(N, amp_steps)`` for
+        ``N`` draws (dimensionless).
     window : int
         Growth window (steps).
 
     Returns
     -------
     clean : np.ndarray
-        Gains after replacement.
+        Gains after the replacement.
     replaced, floored : np.ndarray
-        Boolean ``(N,)``: ``gain_replacements`` and ``gain_floor`` count these
-        draws.
+        Boolean, ``(N,)``. The counters ``gain_replacements`` and
+        ``gain_floor`` count these draws.
     """
     replaced = ~np.isfinite(gains).all(axis=1)
     clean = np.nan_to_num(gains, nan=1e300, posinf=1e300)
@@ -1075,7 +1096,7 @@ def evaluation_draws(
     chunk_traj: int = 6000,
     reference_horizon: int | None = None,
 ) -> EvaluationDraws:
-    """Compute forecast errors and deployable features on evaluation draws.
+    """Compute the forecast errors and deployable features of evaluation draws.
 
     Parameters
     ----------
@@ -1089,26 +1110,28 @@ def evaluation_draws(
         Standard-normal query noise, shape ``(n, E, D)``, independent of the
         oracle draws.
     verify_unit : np.ndarray
-        Standard-normal verification noise, shape ``(n, E, H_max)``.
+        Standard-normal noise of the verifying observations, shape
+        ``(n, E, H_max)``.
     horizons : np.ndarray
         Horizons (steps).
     growth_window : int
-        Window (steps) for the deployable growth exponent.
+        Window of the deployable growth exponent (steps).
     synth_unit : np.ndarray
-        Standard-normal synthetic perturbations, shape ``(n, E, K, D)``, for
-        the deployable noise sensitivity (a parametric bootstrap around each
-        observed delay vector).
+        Standard-normal synthetic perturbations, shape ``(n, E, K, D)``,
+        for ``K`` perturbations. They give the deployable noise
+        sensitivity: a parametric bootstrap around each observed delay
+        vector.
     chunk_traj : int, optional
-        Trajectories per chunk.
+        Trajectories in each chunk.
     reference_horizon : int, optional
-        ``H_ref`` in steps for the ``H_ref`` clip columns of ``handled`` (see
-        ``forecast_draws``).
+        ``H_ref`` (steps), for the ``H_ref`` clip columns of ``handled``, as
+        in ``forecast_draws``.
 
     Returns
     -------
     EvaluationDraws
-        Errors, deployable features and the handling counts (independent of
-        ``chunk_traj``).
+        Errors, deployable features and the handling counts. The values do
+        not depend on ``chunk_traj``.
     """
     n_states, n_draws, _ = unit_noise.shape
     per_chunk = max(1, chunk_traj // n_draws)

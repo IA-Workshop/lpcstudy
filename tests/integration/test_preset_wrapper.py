@@ -1,35 +1,38 @@
-"""End-to-end check: the smoke preset through ``tools/run_preset.sh`` equals a
-direct run.
+"""Check that the smoke preset through the wrapper equals a direct run.
 
-Study runs are normally started through the shell wrapper
-``tools/run_preset.sh``, which adds safety checks and a ``run.meta.json``
-record. The wrapper must not change the science. This test runs the small
-"smoke" version of the study twice, once through the wrapper and once by calling
-``python -m lpcstudy`` directly, and checks that the results agree exactly
-(WU-0012.2, criterion (k)).
+Study runs normally start through the shell wrapper ``tools/run_preset.sh``,
+which adds safety checks and a ``run.meta.json`` record. The wrapper must not
+change the science. This test runs the small "smoke" version of the study
+twice: once through the wrapper, and once by calling ``python -m lpcstudy``
+directly. It checks that the results agree exactly.
 
 Reference: a direct run of ``python -m lpcstudy --preset smoke`` with the same
 interpreter, the same ``LPC_THREADS`` and the same environment. It is
-independent of the wrapper. Both runs write into fresh folders under the
-worktree's ``runs/`` (the wrapper accepts only output folders there, so that the
-GPU-hour tally sees every run); the test removes them afterwards.
+independent of the wrapper. Both runs write into fresh folders under
+``runs/`` of the worktree. The wrapper accepts only output folders there, so
+that the GPU-hour tally sees each run. The test removes the folders
+afterwards.
 
 Tolerance: none, floats are compared bitwise. The code, the CPU, the thread
-count and the seed are the same (LPC.PC.18), so the two ``results.json`` files
-must be identical except for two things. (a) The keys named ``seconds``
-(wall-clock time; at the top level, in ``systems.*`` and in ``estimators.*``;
-DEC-0005 Q1). (b) The top-level ``provenance`` block of WU-0001.4, which differs
-by construction (the command line with the output location, start and end times,
-wall time, peak memory). The comparison reads the rest as in WU-0001.5:
-canonical JSON (sorted keys, so a NaN equals a NaN) must be equal. The
-provenance blocks are then compared separately: every field except the
-run-specific ones (``RUN_SPECIFIC``) must be equal, and the command line must be
-equal once the ``--out`` value is masked. The wrapper writes ``run.meta.json``
-next to ``results.json``, which is checked separately.
+count and the seed are the same, so the two ``results.json`` files must be
+identical except for two things:
 
-Cost: about 2 x 50 s on a free CPU (the baseline smoke run took 49 s), bounded
-by the 900 s tier timeout of DEVELOPMENT_WORKFLOW.md section 4.5. Each of the
-two runs has a 400 s limit here.
+* the keys named ``seconds`` (wall-clock time: at the top level, in
+  ``systems.*`` and in ``estimators.*``);
+* the top-level ``provenance`` block, which differs by construction (the
+  command line with the output location, start and end times, wall time,
+  peak memory).
+
+The comparison reads the rest as canonical JSON (sorted keys, so a NaN
+equals a NaN), which must be equal. Then the provenance blocks are compared
+separately. Each field except the run-specific ones (``RUN_SPECIFIC``) must
+be equal, and the command line must be equal once the ``--out`` value is
+masked. The wrapper writes ``run.meta.json`` next to ``results.json``, and
+the test checks it separately.
+
+Cost: about 2 x 50 s on a free CPU (the baseline smoke run took 49 s). The
+900 s tier timeout of DEVELOPMENT_WORKFLOW.md section 4.5 bounds it. Each of
+the two runs has a 400 s limit here.
 """
 
 from __future__ import annotations
@@ -60,9 +63,7 @@ RUN_LIMIT_SECONDS = 400
 
 
 def strip_wall_clock(value: object) -> object:
-    """Return ``value`` with every dictionary key in ``WALL_CLOCK_KEYS`` removed
-    at any depth.
-    """
+    """Return ``value`` without the keys of ``WALL_CLOCK_KEYS`` at any depth."""
     if isinstance(value, dict):
         return {
             k: strip_wall_clock(v)
@@ -87,8 +88,9 @@ def canonical(path: Path) -> str:
 
 
 def tree_state() -> list[str]:
-    """Return the lines of ``git status --porcelain`` (untracked files included)
-    for the repository.
+    """Return the lines of ``git status --porcelain`` for the repository.
+
+    Untracked files are included.
     """
     done = subprocess.run(
         ["git", "-C", str(REPO), "status", "--porcelain"],
@@ -101,9 +103,7 @@ def tree_state() -> list[str]:
 
 
 def mask_out(argv: list[str]) -> list[str]:
-    """Return the command-line arguments with the value after ``--out`` replaced
-    by a placeholder.
-    """
+    """Return the arguments with a placeholder for the value after ``--out``."""
     masked = list(argv)
     masked[masked.index("--out") + 1] = "<out>"
     return masked
@@ -126,15 +126,16 @@ def test_strip_wall_clock_removes_seconds_at_any_depth() -> None:
 
 
 def test_smoke_through_the_wrapper_matches_a_direct_run() -> None:
-    """The smoke preset on the CPU through the wrapper gives the same
-    results.json as a direct run.
+    """The smoke preset through the wrapper gives the results of a direct run.
+
+    The runs are on the CPU.
 
     The wrapper must also return 0 and write a ``run.meta.json`` with exit code
     0 and device ``cpu``. The test also records ``git status --porcelain``
     before the direct run, after it and after the wrapped run. It fails with
     that difference if the working tree changed meanwhile, because the
     provenance ``dirty`` flag would then differ for a reason outside the code.
-    Seed: DEV-0 (the command-line default, 20261005); if the command line
+    Seed: DEV-0 (the command-line default, 20261005). If the command line
     already has ``--seed-id``, both runs pass ``--seed-id DEV-0``.
     """
     suffix = uuid.uuid4().hex[:8]
@@ -152,9 +153,9 @@ def test_smoke_through_the_wrapper_matches_a_direct_run() -> None:
         OPENBLAS_NUM_THREADS="4",
         JAX_PLATFORMS="cpu",
         XLA_PYTHON_CLIENT_PREALLOCATE="false",
-        # WU-0012.5: provenance ``env`` now records the XLA thread cap. The
-        # wrapper sets 4, so the direct run gets the same 4 (the budget) and
-        # ``env`` stays in the stable-field equality.
+        # Provenance ``env`` records the XLA thread cap. The wrapper sets 4,
+        # so the direct run gets the same 4 (the budget), and ``env`` stays in
+        # the stable-field equality.
         PJRT_NPROC="4",
         NPROC="4",
         LPC_PYTHON=sys.executable,

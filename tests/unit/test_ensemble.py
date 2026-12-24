@@ -1,9 +1,15 @@
-"""Tests for ``lpcstudy.ensemble``: forecast draws, counters and moments.
+"""Tests of ``lpcstudy.ensemble``: forecast draws, counters and moments.
 
-The module under test makes the CP and PLP forecasts under many noise draws,
-clips the errors and counts every clip and replacement. Each test names an
-independent reference (a brute-force search, a hand-planned world or a
-manufactured answer) and gives the reason for its tolerance in plain words.
+The module under test makes the forecasts of the two forecasters under many
+noise draws. *CP* is the analog forecaster (context parroting). It copies the
+future of the nearest past delay vector. *PLP* is the physics-based
+forecaster (latent-state propagation). It estimates the hidden state, then
+integrates the known equations. The module clips the errors and counts every
+clip and replacement, so that no clip is silent.
+
+Each test names an independent reference (a brute-force search, a world
+planned by hand, or a manufactured answer) and gives the reason for its
+tolerance. Here u = 1.1e-16 is the unit round-off of float64.
 """
 
 from __future__ import annotations
@@ -64,8 +70,8 @@ def test_kdtree_query_matches_brute_force(n_analogs: int) -> None:
     one, so the index order is well defined and no tie can make the reference
     ambiguous. At this seed the smallest relative gap (the gap over the larger
     squared distance) is 1.8e-4, measured by a scratch script after the first
-    run. The premise threshold 1e-9 was fixed in the plan, before any run. The
-    applied mathematician measured a smallest relative gap of 1.2e-6 over
+    run. The premise threshold 1e-9 was fixed before any run. A separate
+    measurement found a smallest relative gap of 1.2e-6 over
     37 200 gaps across 31 seeds, so the chance of a gap below 1e-9 in one test
     is about 3e-5 at a random seed.
 
@@ -138,11 +144,10 @@ def test_draw_correlation_matches_corrcoef_and_sets_constant_states_to_zero() ->
     PLP only at (1, 1), both at (2, 2), and CP only at (4, 0) with the other
     horizons untouched. The expected masks are written out by hand.
 
-    Tolerance: 1e-13 absolute on the correlation (tightened from the planned
-    1e-12 on the applied mathematician's measurement of at most 1.1e-15 over
-    1200 rows with mean/sd up to 1e5; the two algorithms differ by round-off of
-    order M eps = 1e-14 at most). Constant states: ``== 0.0`` exactly (the
-    override), and the masks are exact booleans.
+    Tolerance: 1e-13 absolute on the correlation. A measurement found at most
+    1.1e-15 over 1200 rows with mean/sd up to 1e5. The two algorithms differ by
+    round-off of order M eps = 1e-14 at most. Constant states: ``== 0.0``
+    exactly (the override), and the masks are exact booleans.
     """
     rng = np.random.default_rng(2026)
     n_states, n_draws, n_hor = 6, 50, 3
@@ -193,7 +198,7 @@ def test_draw_correlation_matches_corrcoef_and_sets_constant_states_to_zero() ->
 
 
 def test_draw_correlation_rejects_bad_shapes() -> None:
-    """Bad input raises ``ValueError`` (PRIME.4).
+    """Bad input raises ``ValueError``.
 
     Bad means mismatched shapes, an input that is not 3-D, or a single draw.
 
@@ -247,11 +252,11 @@ def test_subset_carries_the_correlation_fields_and_keeps_none() -> None:
     np.testing.assert_array_equal(part.plp_constant, (grid < 3)[[3, 1]])
 
 
-# ------------------------------------------- WU-0002.11a: counters (DEF-0001)
+# Tests of the clip and replacement counters.
 def _old_error_lines(
     cp: np.ndarray, plp: np.ndarray, truth: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the error lines of ``forecast_draws`` from before WU-0002.11a.
+    """Return the error lines of ``forecast_draws`` from before the counters.
 
     These are copied word for word, and serve as a bitwise reference.
     """
@@ -262,7 +267,7 @@ def _old_error_lines(
 
 
 def test_clip_errors_a2_counts_and_boundary() -> None:
-    """A2: ``clip_errors`` counts each kind of clip; exactly 10.0 is not a clip.
+    """``clip_errors`` counts each kind of clip. Exactly 10.0 is not a clip.
 
     What is checked: a CP error of +20, a PLP error of +inf, NaN or -15 are
     counted exactly once each, and an error equal to the clip level is not.
@@ -379,14 +384,13 @@ def test_clip_errors_values_bitwise_and_counts_by_loop_on_random_entries() -> (
         counts["error_clips_nonfinite"],
     ) == (n_cp, n_plp, n_nonfinite)
     assert counts["error_clips"] == n_cp + n_plp + n_nonfinite
-    # Premises (my own miscount, fixed before any rerun): 600 non-finite
-    # entries were injected and the 50 exact PLP entries may overwrite some of
-    # them, so at least 550 remain.
+    # Premises: 600 non-finite entries were injected, and the 50 exact PLP
+    # entries can overwrite some of them, so at least 550 remain.
     assert n_nonfinite >= 550 and n_cp > 100 and n_plp > 100
 
 
 def test_clip_errors_minus_inf_goes_to_minus_clip() -> None:
-    """-inf becomes -10 and counts as non-finite; NaN and +inf become +10.
+    """-inf becomes -10 and counts as non-finite. NaN and +inf become +10.
 
     Reference: the ``nan_to_num`` contract of the old line (``neginf=-clip``),
     on a hand array. The result is exact, so there is no tolerance.
@@ -472,12 +476,15 @@ def _fake_world(
     h_last = int(horizons[-1])
 
     def paths(states):
+        """Return the PLP paths: the truth plus the planned error."""
         out = np.zeros((len(states), h_last))
         out[:, horizons - 1] = truth_flat + plp_diff
         return out
 
     class Stub:
+        """Hold the stub estimator."""
         def estimate_counted(self, flat):
+            """Return fixed estimates and the flags and LM rows of the world."""
             return (
                 np.full((len(flat), 2), 0.1),
                 np.ones(len(flat)),
@@ -540,7 +547,8 @@ def test_forecast_draws_handled_columns_per_state() -> None:
     batch = forecast_draws(
         setup, library, "test", rows, noise, horizons, reference_horizon=2
     )
-    # Columns 6 and 7 (WU-0005.4): the planned LM flags, ``_planned_lm``:
+    # Columns 6 and 7: the planned Levenberg-Marquardt (LM) flags of
+    # ``_planned_lm``:
     # nonfinite_cost on flat rows 4, 10, 11 (states 1, 3, 3) -> [0, 1, 0, 2];
     # nonfinite_jacobian on rows 5, 9 (states 1, 3) -> [0, 1, 0, 1].
     expected = np.array(
@@ -591,7 +599,7 @@ def test_forecast_draws_handled_columns_per_state() -> None:
 
 
 def test_sanitize_gains_a8_evaluation_path() -> None:
-    """A8 (evaluation path): bad gains become 1e300 and are counted per draw.
+    """On the evaluation path, bad gains become 1e300 and are counted per draw.
 
     What is checked: NaN and +inf gains are replaced by 1e300 and counted once
     per draw, and a gain of 0.0 inside the growth window counts as a "floor".
@@ -605,7 +613,8 @@ def test_sanitize_gains_a8_evaluation_path() -> None:
     * Row 3: NaN and 0.0 (a replaced and floored draw; the NaN becomes 1e300
       and does not floor).
     * Row 4: 0.0 outside the window (not floored).
-    * Row 5: NaN and +inf in one row (counts once: D5).
+    * Row 5: NaN and +inf in one row (counts once, because a draw counts
+      once).
 
     Expected, read off the construction: replaced rows {0, 1, 3, 5} (4) and
     floored rows {2, 3} (2). The replaced values equal 1e300 bit for bit and
@@ -636,15 +645,18 @@ class _StubLibrary:
     """Stand in for ``AnalogLibrary`` where only the answer shapes matter."""
 
     def __init__(self, dim: int) -> None:
+        """Store the dimension of the analog vectors."""
         self.dim = dim
 
     def query(self, vectors: np.ndarray, n_analogs: int):
+        """Return zero indices and zero distances of the requested shape."""
         return (
             np.zeros((len(vectors), n_analogs), dtype=np.int64),
             np.zeros((len(vectors), n_analogs)),
         )
 
     def analog_vectors(self, lib_idx: np.ndarray) -> np.ndarray:
+        """Return zero analog vectors."""
         return np.zeros((len(lib_idx), self.dim))
 
 
@@ -682,6 +694,7 @@ def _stubbed_forecasts(
         horizons,
         reference_horizon=None,
     ):
+        """Return the planned results of forecast_draws for these rows."""
         residual, accepted, late = planned_lm(n_states, n_draws)
         return ensemble.DrawBatch(
             cp_err=cp[rows],
@@ -739,7 +752,7 @@ def _planned_tables(n_states: int, n_draws: int):
 def test_ensemble_moments_accumulates_handled_exactly_for_any_chunking(
     monkeypatch, chunk_traj: int
 ) -> None:
-    """A3 (oracle kind): counts equal the planned sums for any chunking.
+    """For the oracle kind, counts equal the planned sums for any chunking.
 
     What is checked: ``handled`` and ``clip_entries`` of the oracle moments do
     not depend on how the states are split into chunks.
@@ -778,8 +791,8 @@ def test_ensemble_moments_accumulates_handled_exactly_for_any_chunking(
     part = moments.subset(np.array([5, 2]))
     np.testing.assert_array_equal(part.handled, handled[[5, 2]])
     assert part.clip_entries is None  # A view has no valid entry totals.
-    # WU-0005.4: the per-estimate LM arrays equal the planned ones for any
-    # chunking (rows in order), and a row subset slices them like ``handled``.
+    # The per-estimate LM arrays equal the planned ones for any chunking
+    # (rows in order), and a row subset slices them like ``handled``.
     residual, accepted, late = planned_lm(n_states, n_draws)
     assert moments.lm_residual.tobytes() == residual.tobytes()
     assert np.array_equal(moments.lm_accepted, accepted)
@@ -792,7 +805,7 @@ def test_ensemble_moments_accumulates_handled_exactly_for_any_chunking(
 def test_evaluation_draws_accumulates_handled_and_gain_columns(
     monkeypatch, chunk_traj: int
 ) -> None:
-    """A3 and A8 (evaluation kind): gain columns are counted per state.
+    """For the evaluation kind, gain columns are counted per state.
 
     What is checked: ``evaluation_draws`` fills the gain columns of
     ``handled`` per state, passes the other columns through unchanged, and
@@ -812,8 +825,8 @@ def test_evaluation_draws_accumulates_handled_and_gain_columns(
     * row 14 (state 3): NaN and +inf in one row.
 
     Expected ``gain_replacements`` per state [1, 1, 1, 1, 0, 0] and
-    ``gain_floor`` [0, 0, 2, 0, 0, 0], read off the construction (D5: the row
-    with both NaN and +inf counts once). The other columns equal the planned
+    ``gain_floor`` [0, 0, 2, 0, 0, 0], read off the construction. The row
+    with both NaN and +inf counts once. The other columns equal the planned
     table. ``growth_proxy`` and ``gain_proxy`` equal the old expression
     (``nan_to_num`` then ``growth_exponent``) applied to the planned gains,
     bit for bit. Everything is exact, so there is no tolerance.
@@ -840,6 +853,7 @@ def test_evaluation_draws_accumulates_handled_and_gain_columns(
     gains[14, 1], gains[14, 3] = np.nan, np.inf
 
     def amplification(amp_steps):
+        """Return a function that looks up the planned gains by row."""
         return lambda states: gains[np.asarray(states)[:, 0].astype(int)]
 
     setup = SimpleNamespace(
@@ -879,8 +893,8 @@ def test_evaluation_draws_accumulates_handled_and_gain_columns(
     sub = out.subset(np.array([4, 0]))
     np.testing.assert_array_equal(sub.handled, expected[[4, 0]])
     assert sub.clip_entries is None
-    # WU-0005.4: the LM arrays of the evaluation draws are the planned ones, in
-    # row order.
+    # The LM arrays of the evaluation draws are the planned ones, in row
+    # order.
     residual, accepted, late = planned_lm(n_states, n_draws)
     assert out.lm_residual.tobytes() == residual.tobytes()
     assert np.array_equal(out.lm_accepted, accepted)
@@ -892,10 +906,12 @@ class _SpyTree:
     """Wrap a real ``cKDTree`` and record the keyword arguments of ``query``."""
 
     def __init__(self, tree) -> None:
+        """Wrap the tree and start an empty call record."""
         self.tree = tree
         self.calls: list[dict] = []
 
     def query(self, *args, **kwargs):
+        """Record the keyword arguments and forward the query."""
         self.calls.append(dict(kwargs))
         return self.tree.query(*args, **kwargs)
 
@@ -924,7 +940,7 @@ def test_worker_count_reads_lpc_threads(
 ) -> None:
     """``worker_count`` is ``LPC_THREADS`` as an integer, 4 if unset or empty.
 
-    (DEF-0012.) Reference: the rule of ``tools/run_tests.sh``
+    Reference: the rule of ``tools/run_tests.sh``
     (``${LPC_THREADS:-4}``, an integer from 1 to 99), stated here as the table
     of expected values. The comparison is between exact integers, so there is
     no tolerance.
@@ -940,7 +956,7 @@ def test_worker_count_reads_lpc_threads(
 
 @pytest.mark.parametrize("value", ["0", "-1", "abc", "100", "07", "2.5", " 4"])
 def test_worker_count_rejects_invalid_values(monkeypatch, value: str) -> None:
-    """Values outside the integers 1 to 99 raise a ``ValueError`` (PRIME.4).
+    """Values outside the integers 1 to 99 raise a ``ValueError``.
 
     The error message names ``LPC_THREADS``. Reference: the validation of
     ``tools/run_tests.sh`` (``^[1-9][0-9]?$``). There is no silent fallback
@@ -959,7 +975,7 @@ def test_analog_query_passes_lpc_threads_as_workers(
 ) -> None:
     """``AnalogLibrary.query`` calls the tree with ``workers == LPC_THREADS``.
 
-    (DEF-0012.) Reference: the expected integer is the environment value set
+    Reference: the expected integer is the environment value set
     by the test (4 when unset). The spy forwards to a real ``cKDTree``, so the
     call is also valid. The comparison is exact.
     """
@@ -980,8 +996,8 @@ def test_analog_query_rejects_invalid_lpc_threads(
 ) -> None:
     """An invalid ``LPC_THREADS`` makes ``AnalogLibrary.query`` raise.
 
-    It raises ``ValueError`` and does not query the tree (there is no silent
-    fallback, PRIME.4).
+    It raises ``ValueError`` and does not query the tree. There is no silent
+    fallback.
     """
     library, tree, queries = _synthetic_library()
     spy = _SpyTree(tree)
@@ -999,7 +1015,7 @@ def test_analog_query_is_bitwise_independent_of_workers(
     """Indices and distances are bit for bit those of a 1-worker query.
 
     Reference: ``cKDTree.query(..., workers=1)`` on the same tree, with the
-    library's position-to-time map applied by hand. Why the comparison is
+    position-to-time map of the library applied by hand. Why the comparison is
     exact: a k-d tree query is a deterministic search per query point. The
     worker count only splits the query points among threads and does not
     change any arithmetic, so the bytes are identical (a failure would mean a
@@ -1013,7 +1029,7 @@ def test_analog_query_is_bitwise_independent_of_workers(
     assert indices.tobytes() == (np.arange(3000) + 7)[ref_pos].tobytes()
 
 
-# ----------------------- half-draw moments for the state dump (WU-0003.7b)
+# Tests of the half-draw moments for the state dump.
 @pytest.mark.parametrize("n_draws, sizes", [(6, [3, 3]), (7, [3, 4])])
 @pytest.mark.parametrize("chunk_traj", [6, 10**6])
 def test_ensemble_moments_half_out_holds_the_half_draw_moments_and_changes_nothing(
@@ -1034,12 +1050,13 @@ def test_ensemble_moments_half_out_holds_the_half_draw_moments_and_changes_nothi
        mean of at most 4 products, so the round-off is below
        gamma_4 = 4.4e-16 relative to the sum of absolute terms, and the brute
        force sums the same terms in the same order (a factor of 20 of margin).
-    3. For even M the average of the halves is the full moment to ``1e-13``
-       times the mean absolute term (b4 of the plan: gamma_M is about M u, here
-       M = 6; the plan's value 1e-13 at M = 200 has margin 4.5).
+    3. For even M, the average of the halves is the full moment to ``1e-13``
+       times the mean absolute term. This is the half-average check of the
+       dump. Here gamma_M is about M u, with M = 6. The bound 1e-13 at
+       M = 200 has a margin of 4.5.
     4. ``n_draws`` holds the two sizes (the floor of M / 2 and the rest).
     5. ``abs_cross`` is ``mean |cp * plp|`` over all the draws, the exact scale
-       that the dump hands to b4 (R3 of the review).
+       that the dump gives to the half-average check.
     """
     from types import SimpleNamespace
 
@@ -1105,7 +1122,7 @@ def test_ensemble_moments_half_out_holds_the_half_draw_moments_and_changes_nothi
             ("sq_plp", plp**2),
             ("cross", cp * plp),
         ):
-            # The exact mean absolute term (R3: also dumped).
+            # The exact mean absolute term (also dumped).
             scale = np.abs(brute).mean(axis=1)
             diff = np.abs(
                 0.5 * (half[f"{stem}_A"] + half[f"{stem}_B"])

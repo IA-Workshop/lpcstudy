@@ -1,16 +1,19 @@
-"""Tests for the sealed ids ``CONF-n`` of the confirmatory path (WU-0038).
+"""Test the sealed ids ``CONF-n`` of the confirmatory path.
 
-The follow-on study seals CONF-2, CONF-3 and CONF-4 beside CONF-1. The
-confirmatory flag takes the id from ``--seed-id`` (default ``CONF-1``) and
-checks the seed and salt of ``LPC_CONF_SEED`` and ``LPC_CONF_SALT`` against the
-latest ledger ``commitment`` entry whose ``data.seed_id`` equals that id.
+The follow-on study seals CONF-2, CONF-3 and CONF-4 beside CONF-1. Each is a
+confirmatory seed, committed in the ledger before use. A *commitment* is
+the SHA-256 digest of ``f"{seed}:{salt}"``. The confirmatory flag takes the
+id from ``--seed-id`` (default ``CONF-1``). It checks the seed and salt of
+``LPC_CONF_SEED`` and ``LPC_CONF_SALT`` against the latest ledger
+``commitment`` entry whose ``data.seed_id`` equals that id.
 
 Reference: the commitment is computed here with
 ``hashlib.sha256(f"{seed}:{salt}".encode())`` and the ledger chain is built here
 with ``hashlib``, both independent of ``tools.seal_confirmatory_seed`` and
 ``tools.ledger``. Every check is exact (strings, integers, exit codes), so no
 numerical tolerance applies. The seeds and salts are synthetic, every ledger is
-built under ``tmp_path``, and the real ledger is never read (LPC.PC.7).
+built under ``tmp_path``. The real ledger is never read, because only the
+owner draws or reads a sealed seed (LPC.PC.7 in docs/agent/governance/).
 """
 
 from __future__ import annotations
@@ -45,7 +48,7 @@ SECRETS = tuple(
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Remove the seed variables, hide the real ledger, fake a clean tree.
+    """Remove the seed variables, hide the real ledger and fake a clean tree.
 
     ``tools.ledger.LEDGER`` points at a missing file under ``tmp_path``, so a
     stray read of the default ledger fails. The clean-tree guard sees a clean
@@ -73,9 +76,7 @@ def commitment(seed_id: str, seed: int, salt: str) -> dict:
 
 
 def build_ledger(path: Path, entries: list[dict]) -> Path:
-    """Write a hash-chained ledger under ``tmp_path``, chained with
-    ``hashlib``.
-    """
+    """Write a ledger under ``tmp_path``, hash-chained with ``hashlib``."""
     assert ROOT not in path.resolve().parents, "fixtures live under tmp_path"
     lines, previous = [], GENESIS
     for number, entry in enumerate(entries, start=1):
@@ -119,7 +120,7 @@ def three_ids(tmp_path: Path) -> Path:
 
 
 def assert_safe_reason(reason: str) -> None:
-    """A refusal is one line and holds no seed or salt."""
+    """Make sure that a refusal is one line and holds no seed or salt."""
     assert "\n" not in reason
     for secret in SECRETS:
         assert secret not in reason
@@ -129,7 +130,7 @@ def assert_safe_reason(reason: str) -> None:
 
 
 def test_conf_2_matching_pair_is_accepted(tmp_path: Path) -> None:
-    """The CONF-2 pair is accepted against the latest CONF-2 entry.
+    """Check that the CONF-2 pair is accepted by the latest CONF-2 entry.
 
     Reference: the digests are computed in the test. The earlier CONF-2 entry
     (for the CONF-3 pair) is superseded, so that pair is refused for CONF-2.
@@ -184,7 +185,10 @@ def test_conf_n_refusals(
     seed_id: str,
     words: str,
 ) -> None:
-    """Wrong seed, wrong salt, a CONF-1-only ledger and an unknown id refuse.
+    """Check the refusal of four bad requests for a CONF-n seed.
+
+    The cases are a wrong seed, a wrong salt, a ledger with CONF-1 only, and
+    an unknown id.
 
     Reference: the digests of the committed pairs, from ``hashlib``; any other
     pair differs. The reason is one line naming the id, without secrets.
@@ -203,7 +207,7 @@ def test_conf_n_refusals(
 
 
 class _Untouchable(Mapping[str, str]):
-    """An environment that fails the test if it is read at all."""
+    """Hold an environment that fails the test if it is read at all."""
 
     def __getitem__(self, key: str) -> str:
         raise AssertionError("the environment was read")
@@ -234,7 +238,9 @@ def test_malformed_id_is_refused_before_the_environment_is_read(
     tmp_path: Path,
     seed_id: str,
 ) -> None:
-    """An id that is not ``CONF-n`` (n >= 1, no leading zero) is refused first.
+    """Check that an id not of the form ``CONF-n`` is refused first.
+
+    The integer n is at least 1, with no leading zero.
 
     Reference: the id form ``CONF-[1-9][0-9]*``. The environment is a mapping
     that fails on any read, so the refusal comes before the secrets are read.
@@ -247,7 +253,7 @@ def test_malformed_id_is_refused_before_the_environment_is_read(
 
 
 def test_default_id_is_conf_1(tmp_path: Path) -> None:
-    """Without an id the pair is checked against CONF-1, never another id.
+    """Check that with no id the pair is checked against CONF-1 only.
 
     Reference: the ledger of ``three_ids``. The CONF-1 pair is accepted; the
     CONF-2 pair, valid for CONF-2, is refused with a reason naming CONF-1, so
@@ -272,8 +278,9 @@ def test_flag_with_conf_2_resolves_to_conf_2(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``--seed-id CONF-2`` with the flag gives ``("CONF-2", seed)``; no id
-    still gives CONF-1 for the CONF-1 pair.
+    """Check that ``--seed-id CONF-2`` with the flag gives ``("CONF-2", seed)``.
+
+    With no id, the CONF-1 pair still gives CONF-1.
     """
     ledger = three_ids(tmp_path)
     monkeypatch.setenv("LPC_CONF_SEED", str(SEED_2))
@@ -292,15 +299,17 @@ def test_flag_with_conf_2_resolves_to_conf_2(
 
 
 def test_conf_id_without_the_flag_is_refused(tmp_path: Path) -> None:
-    """``--seed-id CONF-2`` without the flag is refused (a development id is
-    ``DEV-n``), even with a matching pair in a matching ledger.
+    """Check that ``--seed-id CONF-2`` without the flag is refused.
+
+    A development id has the form ``DEV-n``. The refusal holds also with a
+    matching pair in a matching ledger.
     """
     with pytest.raises(SeedRefusal, match="DEV-n"):
         parse_and_choose(["--seed-id", "CONF-2"], three_ids(tmp_path))
 
 
 def fake_study(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Replace the study by fakes; return the list of seeds the study saw."""
+    """Replace the study by fakes, and return the list of seeds that it saw."""
     seen: list[int] = []
 
     class FakeStudy:
@@ -326,11 +335,12 @@ def test_faked_conf_2_run_records_only_the_id(
     capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A faked CONF-2 run uses the CONF-2 seed and records only the id.
+    """Check that a fake CONF-2 run uses its seed and records only the id.
 
-    Reference: the synthetic literals. The study saw ``SEED_2``; the saved
-    ``results.json`` holds ``seed_id`` CONF-2, a null seed, the confirmatory
-    label, and neither the seed nor the salt; nor do the log and the console.
+    Reference: the synthetic literals. The study saw ``SEED_2``. The saved
+    ``results.json`` holds ``seed_id`` CONF-2, a null seed and the
+    confirmatory label. It holds neither the seed nor the salt, and the log
+    and the console do not hold them either.
     """
     seen = fake_study(monkeypatch)
     monkeypatch.setenv("LPC_CONF_SEED", str(SEED_2))
@@ -393,11 +403,12 @@ def test_cli_refusals_compute_and_write_nothing(
     env: dict[str, str],
     entries: list[dict] | None,
 ) -> None:
-    """Each refusal exits 64 with one stderr line, before any computation.
+    """Check that each refusal exits 64 with one line, before any computation.
 
-    Reference: the refusal contract of ``main``. The study and the provenance
-    collection are replaced by functions that fail the test if called; the
-    output directory (so ``results.json``) never exists; no secret is echoed.
+    Reference: the refusal contract of ``main``: one stderr line. Functions
+    that fail the test if called replace the study and the provenance
+    collection. The output directory, and so ``results.json``, never exists.
+    No secret is echoed.
     """
 
     def forbidden(*args: object, **kwargs: object) -> None:

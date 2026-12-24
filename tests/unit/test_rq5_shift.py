@@ -1,10 +1,23 @@
-"""Tests of ``lpcstudy/rq5/shift.py`` (T5c; A1, A2, A3, A5 to A8).
+"""Tests of ``lpcstudy/rq5/shift.py``, the shift test of research question 5.
 
-References are independent of the code under test: the existing
-``oracle.oracle_weight`` and ``oracle.curvature`` (A1), a one-pass NumPy mean
-over per-draw products (A2), a bivariate Gaussian with known moments and the
-empirical SD over replicates (A3), a known generating function (A6), and
-values worked out by hand (A7, A8). Tolerances are justified at each test.
+The *shift* of a state is ``dw* = w*(modified) - w*(base)`` between two
+conditions. A *condition* is a pair (noise level as a fraction of sigma_x,
+library size). The *best weight* w* on the analog forecaster is
+``clip(u, 0, 1)`` (Theorem P1 in docs/study/proposal_and_methods_v3.md).
+The module computes ``dw*``, its jackknife standard error, and matched
+predictors of it. See test T5c in docs/agent/notes/rq5/plan-t5cf.md,
+section 3.
+
+The references are independent of the code under test:
+
+* targets: the existing ``oracle.oracle_weight`` and ``oracle.curvature``;
+* group combination: a one-pass NumPy mean over the products of the draws;
+* jackknife calibration: a bivariate Gaussian with known moments, and the
+  empirical SD over replicates;
+* synthetic truth: a known generating function;
+* metrics and counters: values worked out by hand.
+
+Each test justifies its tolerance.
 """
 
 from __future__ import annotations
@@ -34,7 +47,7 @@ def _ensemble(sq_cp, sq_plp, cross) -> EnsembleMoments:
 
 
 def test_a1_targets_match_oracle_arithmetic_bitwise() -> None:
-    """A1: u, w* and kappa equal ``oracle_weight`` and ``curvature`` exactly.
+    """u, w* and kappa equal ``oracle_weight`` and ``curvature`` exactly.
 
     Same operations in the same order, so the tolerance is zero. The hand
     example has two conditions with closed-form weights, checked to 1e-15.
@@ -62,10 +75,10 @@ def test_a1_targets_match_oracle_arithmetic_bitwise() -> None:
 
 
 def test_a2_group_combination_matches_one_pass_mean() -> None:
-    """A2: 8 groups of 100 against one mean over 800 draws.
+    """The combination of 8 groups of 100 equals one mean over 800 draws.
 
     Summation round-off is about log2(800) eps per term, so the stated bounds
-    (1e-13 relative; 1e-13 mean|e_C e_P| for the cross moment) leave a 50x
+    (1e-13 relative, 1e-13 mean|e_C e_P| for the cross moment) leave a 50x
     margin.
     """
     rng = make_rng(2, "a2")
@@ -86,11 +99,12 @@ def _gauss(u_target: float, rho: float = 0.5) -> float:
 
 @pytest.mark.parametrize("u_base,u_mod", [(0.4, 0.5)])
 def test_a3_jackknife_se_calibration(u_base: float, u_mod: float) -> None:
-    """A3: RMS paired SE_J against the SD of the shift over R replicates.
+    """The RMS paired jackknife SE matches the SD of the shift over replicates.
 
     Bivariate Gaussian errors with common random numbers across conditions,
-    M = 800 in G = 8 groups. The SD has Monte Carlo error 1/sqrt(2R) = 1.6 %,
-    the mean jackknife variance about 1.2 %, so 10 % is above 5 sigma.
+    M = 800 draws in G = 8 groups, over R replicates. The SD has Monte Carlo
+    error 1/sqrt(2R) = 1.6 %, and the mean jackknife variance about 1.2 %. So
+    10 % is above 5 sigma.
     """
     R, M, G, rho = 2000, 800, 8, 0.5
     z = make_rng(3, "a3").standard_normal((R, M, 2))
@@ -111,7 +125,7 @@ def test_a3_jackknife_se_calibration(u_base: float, u_mod: float) -> None:
 
 
 def test_a3_clipped_cases_are_reported_without_acceptance() -> None:
-    """A3 (AM-35): u = 0 and -0.03 give finite ratios; no acceptance bound."""
+    """Clipped cases u = 0 and -0.03 give finite ratios, with no acceptance."""
     R, M, G, rho = 400, 800, 8, 0.5
     z = make_rng(3, "a3-clip").standard_normal((R, M, 2))
     e_c = z[..., 0]
@@ -129,7 +143,10 @@ def test_a3_clipped_cases_are_reported_without_acceptance() -> None:
 
 
 def test_a7_metrics_on_hand_arrays() -> None:
-    """A7: MAE, direction, 3-class F1, switch scores and categories by hand."""
+    """MAE, direction, 3-class F1, switch scores and categories match by hand.
+
+    The hand values are typed in the test.
+    """
     pred = np.array([[0.2, 0.0], [-0.1, -0.1], [0.0, 0.0]])
     target = np.array([0.1, -0.3, 0.2])
     assert np.allclose(shift.mean_abs_error(pred, target), [0.1, 0.2, 0.2], atol=1e-15)
@@ -169,7 +186,10 @@ def test_a7_metrics_on_hand_arrays() -> None:
 
 
 def _data(informative: str, seed: int = 5) -> shift.ShiftData:
-    """Synthetic states: ``dw* = 0.3 tanh(F0)``; one input set carries F0."""
+    """Return synthetic states with ``dw* = 0.3 tanh(F0)``.
+
+    Only the input set ``informative`` carries F0.
+    """
     rng = make_rng(seed, "a6", informative)
     n, n_test, draws = 1200, 400, 4
     factor = rng.standard_normal(n)
@@ -194,7 +214,7 @@ def _data(informative: str, seed: int = 5) -> shift.ShiftData:
 
 @pytest.mark.parametrize("informative", ["lpc", "empirical"])
 def test_a6_synthetic_truth_orders_the_ratio(informative: str) -> None:
-    """A6: the ratio interval lies above 1 when LPC carries F0, below when swapped.
+    """The ratio interval is above 1 if LPC carries F0, and below if swapped.
 
     The designed MAE ratio is at least 2, far wider than the bootstrap width
     at 400 test states.
@@ -215,9 +235,9 @@ def test_a6_synthetic_truth_orders_the_ratio(informative: str) -> None:
 
 
 def test_a5_matched_jobs_share_everything_but_inputs() -> None:
-    """A5: LPC and empirical jobs have identical states, order, weights, folds.
+    """LPC and empirical jobs have identical states, order, weights and folds.
 
-    Exact equality; a job with a changed target must be refused.
+    Exact equality. A job with a changed target must be refused.
     """
     data = _data("lpc")
     lpc, emp = shift.shift_jobs(data, "lpc"), shift.shift_jobs(data, "empirical")
@@ -232,7 +252,10 @@ def test_a5_matched_jobs_share_everything_but_inputs() -> None:
 
 
 def test_a8_handling_totals_equal_group_sums() -> None:
-    """A8: every counter total is the sum over groups and states; categories sum to n."""
+    """Each counter total is the sum over groups and states.
+
+    The category counts sum to n.
+    """
     rng = make_rng(8, "a8")
     n, groups = 12, 8
     handled_base = rng.integers(0, 5, (n, groups, len(DRAW_COUNTERS)))
@@ -261,8 +284,8 @@ def test_a8_handling_totals_equal_group_sums() -> None:
 def test_run_reads_a_stored_seed_and_writes_readings(tmp_path: Path) -> None:
     """``run`` analyzes a synthetic store of three cells and writes JSON.
 
-    Reference: the record's per-horizon test counts equal the written test
-    mask, and the category counts sum to the state count.
+    Reference: the test counts of the record at each horizon equal the test
+    mask that it writes, and the category counts sum to the state count.
     """
     rng = make_rng(9, "run")
     n, groups, draws = 200, 8, 4

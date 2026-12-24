@@ -1,82 +1,98 @@
 #!/usr/bin/env python3
-"""Project pilot-run precision to the full-size run (C7 projections).
+"""Project the interval half-widths of a pilot-size run to the full study.
 
-The study must choose how large the final ("full") run should be. A small
-rehearsal run (the pilot, R1) gives confidence intervals for the 18 criteria
-(plus the V7 rows and the H3a log-rank pairs). This tool asks: if we repeated
-the run at full size, how wide would each interval be? An interval's half-width
-(hw) is half its length. It shrinks when there are more test states, more
-bootstrap resamples and more evaluation draws, so the projection is ``hw_full =
-hw_run x f`` where ``f`` is a product of the factors below. The report is a
-DEVELOPMENT report: it is conditional on one realization, it never touches the
-sealed seed, and it is not a hypothesis test. **It needs owner review before
-freeze** because it informs the owner's sample-size decision (LPC.PC.5).
+The study design is docs/study/proposal_and_methods_v3.md (v3). The owner
+chooses the size of the final (*full*) run. A small rehearsal run (the
+*pilot*) gives confidence intervals for the 18 criteria, the V7 rows and the
+H3a log-rank pairs. The criterion names (H1a to H3c, Q-N, V7) are those of
+v3, sections 2 and 6. The *half-width* ``hw`` of an interval is half its
+length. The tool estimates the full-size value as ``hw_full = hw_run x f``,
+where ``f`` is the product of the factors below.
 
-The tool only reads run directories and is not imported by the package.
+This is the precision report of the rehearsal plan. See criterion C7
+(precision report) in docs/agent/records/work/WU-0003-dev-rehearsal.md. Plan
+amendments 2, 7 and 8 in that file fix the factors and readings. Their basis
+is section M3 (projection factors and the C7 bands) of
+docs/agent/notes/2026-10-14-math-wu0003.md. The report is a DEVELOPMENT
+report: it is conditional on one realization, it never reads the sealed seed,
+and it is not a hypothesis test. It informs the sample-size decision of the
+owner.
+
+The tool only reads run directories, and the package does not import it.
 ``tools/rehearsal_common.py`` supplies the shared report, dump reader and
-seed-id helpers. ``tools/rehearsal_diagnostics.py`` is its sibling. Usage::
+seed-ID helpers. ``tools/rehearsal_diagnostics.py`` is the other rehearsal
+tool. Usage::
 
     .venv/bin/python -I tools/rehearsal_report.py RUN [--states DIR]
         [--systems S ...] [--observed FULL_RUN] [--json OUT]
 
-``RUN`` is the pilot-size rehearsal (R1): a ``results.json`` or the directory
-that holds it. The per-state dump of each system, ``<dir>/states/<system>.npz``
-(schema ``lpcstudy.states/1``, ``/2`` or ``/3``, see the module docstring of
-``lpcstudy/dump.py``; ``--states`` overrides the folder), is used for the
-evaluation-draw factor. ``--observed`` is a full-size run (R5); its half-widths
-are compared with the projection made from ``RUN``. Every recorded seed id must
-be present, must agree, and must be a development seed ``DEV-n``; otherwise the
-run is refused (exit 2).
+``RUN`` is the pilot-size rehearsal: a ``results.json`` or the directory that
+holds it. The tool reads the per-state dump of each system,
+``<dir>/states/<system>.npz``, for the evaluation-draw factor. Its schema is
+``lpcstudy.states/1``, ``/2`` or ``/3`` (see the module docstring of
+``lpcstudy/dump.py``). ``--states`` gives a different folder. ``--observed``
+gives a full-size run, and the tool compares its half-widths with the
+projection from ``RUN``. Every recorded seed ID must be present, must agree,
+and must have the development form ``DEV-n``. If not, the tool refuses the
+run (exit 2).
 
-The factors (plan amendment 2, B1 item 6; mathematics check
-``docs/agent/notes/2026-10-14-math-wu0003.md``, M3):
+The factors are:
 
-* **n:** ``sqrt(n_run / n_full)``, using the criterion's own number of test
-  states (``n_test`` or ``n_test_sweep``) from the run's configuration and the
-  ``full`` preset.
-* **B:** the bootstrap-endpoint factor ``E hw(B = 2000) / E hw(B = 500)``, 1.014
-  at the primary level ``1 - 0.05/3`` and 1.007 at 95%. It is defined only for B
-  from 500 to 2000: equal B gives 1, any other pair is "not computable".
-* **kappa_E,** for the criteria built on evaluation-draw MSEs (H2c, H2d, H3c; E
-  from 2 to 4). The pre-registered range ``[sqrt(E_run/E_full), 1]`` governs
+* **n:** ``sqrt(n_run / n_full)``. Here ``n`` is the number of test states
+  of the criterion (``n_test`` or ``n_test_sweep``), from the configuration
+  of the run and from the ``full`` preset.
+* **B:** the bootstrap-endpoint factor ``E hw(B = 2000) / E hw(B = 500)``,
+  for ``B`` bootstrap resamples. It is 1.014 at the primary level
+  ``1 - 0.05/3`` and 1.007 at 95%. It is defined only for B from 500 to 2000.
+  Equal B gives 1, and any other pair is "not computable".
+* **kappa_E:** the factor for the criteria on evaluation-draw MSEs (H2c, H2d,
+  H3c). The number ``E`` of *evaluation draws* (noise draws for each test
+  state) goes from 2 to 4. The name kappa_E does not refer to the curvature.
+  The pre-registered range ``[sqrt(E_run/E_full), 1]`` governs
   (``KAPPA_POLICY = "range"``). A point estimate of kappa_E from the dump is
-  biased, so it is printed as information only and never enters a projection
-  (plan amendment 8, H1 and H3; note ``2026-10-14-math-wu0003-3a-kappa.md``).
-  Rows governed by the range count as computed rows for the exit code. The dump
-  is first checked against the results leaf it belongs to; a dump that fails is
-  not used at all (MISMATCH, exit 1).
+  biased, so the report prints it as information only, and it never enters a
+  projection. See docs/agent/notes/2026-10-14-math-wu0003-3a-kappa.md. Rows
+  that the range governs count as computed rows for the exit code. The tool
+  first checks the dump against the results leaf that it belongs to. If the
+  dump fails, the tool does not use it at all (MISMATCH, exit 1).
 * **Q-N training size,** 900 to 3000: the range ``[0.61, 1]`` (logit,
-  log-horizon) or ``[0.74, 1]`` (indicator); equal sizes give 1, any other pair
-  is "not computable".
+  log-horizon) or ``[0.74, 1]`` (indicator). Equal sizes give 1, and any
+  other pair is "not computable".
 
-Ratio criteria (H1a, H1c, H2d, H3c) are also printed as ``hw / R``, where ``R``
-is the run's point estimate. H2c is printed relative to its MSE level.
+The report also prints the ratio criteria (H1a, H1c, H2d, H3c) as ``hw / R``,
+where ``R`` is the point estimate of the run. It prints H2c relative to its
+MSE level.
 
-Two readings compare a half-width with the v3 precision statements (section 7 of
-the proposal; H2b(ii) 0.03, H2e 0.04, Q-N 0.04, H2a(ii) needing ``|pc|`` about
-0.01) using the band ``[0.67, 1.5]``. Reading (i) uses ``hw_run
-sqrt(n_run/n_full)`` alone. Reading (ii) asks whether the whole projected range
-lies outside the band. "v3 precision not reproduced" is printed if either
-reading says outside. For H2a(ii) the band applies to the margin ``m = 0.1 -
-hw_full`` (plan amendment 7, G3), and the older comparison of ``hw_full`` with
-``0.09 x [0.67, 1.5]`` is printed beside it as non-governing. Pre-registered
-predictions (B1 item 6) are printed beside the run's values; a value outside is
-a finding and never a failure.
+Two *readings* compare a half-width with the precision statements of v3,
+section 7, by the band ``[0.67, 1.5]``. The statements are H2b(ii) 0.03, H2e
+0.04, Q-N 0.04, and H2a(ii) with the partial correlation ``|pc|`` about 0.01.
+Reading (i) uses ``hw_run sqrt(n_run/n_full)`` alone. Reading (ii) asks if
+the whole projected range is outside the band. The report prints "v3
+precision not reproduced" if either reading says outside. For H2a(ii) the
+band applies to the margin ``m = 0.1 - hw_full``. The report prints the older
+comparison of ``hw_full`` with ``0.09 x [0.67, 1.5]`` beside it, and that
+comparison does not govern. The report also prints the pre-registered
+predictions beside the values of the run. A value outside a prediction is a
+finding, never a failure.
 
-H3a (plan amendment 7, G1): each pair is a one-degree-of-freedom log-rank test,
-so ``chi2_pilot = chi2.isf(logrank_p_raw, 1)``. The projection scales it by the
-ratio of test-state counts, applies the Holm step-down correction, and reads
-"pass reachable at full size" when every adjusted p is below ``H3A_ALPHA`` (read
-from ``lpcstudy/analysis.py``). The reading is conditional on the pilot's chosen
-K.
+H3a: each pair is a log-rank test with one degree of freedom, so
+``chi2_pilot = chi2.isf(logrank_p_raw, 1)``. The projection scales it by the
+ratio of the test-state counts and applies the Holm step-down correction. It
+reads "pass reachable at full size" if every adjusted p is below
+``H3A_ALPHA`` (read from ``lpcstudy/analysis.py``). The reading is
+conditional on ``K``, the number of regimes that the pilot chose.
 
-Exit codes: 0 if every row is computed and every reproduction check passes; 1
-for a MISMATCH (a dump that does not reproduce its results leaf, or an interval
-level that disagrees with the table; 1 takes precedence); 2 for unreadable
-input, a usage error, a refused run, an internal error, or any "not computable"
-item (a missing leaf, a ``None`` H3a pair, a run without a dump). The report is
-always printed in full. A complete run with dumps exits 0; the dump-less P0 and
-P1 pilots exit 2.
+Exit codes:
+
+* 0 if every row is computed and every reproduction check passes.
+* 1 for a MISMATCH: a dump that does not reproduce its results leaf, or an
+  interval level that disagrees with the table. Exit 1 wins over exit 2.
+* 2 for unreadable input, a usage error, a refused run, an internal error, or
+  any "not computable" item (a missing leaf, a None H3a pair, a run without a
+  dump).
+
+The report is always printed in full. A complete run with dumps exits 0. The
+earlier pilot runs P0 and P1 have no dump, so they exit 2.
 """
 
 from __future__ import annotations
@@ -98,12 +114,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-# Imported after the path line; this module needs no jax import.
+# Import after the sys.path line above. This import does not load jax.
 from lpcstudy.config import PRESETS  # noqa: E402
 
 common = sys.modules.get("rehearsal_common")
 if common is None:
-    # Load the code shared by the two rehearsal tools (WU-0003.10) by path.
+    # Load the code that the two rehearsal tools share, by its file path.
     _SPEC = importlib.util.spec_from_file_location(
         "rehearsal_common", Path(__file__).with_name("rehearsal_common.py")
     )
@@ -116,67 +132,90 @@ EXIT_MISMATCH = common.EXIT_MISMATCH
 EXIT_INCOMPLETE = common.EXIT_INCOMPLETE
 SCHEMAS = common.SCHEMAS
 PRIMARY_LEVEL = common.PRIMARY_LEVEL
+# Interval level of the criteria that are not primary (dimensionless).
 SECONDARY_LEVEL = 0.95
 B_FACTOR = {"primary": 1.014, "secondary": 1.007}
-"""E hw(B = 2000) / E hw(B = 500) at 1 - 0.05/3 and at 95% (M3,
-``m3_bfactor.log``).
+"""Ratio E hw(B = 2000) / E hw(B = 500) at 1 - 0.05/3 and at 95%.
+
+The values come from ``m3_bfactor.log`` of section M3 (projection factors
+and the C7 bands) of docs/agent/notes/2026-10-14-math-wu0003.md
+(dimensionless).
 """
+# The one measured pair of bootstrap resample counts, run then full.
 B_FROM, B_TO = 500, 2000
 BAND = (0.67, 1.5)
-"""The C7 band, as multiples of the v3 value or of the projection."""
-QN_TRAIN = {"logit": 0.61, "indicator": 0.74, "log_horizon": 0.61}
-"""Lower end of the Q-N training-size range. The ratios come from the WU-0006
-synthetic half-widths (0.0155/0.0255 and 0.0251/0.0341, M3); the upper end is
-1.
+"""Band of the readings, as multiples of the v3 value or of the projection.
+
+The band is dimensionless.
 """
+QN_TRAIN = {"logit": 0.61, "indicator": 0.74, "log_horizon": 0.61}
+"""Lower end of the Q-N training-size range for each kind (dimensionless).
+
+The ratios come from synthetic half-widths: 0.0155/0.0255 and 0.0251/0.0341
+(section M3 of docs/agent/notes/2026-10-14-math-wu0003.md). The upper end of
+the range is 1.
+"""
+# The one measured pair of Q-N training sizes, run then full (states).
 QN_TRAIN_FROM, QN_TRAIN_TO = 900, 3000
 FALSE_TRIGGER_SD = {"default": (0.115, 0.08), "H3c": (0.18, 0.13)}
-"""SD of log hw at the run's size and at the full size, per part (M3, "The
-[0.67, 1.5] bands").
+"""Standard deviation of log hw at the run size and at full size, per part.
+
+The values come from section M3 of docs/agent/notes/2026-10-14-math-wu0003.md
+(dimensionless).
 """
 BLOCK = 5
-"""Block length of the long-run variance (the study's moving-block bootstrap).
+"""Block length of the long-run variance, in consecutive test states.
+
+It is the block length of the moving-block bootstrap of the study.
 """
 H2A_PARTIAL_EDGE = 0.1
-"""Half-width of the H2a(ii) band on the partial correlation: a pass needs
-``|pc| < 0.1 - hw``.
+"""Edge of the H2a(ii) band on the partial correlation (dimensionless).
+
+A pass needs ``|pc| < 0.1 - hw``.
 """
 V3_H2A_II = H2A_PARTIAL_EDGE - 0.01
-"""The v3 section 7 phrase "needing ``|pc|`` about 0.01" written as a half-width
-(derived, and labeled so in the report).
+"""Half-width form of the v3 phrase "needing ``|pc|`` about 0.01".
+
+The value is derived, and the report labels it so (dimensionless).
 """
 MARGIN_V3 = 0.01
-"""v3 section 7: a pass of H2a(ii) "would need a partial correlation within
-about 0.01 of zero", so the margin ``m = 0.1 - hw_full`` is about 0.01. The
-band [0.67, 1.5] applies to this margin (plan amendment 7, G3): "not
-reproduced" exactly when ``m < 0.0067`` or ``m > 0.015``.
+"""Target value of the H2a(ii) margin ``m = 0.1 - hw_full`` (dimensionless).
+
+From v3, section 7: a pass of H2a(ii) "would need a partial correlation
+within about 0.01 of zero". The band [0.67, 1.5] applies to this margin. So
+the reading is "not reproduced" if and only if ``m < 0.0067`` or
+``m > 0.015``.
 """
 KAPPA_POLICY = "range"
-"""Which kappa_E governs the H2c, H2d and H3c projections: the pre-registered
-range ``[sqrt(E_run/E_full), 1]`` (note
-``2026-10-14-math-wu0003-3a-kappa.md``, R2; plan amendment 8, H1). The point
-estimate is information only. The owner's choice (b), a half-split estimator
-from a dump with ``core/cp_err_href`` and ``core/plp_err_href``, would
-replace this constant.
+"""Select the kappa_E that governs the H2c, H2d and H3c projections.
+
+The value "range" selects the pre-registered range
+``[sqrt(E_run/E_full), 1]``. See
+docs/agent/notes/2026-10-14-math-wu0003-3a-kappa.md. The point estimate is
+information only.
+An alternative, a half-split estimator from a dump with
+``core/cp_err_href`` and ``core/plp_err_href``, would replace this constant.
 """
 KAPPA_POLICIES = ("range",)
-"""The admitted values of ``KAPPA_POLICY``. ``run`` refuses any other value
-(exit 2), ``"point"`` included, so that no path computes a projection from
-the point estimate (amendment 8, H3).
+"""Hold the permitted values of ``KAPPA_POLICY``.
+
+``run`` refuses any other value (exit 2), "point" included. Thus no path
+computes a projection from the point estimate.
 """
 H3A_TINY = 1e-300
-"""A log-rank p below this has no finite chi-square in float64, so chi2 is only
-a lower bound.
+"""Smallest log-rank p with a finite chi-square in float64 (dimensionless).
+
+Below it, the chi-square value is only a lower bound.
 """
 SLACK = 0.005
-"""Half a unit of the last printed digit of the pre-registered ranges (two
-decimals).
+"""Half a unit of the last printed digit of the pre-registered ranges.
+
+The ranges have two decimals (dimensionless).
 """
 
 
-# ----------------------------------------------------------------------------
-# errors and the report (shared with the diagnostics: tools/rehearsal_common.py)
-# ----------------------------------------------------------------------------
+# Shared names from tools/rehearsal_common.py, also used by the
+# diagnostics tool.
 NotComputable = common.NotComputable
 Missing = common.Missing
 Refused = common.Refused
@@ -194,15 +233,12 @@ find_results = common.find_results
 load_results = common.load_results
 
 
-# ----------------------------------------------------------------------------
-# the factors and the readings (pure)
-# ----------------------------------------------------------------------------
 def n_factor(n_run: float, n_full: float) -> float:
-    """The sample-size factor ``sqrt(n_run / n_full)``.
+    """Return the sample-size factor ``sqrt(n_run / n_full)``.
 
-    A regular statistic's half-width shrinks like ``1/sqrt(n)``, so using
-    ``n_full`` states instead of ``n_run`` multiplies the half-width by this
-    factor.
+    The half-width of a regular statistic falls as ``1/sqrt(n)``. So
+    ``n_full`` states in place of ``n_run`` multiply the half-width by this
+    factor (dimensionless).
 
     Raises
     ------
@@ -215,11 +251,10 @@ def n_factor(n_run: float, n_full: float) -> float:
 
 
 def b_factor(level: str, b_run: int, b_full: int) -> float:
-    """The bootstrap-endpoint factor of M3 for ``level`` in ``primary``,
-    ``secondary``.
+    """Return the bootstrap-endpoint factor for ``level``.
 
-    Only the pair of resample counts 500 to 2000 was measured, plus the trivial
-    case of equal counts.
+    ``level`` is "primary" or "secondary". The only measured pair of
+    resample counts is 500 to 2000. Equal counts give the trivial factor 1.
 
     Raises
     ------
@@ -237,8 +272,9 @@ def b_factor(level: str, b_run: int, b_full: int) -> float:
 
 
 def qn_range(kind: str, train_run: int, train_full: int) -> tuple[float, float]:
-    """The Q-N training-size factor range ``[low, 1]``, or ``(1, 1)`` for equal
-    sizes.
+    """Return the Q-N training-size factor range ``[low, 1]``.
+
+    Equal sizes give ``(1, 1)``. The factors are dimensionless.
 
     Raises
     ------
@@ -256,10 +292,11 @@ def qn_range(kind: str, train_run: int, train_full: int) -> tuple[float, float]:
 
 
 def kappa_range(e_run: int, e_full: int) -> tuple[float, float]:
-    """The range ``[sqrt(E_run / E_full), 1]`` of kappa_E (M3).
+    """Return the range ``[sqrt(E_run / E_full), 1]`` of kappa_E.
 
-    The two ends are the cases where the per-state part of the variance is zero
-    (only draw noise, which falls like ``1/E``) and where the draw part is zero.
+    The lower end is the case with no per-state part of the variance (only
+    draw noise, which falls as ``1/E``). The upper end is the case with no
+    draw part. The factors are dimensionless.
 
     Raises
     ------
@@ -276,17 +313,17 @@ def kappa_range(e_run: int, e_full: int) -> tuple[float, float]:
 def kappa_combine(
     var_state: float, var_draw: float, e_run: int, e_full: int
 ) -> float:
-    """The point estimate ``kappa = sqrt((V_s + V_d E_run/E_full) / (V_s +
-    V_d))``.
+    """Return the point estimate of kappa_E (dimensionless).
 
-    Here ``V_s`` is the state-to-state variance and ``V_d`` the draw variance
-    (M3: the draw part falls like ``1/E``).
+    The estimate is ``sqrt((V_s + V_d E_run/E_full) / (V_s + V_d))``. Here
+    ``V_s`` is the state-to-state variance and ``V_d`` the draw variance. The
+    draw part falls as ``1/E``.
 
     Raises
     ------
     NotComputable
-        If a variance is negative or not finite, the total is 0, or the draws do
-        not increase.
+        If a variance is negative or not finite, the total is 0, or the
+        draws do not increase.
     """
     if e_full < e_run or e_run < 1:
         raise NotComputable(
@@ -308,53 +345,57 @@ def kappa_combine(
 
 
 def outside_nominal(value: float, reference: float) -> bool:
-    """Reading (i): is ``value`` outside ``[0.67 reference, 1.5 reference]``?
+    """Return True if ``value`` is outside the band of reading (i).
 
-    The band edges themselves count as inside.
+    The band is ``[0.67 reference, 1.5 reference]``. Its edges count as
+    inside.
     """
     return bool(value < BAND[0] * reference or value > BAND[1] * reference)
 
 
 def outside_v3_range(low: float, high: float, v3: float) -> bool:
-    """Reading (ii) against a v3 value.
+    """Return True if reading (ii) against a v3 value says outside.
 
-    True when the whole range ``[low, high]`` lies outside ``[0.67 v3, 1.5
-    v3]``. A range that touches the band is "inside". Pass the same number twice
-    to test a single value (the H2a(ii) margin uses ``v3 = MARGIN_V3``).
+    The reading is outside if the whole range ``[low, high]`` is outside
+    ``[0.67 v3, 1.5 v3]``. A range that touches the band is inside. To test
+    one value, give the same number twice. The H2a(ii) margin uses
+    ``v3 = MARGIN_V3``.
     """
     return bool(high < BAND[0] * v3 or low > BAND[1] * v3)
 
 
 def outside_projection_range(observed: float, low: float, high: float) -> bool:
-    """Reading (ii) against an observed value.
+    """Return True if reading (ii) against an observed value says outside.
 
-    True when ``observed`` is below ``0.67 low`` or above ``1.5 high``.
+    The reading is outside if ``observed`` is below ``0.67 low`` or above
+    ``1.5 high``.
     """
     return bool(observed < BAND[0] * low or observed > BAND[1] * high)
 
 
 def false_trigger_rate(sd_run: float, sd_full: float) -> float:
-    """Chance that the band fires by luck alone.
+    """Return the probability that the band fires by chance alone.
 
-    If the log of the ratio (full-size half-width over its projection) is normal
-    with SD ``sqrt(sd_run^2 + sd_full^2)``, this is the two-sided probability of
-    landing outside ``[0.67, 1.5]``.
+    Take the log of the ratio of the full-size half-width to its projection.
+    Assume that it is normal, with standard deviation
+    ``sqrt(sd_run^2 + sd_full^2)``. The result is the two-sided probability
+    that the ratio is outside ``[0.67, 1.5]`` (dimensionless).
     """
     sigma = math.hypot(sd_run, sd_full)
 
     def cdf(x: float) -> float:
+        """Return the normal CDF of ``x``, mean 0, deviation ``sigma``."""
         return 0.5 * (1.0 + math.erf(x / (sigma * math.sqrt(2.0))))
 
     return cdf(math.log(BAND[0])) + 1.0 - cdf(math.log(BAND[1]))
 
 
 def block_variance(values: np.ndarray, block: int = BLOCK) -> float:
-    """``V*(b)``: ``b`` times the variance (ddof 0) of the overlapping block
-    means.
+    """Return ``V*(b)``: ``b`` times the variance of overlapping block means.
 
-    This is the exact moving-block bootstrap variance of the mean per
-    observation. It uses all ``n - b + 1`` blocks, so there is no resampling
-    noise.
+    The variance has ddof 0. ``V*(b)`` is the exact moving-block bootstrap
+    variance of the mean, per observation. It uses all ``n - b + 1`` blocks
+    of length ``b`` in a series of ``n``, so it has no resampling noise.
 
     Raises
     ------
@@ -373,11 +414,12 @@ def block_variance(values: np.ndarray, block: int = BLOCK) -> float:
 
 
 def influence_diff(first: np.ndarray, second: np.ndarray) -> np.ndarray:
-    """Influence series of ``mean(first - second)``: the centered difference
-    (H2c).
+    """Return the influence series of ``mean(first - second)`` (H2c).
 
-    An influence series says how much each state pulls on a statistic; its
-    long-run variance gives the statistic's sampling variance.
+    The *influence series* of a statistic gives the contribution of each
+    state to the statistic. Its long-run variance gives the sampling variance
+    of the statistic. For a mean of differences, it is the centered
+    difference.
     """
     d = np.asarray(first, dtype=float) - np.asarray(second, dtype=float)
     return d - d.mean()
@@ -386,8 +428,10 @@ def influence_diff(first: np.ndarray, second: np.ndarray) -> np.ndarray:
 def influence_ratio(
     numerator: np.ndarray, denominator: np.ndarray
 ) -> np.ndarray:
-    """Influence series of ``mean(a)/mean(b)``: ``(a_i - R b_i)/mean(b)`` (H2d,
-    H3c).
+    """Return the influence series of ``R = mean(a)/mean(b)`` (H2d, H3c).
+
+    The series is ``(a_i - R b_i)/mean(b)``, with ``a`` the numerator and
+    ``b`` the denominator.
 
     Raises
     ------
@@ -413,29 +457,30 @@ def kappa_estimate(
     e_full: int,
     block: int = BLOCK,
 ) -> tuple[float, float, float]:
-    """Point kappa_E, ``V_s`` and ``V_d`` of one criterion.
+    """Return the point kappa_E, ``V_s`` and ``V_d`` of one criterion.
 
-    The inputs are the draw-free per-state MSEs and the realized ones. The
-    estimate is information only (see ``KAPPA_POLICY``).
+    The estimate is information only (see ``KAPPA_POLICY``).
 
     Parameters
     ----------
     state_first, state_second : np.ndarray
-        Draw-free per-state MSEs ``V_i`` of the two rules (numerator and
-        denominator, or minuend and subtrahend).
+        Draw-free per-state MSEs ``V_i`` of the two rules: numerator and
+        denominator, or minuend and subtrahend (squared error units).
     real_first, real_second : np.ndarray
-        The realized per-state MSEs (averaged over the run's ``e_run`` draws).
+        Realized per-state MSEs, the means over the ``e_run`` draws of the
+        run (squared error units).
     kind : str
-        ``"diff"`` (mean of the difference) or ``"ratio"`` (ratio of means).
+        "diff" (mean of the difference) or "ratio" (ratio of means).
     e_run, e_full : int
         Evaluation draws of the run and of the full preset.
     block : int
-        Block length of the long-run variances.
+        Block length of the long-run variances, in test states.
 
     Returns
     -------
     tuple[float, float, float]
-        ``(kappa, V_s, V_d)``.
+        ``(kappa, V_s, V_d)``: the dimensionless kappa_E, then the two
+        variances of the influence series.
 
     Raises
     ------
@@ -458,10 +503,10 @@ def kappa_estimate(
 
 
 def production_constant(name: str) -> float:
-    """A numeric constant of ``lpcstudy/analysis.py``, read from its source
-    text.
+    """Return a numeric constant of ``lpcstudy/analysis.py``, from its source.
 
-    The source is parsed instead of imported so that the tool does not load jax.
+    The tool parses the source and does not import it, so it does not load
+    jax.
 
     Raises
     ------
@@ -487,10 +532,11 @@ def production_constant(name: str) -> float:
 
 
 def holm_adjust(p_values: Sequence[float]) -> list[float]:
-    """Holm step-down adjusted p-values, in the original order.
+    """Return the Holm step-down adjusted p-values, in the original order.
 
-    This is the production definition: sort the p-values, multiply the k-th
-    smallest by ``m - k + 1``, and keep a running maximum (capped at 1).
+    This is the definition of the study code. Sort the ``m`` p-values,
+    multiply the k-th smallest by ``m - k + 1``, and keep a running maximum,
+    capped at 1.
     """
     p = np.asarray(p_values, dtype=float)
     adjusted = np.empty_like(p)
@@ -502,15 +548,15 @@ def holm_adjust(p_values: Sequence[float]) -> list[float]:
 
 
 def h3a_projection(p_raw: float | None, factor: float) -> dict:
-    """The projected H3a statistic of one pair (note M3, conditional on
-    K_pilot).
+    """Return the projected H3a statistic of one pair, conditional on K.
 
-    ``chi2_pilot = chi2.isf(p_raw, 1)`` (exact for a one-degree-of-freedom
-    log-rank test), ``chi2_full = factor x chi2_pilot`` and ``p_full =
-    chi2.sf(chi2_full, 1)``. A ``p_raw`` below ``H3A_TINY`` gives the lower
-    bound ``chi2 >= chi2.isf(H3A_TINY, 1)``; the pair still counts as computed
-    and its projected p is reported as the strict upper bound ``H3A_TINY``,
-    below every bar. ``None`` (an empty regime or zero log-rank variance) gives
+    The projection is ``chi2_pilot = chi2.isf(p_raw, 1)``, exact for a
+    log-rank test with one degree of freedom. Then
+    ``chi2_full = factor x chi2_pilot`` and ``p_full = chi2.sf(chi2_full, 1)``.
+    A ``p_raw`` below ``H3A_TINY`` gives the lower bound
+    ``chi2 >= chi2.isf(H3A_TINY, 1)``. The pair still counts as computed. Its
+    projected p is the strict upper bound ``H3A_TINY``, below every bar. A
+    ``p_raw`` of None (an empty regime or zero log-rank variance) gives
     ``computed = False``.
 
     Raises
@@ -537,9 +583,9 @@ def h3a_projection(p_raw: float | None, factor: float) -> dict:
     lower = p < H3A_TINY
     chi_pilot = float(sps.chi2.isf(H3A_TINY if lower else p, 1))
     chi_full = factor * chi_pilot
-    # for a lower-bound pair sf underflows to 0.0, a false inequality as a "<=
-    # 0": report the valid
-    # strict bound instead (the factor is at least 1 and sf is decreasing)
+    # For a lower-bound pair, sf underflows to 0.0, and "<= 0" is false.
+    # Report the valid strict bound instead: the factor is at least 1 and
+    # sf decreases.
     p_full = H3A_TINY if lower else float(sps.chi2.sf(chi_full, 1))
     return {
         "computed": True,
@@ -553,13 +599,18 @@ def h3a_projection(p_raw: float | None, factor: float) -> dict:
 
 
 def h3a_system(tree: dict, cfg: dict, full) -> dict:
-    """H3a of one system: every pair projected, Holm on the projected p, the
-    reading.
+    """Project every H3a pair of one system, apply Holm, and give the reading.
 
-    The reading is ``"reachable"`` when every projected Holm-adjusted p is below
-    ``H3A_ALPHA``, ``"not reachable"`` otherwise, and ``"not determined"`` if a
-    pair has ``p_raw`` of None. Such a pair enters the Holm step as 1.0, as in
-    production, so the other pairs' adjusted values stay valid.
+    The reading is "reachable" if every projected Holm-adjusted p is below
+    ``H3A_ALPHA``, and "not reachable" if not. It is "not determined" if a
+    pair has a ``p_raw`` of None. Such a pair enters the Holm step as 1.0, as
+    in the study code, so the adjusted values of the other pairs stay valid.
+
+    Raises
+    ------
+    NotComputable
+        If a leaf is missing, or the counts of p-values and pairs differ or
+        are 0.
     """
     block = dig(tree, "H3a")
     raw, pairs = dig(block, "logrank_p_raw"), dig(block, "pairs")
@@ -593,51 +644,45 @@ def h3a_system(tree: dict, cfg: dict, full) -> dict:
     }
 
 
-# ----------------------------------------------------------------------------
-# the criteria
-# ----------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Spec:
-    """One projected half-width (one row of the report).
+    """Hold the definition of one projected half-width (one report row).
 
     Attributes
     ----------
     label : str
-        Name in the report (the labels of ``m3_projection.py`` except
-        ``rho=0.01``).
+        Name in the report: the label of ``m3_projection.py``, except
+        ``rho=0.01``.
     path : tuple[str, ...]
         Path of the block that holds the interval, under ``systems/<s>``.
-    interval : str | tuple[str, ...]
-        Key (or key path) of the interval in the block.
-    estimate : str | tuple[str, ...] | None
-        Key (or key path) of the point estimate in the block (None: not
-        printed).
+    interval, estimate : str | tuple[str, ...]
+        Key or key path of the interval and of the point estimate in the
+        block. An ``estimate`` of None is not printed.
     level : str
-        ``"primary"`` (1 - 0.05/3) or ``"secondary"`` (95%).
+        "primary" (1 - 0.05/3) or "secondary" (95%).
     size_key : str
-        Configuration field of the criterion's own sample size.
+        Configuration field of the sample size of the criterion.
     extra : str
-        ``"none"``, ``"kappa"`` or ``"qn:<kind>"``.
+        Extra factor: "none", "kappa" or "qn:<kind>".
     ratio : bool
-        Whether the half-width is also printed relative to the point estimate.
+        True to also print the half-width relative to the point estimate.
     ratio_offset : float
-        Added to the estimate to form the ratio ``R`` (1 for H2d, whose
-        statistic is ``R - 1``).
+        Offset that the ratio ``R`` adds to the estimate. It is 1 for H2d,
+        whose statistic is ``R - 1``.
     v3 : float | None
-        The v3 section 7 half-width statement, if any.
+        The half-width statement of v3, section 7, if any.
     v3_note : str
-        How the v3 value was obtained, when it is not a stated half-width.
+        The source of the v3 value, if it is not a stated half-width.
     kappa : tuple[str, str, str] | None
         ``(kind, rule_first, rule_second)`` of a kappa_E criterion.
     kappa_leaf : tuple[str, ...] | None
-        Path (under ``systems/<s>``) of the leaf that the dump's statistic must
-        reproduce.
+        Path under ``systems/<s>`` of the leaf that the dump must reproduce.
     rel_key : str | None
-        Key of a leaf ``relative = estimate / (MSE level)`` in the block. The
-        half-width is then also printed as ``hw / MSE level`` (H2c).
+        Key of a leaf ``relative = estimate / (MSE level)``. The report then
+        also prints ``hw / MSE level`` (H2c).
     margin : bool
-        Whether the governing v3 comparison is on the margin ``0.1 - hw``
-        (H2a(ii), G3); ``v3`` is then the non-governing half-width equivalent.
+        True if the governing v3 comparison is on the margin ``0.1 - hw``
+        (H2a(ii)). ``v3`` is then the half-width form, which does not govern.
     """
 
     label: str
@@ -664,17 +709,17 @@ NON_GOVERNING_NOTE = (
 
 
 def keys_of(key: str | tuple[str, ...]) -> tuple[str, ...]:
-    """A key or a key path as a tuple."""
+    """Return a key or a key path as a tuple."""
     return (key,) if isinstance(key, str) else tuple(key)
 
 
 def specs_for(cfg: dict, best_single: str | None) -> list[Spec]:
-    """The projected half-widths of one system (the 18 rows of
-    ``m3_projection.py``, and V7).
+    """Return the projected half-widths of one system.
 
-    ``best_single`` is the H2c better single forecaster of the system (``A0`` or
-    ``A1``), or None when that leaf is missing. The H2c second row is then
-    absent and the caller reports it.
+    The rows are the 18 rows of ``m3_projection.py``, and V7. ``best_single``
+    is the better single forecaster of the system for H2c ("A0" or "A1"). It
+    is None if that leaf is missing. The second H2c row is then absent, and
+    the caller reports it.
     """
     core = f"{float(cfg['core_noise']):g}"
     out = [
@@ -890,25 +935,38 @@ PREDICTIONS = {
         None,
     ),
 }
-"""Pre-registered predictions of B1 item 6, from P0 and P1: criterion prefix,
-text and ratio range.
+"""Hold the pre-registered predictions from the pilot runs P0 and P1.
+
+Each entry maps a criterion prefix to its text and its ratio range. See plan
+amendment 2 in docs/agent/records/work/WU-0003-dev-rehearsal.md.
 """
 
 
 def prediction_for(label: str) -> tuple[str, float | None, float | None] | None:
-    """The pre-registered prediction that applies to a row label, or None."""
+    """Return the pre-registered prediction for a row label, or None."""
     for prefix, value in PREDICTIONS.items():
         if label == prefix or label.startswith(prefix + " "):
             return value
     return None
 
 
-# ----------------------------------------------------------------------------
-# kappa_E from the dump
-# ----------------------------------------------------------------------------
 @dataclass
 class DumpView:
-    """One system's dump together with the run it must belong to."""
+    """Hold the dump of one system together with the run that it belongs to.
+
+    Attributes
+    ----------
+    system : str
+        Name of the system.
+    dump : Dump
+        The per-state arrays.
+    cfg, res : dict
+        Configuration and results tree of the system in the run.
+    rep : Report
+        The report that records the checks.
+    failed : str | None
+        The first defect of the dump, or None.
+    """
 
     system: str
     dump: Dump
@@ -916,21 +974,21 @@ class DumpView:
     res: dict
     rep: Report
     failed: str | None = None
-    """The first defect of the dump (a provenance mismatch, a failed
-    reproduction check, or an input that cannot be read). Once set, the dump
-    supplies nothing (amendment 8, H1: "not used for anything").
+    """Hold the first defect of the dump, or None.
+
+    A defect is a provenance mismatch, a failed reproduction check, or an
+    input that cannot be read. After the first defect, the dump supplies
+    nothing.
     """
 
     def fail(self, reason: str) -> None:
-        """Mark the dump unusable on its first defect (later ones keep the first
-        reason).
-        """
+        """Mark the dump as unusable, with the reason of its first defect."""
         if self.failed is None:
             self.failed = reason
 
     @property
     def ref(self) -> int:
-        """Column of H_ref in the core arrays."""
+        """Return the column of the reference horizon H_ref in the arrays."""
         return int(self.dump.scalar("core/ref_index"))
 
 
@@ -943,17 +1001,21 @@ def check_reproduction(
     offset: float = 0.0,
     tol: float = 1e-12,
 ) -> bool:
-    """Compare a statistic recomputed from the dump with its results leaf.
+    """Compare a statistic from the dump with its results leaf.
 
-    A difference beyond the bound is a MISMATCH. The function returns whether
-    the values matched; the caller must not use a dump that did not match.
+    A difference above the bound is a MISMATCH. The bound is
+    ``|mine + offset - leaf| <= tol max(|leaf|, scale)``. The default
+    ``tol = 1e-12`` is about 10^3 additions of unit round-off, with a margin
+    of 10. The dump holds the same arrays that gave the leaf. So the bound
+    only has to cover a different order of the same additions. ``scale`` is
+    the natural size of the terms of a mean of differences, because the leaf
+    itself can be near 0.
 
-    The bound is ``|mine + offset - leaf| <= tol max(|leaf|, scale)``. The
-    default ``tol = 1e-12`` is about 10^3 additions of unit round-off with a
-    margin of 10. The dump holds the very arrays the leaf was formed from, so
-    the bound only has to cover a different order of the same additions.
-    ``scale`` is the natural size of the terms of a mean of differences (the
-    leaf itself may be near 0).
+    Returns
+    -------
+    bool
+        True if the values match. The caller must not use a dump that does
+        not match.
     """
     leaf = float(dig(view.res, *leaf_path))
     value = mine + offset
@@ -974,12 +1036,13 @@ def check_reproduction(
 
 
 def draw_free_mse(view: DumpView, rule: str) -> np.ndarray:
-    """``V_i`` of a rule at H_ref: the per-state MSE averaged over the oracle
-    moments only.
+    """Return ``V_i`` of a rule at H_ref, the draw-free per-state MSE.
 
-    Rule A0 (CP alone) has weight 1 and A1 (PLP alone) weight 0. The other rules
-    use the dumped weight of every evaluation draw (``core/weight_href/<rule>``,
-    shape ``(n, E)``), averaged over the draws.
+    ``V_i = w^2 E_C + (1 - w)^2 E_P + 2 w (1 - w) C`` comes from the oracle
+    moments only (squared error units). Rule A0 (CP alone) has weight 1, and
+    rule A1 (PLP alone) has weight 0. The other rules use the dumped weight
+    of each evaluation draw (``core/weight_href/<rule>``, shape ``(n, E)``),
+    and the function averages over the draws.
 
     Raises
     ------
@@ -1007,14 +1070,13 @@ def draw_free_mse(view: DumpView, rule: str) -> np.ndarray:
 
 
 def kappa_inputs(view: DumpView, spec: Spec) -> dict:
-    """The validated arrays of one kappa criterion: realized and draw-free
-    per-state MSEs.
+    """Return the checked realized and draw-free MSEs of one kappa criterion.
 
     Raises
     ------
     NotComputable
-        If the draws or the number of states disagree with the configuration, an
-        array is missing, or an entry is not finite.
+        If the draws or the number of states disagree with the
+        configuration, an array is missing, or an entry is not finite.
     """
     assert spec.kappa is not None
     _, first, second = spec.kappa
@@ -1040,12 +1102,11 @@ def kappa_inputs(view: DumpView, spec: Spec) -> dict:
 
 
 def verify_dump(view: DumpView, specs: Sequence[Spec]) -> None:
-    """Run every reproduction check of the system's kappa criteria, once, before
-    any use.
+    """Run each reproduction check of the kappa criteria once, before any use.
 
-    A mismatch (MISMATCH, exit 1), an unreadable input (counted) or a provenance
-    defect marks the dump as failed. A failed dump supplies no information value
-    for any row.
+    A mismatch (MISMATCH, exit 1), an unreadable input (counted) or a
+    provenance defect marks the dump as failed. A failed dump supplies no
+    information value for any row.
     """
     for spec in specs:
         if spec.kappa is None or spec.kappa_leaf is None:
@@ -1078,7 +1139,7 @@ def verify_dump(view: DumpView, specs: Sequence[Spec]) -> None:
             view.fail(f"{spec.label}: {exc}")
             continue
         except Exception as exc:  # noqa: BLE001
-            # An unexpected input: counted, and the dump is not used.
+            # An unexpected input: count it, and do not use the dump.
             view.rep.internal(f"{view.system} {spec.label} dump check", exc)
             view.fail(f"{spec.label}: {type(exc).__name__}: {exc}")
             continue
@@ -1087,12 +1148,12 @@ def verify_dump(view: DumpView, specs: Sequence[Spec]) -> None:
 
 
 def kappa_from_dump(view: DumpView, spec: Spec, e_full: int) -> dict:
-    """The point kappa_E of one criterion (information only; it never enters a
-    projection).
+    """Return the point kappa_E of one criterion, as information only.
 
-    A dump that failed any check (``verify_dump``, provenance) is not used. The
-    block length is the run's ``bootstrap_block`` (a missing leaf is "not
-    computable"; there is no default).
+    The point value never enters a projection. A dump that failed a check
+    (``verify_dump`` or provenance) is not used. The block length is the
+    ``bootstrap_block`` of the run. It has no default, so a missing leaf is
+    "not computable".
 
     Returns
     -------
@@ -1129,16 +1190,17 @@ def kappa_from_dump(view: DumpView, spec: Spec, e_full: int) -> dict:
 def open_dump(
     folder: Path, system: str, cfg: dict, res: dict, seed_id: str, rep: Report
 ) -> DumpView | None:
-    """Open the system's dump as a ``DumpView``; return None (with a "not
-    computable" line) if unusable.
+    """Open the dump of one system as a ``DumpView``.
 
-    The dump's schema, system and preset are checked against the run.
+    The function checks the schema, system and preset of the dump against
+    the run. It returns None, with a "not computable" line, if the dump is
+    unusable.
 
     Raises
     ------
     Refused
-        If the dump records no seed id, or one that differs from the run's or is
-        not ``DEV-n``.
+        If the dump records no seed ID, or a seed ID that differs from that
+        of the run or does not have the form ``DEV-n``.
     """
     file = folder / f"{system}.npz"
     if not file.is_file():
@@ -1151,7 +1213,7 @@ def open_dump(
     try:
         dump = Dump.load(file)
     except Exception as exc:  # noqa: BLE001
-        # A corrupt archive: exit 2.
+        # A damaged archive: exit 2.
         rep.internal(f"{system} dump", exc)
         return None
     try:
@@ -1203,11 +1265,15 @@ def open_dump(
     return DumpView(system, dump, cfg, res, rep, failed=problem)
 
 
-# ----------------------------------------------------------------------------
-# one criterion
-# ----------------------------------------------------------------------------
 def interval_of(block: dict, spec: Spec) -> tuple[float, float]:
-    """The interval of a criterion as two finite floats, ``lo < hi``."""
+    """Return the interval of a criterion as two finite floats, ``lo < hi``.
+
+    Raises
+    ------
+    NotComputable
+        If the interval is not a pair, or its half-width is not finite and
+        positive.
+    """
     raw = dig(block, *keys_of(spec.interval))
     if not isinstance(raw, (list, tuple)) or len(raw) != 2:
         raise NotComputable(f"interval {raw!r} is not a pair")
@@ -1220,12 +1286,12 @@ def interval_of(block: dict, spec: Spec) -> tuple[float, float]:
 
 
 def level_of(spec: Spec) -> float:
-    """The interval level of a criterion."""
+    """Return the interval level of a criterion (dimensionless)."""
     return PRIMARY_LEVEL if spec.level == "primary" else SECONDARY_LEVEL
 
 
 def check_level(rep: Report, where: str, block: dict, spec: Spec) -> None:
-    """Record a MISMATCH if the recorded level differs from the table's."""
+    """Record a MISMATCH if the recorded level differs from the table level."""
     stated = block.get("level")
     if stated is not None and abs(float(stated) - level_of(spec)) > 1e-9:
         rep.defect(
@@ -1243,13 +1309,14 @@ def project_row(
     rep: Report,
     full,
 ) -> dict:
-    """Everything the report says about one criterion of one system.
+    """Return the report row of one criterion of one system.
 
-    The row holds the run's half-width, the factors, the projected range, the
-    readings against v3 and the false-trigger rate. For kappa_E the
-    pre-registered range governs and is printed as FALLBACK (a computed row,
-    amendment 8, H1). The point estimate from a dump without any defect is only
-    information; it never enters ``x_lo``, ``x_hi`` or any number of the row.
+    The row holds the half-width of the run, the factors, the projected
+    range, the readings against v3 and the false-trigger rate. For kappa_E,
+    the pre-registered range governs, and the report prints it as FALLBACK.
+    It is a computed row. The point estimate from a dump without a defect is
+    only information. It never enters ``x_lo``, ``x_hi`` or another number of
+    the row.
 
     Raises
     ------
@@ -1298,9 +1365,12 @@ def project_row(
         r_lo, r_hi = kappa_range(e_run, e_full)
         x_lo, x_hi = r_lo, r_hi
         note = f"kappa_E range [{r_lo:.3f}, {r_hi:.3f}] (FALLBACK)"
+        # "(R2)" in the notes names review finding R2 (kappa_E under
+        # draw-level weight-error dependence) in
+        # docs/agent/notes/2026-10-14-math-wu0003-3a-kappa.md.
         if view is not None:
-            # a failure is recorded by attempt() with its reason (exit 2); the
-            # range is used
+            # attempt() records a failure with its reason (exit 2), and the
+            # range is used.
             got = attempt(
                 rep,
                 f"{where} kappa_E (the range is used)",
@@ -1324,8 +1394,8 @@ def project_row(
                 " -- kappa_E point estimator biased (R2): range governs; "
                 "no dump"
             )
-        # a missing or unusable dump is a "not computable" item of its own
-        # (open_dump or attempt)
+        # A missing or unusable dump is a separate "not computable" item
+        # (from open_dump or attempt).
     f_lo, f_hi = fn * fb * x_lo, fn * fb * x_hi
     row = {
         "label": spec.label,
@@ -1393,8 +1463,8 @@ def project_row(
         row["reading_i"] = outside_nominal(row["nominal"], v3)
         row["reading_ii"] = outside_v3_range(row["hw_lo"], row["hw_hi"], v3)
         if spec.margin:
-            # G3: the governing comparison is on the margin m = 0.1 - hw; the hw
-            # band is kept
+            # The governing comparison is on the margin m = 0.1 - hw. The
+            # readings on hw stay as the legacy readings.
             row["legacy_reading_i"], row["legacy_reading_ii"] = (
                 row["reading_i"],
                 row["reading_ii"],
@@ -1426,8 +1496,14 @@ def project_row(
 def observed_row(
     spec: Spec, system: str, tree: dict, projected: dict, rep: Report
 ) -> dict:
-    """The observed full-size half-width of a criterion against the projection
-    of the run.
+    """Compare the observed full-size half-width with the projection of the run.
+
+    Raises
+    ------
+    Missing
+        If the block of the criterion is absent or is not a block.
+    NotComputable
+        If the interval is not usable.
     """
     where = f"{system} {spec.label}"
     block = dig(tree, *spec.path)
@@ -1451,15 +1527,11 @@ def observed_row(
     }
 
 
-# ----------------------------------------------------------------------------
-# the report
-# ----------------------------------------------------------------------------
 def which(row: dict, prefix: str = "") -> str:
-    """``"(i)"``, ``"(ii)"``, ``"(i) and (ii)"`` or ``""``: the readings that
-    fire.
+    """Return the readings that fire: "(i)", "(ii)", "(i) and (ii)" or "".
 
-    ``prefix`` selects the observed readings (``"obs_"``) instead of the v3
-    ones.
+    The ``prefix`` "obs_" selects the observed readings in place of the v3
+    readings.
     """
     hits = [
         name
@@ -1470,12 +1542,12 @@ def which(row: dict, prefix: str = "") -> str:
 
 
 def side(outside: bool) -> str:
-    """The word printed for a reading: ``OUTSIDE`` or ``inside`` the band."""
+    """Return the word for a reading: "OUTSIDE" or "inside" the band."""
     return "OUTSIDE" if outside else "inside"
 
 
 def format_row(row: dict) -> list[str]:
-    """The report lines of one projected criterion."""
+    """Return the report lines of one projected criterion."""
     rel = (
         f"  rel hw {row['rel_run']:.4f} -> "
         f"{row['rel_lo']:.4f}-{row['rel_hi']:.4f}"
@@ -1560,7 +1632,7 @@ def format_row(row: dict) -> list[str]:
 
 
 def format_h3a(system: str, got: dict) -> list[str]:
-    """The report lines of the H3a projection of one system."""
+    """Return the report lines of the H3a projection of one system."""
     lines = [
         f"  H3a {system}: conditional on K_pilot = {got['chosen_K']}; "
         "chi2_full = "
@@ -1594,7 +1666,7 @@ def format_h3a(system: str, got: dict) -> list[str]:
 
 
 def summary_lines(rep: Report, observed: bool) -> list[str]:
-    """The run-level summary: readings that fire, predictions, fallbacks."""
+    """Return the run summary: readings that fire, predictions, fallbacks."""
     rows = [r for rows in rep.data.get("rows", {}).values() for r in rows]
     out = ["Summary"]
     v3 = [r for r in rows if "v3" in r]
@@ -1702,15 +1774,16 @@ def run(
 ) -> Report:
     """Build the whole report.
 
-    The report goes into ``rep`` if one is given, so that a caller keeps it even
-    after a crash.
+    The report goes into ``rep`` if the caller gives one. Then the caller
+    keeps the report after a crash.
 
     Raises
     ------
     NotComputable
-        If a results file is unreadable.
+        If ``KAPPA_POLICY`` is not permitted, a results file is unreadable,
+        or the ``--observed`` run is not of the "full" preset.
     Refused
-        If a recorded seed id is not a development id or the recorded ids
+        If a recorded seed ID is not a development ID, or the recorded IDs
         disagree.
     """
     if KAPPA_POLICY not in KAPPA_POLICIES:
@@ -1760,8 +1833,8 @@ def run(
     rep.data["h3a"] = {}
     all_systems = list(results.get("systems", {}))
     chosen = [s for s in all_systems if systems is None or s in systems]
-    # R11: every requested system (all of config.core_systems unless restricted)
-    # must be present
+    # Every requested system must be present: all of config.core_systems,
+    # unless --systems restricts them.
     core: list[str] = []
     try:
         raw_core = dig(cfg, "core_systems")
@@ -1887,7 +1960,7 @@ _json_ready = common.json_ready
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Command-line entry point; returns the exit code."""
+    """Run the command line, and return the exit code."""
     ap = argparse.ArgumentParser(
         description="C7 projections for the precision report: pilot "
         "half-widths to the full preset (WU-0003.3a)."
@@ -1916,7 +1989,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         run(args.run, args.states, args.systems, args.observed, rep=rep)
     except NotComputable as exc:
-        # Unreadable input or a refused run: nothing else is trusted.
+        # Unreadable input or a refused run: trust nothing else.
         print(f"rehearsal_report: error: {exc}", file=sys.stderr)
         return EXIT_INCOMPLETE
     except Exception as exc:  # noqa: BLE001

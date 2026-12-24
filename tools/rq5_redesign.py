@@ -1,11 +1,31 @@
 #!/usr/bin/env python3
-"""RQ5-11b PLP intervention redesign: diagnosis, evaluation, cost (AM-41b).
+"""Diagnose, evaluate and time the redesigned PLP interventions of test T5b.
 
-DEVELOPMENT tool, development seeds DEV-1 (selection) and DEV-3 (one V4
-check). ``eval`` rebuilds the seed's context on the current backend (it must
-be the backend that wrote the store; the main digest is checked), runs the
-candidates G1 to G3 on the failed origins of the stored cell, and writes one
-JSON document. ``cost`` times the candidates on the CPU from the DEV-1 dump.
+Test T5b of RQ5 sorts the *failed origins* by their response to two
+interventions. An *origin* is a pair (test state, noise draw). It *fails*
+if the blend error first exceeds the tolerance theta within the window.
+The first PLP intervention (more Levenberg-Marquardt (LM) iterations) did
+not pass check V4. This tool tests three multi-start candidates in its
+place: G1 (perturbed starts), G2 (starts from the analog library
+neighbors) and G3 (both). See AM-41b (PLP intervention redesign) in
+docs/agent/notes/rq5/plan-master.md for the candidates and the selection
+rule. The checks are those of ``tools/rq5_validate.py``:
+
+* V2: the final LM cost of the candidate is not more than the baseline cost.
+* V4: the shares of failed origins with gain ``g >= 0.05`` and with
+  ``|g| >= 0.05`` are at least 0.10 and 0.15.
+* V5: the median change of the squared state error is at most 0, and the
+  upper 97.5 % bound of the mean log ratio is below 0.
+
+This is a development tool for the seeds DEV-1 (selection) and DEV-3 (one
+V4 check). It has two modes:
+
+* ``eval``: rebuild the context of the seed on the current backend, run
+  G1 to G3 on the failed origins of the stored cell, and write one JSON
+  document. The backend shall be the one that wrote the store, and the tool
+  checks the main digest.
+* ``cost``: time the baseline and the candidates on the CPU, from the
+  DEV-1 dump of ``tools/rq5_validate.py``.
 
 Usage::
 
@@ -47,26 +67,39 @@ from lpcstudy.rq5.interventions import (  # noqa: E402
 from lpcstudy.rq5.origins import build_origins  # noqa: E402
 from lpcstudy.rq5.spec import CellSpec  # noqa: E402
 
+# The seeds that the tool accepts.
 ALLOWED = ("DEV-1", "DEV-3")
+# Systems, failure tolerance theta of each system, noise level (fraction of
+# sigma_x), library size and window length (steps), as in rq5_validate.
 SYSTEMS, THETA, NOISE, SIZE, STEPS = (
     val.SYSTEMS, val.THETA, val.NOISE, val.SIZE, val.STEPS
 )
+# A failed origin with an LM cost above this multiple of the noise floor
+# counts as a poor fit (dimensionless).
 FLOOR_FACTOR = 2.0
+# Number of origins in each timing run.
 COST_ORIGINS = 1000
+# Number of timing runs. The cost is the median.
 COST_REPEATS = 3
 
 
 def _cell(root: Path, seed_id: str, system: str) -> Path:
+    """Return the store folder of the validation cell of one system."""
     spec = CellSpec(system, NOISE, SIZE)
     return store.cell_directory(root, seed_id, system, spec.label)
 
 
 def _share(mask: np.ndarray) -> float:
+    """Return the fraction of True entries, or NaN for an empty mask."""
     return float(mask.mean()) if mask.size else float("nan")
 
 
 def _noise_floor(ctx: SystemContext, noise: float) -> float:
-    """Expected window cost of a correct fit: (D - m) rho^2."""
+    """Return the expected window cost of a correct fit, ``(D - m) rho^2``.
+
+    ``D`` is the embedding dimension, ``m`` the number of estimator targets
+    and ``rho`` the noise level (fraction of sigma_x).
+    """
     return (ctx.embed_dim - ctx.estimator_targets.shape[1]) * noise**2
 
 
@@ -75,7 +108,19 @@ def _scores(
     rows: tuple[np.ndarray, np.ndarray], base_sq: np.ndarray, new_sq: np.ndarray,
     lm0: np.ndarray, lm_new: np.ndarray, failed: np.ndarray, seed: int, tag: str,
 ) -> dict[str, object]:
-    """V2, V4 and V5 of one candidate on the failed origins."""
+    """Return the checks V2, V4 and V5 of one candidate on the failed origins.
+
+    ``rows`` holds the state and draw indices of the failed origins. The
+    baseline arrays ``cp0``, ``plp0``, ``base_sq`` and ``lm0`` come from the
+    store, and ``new_err``, ``new_sq`` and ``lm_new`` from the candidate.
+    ``seed`` and ``tag`` select the random stream of the block bootstrap.
+
+    Returns
+    -------
+    dict[str, object]
+        The values of the checks, the gain quantiles, a pass flag of each
+        check, and ``pass`` if V2, V4 and V5 all pass.
+    """
     states, draws = rows
     w = weight[states, draws][:, None, :]
     c0 = cp0[states, draws][:, None, :]
@@ -111,7 +156,20 @@ def _scores(
 
 
 def run_eval(root: Path, seed_id: str, out: Path) -> None:
-    """Diagnose and evaluate G1 to G3 on the failed origins of one seed."""
+    """Diagnose and evaluate G1 to G3 on the failed origins of one seed.
+
+    The diagnosis compares the LM cost and the squared state error of the
+    failed origins with the noise floor and with the other origins. It also
+    fits from the true start state (an oracle diagnostic only).
+
+    Raises
+    ------
+    SystemExit
+        If the seed is not in ``ALLOWED``.
+    ValueError
+        If the rebuilt context or histories differ from the store.
+    """
+    # Import here: only the two modes need jax.
     import jax
 
     if seed_id not in ALLOWED:
@@ -212,7 +270,17 @@ def run_eval(root: Path, seed_id: str, out: Path) -> None:
 
 
 def run_cost(root: Path, out: Path) -> None:
-    """Time the baseline and the candidates on the CPU (DEV-1 dump)."""
+    """Time the baseline and the candidates on the CPU from the DEV-1 dump.
+
+    Each timing first runs once on 50 origins to compile. The cost is the
+    median of ``COST_REPEATS`` runs, in seconds for each origin.
+
+    Raises
+    ------
+    SystemExit
+        If the JAX backend is not the CPU.
+    """
+    # Import here: only the two modes need jax.
     import jax
 
     if jax.default_backend() != "cpu":
@@ -237,6 +305,7 @@ def run_cost(root: Path, out: Path) -> None:
         )
         flat = inputs[pick]
         row: dict[str, float] = {}
+        # Import here: only the cost mode uses plp_forecast.
         from lpcstudy.rq5.interventions import plp_forecast
 
         plp_forecast(setup, setup.estimator, flat[:50, None, :], steps)
@@ -268,7 +337,13 @@ def run_cost(root: Path, out: Path) -> None:
 
 
 def main(argv: list[str]) -> int:
-    """Run one mode."""
+    """Run one mode and return the exit code 0.
+
+    Parameters
+    ----------
+    argv : list[str]
+        Command-line arguments, without the program name.
+    """
     parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("mode", choices=("eval", "cost"))
     parser.add_argument("--root", type=Path, required=True)

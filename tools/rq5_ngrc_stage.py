@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
-"""Fit the T5a NGRC per seed and store its errors (RQ5-15a).
+"""Fit the NGRC benchmark again on one seed and store its test errors.
 
-DEVELOPMENT tool. The context must be built on the device of the store (the
-CPU and GPU trajectories differ, DEF-0033), so the stage checks the
-``main_digest``. Usage (GPU under the lock; the NGRC fits are CPU work)::
+The next-generation reservoir computer (NGRC) is the benchmark forecaster
+of test T5a (see docs/agent/notes/rq5/plan-t5a.md). This tool runs
+``lpcstudy.rq5.ngrc_stage.run_cell`` for each selected cell of each
+system. A *cell* is a pair (noise level as a fraction of sigma_x, library
+size). The tool prints one JSON object with the penalty, the counts and
+the time of each cell.
+
+This is a development tool. The CPU and GPU trajectories differ. Thus the
+context shall be built on the device of the store, and the stage checks
+the ``main_digest`` of the context against the store. The tool runs under
+the GPU lock, but the NGRC fits are CPU work. Usage::
 
     flock -n /tmp/lpcstudy-gpu.lock env JAX_PLATFORMS=cuda \\
         XLA_PYTHON_CLIENT_PREALLOCATE=false nohup python tools/rq5_ngrc_stage.py \\
@@ -27,11 +35,30 @@ from lpcstudy.rq5.guard import EXIT_REFUSED, RQ5Refusal, refuse_arguments  # noq
 from lpcstudy.rq5.spec import CellSpec  # noqa: E402
 from lpcstudy.seeds import SeedRefusal  # noqa: E402
 
+# Logger of the tool.
 LOG = logging.getLogger("rq5_ngrc_stage")
 
 
 def main(argv: list[str]) -> int:
-    """Run the stage for one seed."""
+    """Run the stage for one seed.
+
+    Parameters
+    ----------
+    argv : list[str]
+        Command-line arguments, without the program name.
+
+    Returns
+    -------
+    int
+        Exit code: 0 on success, ``EXIT_REFUSED`` (64) if the seed guard
+        refuses the arguments or the seed.
+
+    Raises
+    ------
+    ValueError
+        If the context or the data differ from the store
+        (``ngrc_stage.run_cell``).
+    """
     try:
         refuse_arguments(argv)
     except RQ5Refusal as err:

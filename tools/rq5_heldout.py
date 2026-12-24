@@ -1,32 +1,51 @@
 #!/usr/bin/env python3
-"""The single entry point of the RQ5 held-out analyses (RQ5-17 to RQ5-20, AM-43).
+"""Run the RQ5 analyses on the held-out development seeds, each stage once.
 
-DEVELOPMENT tool. Every choice that the held-out readings depend on is a
-constant here, mirrored in ``rq5-frozen.json`` section ``heldout`` and checked
-by ``tools/rq5_freeze_check.py``: the stream seed id, the store and analysis
-roots, the model files and their SHA-256 digests, and the Holm level. A stage
-takes no option that changes them.
+RQ5 is the fifth research question of the study. Its tests T5a to T5f use
+the five *held-out* seeds DEV-10 to DEV-14. The models of these tests are
+trained only on the *training* seeds DEV-1 to DEV-4. This tool is the only
+way to run the held-out analyses. See AM-43 (pre-freeze fixes), item (h),
+in docs/agent/notes/rq5/plan-master.md.
 
-Each stage:
+This is a development tool. Each value that a held-out reading depends on
+is a module constant: the stream seed id, the store and analysis roots,
+the model files and their SHA-256 digests, and the Holm levels. The same
+values are in section "heldout" of ``rq5-frozen.json``.
+``tools/rq5_freeze_check.py`` checks that they agree. No option of a stage
+changes them.
 
-1. runs ``rq5_freeze_check.run_checks("run")`` and stops if any check fails
-   (P1 to P3, spec equals code, model digests);
-2. refuses to start if its start record is already in
-   ``<root>/stages.jsonl`` (each analysis runs once, P3) unless
-   ``--restart-aborted`` is given for a stage that has a start and no end, in
-   which case its outputs move to ``<root>/aborted/`` and are counted;
-3. refuses to overwrite any output.
+For each stage, the tool does these steps in sequence:
 
-Stages, in order: ``ngrc`` (per seed), ``t5a`` (Q and S1 to S4), ``t5b``,
-``t5d``, ``t5e``, ``family`` (Holm step and the qualifiers at the level it
-used), ``t5c`` (per seed, then the 4-of-5 rule), ``t5f`` (persistence).
+1. It runs ``rq5_freeze_check.run_checks("run")``. It stops if a check
+   fails: the freeze checks P1 to P3 that ``tools/rq5_freeze_check.py``
+   defines, the spec against the code, or the model digests.
+2. It refuses to start the stage if ``<root>/stages.jsonl`` already has a
+   start record for it, because each analysis runs once. The exception is
+   a stage with a start and no end, together with ``--restart-aborted``.
+   Then the outputs of that stage move to ``<root>/aborted/``, and the tool
+   counts them. The tool never restarts an aborted ``ngrc`` stage.
+3. It refuses to overwrite an output.
+
+The stages, in order of use:
+
+* ``ngrc``: fit the next-generation reservoir computer (NGRC), for one seed.
+* ``t5a``: the error ratio Q of the hybrid forecaster A5 over NGRC, and
+  the supporting outcomes S1 to S4.
+* ``t5b``, ``t5d``, ``t5e``: the diagnosis, explanation and policy tests.
+  The plans are docs/agent/notes/rq5/plan-t5a.md and plan-t5bde.md.
+* ``family``: the Holm step-down adjustment of the H5a and H5b p-values,
+  and each qualifier at the level that Holm used.
+* ``t5c``: the shift test for each seed, then the 4-of-5 rule.
+* ``t5f``: the persistence of the readings under variations. The plan of
+  T5c and T5f is docs/agent/notes/rq5/plan-t5cf.md.
 
 Usage::
 
     python tools/rq5_heldout.py t5a
     python tools/rq5_heldout.py ngrc --seed-id DEV-10
 
-Exit codes: 0 done; 1 a check or refusal; 64 a refused argument.
+Exit codes: 0 if the stage is done, 1 if a check fails or the tool refuses
+the stage, and 64 if the tool refuses an argument.
 """
 
 from __future__ import annotations
@@ -59,31 +78,47 @@ from lpcstudy.rq5.spec import CellSpec, RQ5Spec, manifest_from_dict  # noqa: E40
 
 LOG = logging.getLogger("rq5_heldout")
 STREAM_SEED_ID = "DEV-10"
-"""Seed id that keys every pooled bootstrap stream (T5a, T5b, T5d, T5e)."""
+"""Seed id of every pooled bootstrap stream of T5a, T5b, T5d and T5e."""
+# Held-out seed ids.
 HELD_OUT: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(10, 15))
+# Training seed ids.
 TRAIN: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(1, 5))
+# Store root of the RQ5 runs, relative to the repository.
 STORE_RELATIVE = "runs/dev/rq5"
+# Name of the held-out analysis root under the store root.
 ROOT_NAME = "heldout"
 TRAIN_NAME = "analysis"
-"""Analysis root of the training stages; the frozen models live under it."""
+"""Name of the analysis root of the training stages.
+
+The frozen models are under this root.
+"""
+# Frozen model files of each test, relative to the training root.
 MODEL_FILES: dict[str, tuple[str, ...]] = {
     "t5b": ("t5b_models.joblib", "t5b_categories.json"),
     "t5d": ("t5d_models.joblib",),
     "t5e": ("t5e_models.joblib",),
 }
+# Stage names, in order of use.
 STAGES = ("ngrc", "t5a", "t5b", "t5d", "t5e", "family", "t5c", "t5f")
+# Spec and run function of each stage that uses frozen models.
 RUNNERS = {
     "t5b": (diagnosis.SPEC, diagnosis.run),
     "t5d": (explain.SPEC, explain.run),
     "t5e": (policy.SPEC, policy.run),
 }
+# Name of the stage log file in the analysis root.
 STAGE_LOG = "stages.jsonl"
+# Output directories of each stage. An aborted attempt moves them aside.
 OUTPUTS: dict[str, tuple[str, ...]] = {
     "t5a": ("t5a",), "t5b": ("t5b",), "t5d": ("t5d",), "t5e": ("t5e",),
     "family": ("family",), "t5c": ("t5c",), "t5f": ("t5f",),
 }
 CONSISTENT_SEEDS = 4
-"""T5c reading is consistent if the same on at least this many of 5 seeds (AM-1)."""
+"""Fewest held-out seeds of 5 with the same T5c reading for "consistent".
+
+The seeds are counted, not pooled.
+"""
+# Note in the S5 cost record: which costs the tool stores.
 TIMING_NOTE = (
     "S5 cost harness: stored measurements only (driver costs and NGRC fit "
     "seconds); the median-of-repeats timing harness is not run here"
@@ -115,7 +150,7 @@ def heldout_spec(repo: Path = REPO) -> dict[str, object]:
 
 
 def sha256(path: Path) -> str:
-    """Return the SHA-256 of a file."""
+    """Return the SHA-256 digest of a file, as a hexadecimal string."""
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
@@ -124,7 +159,11 @@ def sha256(path: Path) -> str:
 
 
 def model_digests(train_root: Path) -> dict[str, str]:
-    """Return the digest of each frozen model file; a missing file is ``"missing"``."""
+    """Return the digest of each frozen model file.
+
+    The keys are ``"<test>/<file name>"``. The value of a missing file is
+    ``"missing"``.
+    """
     return {
         f"{test}/{name}": sha256(train_root / test / name)
         if (train_root / test / name).is_file() else "missing"
@@ -133,12 +172,13 @@ def model_digests(train_root: Path) -> dict[str, str]:
 
 
 def verify_models(frozen: Mapping[str, object], train_root: Path) -> None:
-    """Raise if a model file differs from the frozen digest (AM-43).
+    """Make sure that each model file has its frozen digest.
 
     Raises
     ------
     RuntimeError
-        If the frozen spec holds no digest, or a file is missing or differs.
+        If the frozen spec holds no digest, if a frozen digest is
+        "missing", or if a file is missing or has a different digest.
     """
     wanted = frozen.get("heldout", {}).get("model_digests")  # type: ignore[union-attr]
     if not wanted:
@@ -150,7 +190,15 @@ def verify_models(frozen: Mapping[str, object], train_root: Path) -> None:
 
 
 def prepare_root(root: Path, store_root: Path) -> None:
-    """Create the analysis root with a relative link to each seed's store."""
+    """Create the analysis root with a relative link to the store of each seed.
+
+    An existing link or path is kept.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the store of a training or held-out seed is not a directory.
+    """
     root.mkdir(parents=True, exist_ok=True)
     for seed in (*TRAIN, *HELD_OUT):
         link = root / seed
@@ -162,6 +210,7 @@ def prepare_root(root: Path, store_root: Path) -> None:
 
 
 def _commit(repo: Path) -> str:
+    """Return the commit id of HEAD, or an empty string if git fails."""
     done = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=False
     )
@@ -169,6 +218,7 @@ def _commit(repo: Path) -> str:
 
 
 def _records(root: Path) -> list[dict[str, object]]:
+    """Return the records of the stage log, or an empty list if it is absent."""
     path = root / STAGE_LOG
     if not path.exists():
         return []
@@ -179,17 +229,28 @@ def begin_stage(
     root: Path, key: str, repo: Path = REPO, restart_aborted: bool = False,
     before_start: Callable[[], None] | None = None,
 ) -> None:
-    """Record the start of a stage once (P3); handle an aborted start.
+    """Write the start record of a stage, and refuse a second start.
 
-    The outputs of an aborted attempt move aside first, then ``before_start``
-    runs (the empty-cache check of t5f, AM-44), then the start record is
-    written; a refusal in between writes no start record.
+    For an aborted attempt, the outputs move to ``aborted/`` first. Then
+    ``before_start`` runs (for t5f, the empty-cache check). Then the start
+    record is written. A refusal before that point writes no start record.
+
+    Parameters
+    ----------
+    root : Path
+        Analysis root.
+    key : str
+        Stage key: the stage name, or ``"ngrc:<seed id>"``.
+    restart_aborted : bool
+        True to restart a stage that has a start record and no end record.
+    before_start : callable or None
+        Check to run just before the start record is written.
 
     Raises
     ------
     RuntimeError
-        If the stage already started and finished, or started and was not
-        marked aborted with ``restart_aborted``.
+        If the stage has an end record, if it has a start record and
+        ``restart_aborted`` is False, or if it is an aborted ngrc stage.
     """
     mine = [r for r in _records(root) if r["stage"] == key]
     if mine:
@@ -214,6 +275,7 @@ def begin_stage(
 
 
 def _log(root: Path, key: str, event: str, repo: Path = REPO) -> None:
+    """Append one event record, with the time and the commit, to the log."""
     root.mkdir(parents=True, exist_ok=True)
     record = {"stage": key, "event": event, "time": time.time(), "commit": _commit(repo)}
     with (root / STAGE_LOG).open("a") as handle:
@@ -221,6 +283,13 @@ def _log(root: Path, key: str, event: str, repo: Path = REPO) -> None:
 
 
 def _write_once(path: Path, record: Mapping[str, object]) -> None:
+    """Write a record as JSON to a new file.
+
+    Raises
+    ------
+    FileExistsError
+        If the file exists.
+    """
     if path.exists():
         raise FileExistsError(f"{path} already written")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -228,17 +297,36 @@ def _write_once(path: Path, record: Mapping[str, object]) -> None:
 
 
 def require_empty_cache(root: Path) -> None:
-    """Raise if the T5f model cache holds anything: a held-out run starts from none (R4)."""
+    """Make sure that the T5f model cache is empty.
+
+    A held-out run starts with no cached model.
+
+    Raises
+    ------
+    RuntimeError
+        If the cache directory holds an entry.
+    """
     cache = root / variation.SWEEP_DIR / variation.CACHE_DIR
     if cache.exists() and any(cache.iterdir()):
         raise RuntimeError("the t5f cache is not empty; a held-out run starts from none")
 
 
 def stage_models(test: str, root: Path, train_root: Path) -> Path:
-    """Copy the frozen model files of ``test`` into the analysis root.
+    """Copy the frozen model files of one test into the analysis root.
 
-    The digests were verified by the checks; a missing file raises (R6), and a
-    file already in the root is not overwritten.
+    The freeze checks have already compared the digests of these files.
+
+    Returns
+    -------
+    Path
+        Output directory of the test.
+
+    Raises
+    ------
+    FileNotFoundError
+        If a model file is missing.
+    FileExistsError
+        If a model file is already in the analysis root.
     """
     target = root / test
     for name in MODEL_FILES[test]:
@@ -252,11 +340,22 @@ def stage_models(test: str, root: Path, train_root: Path) -> Path:
     return target
 
 
-# --- T5a supporting outcomes S1 to S5 ------------------------------------------------
+# T5a supporting outcomes S1 to S5.
 
 def _seed_errors(
     root: Path, seed: str, system: str, cell: CellSpec, states: int, horizons: int
 ) -> dict[str, np.ndarray]:
+    """Return the stored errors of one seed and cell for the first states.
+
+    The keys are ``"a5"`` (the hybrid A5), ``"ngrc"`` and ``"verify"`` (the
+    verification noise). Each array keeps the first ``states`` states and
+    the first ``horizons`` steps.
+
+    Raises
+    ------
+    FileNotFoundError
+        If a store file of the cell is missing.
+    """
     directory = store.cell_directory(root, seed, system, cell.label)
     dep = store.read_deployable(directory)
     ngrc = store.read_ngrc(directory)
@@ -269,12 +368,24 @@ def _seed_errors(
 
 
 def supporting(root: Path, rng_seed: int) -> dict[str, object]:
-    """Return S1 to S4 for the core systems over the held-out seeds, and S5's stored data.
+    """Return the T5a supporting outcomes over the held-out seeds.
 
-    S1 horizon curves and S2 realized valid prediction time at the core cell;
-    S3 and S4 the noise and library sweep rows and the smallest library
-    within 20 % of 1e5 (``smallest_within``); S5 the stored per-origin costs
-    and NGRC fit seconds. A cell without NGRC errors is listed as missing.
+    The outcomes, for each system of T5a:
+
+    * S1: the horizon curves at the core cell.
+    * S2: the realized valid prediction time, in each sweep row.
+    * S3, S4: the noise and library sweep rows, and the smallest library
+      within 20 % of the error at 1e5 (``t5a.smallest_within``).
+    * S5: the stored driver costs per origin, and the NGRC fit time (s).
+
+    The tool lists a cell without stored errors as missing.
+
+    Parameters
+    ----------
+    root : Path
+        Analysis root.
+    rng_seed : int
+        Master seed of the bootstrap streams.
     """
     out: dict[str, object] = {"systems": {}, "S5": {"note": TIMING_NOTE}}
     horizons = max(t5a.CURVE_HORIZONS)
@@ -324,12 +435,27 @@ def supporting(root: Path, rng_seed: int) -> dict[str, object]:
     return out
 
 
-# --- Holm step ----------------------------------------------------------------------
+# Holm step.
 
 def family_record(
-    t5a_record: Mapping[str, object], t5b_record: Mapping[str, object], seed_id: str
+    t5a_record: Mapping[str, object], t5b_record: Mapping[str, object],
+    seed_id: str | Sequence[str],
 ) -> dict[str, object]:
-    """Apply the Holm step once and read each hypothesis at the level it used (AM-8, AM-43)."""
+    """Apply the Holm step once, and read each hypothesis at its Holm level.
+
+    The family is H5a (T5a) and H5b (T5b). With two hypotheses, Holm tests
+    the smaller p-value at alpha / 2 and the larger at alpha
+    (``family.holm_levels``). The record keeps the unadjusted readings too.
+    See AM-43 (pre-freeze fixes), item (e), in
+    docs/agent/notes/rq5/plan-master.md.
+
+    Parameters
+    ----------
+    t5a_record, t5b_record : Mapping
+        Analysis records of T5a and T5b.
+    seed_id : str or sequence of str
+        Seed id or ids of the label.
+    """
     p_a = float(t5a_record["p_intersection_union"])  # type: ignore[arg-type]
     h5b = t5b_record["h5b"]
     result = family.holm_family(
@@ -373,12 +499,12 @@ def family_record(
 
 
 def t5c_consistency(root: Path, seeds: Sequence[str] = HELD_OUT) -> dict[str, object]:
-    """Apply the 4-of-5 rule to the per-seed T5c readings (AM-1, AM-43).
+    """Apply the 4-of-5 rule to the T5c readings of each seed.
 
-    The reading of a (system, modification) is the wording of
-    ``mae_empirical_over_lpc`` at the reference horizon. It is consistent if
-    the most common wording appears on at least ``CONSISTENT_SEEDS`` seeds;
-    seeds are counted, never pooled.
+    The reading of a (system, modification) pair is the wording of
+    ``mae_empirical_over_lpc`` at the reference horizon. The reading is
+    consistent if the most common wording occurs on at least
+    ``CONSISTENT_SEEDS`` seeds. The seeds are counted, not pooled.
     """
     horizon = str(shift.REFERENCE_HORIZON)
     wording: dict[str, dict[str, str]] = {}
@@ -402,9 +528,11 @@ def t5c_consistency(root: Path, seeds: Sequence[str] = HELD_OUT) -> dict[str, ob
     }
 
 
-# --- stages -------------------------------------------------------------------------
+# Stages.
 
 def _frozen(repo: Path) -> dict[str, object]:
+    """Return the frozen spec file as a dictionary."""
+    # Import here: rq5_freeze_check imports this module (circular import).
     from rq5_freeze_check import FROZEN_RELATIVE
 
     return json.loads((repo / FROZEN_RELATIVE).read_text())
@@ -412,13 +540,27 @@ def _frozen(repo: Path) -> dict[str, object]:
 
 def check_freeze(repo: Path, store_root: Path) -> list[dict]:
     """Run the freeze checks of phase ``run`` and return the failing ones."""
+    # Import here: rq5_freeze_check imports this module (circular import).
     import rq5_freeze_check as checks
 
     return [r for r in checks.run_checks("run", repo, store_root) if not r["pass"]]
 
 
 def run_ngrc(seed_id: str, repo: Path, store_root: Path) -> dict[str, object]:
-    """Fit the NGRC of the manifest cells of one held-out seed (CPU fits, GPU context)."""
+    """Fit the NGRC of the T5a manifest cells of one held-out seed.
+
+    The cells include the D10 variant of the hyperchaotic system at the core
+    cell. The fits run on the CPU, with the study contexts that the driver
+    builds on the GPU.
+
+    Returns
+    -------
+    dict
+        For each ``"<system>/<cell label>"``, the keys ``skipped`` and
+        ``alpha`` of the fit record.
+    """
+    # Import here: only the ngrc stage uses the driver, and the driver
+    # imports jax.
     from lpcstudy.rq5 import driver
 
     frozen = _frozen(repo)
@@ -455,15 +597,31 @@ def execute(
 ) -> dict[str, object]:
     """Run one stage under the held-out rules and return its record.
 
+    Parameters
+    ----------
+    stage : str
+        Stage name, one of ``STAGES``.
+    seed_id : str or None
+        Held-out seed id for the ngrc stage. None for the other stages.
+    restart_aborted : bool
+        True to restart a stage with a start record and no end record.
+    checker : callable
+        Function that returns the failing freeze checks.
+
     Raises
     ------
+    ValueError
+        If the stage name is not known.
     RQ5Refusal
-        For a seed id that is not held out, or a seed given to a stage that
-        takes none.
+        If the seed id is not held out, if the ngrc stage has no seed id, or
+        if another stage has a seed id.
     RuntimeError
-        If a freeze check fails, the stage already ran, or a model digest differs.
+        If a freeze check fails, if the "heldout" section of the frozen spec
+        differs from the tool, if the stage already ran, or if a model
+        digest differs.
     FileExistsError, FileNotFoundError
-        From a write-once output or a missing model or categories file.
+        From a write-once output, or a missing store, model or categories
+        file.
     """
     store_root = repo / STORE_RELATIVE
     root, train_root = store_root / ROOT_NAME, store_root / TRAIN_NAME
@@ -500,6 +658,7 @@ def _run(
     stage: str, seed_id: str | None, repo: Path, root: Path, train_root: Path,
     store_root: Path,
 ) -> dict[str, object]:
+    """Run the analysis of one stage and return its short record."""
     seed = STREAM_SEED_ID
     if stage == "ngrc":
         return run_ngrc(seed_id, repo, store_root)  # type: ignore[arg-type]
@@ -517,7 +676,7 @@ def _run(
     if stage == "family":
         a = json.loads((root / "t5a" / "t5a_analysis.json").read_text())
         b = json.loads((root / "t5b" / "t5b_analysis.json").read_text())
-        record = family_record(a, b, seed)
+        record = family_record(a, b, HELD_OUT)
         _write_once(root / "family" / "family_analysis.json", record)
         return record["holm"]  # type: ignore[return-value]
     if stage == "t5c":
@@ -534,7 +693,7 @@ def _run(
 
 
 def main(argv: list[str]) -> int:
-    """Command line entry point."""
+    """Parse the arguments, run one stage, and return the exit code."""
     try:
         refuse_arguments(argv)
     except RQ5Refusal as err:

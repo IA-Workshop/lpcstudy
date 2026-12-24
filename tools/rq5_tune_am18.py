@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""AM-18: report the unconstrained h = 30 optimum of each stage 1 search.
+"""Report the unconstrained h = 30 optimum of each stage 1 NGRC search.
 
-The unconstrained optimum is the lowest full-data loss over every pair that
-was scored in full, including pairs excluded by the divergence rule. When it
-differs from the selected pair, its calibration NMSE and divergence rate are
-computed and the pair is listed as a sensitivity row.
+The stage 1 search tunes the next-generation reservoir computer (NGRC). The
+*unconstrained optimum* is the lowest full-data loss over each pair that has
+a finite full-data score, also the pairs that the divergence rule excludes.
+If it differs from the selected pair, the tool computes its credibility
+checks on the calibration origins: the normalized mean squared error (NMSE)
+check and the divergence-rate check. The pair is then a sensitivity row.
+See AM-18 (unconstrained optimum as a sensitivity row) in
+docs/agent/notes/rq5/plan-master.md.
+
+Usage: ``python tools/rq5_tune_am18.py TUNING_ROOT``.
 """
 
 from __future__ import annotations
@@ -19,15 +25,18 @@ if str(REPO) not in sys.path:
 
 from lpcstudy.rq5 import tuning  # noqa: E402
 
+# Tags of the tuning searches: the three core systems and the hyperchaotic
+# Rossler system at embedding dimension 7 and 10.
 TAGS = ("lorenz63", "rossler", "chua", "hyper7", "hyper10")
 
 
 def main() -> int:
-    """Write ``am18.json`` next to the tuning outputs."""
+    """Write ``am18.json`` in the tuning root, and return 0."""
     root = Path(sys.argv[1])
     out = {}
     for tag in TAGS:
         rows = [json.loads(line) for line in (root / tag / "stage1.jsonl").open()]
+        # The test x == x is False for NaN, so it drops a NaN full loss.
         full = [r for r in rows if r.get("full_loss") == r.get("full_loss") and "full_loss" in r]
         best = min(full, key=lambda r: (r["full_loss"], r["features"]))
         chosen = json.loads((root / tag / "stage1.json").read_text())["selected"]

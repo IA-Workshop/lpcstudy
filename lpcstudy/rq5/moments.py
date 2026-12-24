@@ -1,11 +1,17 @@
-"""Oracle moments over groups of noise draws (the C2 core, AM-34, AM-35).
+"""Compute the oracle moments of each group of noise draws.
 
-``ensemble_moments`` averages over all oracle draws of a state. Here the draws
-are cut into equal groups along the draw axis, ``ensemble_moments`` runs on each
-group, and the group moments are kept so a later step can form a mean, a
-leave-one-group-out jackknife, or the moments of any subset of groups. The
-group-mean of the additive moments equals the one-pass moment up to
-summation order, and exactly so when there is one group.
+A *moment* is a mean over the noise draws of a state, such as ``E[e_C^2]``.
+Here ``e_C`` and ``e_P`` are the errors of the analog forecaster (CP) and
+the physics-based forecaster (PLP) against the noise-free truth. *Oracle*
+values use the true state.
+
+``ensemble.ensemble_moments`` takes the mean over all oracle draws of a
+state. This module cuts the draws into equal groups along the draw axis,
+runs ``ensemble_moments`` on each group, and keeps the moments of each
+group. A later step can then form the mean, a leave-one-group-out
+jackknife, or the moments of any subset of the groups. The mean over the
+groups of an additive moment is equal to the one-pass moment, but for the
+order of the sums. With one group the two are equal bit for bit.
 """
 
 from __future__ import annotations
@@ -22,32 +28,39 @@ from lpcstudy.ensemble import (
 )
 
 ADDITIVE = ("mean_cp", "mean_plp", "sq_cp", "sq_plp", "cross")
-"""Moments that are plain means over draws, so group means combine linearly."""
+"""Moments that are plain means over the draws.
+
+The mean of their group values is the moment of all the draws.
+"""
 
 
 @dataclass(frozen=True)
 class GroupMoments:
-    """Moments of each group of oracle draws.
+    """Hold the moments of each group of oracle draws.
+
+    Shapes use ``n`` states, ``G`` groups and ``nH`` horizons.
 
     Attributes
     ----------
     horizons : np.ndarray
-        Horizons in steps, ``(nH,)``.
+        Horizons, ``(nH,)`` (steps).
     moments : dict[str, np.ndarray]
-        ``mean_cp``, ``mean_plp``, ``sq_cp``, ``sq_plp``, ``cross``, each
-        ``(n, G, nH)``.
+        ``mean_cp``, ``mean_plp`` (sigma_x) and ``sq_cp``, ``sq_plp``,
+        ``cross`` (squared error units), each ``(n, G, nH)``.
     analog_seed_sq, est_seed_sq : np.ndarray
-        Mean squared whitened analog mismatch and estimation error per group,
-        ``(n, G)``.
+        Mean square of the whitened analog mismatch and of the estimation
+        error in each group, ``(n, G)`` (dimensionless).
     noise_sens : np.ndarray
-        Per-group retrieval spread, ``(n, G)``. It is a spread about each
-        group's own mean, so it is not combined across groups.
+        Retrieval spread of each group, ``(n, G)`` (dimensionless). It is a
+        spread about the mean of its own group, so the groups do not
+        combine.
     handled : np.ndarray
-        Per-state handling counts summed over groups, ``(n, 8)`` int64.
+        Handling counts of each state, summed over the groups, ``(n, 8)``,
+        int64.
     clip_entries : dict[str, int]
-        Entry counters summed over groups.
+        Entry counters, summed over the groups.
     group_size : int
-        Draws per group.
+        Number of draws in each group.
     """
 
     horizons: np.ndarray
@@ -76,20 +89,22 @@ def grouped_moments(
 ) -> GroupMoments:
     """Run ``ensemble_moments`` on each of ``groups`` equal blocks of draws.
 
+    The shapes use ``n`` states, ``M`` draws and ``D`` coordinates.
+
     Parameters
     ----------
     setup, library, split, horizons, reference_horizon
         As in ``ensemble_moments``.
     unit_noise : np.ndarray
-        Standard-normal query noise ``(n, M, D)``; group ``g`` takes draws
-        ``[g M/G, (g+1) M/G)``.
+        Standard-normal query noise, ``(n, M, D)`` (dimensionless). Group
+        ``g`` takes the draws ``[g M/G, (g+1) M/G)``.
     groups : int
-        Number of groups ``G``; ``M`` must be a multiple of it.
+        Number of groups ``G``. ``M`` must be a multiple of ``G``.
 
     Returns
     -------
     GroupMoments
-        The per-group moments.
+        The moments of each group.
 
     Raises
     ------
@@ -140,14 +155,15 @@ def combine_groups(
     grouped : GroupMoments
         Output of ``grouped_moments``.
     keep : np.ndarray, optional
-        Boolean ``(G,)`` mask of groups to include (all by default); a
-        leave-one-group-out jackknife drops one.
+        Boolean mask ``(G,)`` of the groups to include. The default
+        includes all groups. A leave-one-group-out jackknife drops one.
 
     Returns
     -------
     dict[str, np.ndarray]
-        The additive moments ``(n, nH)`` plus ``analog_seed`` and
-        ``est_seed`` ``(n,)``: the square roots of the mean squares.
+        The additive moments, ``(n, nH)``. Also ``analog_seed`` and
+        ``est_seed``, ``(n,)``: the square roots of the mean squares
+        (dimensionless).
 
     Raises
     ------

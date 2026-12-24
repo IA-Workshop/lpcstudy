@@ -1,28 +1,22 @@
-"""Turn the study's numbers into verdicts, a Markdown report and figures.
+"""Turn the study results into verdicts, a Markdown report and figures.
 
-The study asks whether four local predictability conditions decide how to
-blend an analog forecaster (CP) with a physics-based forecaster (PLP), on
-Lorenz-63, Rossler and Chua. Each condition is a hypothesis with a pass,
-fail or inconclusive verdict per system; a hypothesis is "supported" only
-if all three systems pass.
+The study design is docs/study/proposal_and_methods_v3.md (v3). It tests
+if four local predictability conditions decide how to blend two
+forecasters on Lorenz-63, Rossler and Chua. *CP* is the analog forecaster
+(context parroting). It copies the future of the nearest past delay
+vector. *PLP* is the physics-based forecaster (latent-state propagation).
+It estimates the hidden state, then integrates the known equations. Each
+hypothesis gets a *verdict* for each system: "pass", "fail" or
+"inconclusive". A hypothesis is "supported" only if all three systems pass.
 
-This module is the last stage of a run. It reads the ``results`` dictionary
-that ``experiments.py`` and ``analysis.py`` fill in, and it does three jobs:
-
-* ``verdicts`` combines the per-system verdicts into one verdict per row of
-  the hypothesis table in ``identifiers.py`` (using ``statistics.py``);
-* ``write_markdown`` writes ``RESULTS.md``: the verdict table, the
-  allocation rules, the validation gate, the uncertainty budget and a
-  "Handling" section that counts every clip, floor and fallback;
-* ``make_figures`` and ``save_json`` write the four PNG figures and
-  ``results.json``.
-
-The long fixed texts (interval labels, figure captions, uncertainty budget)
-live in ``budget.py``; the clip-sensitivity column is read from the block
-that ``clip_sensitivity.py`` stores. Nothing here changes a number or a
-verdict: the module only reads stored results and formats them. Read
-``write_markdown`` first (it is the table of contents of the report), then
-the helper that each section calls.
+This module is the last stage of a run. It only formats the stored numbers
+of the ``results`` dictionary, and changes no number and no verdict.
+``verdicts`` combines the system verdicts into one verdict for each row of
+``identifiers.HYPOTHESIS_TABLE``. ``write_markdown`` writes ``RESULTS.md``.
+Read it first, because it calls the section helpers in report order.
+``make_figures`` and ``save_json`` write four PNG figures and
+``results.json``. The long fixed texts (interval labels, figure captions,
+uncertainty budget) are in ``budget``.
 """
 
 from __future__ import annotations
@@ -60,7 +54,7 @@ from .identifiers import (  # noqa: E402
 from .statistics import overall_verdict  # noqa: E402
 from .statistics import V3_SYSTEMS  # noqa: E402
 
-# Figure colors (series colors, ink for text, light gray for the grid).
+# Line colors of the figure series, in plot order (hex RGB).
 SERIES = [
     "#2a78d6",
     "#eb6834",
@@ -71,28 +65,30 @@ SERIES = [
     "#4a3aa7",
     "#e34948",
 ]
+# Colors of the main text, the secondary text and the grid (hex RGB).
 INK, INK_2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
+# Allocation rules in the Kaplan-Meier figure, in legend order.
 PLOTTED_RULES = ["A0", "A1", "A2", "A3", "A4", "A5", "A*"]
 
 
 def _hypothesis_text(row: Hypothesis, computed: bool = True) -> str:
-    """Return the report text of one hypothesis-table row.
+    """Return the report text of one row of the hypothesis table.
 
-    The text is a role mark (for a primary hypothesis), the v3 criterion
-    and, if the row is pending, a note saying so.
+    The text is a role mark for a primary hypothesis, then the v3
+    criterion. A pending row also gets a note.
 
     Parameters
     ----------
     row : Hypothesis
         The row of ``identifiers.HYPOTHESIS_TABLE``.
     computed : bool, optional
-        False for a row with no result: its note then says "not computed"
-        instead of "computed with the v1 statistic".
+        False for a row with no result. Its note then says "not computed",
+        not "computed with the v1 statistic".
 
     Returns
     -------
     str
-        The text for the "Hypothesis" column.
+        The text of the "Hypothesis" column.
     """
     text = ("[primary] " if row.role == "primary" else "") + row.criterion
     if row.pending:
@@ -105,11 +101,13 @@ def _hypothesis_text(row: Hypothesis, computed: bool = True) -> str:
     return text
 
 
+# Text of the "Hypothesis" column for each row key of the table.
 HYPOTHESES: dict[str, str] = {
     row.key: _hypothesis_text(row) for row in HYPOTHESIS_TABLE
 }
 
-# Validation checks V1 to V6: (label, criterion text, pass test or None).
+# Validation checks V1 to V6, by result key: (row label, criterion text,
+# pass test). The pass test is None for a check that is only reported.
 VALIDATION_CRITERIA = {
     "delay_jacobian_rel_err": (
         "V1 delay-map Jacobian vs finite differences",
@@ -148,15 +146,16 @@ VALIDATION_CRITERIA = {
     ),
 }
 
-# Flag of a per-system verdict in the report table.
+# Flag of the verdict of one system in the verdict table.
 FLAGS = {"pass": "PASS", "fail": "FAIL", "inconclusive": "INCONCLUSIVE"}
+# Overall word of a row with no pass or fail bar (the gain bound).
 REPORTED_VERDICT = "reported (no pass/fail)"
-# Extension systems (WU-0021, DEC-0037). A run that contains one of them reports
-# per-system verdicts only: the overall word of the v3 decision rule
-# (statistics.overall_verdict, an intersection-union test over the three v3
-# systems) is not applied, because adding systems after the freeze would change
-# its error rates (specification note 2026-10-20, section 5). The word below
-# cannot be read as "supported" or "not supported".
+# Systems outside the three v3 systems. See DEC-0037 (extension program)
+# in docs/agent/records/decisions.md. A run with one of them reports only
+# the verdict of each system. It does not apply the overall word of the v3
+# decision rule (statistics.overall_verdict, an intersection-union test
+# over the three v3 systems). Systems added after the freeze would change
+# the error rates of that test (specification note 2026-10-20, section 5).
 EXTENSION_SYSTEMS: tuple[str, ...] = (
     "rossler_hyper",
     "lorenz63_r166",
@@ -165,7 +164,10 @@ EXTENSION_SYSTEMS: tuple[str, ...] = (
     "hyper_jha",
     "lorenz96_4",
 )
+# Overall word of a decided row in an extension run. It cannot be read as
+# "supported" or "not supported".
 PER_SYSTEM_VERDICT = "per-system only"
+# Note under the introduction of the report of an extension run.
 EXTENSION_NOTE = (
     "Extension run (DEC-0037, DEVELOPMENT: not a hypothesis test): this run "
     "includes system(s) outside the three v3 systems, so it reports "
@@ -173,6 +175,7 @@ EXTENSION_NOTE = (
     "*supported* and *not supported* does not apply, and nothing here bears "
     "on the overall verdicts of the sealed study."
 )
+# Introduction of the report: how a verdict is decided and combined.
 INTRO = (
     "Generated by `python -m lpcstudy`. Each criterion is decided per "
     "system by its interval against the pre-registered band of the "
@@ -183,79 +186,80 @@ INTRO = (
     "marks that system's results provisional (v3 §6 E0); it does not "
     "change the verdicts."
 )
+# Note under the gate line at the smoke preset. V7, the check of the noise
+# estimate, is only a plumbing check there. See DEC-0015 (V7 at the smoke
+# preset) in docs/agent/records/decisions.md.
 SMOKE_GATE_NOTE = (
     "Note: at the smoke preset a gate FAIL is expected. V7 is a plumbing "
     "check there, judged at pilot size and above (DEC-0015)."
 )
-# Label of the V7 rows at the smoke preset: V7 is a plumbing check there
-# (DEC-0015).
+# Suffix of the names of the two V7 rows at the smoke preset.
 V7_SMOKE_LABEL = (
     " (smoke: plumbing-size numbers, judged at pilot size; DEC-0015)"
 )
 
 
 def verdicts(results: dict, config: StudyConfig) -> dict:
-    """Combine the per-system verdicts into one verdict per table row.
+    """Combine the system verdicts into one verdict for each table row.
 
-    A verdict for one system and one criterion is the string "pass",
-    "fail" or "inconclusive" stored at ``results[s][key]["verdict"]``. It
-    is never a boolean, so that an inconclusive result cannot be mistaken
-    for a failure. The overall verdict comes from
-    ``statistics.overall_verdict`` over the three v3 systems (DEC-0016
-    O1): supported only if all three pass, not supported if any system
-    fails, inconclusive otherwise, with the missing systems listed. A
-    run of one system (the smoke preset) can therefore never read
-    "supported".
+    The verdict of one system for one criterion is the string "pass",
+    "fail" or "inconclusive" at ``results["systems"][s][key]["verdict"]``.
+    It is never a boolean, so an inconclusive result cannot look like a
+    failure. ``statistics.overall_verdict`` gives the overall verdict over
+    the three v3 systems. A row is supported only if all three pass, and
+    not supported if a system fails. Otherwise it is inconclusive, with the
+    missing systems listed. Thus a run of one system (the smoke preset)
+    never reads "supported". See DEC-0016 O1 (overall verdict) in
+    docs/agent/records/decisions.md.
 
-    Verdicts do not depend on the validation gate: a gate failure only
-    marks that system's results provisional (v3 section 6 E0), which the
-    Markdown shows next to the gate line. The Q-N row is read, not
-    decided, and the gain-bound row is reported with no pass/fail bar (v3
-    section 2).
+    The validation gate changes no verdict. A gate failure only marks the
+    results of that system provisional (v3 section 6, E0). The Markdown
+    shows this next to the gate line. The Q-N row gets a reading, not a
+    verdict. The gain-bound row has no pass or fail bar (v3 section 2).
 
     Parameters
     ----------
     results : dict
         Study results.
     config : StudyConfig
-        Configuration (it names the core systems).
+        Configuration. It names the core systems.
 
     Returns
     -------
     dict
-        For each table row that has a result: ``by_system`` (the verdict
-        string of each system), ``verdict`` and, for a decided row,
-        ``missing_systems``. A row with no result in any system is
-        absent; a row with a result in some systems only raises
-        ``KeyError``.
+        For each table row with a result: ``by_system`` (the verdict
+        string of each system), ``verdict``, and ``missing_systems`` for a
+        decided row. A row with no result in any system is absent.
 
     Raises
     ------
+    KeyError
+        If a row has a result in some systems but not in all of them.
     ValueError
-        If a system's results carry a hypothesis-shaped key that is not
-        in the identifier table (results written before WU-0002.2), or a
-        decided row has no valid ``verdict`` (results written before
-        WU-0002.9, which stored a boolean ``pass``). Nothing is relabeled
-        in either case. Also raised if a system is not one of the three
-        v3 systems.
+        If the results of a system have a key with the form of a
+        hypothesis key that is not in the identifier table (an older
+        schema, v1 keys). Also if a decided row has no valid ``verdict``
+        (an older schema that stored a boolean ``pass``). Nothing is
+        relabeled. Also if a run that is not an extension run has a system
+        that is not one of the three v3 systems.
 
     Notes
     -----
-    A run that contains an extension system (``EXTENSION_SYSTEMS``, WU-0021)
-    does not call ``overall_verdict``: each decided row stores ``by_system`` and
-    the word ``PER_SYSTEM_VERDICT`` and no ``missing_systems``. A run of the
+    A run with an extension system (``EXTENSION_SYSTEMS``) does not call
+    ``overall_verdict``. Each decided row then stores ``by_system`` and the
+    word ``PER_SYSTEM_VERDICT``, with no ``missing_systems``. A run of the
     v3 systems alone is unchanged.
     """
     out = {}
     systems = [s for s in config.core_systems if s in results["systems"]]
-    # An extension run (a system of EXTENSION_SYSTEMS, every system registered
-    # as a v3 or extension system) takes the per-system branch below. Any other
-    # label still reaches ``overall_verdict``, which raises.
+    # An extension run has a system of EXTENSION_SYSTEMS, and each of its
+    # systems is a v3 or an extension system. It takes the per-system branch
+    # below. Any other system name goes to ``overall_verdict``, which raises.
     extension_run = any(s in EXTENSION_SYSTEMS for s in systems) and all(
         s in V3_SYSTEMS or s in EXTENSION_SYSTEMS for s in systems
     )
-    # Check the keys before any flag is read: a pre-v3 results file must
-    # not be relabeled.
+    # Check the keys before the code reads a flag. Thus a results file from
+    # before v3 is never relabeled.
     for s in systems:
         try:
             check_keys(results["systems"][s])
@@ -267,9 +271,11 @@ def verdicts(results: dict, config: StudyConfig) -> dict:
             ) from None
     for row in HYPOTHESIS_TABLE:
         if not any(row.key in results["systems"][s] for s in systems):
-            continue  # no result in any system; write_markdown lists the row
+            # No result in any system. write_markdown lists the row.
+            continue
         if row.role == "estimate":
-            # Q-N: an estimate is read, not passed (v3 section 7).
+            # Q-N is an estimate. It gets a reading, not a verdict (v3,
+            # section 7).
             readings = {}
             for s in systems:
                 res = results["systems"][s][row.key]
@@ -280,8 +286,8 @@ def verdicts(results: dict, config: StudyConfig) -> dict:
             }
             continue
         if row.role == "reported":
-            # The gain bound has no bar (v3 section 2). Indexing each
-            # system raises KeyError if the result is missing in one.
+            # The gain bound has no bar (v3, section 2). The index into
+            # each system raises KeyError if one system has no result.
             for s in systems:
                 results["systems"][s][row.key]
             out[row.key] = {
@@ -312,44 +318,46 @@ def verdicts(results: dict, config: StudyConfig) -> dict:
 
 
 def _fmt(value: float | None, digits: int = 3) -> str:
-    """Format a number to ``digits`` significant digits ("n/a" if absent)."""
+    """Format a number to ``digits`` significant digits.
+
+    Return "n/a" for None or NaN.
+    """
     if value is None or (isinstance(value, float) and np.isnan(value)):
         return "n/a"
     return f"{value:.{digits}g}"
 
 
 def _interval(ci: list | None, digits: int = 3) -> str:
-    """Format a stored interval as ``[lo, hi]`` ("n/a" if not computed)."""
+    """Format a stored interval as ``[lo, hi]``, or "n/a" for None."""
     if ci is None:
         return "n/a"
     return f"[{_fmt(ci[0], digits)}, {_fmt(ci[1], digits)}]"
 
 
 def _verdict_text(res: dict) -> str:
-    """Return the verdict of a result, with its reason if inconclusive."""
+    """Return the verdict of a result, with its stored reason if it has one."""
     reason = f" ({res['reason']})" if res.get("reason") else ""
     return f"{res['verdict']}{reason}"
 
 
 def _key_number(key: str, res: dict) -> str:
-    """Return a one-line numeric summary of one result for one system.
+    """Return a one-line summary of the numbers of one result of one system.
 
-    Each hypothesis (table key) reports different numbers, so this
-    function has one branch per key. Every branch only formats numbers
-    that the analysis already stored.
+    Each hypothesis reports different numbers, so the function has one
+    branch for each table key. Each branch only formats stored numbers.
 
     Parameters
     ----------
     key : str
         The hypothesis-table key, for example ``"H1b"`` or ``"Q-N"``.
     res : dict
-        One system's results (it holds the result stored under ``key``).
+        The results of one system. It holds the result at ``key``.
 
     Returns
     -------
     str
-        The text for one cell of the verdict table ("" for an unknown
-        key).
+        The text of one cell of the verdict table, or "" for an unknown
+        key.
     """
     r = res[key]
     match key:
@@ -388,6 +396,7 @@ def _key_number(key: str, res: dict) -> str:
         case "Q-N":
 
             def block(profile: str, target: str) -> str:
+                """Return the reading and delta R^2 of one target."""
                 d = r[profile][target]
                 interval = f"[{_fmt(d['ci'][0], 2)}, {_fmt(d['ci'][1], 2)}]"
                 delta = f"dR2 {_fmt(d['delta_r2'], 2)} {interval}"
@@ -432,6 +441,7 @@ def _key_number(key: str, res: dict) -> str:
             best = f"A4_minus_{r['best_single']}"
 
             def part(p: dict) -> str:
+                """Return the mean, interval, gain and verdict of a part."""
                 return (
                     f"{_fmt(p['mean'], 3)} {_interval(p['ci'])} "
                     f"({_fmt(100 * p['relative'], 3)}%) {_verdict_text(p)}"
@@ -450,7 +460,8 @@ def _key_number(key: str, res: dict) -> str:
                 f"{_fmt(100 * r['ci'][1], 3)}]%: {_verdict_text(r)}"
             )
         case "gain_bound":
-            # A result without the counts fails loudly (PRIME.4).
+            # A result without the counts raises KeyError. No count is
+            # hidden.
             out = r["n_screened_out"]
             screens = (
                 f" of {r['n_total_states']}; screened out: "
@@ -494,7 +505,11 @@ def _key_number(key: str, res: dict) -> str:
 
 
 def _cell(value: object) -> str:
-    """Render one provenance value for a Markdown table cell."""
+    """Return one provenance value as the text of a Markdown table cell.
+
+    None becomes "null", and a value that is not a string becomes JSON.
+    Pipes are escaped, and newlines become spaces.
+    """
     if value is None:
         return "null"
     text = value if isinstance(value, str) else json.dumps(value)
@@ -502,29 +517,28 @@ def _cell(value: object) -> str:
 
 
 def platform_line(provenance: dict) -> str:
-    """Return the ``Platform:`` header line.
+    """Return the ``Platform:`` line of the header.
 
-    The line names the CPU model and the kernel that each OpenBLAS
-    library chose at run time (the kernel can change the last digits of
-    a floating-point sum, so a reader comparing runs needs it).
+    The line names the CPU model and the kernel that each OpenBLAS library
+    chose at run time. The kernel can change the last digits of a
+    floating-point sum. Thus a reader who compares runs needs it.
 
-    A failed probe is never shown as a value (PRIME.4). An unknown model
-    carries its source and the read error. A failed BLAS probe prints
-    ``BLAS probe failed (<error>)``, and a failed library prints
-    ``<library> unknown (<error>)``.
+    A failed probe never shows as a value. An unknown model shows its
+    source and the read error. A failed BLAS probe prints ``BLAS probe
+    failed (<error>)``. A failed library prints ``<library> unknown
+    (<error>)``.
 
     Parameters
     ----------
     provenance : dict
         The provenance block. A block with neither ``cpu`` nor ``blas``
-        (schema ``/1``, written before WU-0001.6) gives ``Platform: not
-        recorded``.
+        (schema ``/1``, older output) gives ``Platform: not recorded``.
 
     Returns
     -------
     str
         ``Platform: CPU <model> · BLAS <library> <corename>, ...``. It
-        reads ``BLAS none mapped`` when the probe worked and found no
+        reads ``BLAS none mapped`` if the probe worked and found no
         OpenBLAS.
     """
     if "cpu" not in provenance and "blas" not in provenance:
@@ -556,24 +570,25 @@ def platform_line(provenance: dict) -> str:
 
 
 def header_lines(provenance: dict | None) -> list[str]:
-    """Return the Markdown lines of the RESULTS.md provenance header.
+    """Return the Markdown lines of the provenance header of RESULTS.md.
 
-    The header says which seed and code produced the file, so that no
-    reader mistakes a development run for a confirmatory one (LPC.PC.13,
-    LPC.PC.18).
+    The header names the seed and the code that made the file. Thus no
+    reader takes a development run for a confirmatory run. See the rules
+    LPC.PC.13 (regeneration and promotion) and LPC.PC.18 (provenance and
+    determinism) in docs/agent/governance/project-constitution.md.
 
     Parameters
     ----------
     provenance : dict or None
-        The ``results["provenance"]`` block, used as stored. ``None`` for
-        output written before the block existed.
+        The ``results["provenance"]`` block, used as stored. None for
+        output from before the block existed.
 
     Returns
     -------
     list[str]
-        The label line, the ``Platform:`` line (WU-0001.6), a two-column
-        table of every key except ``config``, and the full configuration
-        as JSON in a ``<details>`` block.
+        The label line, the ``Platform:`` line, a table with two columns
+        of each key except ``config``, and the full configuration as JSON
+        in a ``<details>`` block.
     """
     if provenance is None:
         return [
@@ -611,10 +626,10 @@ def header_lines(provenance: dict | None) -> list[str]:
     return lines
 
 
-# Counters that should be 0 by a theorem hypothesis (P1(a), P3) or by
-# construction (the applied-mathematician's table (3), WU-0002.11): a
-# nonzero one is a finding. The Handling section labels them; it marks no
-# result provisional (Q6 of DEC-0017 is the owner's ruling).
+# Counters that are 0 by a hypothesis of Theorem P1(a) or P3 (v3), or by
+# construction. A nonzero counter is a finding. The Handling section gives
+# these counters the label "sentinel", but marks no result provisional.
+# See DEC-0017 Q6 (provisional marks) in docs/agent/records/decisions.md.
 SENTINEL_COUNTERS: frozenset[str] = frozenset(
     {
         "error_clips_cp",
@@ -629,13 +644,14 @@ SENTINEL_COUNTERS: frozenset[str] = frozenset(
     }
 )
 
+# Path of the clip-sensitivity result of the PLP part of H1b.
 _CLIP_H1B = "clip_sensitivity/by_hypothesis/H1b/parts/PLP"
 
-# Result-count paths that are sentinels. The PLP regression of H1b has
-# floor 0, so its squared error floors only below 1e-12, which is
-# unreachable for rho >= 0.005. The clip-sensitivity copies of that floor
-# (WU-0004f) read 0 for the same reason. An exception swallowed by the
-# report-only clip-sensitivity block is a defect.
+# Paths of result counts that are sentinels. The PLP regression of H1b has
+# floor 0, so its squared error goes to the floor only below 1e-12. This
+# cannot occur for rho >= 0.005. The clip-sensitivity copies of that count
+# read 0 for the same reason. The clip-sensitivity block is only a report.
+# An exception that it catches is a defect.
 SENTINEL_RESULT_PATHS: frozenset[str] = frozenset(
     {
         "H1b/PLP/n_floored",
@@ -647,10 +663,10 @@ SENTINEL_RESULT_PATHS: frozenset[str] = frozenset(
 
 
 def _handling_blocks(handling: dict) -> list[tuple[str, dict]]:
-    """Return the ``(block id, record)`` pairs of a system's ``handling``.
+    """Return the ``(block id, record)`` pairs of a ``handling`` block.
 
-    Only records that carry ``counts`` are listed: each cell, its
-    ``evaluation`` and ``fitting`` sub-blocks, each oracle split and the
+    The list has only records with ``counts``: each cell, its
+    ``evaluation`` and ``fitting`` sub-blocks, each oracle split, and the
     fit.
     """
     blocks = []
@@ -669,7 +685,7 @@ def _handling_blocks(handling: dict) -> list[tuple[str, dict]]:
 
 
 def _counter_text(name: str, value: int) -> str:
-    """Return ``name = value``, marked "(sentinel)" if it should be 0."""
+    """Return ``name = value``, marked "(sentinel)" for a sentinel counter."""
     return f"{name} = {value}" + (
         " (sentinel)" if name in SENTINEL_COUNTERS else ""
     )
@@ -678,21 +694,20 @@ def _counter_text(name: str, value: int) -> str:
 def handling_lines(results: dict, systems: list[str]) -> list[str]:
     """Return the ``## Handling`` section of RESULTS.md.
 
-    The study counts every clip, floor, replacement and fallback instead
-    of hiding it (DEF-0001, WU-0002.11b: "nothing silent"). This section
-    lists the counters that are not zero, so a reader sees at once where
-    the code had to intervene. The full block, zeros included, stays in
-    ``results.json``.
+    The study counts each clip, floor, replacement and fallback, and hides
+    none. The section lists the counters that are not zero, so a reader
+    sees at once where the code had to intervene. The full block, with the
+    zeros, stays in ``results.json``.
 
-    The function reads ``results["handling"]`` (the run totals and the
-    robustness variants that raised or were not run) and each system's
-    ``handling`` (cells with their ``evaluation`` and ``fitting``
-    sub-blocks, oracle splits, the fit, and ``result_counts``). Counters
-    in ``SENTINEL_COUNTERS`` (and the result paths in
-    ``SENTINEL_RESULT_PATHS``) are labeled "sentinel". The section is a
-    report only: it changes no verdict and marks no result provisional
-    (Q6, DEC-0017). Results written before the ``handling`` block existed
-    get one line saying so, never an exception.
+    The function reads ``results["handling"]``: the run totals and the
+    robustness variants that raised or did not run. It also reads the
+    ``handling`` block of each system: the cells with their ``evaluation``
+    and ``fitting`` sub-blocks, the oracle splits, the fit, and
+    ``result_counts``. The counters in ``SENTINEL_COUNTERS`` and the paths
+    in ``SENTINEL_RESULT_PATHS`` get the label "sentinel". The section is
+    only a report. It changes no verdict and marks no result provisional.
+    Results from before the ``handling`` block existed get one line that
+    says so, never an exception.
 
     Parameters
     ----------
@@ -797,18 +812,18 @@ def handling_lines(results: dict, systems: list[str]) -> list[str]:
 def _v7_rows(
     results: dict, systems: list[str], config: StudyConfig
 ) -> list[str]:
-    """Return the two V7 rows of the validation table (WU-0002.10).
+    """Return the two V7 rows of the validation table.
 
-    V7 checks the noise-level estimate: the ratio ``delta / (rho nu)``
-    should be near 1 at every noise level rho, and ``ln delta`` should
-    have slope near 1 against ``ln rho``.
+    V7 checks the estimate ``delta`` of the noise level. The criterion is
+    a ratio ``delta / (rho nu)`` in [0.9, 1.1] at each noise level ``rho``,
+    and a slope of ``ln delta`` against ``ln rho`` in [0.9, 1.1].
 
-    The efficiency cell shows the minimum to maximum over rho of the
-    median ratio, flagged PASS only if every level passes. The slope cell
-    shows the median slope. A system without a V7 result shows "n/a" (no
-    flag). At the smoke preset the row name carries ``V7_SMOKE_LABEL``,
-    because V7 is a plumbing check there, judged at pilot size (DEC-0015).
-    Numbers and flags are the same at every preset.
+    The efficiency cell shows the minimum to the maximum over ``rho`` of
+    the median ratio. Its flag is PASS only if each level passes. The slope
+    cell shows the median slope. A system without a V7 result shows "n/a",
+    with no flag. At the smoke preset the row names have
+    ``V7_SMOKE_LABEL``, because V7 is only a plumbing check there. It is
+    judged at pilot size. The numbers and flags are the same at each preset.
     """
     label = V7_SMOKE_LABEL if config.name == "smoke" else ""
     eff_cells, slope_cells = [], []
@@ -838,10 +853,12 @@ def _v7_rows(
     ]
 
 
-# Published largest Lyapunov exponents, per natural time unit, with the
-# relative tolerance of the comparison (WU-0007; tolerances derived in
-# tests/unit/test_data.py, not tuned). The study's own Chua parameters
-# have no confirmed published value (known limitation, NVVUQ.13, DEC-0010).
+# Published largest Lyapunov exponents of each system: (exponent per
+# natural time unit, relative tolerance of the comparison (dimensionless),
+# source). The tolerances come from tests/unit/test_data.py, and are not
+# tuned. The Chua parameters of the study have no confirmed published
+# value. This is a known limitation. See DEC-0010 (Chua reference) in
+# docs/agent/records/decisions.md.
 LYAPUNOV_REFERENCES: dict[str, list[tuple[float, float, str]]] = {
     "lorenz63": [
         (
@@ -865,11 +882,12 @@ LYAPUNOV_REFERENCES: dict[str, list[tuple[float, float, str]]] = {
         ),
     ],
     "chua": [],
-    # Extension systems (WU-0021, DEC-0037, specification note 2026-10-20
-    # sections 1.1 and 7 R11). S1: the largest exponent of the standard method
-    # in Ramasubramanian and Sriram, arXiv:chao-dyn/9909029, Table 1 (read by
-    # the researcher); their other method gives 0.1128 and the code's value is
-    # 0.1% away, so the 3% of the Rossler secondary source is generous.
+    # Extension systems: see DEC-0037 (extension program) and the
+    # specification note of 2026-10-20, sections 1.1 and 7 R11. The value
+    # for rossler_hyper is the largest exponent of the standard method in
+    # Ramasubramanian and Sriram, arXiv:chao-dyn/9909029, Table 1. Their
+    # other method gives 0.1128, and the value of the code is 0.1% away.
+    # Thus the 3% tolerance of the secondary Rossler source is generous.
     "rossler_hyper": [
         (
             0.1121,
@@ -880,23 +898,25 @@ LYAPUNOV_REFERENCES: dict[str, list[tuple[float, float, str]]] = {
     ],
     "lorenz63_r166": [],
     "rossler_z": [],
-    # WU-0023: no confirmed published value for any of the three (the Dysts
-    # Lyapunov fields are not references, researcher notes 2026-10-20). S6 is
-    # Lorenz-96 at N = 4, F = 20: published Lorenz-96 spectra are for other
-    # N and F and are not this system.
+    # The next three systems have no confirmed published value. The
+    # Lyapunov fields of the Dysts package are not references (researcher
+    # notes 2026-10-20). lorenz96_4 is Lorenz-96 at N = 4, F = 20. The
+    # published Lorenz-96 spectra are for other N and F, not this system.
     "hindmarsh_rose": [],
     "hyper_jha": [],
     "lorenz96_4": [],
 }
-# A different Chua parameter set (alpha 9, beta 100/7, m0 -8/7, m1 -5/7):
-# 0.23 per circuit time of the memo, divided by 0.7 (tau = 0.7 t, derived),
-# tolerance 10%.
+# Reference for a different Chua parameter set (alpha 9, beta 100/7,
+# m0 -8/7, m1 -5/7): (exponent per natural time unit, relative tolerance,
+# source). The memo gives 0.23 per circuit time. The division by 0.7
+# converts it, because tau = 0.7 t (derived). The tolerance is 10%.
 LYAPUNOV_MEMO = (
     0.23 / 0.7,
     0.10,
     "Matsumoto, Chua and Komuro, UCB/ERL M84/73 (1984), "
     "μ1 = 0.23 per circuit time ÷ 0.7 (derived); Martins (2016) states 0.33",
 )
+# Test that compares the code with LYAPUNOV_MEMO.
 LYAPUNOV_MEMO_TEST = (
     "tests/unit/test_data.py::"
     "test_lyapunov_cached_matches_published_reference[chua_memo]"
@@ -904,16 +924,22 @@ LYAPUNOV_MEMO_TEST = (
 
 
 def _lyapunov_lines(results: dict, systems: list[str]) -> list[str]:
-    """Return the table comparing the code's λ_max with published values.
+    """Return the table that compares the λ_max of the code with references.
 
-    λ_max is the largest Lyapunov exponent: the rate at which nearby
-    states drift apart. It sets the study's time unit (one Lyapunov time),
-    so a wrong value would mislabel every horizon (WU-0007.3).
+    λ_max is the largest Lyapunov exponent: the rate at which nearby states
+    move apart. It sets the time unit of the study (one Lyapunov time), so
+    a wrong value would give a wrong label to each horizon.
 
-    The code's value is read from ``systems.<s>.context.lambda_max``; the
-    references and tolerances are the constants above. A system without
-    that value shows "n/a", not a skip. The comparison is report only: it
-    does not enter the validation gate or any verdict.
+    The value of the code comes from ``systems.<s>.context.lambda_max``.
+    The references and tolerances are ``LYAPUNOV_REFERENCES`` and
+    ``LYAPUNOV_MEMO``. A system without that value shows "n/a", not a
+    skip. The comparison is only a report. It is not part of the
+    validation gate or of a verdict.
+
+    Raises
+    ------
+    KeyError
+        If a system has no entry in ``LYAPUNOV_REFERENCES``.
     """
     lines = [
         "| System | Code λ_max | Published | Source | Relative difference "
@@ -923,10 +949,10 @@ def _lyapunov_lines(results: dict, systems: list[str]) -> list[str]:
     for s in systems:
         found = results["systems"][s].get("context", {}).get("lambda_max")
         code = "n/a" if found is None else _fmt(found, 6)
-        # A system without an entry raises (PRIME.4).
+        # A system without an entry raises KeyError.
         references = LYAPUNOV_REFERENCES[s]
         if s in EXTENSION_SYSTEMS and not references:
-            # DEC-0010 (the Chua retrieval decision) does not cover these.
+            # DEC-0010 (Chua reference) does not cover the extension systems.
             other = (
                 "; published Lorenz-96 spectra are for other N and F, not "
                 "this system (N = 4, F = 20)"
@@ -993,15 +1019,16 @@ def _lyapunov_lines(results: dict, systems: list[str]) -> list[str]:
 
 
 def _p2c_lines(results: dict, systems: list[str]) -> list[str]:
-    """Return the table verifying Theorem P2(c) (WU-0005.5).
+    """Return the table that checks the bound of Theorem P2(c).
 
-    Theorem P2(c) of the v3 proposal says that, on the same draws, every
-    state must satisfy N² ≤ A ≤ B. This table counts the states where the
-    code violates it. There is one row per system, read from
-    ``systems.<s>.verification.P2c``; a system without the block shows
-    "n/a", not a skip. The check is report only: it carries no verdict
-    and is not part of the validation gate or of any verdict. A violation
-    is shown as a defect, never as a flag on the results.
+    Theorem P2(c), proposal_and_methods_v3.md, says that each state on the
+    same draws satisfies N² ≤ A ≤ B. The note under the table defines N, A
+    and B. The table counts the states where the code breaks this bound.
+    It has one row for each system, from ``systems.<s>.verification.P2c``.
+    A system without the block shows "n/a", not a skip. The check is only
+    a report. It has no verdict, and it is not part of the validation gate
+    or of a verdict. A violation shows as a defect, never as a flag on the
+    results.
     """
     lines = [
         "| System | States | Violations | Chain violations (N≤A, A≤B, "
@@ -1054,8 +1081,8 @@ def _p2c_lines(results: dict, systems: list[str]) -> list[str]:
     return lines
 
 
-# The kinds of a cell's ``lm`` block, in report order (the keys of
-# ``pipeline.KINDS``).
+# Kinds of estimate in the ``lm`` block of a cell, in report order (the
+# keys of ``pipeline.KINDS``).
 LM_KINDS: tuple[str, ...] = ("oracle", "eval", "check")
 
 
@@ -1064,23 +1091,23 @@ def _lm_lines(
 ) -> list[str]:
     """Return the table of Levenberg-Marquardt (LM) diagnostics.
 
-    The PLP forecaster estimates its starting state with the LM method,
-    an iterative least-squares fit. This table shows how well those fits
-    ended (WU-0005.4, NVVUQ.10). There is one row per system, cell and
-    kind with at least one estimate, read from
-    ``systems.<s>.handling.cells.<id>.lm``. ``c`` is the final cost
-    ``||X_t - G'(u_hat)||^2`` in normalized observation units, printed
-    beside ``c / rho^2``.
+    PLP estimates its start state with the LM method, an iterative
+    least-squares fit. The table shows how these fits ended. It has one
+    row for each system, cell and kind with at least one estimate, from
+    ``systems.<s>.handling.cells.<id>.lm``. ``c`` is the final cost, the
+    squared misfit ``||X_t - G'(u_hat)||^2`` of the fit, in normalized
+    observation units. The table prints it next to ``c / rho^2``.
 
-    This is a report only: no verdict reads it, it is not in the
-    validation gate, and the fraction of estimates with ``c / rho^2``
-    above the chi-square 0.999 quantile is a diagnostic with no role in
-    any decision (DEC-0025, D3). Results written before the block existed
+    The table is only a report. No verdict reads it, and it is not part of
+    the validation gate. The fraction of estimates with ``c / rho^2`` above
+    the chi-square 0.999 quantile is a diagnostic with no role in a
+    decision. See DEC-0025 D3 (chi-square fraction) in
+    docs/agent/records/decisions.md. Results from before the block existed
     (handling schema ``/1``, or none) get one line, never an exception.
-    Needs owner review before freeze.
     """
 
     def ratio(value: float | None, noise: float) -> str:
+        """Return ``value / noise**2`` as text, or "n/a" for None."""
         return _fmt(None if value is None else value / noise**2)
 
     rows = []
@@ -1157,27 +1184,32 @@ def _lm_lines(
     ]
 
 
-# --- The clip column (WU-0002.11e; needs owner review before freeze) ---
-# The clip: errors are capped at 10 sigma_x. The clip column reports how
-# much each verdict would move if the cap were 20 sigma_x.
-CLIP_NONE = "—"  # no clipped entry feeds the verdict at H_ref
+# The *clip* caps each forecast error at 10 sigma_x. The clip column of the
+# verdict table shows how much each verdict would move with a cap of
+# 20 sigma_x.
+# Clip text of a verdict that no clipped entry at the reference horizon
+# H_ref feeds.
+CLIP_NONE = "—"
+# Mark of a verdict that is sensitive to the clip.
 CLIP_MARK = "CLIP-SENSITIVE"
 
 
 def _invariance_text(label: str) -> str:
-    """Return "invariant" for an exact invariance, else the label itself."""
+    """Return "invariant" for the label "exact", else the label itself."""
     return "invariant" if label == "exact" else label
 
 
 def _parts_text(entry: dict) -> str:
     """Return the ``clip`` text of one criterion from its parts.
 
-    A part is one decided piece of a criterion (see
-    ``clip_sensitivity.part_state``). Fired parts are listed with their
-    ratio and the verdict at 20 sigma_x. Otherwise the text is ``—`` when
-    no computed part has a clipped input, or ``ok (|Δ|/hw = x)`` with the
-    largest ratio. Parts that could not be computed are listed with their
-    reason and are never read as ok.
+    A *part* is one decided piece of a criterion (see
+    ``clip_sensitivity.part_state``). A part *fires* if it is sensitive to
+    the clip. Δ is the change of the estimate, and hw the half-width of
+    its interval. The text lists each fired part with its ratio and its
+    verdict at 20 sigma_x. Otherwise the text is ``—`` if no computed part
+    has a clipped input, or ``ok (|Δ|/hw = x)`` with the largest ratio. The
+    text lists each part that was not computed, with its reason, and never
+    reads such a part as ok.
     """
     fired, other, ratios, not_done = [], [], [], []
     for name, part in entry["parts"].items():
@@ -1199,7 +1231,8 @@ def _parts_text(entry: dict) -> str:
     if fired:
         text.append(f"**{CLIP_MARK}** " + "; ".join(fired))
     elif entry["flag"]:
-        # A criterion-level event: the parts of H2a(ii) change at 20 sigma_x.
+        # An event of the whole criterion: the parts of H2a(ii) change at
+        # 20 sigma_x.
         text.append(
             f"**{CLIP_MARK}** (the parts change at 20 σ_x: "
             f"{entry.get('parts_2L')})"
@@ -1218,7 +1251,7 @@ def _parts_text(entry: dict) -> str:
 def _clip_text(block: dict | None, key: str) -> str:
     """Return the ``clip`` text of table row ``key`` for one system.
 
-    ``block`` is the system's ``clip_sensitivity`` block (or ``None``).
+    ``block`` is the ``clip_sensitivity`` block of the system, or None.
     """
     if block is None:
         return "n/a"
@@ -1230,7 +1263,8 @@ def _clip_text(block: dict | None, key: str) -> str:
             return CLIP_NONE
         return f"{n} states with a clipped H_ref draw (count only)"
     if key in ("H1c", "H3a"):
-        # For H3a the label is the cause string: source, total, H_ref count.
+        # For H3a, the label is the cause text: source, total and H_ref
+        # count.
         return _invariance_text(block["invariance"][key])
     entry = block["by_hypothesis"].get(key)
     if entry is None:
@@ -1245,7 +1279,7 @@ def _clip_text(block: dict | None, key: str) -> str:
 def clip_cells(results: dict, systems: list[str], key: str) -> str:
     """Return the ``clip`` cell of table row ``key``.
 
-    The cell holds each system's text, with pipes escaped for the table.
+    The cell holds the text of each system, with the pipes escaped.
     """
     text = "; ".join(
         f"{s}: "
@@ -1256,15 +1290,15 @@ def clip_cells(results: dict, systems: list[str], key: str) -> str:
 
 
 def clip_lines(results: dict, systems: list[str]) -> list[str]:
-    """Return the note under the verdict table about the ``clip`` column.
+    """Return the note about the ``clip`` column under the verdict table.
 
     The result is ``[]`` if no system has a ``clip_sensitivity`` block
-    (results written before WU-0002.11e). Otherwise one line says what
-    the column is and that it is report only (OD6: a fired flag marks
-    nothing provisional). Then come one line per system for a block that
-    was not computed, one for the clipped inputs that are held fixed (the
-    regime tree, A3 and Kaplan-Meier inputs are not recomputed) and one
-    for an H3a invariance that is not guaranteed.
+    (older results). Otherwise one line tells what the column is, and that
+    it is only a report: a fired flag marks nothing provisional. Then each
+    system gets a line for a block that was not computed, and a line for
+    the clipped inputs that stay fixed. The regime tree, A3 and
+    Kaplan-Meier inputs are not computed again. The last line of a system
+    is for an H3a invariance that is not guaranteed.
     """
     blocks = {s: results["systems"][s].get("clip_sensitivity") for s in systems}
     if not any(blocks.values()):
@@ -1309,7 +1343,9 @@ def clip_lines(results: dict, systems: list[str]) -> list[str]:
     return lines
 
 
-# --- The H3a events and censored counts (WU-0004d, DEF-0018) ---
+# First and last sentences of the exposure note of the H3a section. See
+# DEF-0018 (H3a log-rank p-values for tiny regimes) in
+# docs/agent/records/defects.md.
 _H3A_EXPOSURE_HEAD = (
     "Exposure (DEF-0018; owner ruling B6b: keep as is, report the counts, "
     "state the exposure as a limitation): the H3a log-rank test sets no "
@@ -1322,10 +1358,9 @@ _H3A_EXPOSURE_TAIL = (
     "This is a stated limitation of the H3a verdict; the verdict rule is "
     "unchanged."
 )
-# The limitation sentence of the H3a events/censored section (the exact
-# text is pinned by a test). H3A_EXPOSURE_NO_COUNTS replaces it when no
-# listed system carries the counts, so there is nothing to read the
-# p-values beside (R4 of the WU-0004d review).
+# Exposure note of the H3a section. A test checks the exact text.
+# H3A_EXPOSURE_NO_COUNTS replaces it if no listed system has the counts,
+# because then the report has no counts to read next to the p-values.
 H3A_EXPOSURE = (
     _H3A_EXPOSURE_HEAD
     + "Read each p-value of the pair table beside the events and censored "
@@ -1341,26 +1376,26 @@ H3A_EXPOSURE_NO_COUNTS = (
 def h3a_regime_lines(results: dict, systems: list[str]) -> list[str]:
     """Return the ``H3a: events/censored per regime`` section, or ``[]``.
 
-    H3a splits the states into regimes and compares their survival
-    curves with log-rank tests. A "censored" state is one where the
-    forecast had not yet failed when the horizon ended. A regime with
-    very few events can give an extreme p-value, so the section shows the
-    counts beside each p-value (WU-0004d, DEF-0018).
+    H3a, "regimes separate forecast horizons" (v3 section 2), splits the
+    states into regimes. It compares their survival curves with log-rank
+    tests. A *censored* state is a state whose forecast is still accurate
+    at the cutoff. A regime with few events can give an extreme p-value,
+    so the section shows the counts next to each p-value.
 
-    The section has two tables and the exposure sentence
-    (``H3A_EXPOSURE``). The first has one row per (system, regime), the
-    regime index being the one used in ``H3a.pairs``: the states, events
-    and censored states of the first evaluation draw, from
-    ``n_per_regime``, ``n_events_per_regime`` and
-    ``n_censored_per_regime``. The second has one row per tested pair, in
-    test order, with the events and censored states of its two regimes
-    beside its raw and Holm-adjusted p (``logrank_p_raw`` and
-    ``logrank_p_holm`` as stored, "not computed" where the raw p is
-    None). Nothing is recomputed.
+    The section has two tables and the exposure note (``H3A_EXPOSURE``).
+    The first table has one row for each (system, regime), with the regime
+    index of ``H3a.pairs``. A row gives the states, events and censored
+    states of the first evaluation draw, from ``n_per_regime``,
+    ``n_events_per_regime`` and ``n_censored_per_regime``. The second table
+    has one row for each tested pair, in test order. A row gives the events
+    and censored states of its two regimes, next to its raw and
+    Holm-adjusted p-values (``logrank_p_raw`` and ``logrank_p_holm`` as
+    stored). It reads "not computed" where the raw p-value is None. The
+    function computes nothing again.
 
-    A system whose H3a block has neither new list (results written before
-    WU-0004d) gets a line saying so, never a silent gap (PRIME.4). The
-    section reads stored numbers only; it changes no verdict.
+    A system whose H3a block has neither new list (older results) gets a
+    line that says so, never a silent gap. The section only reads stored
+    numbers, and changes no verdict.
 
     Parameters
     ----------
@@ -1372,17 +1407,17 @@ def h3a_regime_lines(results: dict, systems: list[str]) -> list[str]:
     Returns
     -------
     list[str]
-        Markdown lines, from the ``##`` heading to the exposure sentence
-        (no blank line before or after), or ``[]`` if no listed system
-        has an H3a result.
+        Markdown lines, from the ``##`` heading to the exposure note, with
+        no blank line before or after. ``[]`` if no listed system has an
+        H3a result.
 
     Raises
     ------
     ValueError
-        If exactly one of the two new lists is present (a corrupt block,
-        not an older file), if the lists differ in length, if events plus
-        censored differ from the states of a regime, or if the pair lists
-        differ in length or name a regime that has no count.
+        If only one of the two new lists is present (a corrupt block, not
+        an older file). Also if the lists differ in length, or if events
+        plus censored states differ from the states of a regime. Also if
+        the pair lists differ in length, or name a regime with no count.
     """
     shown = [s for s in systems if "H3a" in results["systems"][s]]
     if not shown:
@@ -1436,7 +1471,7 @@ def h3a_regime_lines(results: dict, systems: list[str]) -> list[str]:
                 f"{events[b]}/{censored[b]} | {raw_text} | "
                 f"{_fmt(p_holm, 3)} |"
             )
-    # Each paragraph is preceded by a blank line.
+    # A blank line comes before each paragraph.
     blocks: list[list[str]] = []
     if rows:
         blocks.append(
@@ -1474,10 +1509,9 @@ def h3a_regime_lines(results: dict, systems: list[str]) -> list[str]:
 def _verdict_rows(
     results: dict, systems: list[str], with_clip: bool
 ) -> list[str]:
-    """Return the rows of the verdict table, one per hypothesis-table row.
+    """Return the rows of the verdict table, one for each hypothesis row.
 
-    A table row without a result is listed with "n/a: no result", never
-    dropped.
+    A row without a result shows "n/a: no result". It is never dropped.
     """
     rows = []
     ver = results["verdicts"]
@@ -1519,12 +1553,13 @@ def _verdict_rows(
 
 
 def _allocation_lines(results: dict, systems: list[str]) -> list[str]:
-    """Return the allocation-rule tables, one per system.
+    """Return the tables of the allocation rules, one for each system.
 
-    An allocation rule (A0 to A5, A*) decides the weight w on CP for a
-    forecast. Each table shows each rule's mean squared error (MSE) at
-    every horizon, its regret, and its survival summaries, then how much
-    of the oracle's gain the deployable rules recover.
+    An *allocation rule* (A0 to A5, A*) sets the weight w on CP for a
+    forecast. Each table shows the mean squared error (MSE) of each rule at
+    each horizon, its regret, and its survival summaries. Then it shows how
+    much of the oracle gain the deployable rules recover. *Oracle* values
+    use the true state. *Deployable* values use only the observations.
     """
     lines = ["", "## Allocation rules at the core cell (test split)", ""]
     for s in systems:
@@ -1561,12 +1596,12 @@ def _allocation_lines(results: dict, systems: list[str]) -> list[str]:
 def _validation_lines(
     results: dict, systems: list[str], config: StudyConfig
 ) -> list[str]:
-    """Return the validation-gate table (checks V1 to V7).
+    """Return the table of the validation gate (checks V1 to V7).
 
-    The gate checks that the code's own building blocks (Jacobians,
-    estimator, integrator, Kaplan-Meier estimate) behave as theory says,
-    before anyone trusts a hypothesis result. A gate FAIL marks that
-    system's results provisional.
+    The gate checks that the building blocks of the code (Jacobians,
+    estimator, integrator, Kaplan-Meier estimate) agree with theory. A
+    hypothesis result is trusted only after this check. A gate FAIL marks
+    the results of that system provisional.
     """
     lines = [
         "## Validation gate",
@@ -1590,10 +1625,10 @@ def _validation_lines(
 
 
 def _robustness_lines(results: dict) -> list[str]:
-    """Return the robustness tables (core cell), one per system.
+    """Return the robustness tables at the core cell, one for each system.
 
-    Each row repeats the main numbers under a variant of the setup, so a
-    reader can see whether the conclusions depend on one design choice.
+    Each row repeats the main numbers for one variant of the setup. Thus a
+    reader can see if a conclusion depends on one design choice.
     """
     lines = ["", "## Robustness (core cell)", ""]
     for s, variants in results["robustness"].items():
@@ -1645,20 +1680,25 @@ ABLATION_TARGETS: dict[str, str] = {
 
 
 def _yes(flag: bool) -> str:
-    """Return "yes" or "NO" (a failed self-check stands out)."""
+    """Return "yes" or "NO". The capitals make a failed self-check stand out."""
     return "yes" if flag else "NO"
 
 
 CENSORED_LABEL_SHARE = 0.25
-"""Censored share above which a horizon row is "censoring-affected" (M-5)."""
+"""Censored fraction above which a horizon row is "censoring-affected" (1).
+
+See M-5 (horizon target censored at 8 LT) in
+docs/agent/notes/2026-10-25-preregistration-math-points.md.
+"""
 
 
 def _censoring_text(entry: dict) -> str:
-    """Return the censored count of a horizon entry, and the M-5 label.
+    """Return the censored count of a horizon entry, with its label.
 
-    Empty for an entry with no ``n_censored`` (the weight targets). Above 25%
-    censored test states the label "censoring-affected" is added (report only;
-    the reading is unchanged).
+    The text is empty for an entry with no ``n_censored`` (the weight
+    targets). Above 25% censored test states, the text adds the label
+    "censoring-affected". The label is only a report, and the reading does
+    not change.
     """
     if "n_censored" not in entry:
         return ""
@@ -1674,7 +1714,7 @@ def _censoring_text(entry: dict) -> str:
 
 
 def _ratio_cell(row: dict) -> str:
-    """Return ``r [lo, hi] reading`` of an ablation ratio row."""
+    """Return the text ``r [lo, hi] reading`` of a ratio row of an ablation."""
     reason = f" ({row['reason']})" if row.get("reason") else ""
     return (
         f"{_fmt(row['mse_ratio'], 4)} {_interval(row['ci'], 4)} "
@@ -1692,12 +1732,12 @@ def _estimate_cell(row: dict, key: str) -> str:
 
 
 def ablation_lines(results: dict, systems: list[str]) -> list[str]:
-    """Return the section "Ablations (estimates, no verdict)" (WU-0039b).
+    """Return the section "Ablations (estimates, no verdict)".
 
-    The section is empty when no system carries an ``ablation`` block (results
-    written before WU-0039b), so their report is unchanged. It has three
-    tables: the A4 coefficient variants (a), the leave-one-out and Shapley rows
-    of the profile conditions (b1, b2), and A5 without each condition (b3).
+    The section is empty if no system has an ``ablation`` block (older
+    results), so their report does not change. It has three tables: the
+    variants of the A4 coefficients, the leave-one-out (b1) and Shapley
+    (b2) rows of the profile conditions, and A5 without each condition.
     """
     with_block = [s for s in systems if "ablation" in results["systems"][s]]
     if not with_block:
@@ -1816,10 +1856,11 @@ def ablation_lines(results: dict, systems: list[str]) -> list[str]:
     return lines
 
 
-# Text of an extension run that is wrong or misleading for systems outside the
-# three v3 systems (WU-0021 review R5): (old, new) pairs, each of which must
-# occur in the generated report (a vanished pattern raises, never a silent
-# no-op). Applied only to extension runs, so the report of a v3 run is unchanged.
+# Report text that is wrong or misleading for systems outside the three v3
+# systems, as (old, new) pairs. Each old text must occur in the report. A
+# missing pattern raises, so a change of the report text cannot pass
+# unseen. Only an extension run gets these changes, so the report of a v3
+# run does not change.
 EXTENSION_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     (
         "(18.47 for dof 4)",
@@ -1845,7 +1886,7 @@ EXTENSION_REPLACEMENTS: tuple[tuple[str, str], ...] = (
         "the v3 systems:",
     ),
 )
-# Lines about Chua, dropped from an extension run that does not include Chua.
+# Starts of the lines about Chua. An extension run without Chua drops them.
 CHUA_ONLY_PREFIXES = (
     "Chua at the study's own parameters",
     "| chua, memo parameter set",
@@ -1853,11 +1894,28 @@ CHUA_ONLY_PREFIXES = (
 
 
 def extension_text(lines: list[str], systems: list[str]) -> list[str]:
-    """Return the report lines of an extension run with the v3-only text fixed.
+    """Return the lines of an extension report, with the v3-only text fixed.
 
-    Applies ``EXTENSION_REPLACEMENTS`` and, when Chua is not in the run, drops
-    the Chua paragraph and the Chua memo row of the Lyapunov section. Raises
-    ``ValueError`` if a pattern does not occur (the report text changed).
+    The function applies ``EXTENSION_REPLACEMENTS``. If Chua is not in the
+    run, it also drops the Chua paragraph and the Chua memo row of the
+    Lyapunov section.
+
+    Parameters
+    ----------
+    lines : list[str]
+        The report lines.
+    systems : list[str]
+        The systems of the run.
+
+    Returns
+    -------
+    list[str]
+        A new list of the fixed lines.
+
+    Raises
+    ------
+    ValueError
+        If an old text does not occur, because the report text changed.
     """
     out = list(lines)
     for old, new in EXTENSION_REPLACEMENTS:
@@ -1873,10 +1931,10 @@ def extension_text(lines: list[str], systems: list[str]) -> list[str]:
 
 
 def extension_note_lines(results: dict) -> list[str]:
-    """Return the note of an extension run (blank line and text), else ``[]``.
+    """Return a blank line and the note of an extension run, or ``[]``.
 
-    The note is added when any stored verdict is ``PER_SYSTEM_VERDICT``, so the
-    report of a run of the three v3 systems is unchanged.
+    The note is added if a stored verdict is ``PER_SYSTEM_VERDICT``. Thus
+    the report of a run of the three v3 systems does not change.
     """
     stored = results.get("verdicts", {})
     if any(v.get("verdict") == PER_SYSTEM_VERDICT for v in stored.values()):
@@ -1885,13 +1943,15 @@ def extension_note_lines(results: dict) -> list[str]:
 
 
 def write_markdown(results: dict, config: StudyConfig, path: Path) -> None:
-    """Write the human-readable results report (``RESULTS.md``).
+    """Write the results report ``RESULTS.md`` for a human reader.
 
-    The sections come in this order: provenance header, verdict table
-    with its clip column and interval labels, quantities of interest,
-    allocation rules, H3a counts, validation gate, verification
-    subsections, uncertainty budget, robustness, figure captions and the
-    Handling section.
+    The sections are, in order: the provenance header, the verdict table
+    with its clip column and interval labels, the quantities of interest,
+    the allocation rules, the H3a counts and the validation gate. Then come
+    the verification subsections, the uncertainty budget, the robustness
+    tables, the ablations, the figure captions and the Handling section.
+    An extension run also gets ``EXTENSION_NOTE`` and the text changes of
+    ``extension_text``.
 
     Parameters
     ----------
@@ -1903,8 +1963,8 @@ def write_markdown(results: dict, config: StudyConfig, path: Path) -> None:
         Output file.
     """
     systems = [s for s in config.core_systems if s in results["systems"]]
-    # The clip column appears only if some system carries a
-    # clip_sensitivity block (WU-0002.11e).
+    # The clip column appears only if a system has a clip_sensitivity
+    # block.
     with_clip = any(
         "clip_sensitivity" in results["systems"][s] for s in systems
     )
@@ -1950,9 +2010,9 @@ def write_markdown(results: dict, config: StudyConfig, path: Path) -> None:
         *qoi_declaration_lines(config),
         *_allocation_lines(results, systems),
     ]
-    # The H3a section comes after the allocation rules so that the interval
-    # label lines of the verdict table still come before the next heading
-    # (test_budget L1).
+    # The H3a section comes after the allocation rules. Thus the interval
+    # label lines of the verdict table still come before the next heading.
+    # tests/unit/test_budget.py checks this order.
     h3a_section = h3a_regime_lines(results, systems)
     lines += [*h3a_section, ""] if h3a_section else []
     lines += _validation_lines(results, systems, config)
@@ -1990,7 +2050,7 @@ def write_markdown(results: dict, config: StudyConfig, path: Path) -> None:
 
 
 def _style(ax: plt.Axes) -> None:
-    """Give an axes the study's look: light grid, gray spines and text."""
+    """Give an axes the study style: a light grid, gray spines and ticks."""
     ax.grid(True, color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
     for side in ("top", "right"):
@@ -2004,7 +2064,7 @@ def _style(ax: plt.Axes) -> None:
 
 
 def _new_figure(count: int) -> tuple[plt.Figure, list[plt.Axes]]:
-    """Return a figure with one axes per system, side by side."""
+    """Return a figure with ``count`` axes side by side, one for each system."""
     fig, axes = plt.subplots(
         1, count, figsize=(4.2 * count, 3.4), squeeze=False
     )
@@ -2014,7 +2074,10 @@ def _new_figure(count: int) -> tuple[plt.Figure, list[plt.Axes]]:
 def _save_figure(
     fig: plt.Figure, name: str, config: StudyConfig, out_dir: Path
 ) -> Path:
-    """Lay out, caption, save (150 dpi) and close a figure; return its path."""
+    """Caption, save and close a figure, and return the path of the file.
+
+    The function first applies the tight layout. The resolution is 150 dpi.
+    """
     fig.tight_layout()
     caption_figure(fig, name, config)
     path = out_dir / name
@@ -2026,12 +2089,12 @@ def _save_figure(
 def make_figures(
     results: dict, config: StudyConfig, out_dir: Path
 ) -> list[Path]:
-    """Write the four standard figures (PNG), one panel per core system.
+    """Write the four standard figures (PNG), one panel for each system.
 
-    The figures are the oracle weight against the horizon, the
+    The figures show the oracle weight against the horizon, the
     Kaplan-Meier curves of each allocation rule, the regret against the
-    number of regimes K, and the weight against the library size. Each
-    PNG carries its caption from ``budget.FIGURE_CAPTIONS``.
+    number K of regimes, and the weight against the library size. Each PNG
+    has its caption from ``budget.FIGURE_CAPTIONS``.
 
     Parameters
     ----------
@@ -2040,12 +2103,12 @@ def make_figures(
     config : StudyConfig
         Configuration.
     out_dir : Path
-        Figure directory.
+        Directory of the figures.
 
     Returns
     -------
     list[Path]
-        Written files.
+        The files that the function wrote.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
@@ -2155,15 +2218,16 @@ def make_figures(
 
 
 def save_json(obj: dict, path: Path) -> None:
-    """Write ``obj`` as JSON, converting NumPy values and non-finite floats.
+    """Write ``obj`` as JSON, with NumPy values and non-finite floats converted.
 
-    NumPy scalars, booleans and arrays become plain Python values;
-    anything else unknown is written as its string. NaN and infinity are
-    written as the JSON extensions ``NaN`` and ``Infinity`` (``allow_nan``
-    is true), never silently dropped.
+    NumPy scalars, booleans and arrays become plain Python values. Each
+    other unknown value becomes its string. NaN and infinity become the
+    JSON extensions ``NaN`` and ``Infinity`` (``allow_nan`` is True). They
+    are never dropped.
     """
 
     def default(value):
+        """Return a form of ``value`` that the JSON encoder can write."""
         if isinstance(value, (np.floating, np.integer)):
             return value.item()
         if isinstance(value, np.bool_):

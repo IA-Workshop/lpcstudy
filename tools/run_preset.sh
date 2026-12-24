@@ -1,61 +1,101 @@
 #!/usr/bin/env bash
-# Start a study run (a "preset") safely, on a registered DEVELOPMENT seed, within the limits
-# of LPC.AUTH.3 (the rules on compute use).
+# Start a study run (a "preset") on a registered development seed, with
+# safety checks. The compute-use rules apply: see LPC.AUTH.3 (compute use)
+# in docs/agent/governance/authorizations.md.
 #
-# Why this script exists: a study run can take hours and may use the one shared GPU, and
-# the sealed seed must never be touched by an agent. So every run goes through here. The
-# script checks the seed, takes the GPU lock, checks the weekly GPU-hour budget, starts the
-# run, and records who ran what and when in a small file, run.meta.json.
+# A study run can take hours and can use the one shared GPU. An agent must
+# never touch the sealed seed. Thus each run goes through this script. The
+# script checks the seed, takes the GPU lock, checks the weekly GPU-hour
+# budget and starts the run. It records who ran what, and when, in a small
+# file, run.meta.json.
 #
-# Usage: tools/run_preset.sh <preset> <seed-id> <out-dir> [--device cpu|gpu]
-#                            [--systems S...] [--skip-robustness] [--estimator-refine-steps N]
-#                            [--states-dump]
+# Usage:
+#   tools/run_preset.sh <preset> <seed-id> <out-dir> [--device cpu|gpu]
+#       [--systems S...] [--skip-robustness] [--estimator-refine-steps N]
+#       [--states-dump]
 #
-#   preset   smoke | pilot | full | phasej (full with n_test 4000, for the phase J replication
-#            runs: WU-0051a, ledger entry 49; it is treated exactly as full)
-#   seed-id  a DEV-n id listed in seeds/development_seeds.json (never a raw integer)
-#   out-dir  must lie under <repo>/runs/, so that the weekly GPU tally sees every run
+#   preset   smoke | pilot | full | phasej. The phasej preset is full with
+#            n_test 4000, for the phase J replication runs. The script
+#            treats it exactly as full.
+#   seed-id  a DEV-n id in seeds/development_seeds.json (never a raw
+#            integer).
+#   out-dir  a directory under <repo>/runs/, so that the weekly GPU tally
+#            sees each run.
 #
-# Refusals (exit 64, one line on stderr, nothing started): any argument containing
-# "confirmatory" (any letter case), a raw integer seed, an id not in the registry (or a
-# registry with another schema), an unknown preset or argument, an out-dir outside runs/, an
-# existing <out-dir>/<preset>/run.meta.json (it would erase GPU hours), or a seed the command
-# line cannot take.
-# --estimator-refine-steps N (WU-0005.6, the iteration-doubling study) is passed to the study
-# command as it is: N is a canonical decimal integer from 1 to 999 (no sign, no leading zero),
-# given once, else the wrapper refuses before the lock. The study command itself refuses it
-# together with the sealed-run flag, which this wrapper never accepts. The meta file records it
-# in "command".
-# --states-dump (WU-0003.7b, WU-0003.11: the per-state dump of the rehearsal runs R1 and R5) is a
-# bare flag, given once and passed to the study command unchanged; with an argument
-# (--states-dump X, or --states-dump=X) or given twice the wrapper refuses before the lock. The
-# study command itself refuses it together with the sealed-run flag (which this wrapper never
-# accepts) and with --report-only (which this wrapper never passes). The meta file records it in
-# "command". Nothing else changes with it.
+# Refusals (exit 64, one line on stderr, nothing started):
+#   - an argument that contains "confirmatory" (in any letter case);
+#   - a raw integer seed;
+#   - an id that is not in the registry, or a registry with a different
+#     schema;
+#   - an unknown preset or argument;
+#   - an out-dir outside runs/;
+#   - an existing <out-dir>/<preset>/run.meta.json (a new file would erase
+#     its GPU hours);
+#   - a seed that the command line cannot take.
 #
-# Device: cpu for smoke, gpu for pilot, full and phasej (JAX_PLATFORMS cpu or cuda); thread
-# variables are set from LPC_THREADS (1..99, default 4), as are PJRT_NPROC and NPROC (the XLA CPU
-# thread pools); XLA_PYTHON_CLIENT_PREALLOCATE=false. XLA_FLAGS is never set or altered.
-# Lock: pilot, full, phasej and any gpu run take `flock -n` on
-# ${LPC_GPU_LOCK:-/tmp/lpcstudy-gpu.lock} at once (exit 75 if held, never wait). A smoke run on
-# CPU takes no lock (section 4.5).
-# Tally: pilot, full, phasej and any gpu run call `python3 -I tools/gpu_hours.py check --hours H`
-# while holding the lock (H = 12 for gpu, 0 for cpu); exit 64 or 65 is passed on, any other
-# failure or a missing tool gives 65 (fail closed: if the check cannot be made, the run is
-# refused).
-# Seed: the study command is probed with `--help`. If it has --seed-id the flag is passed. If
-# not, only DEV-0 runs (the command's default 20261005 is the registry's DEV-0), with a note;
-# any other id is refused (needs --seed-id, WU-0001.1).
-# Meta: <out-dir>/<preset>/run.meta.json (schema lpcstudy.run-meta/1) is written atomically (a
-# temporary file, then a replace) at the start (end_utc, wall_seconds, exit_code null) and
-# again at the end.
-# Run: `timeout --kill-after=300 12h <python> -m lpcstudy --preset P --out OUT [...]`. Smoke runs
-# in the foreground and returns the study command's exit code. Pilot, full and phasej always
-# start in the background (a subshell that ignores SIGHUP like nohup, console.log) and print
+# --estimator-refine-steps N (for the study of the doubled iteration count)
+# goes to the study command unchanged. N must be a canonical decimal integer
+# from 1 to 999 (no sign, no leading zero), given one time. Else the script
+# refuses before the lock. The study command itself refuses N together with
+# the sealed-run flag, and this script never accepts that flag. The meta
+# file records N in "command".
+#
+# --states-dump (the dump of the per-state arrays, for the rehearsal runs)
+# is a bare flag. It is given one time, and goes to the study command
+# unchanged. With an argument (--states-dump X, or --states-dump=X), or
+# given two times, the script refuses before the lock. The study command
+# itself refuses the flag together with the sealed-run flag (which this
+# script never accepts) and with --report-only (which this script never
+# passes). The meta file records the flag in "command". The flag changes
+# nothing else.
+#
+# Device: cpu for smoke, gpu for pilot, full and phasej (JAX_PLATFORMS cpu
+# or cuda). LPC_THREADS (1..99, default 4) sets the thread variables, and
+# also PJRT_NPROC and NPROC (the XLA CPU thread pools).
+# XLA_PYTHON_CLIENT_PREALLOCATE=false. The script never sets or changes
+# XLA_FLAGS.
+#
+# Lock: pilot, full, phasej and each gpu run take `flock -n` on
+# ${LPC_GPU_LOCK:-/tmp/lpcstudy-gpu.lock} at once. If the lock is held, the
+# exit code is 75. The script never waits. A smoke run on the CPU takes no
+# lock (section 4.5).
+#
+# Tally: pilot, full, phasej and each gpu run call
+# `python3 -I tools/gpu_hours.py check --hours H` while they hold the lock
+# (H = 12 for gpu, 0 for cpu). An exit code of 64 or 65 goes to the caller.
+# Any other failure, or a missing tool, gives 65. The check fails closed:
+# if it cannot be made, the script refuses the run.
+#
+# Seed: the script probes the study command with `--help`. If the command
+# has --seed-id, the script passes the flag. If not, only DEV-0 runs, with a
+# note, because the default seed 20261005 of the command is DEV-0 of the
+# registry. The script refuses any other id (it needs --seed-id).
+#
+# Meta: the script writes <out-dir>/<preset>/run.meta.json (schema
+# lpcstudy.run-meta/1) atomically (a temporary file, then a replace). It
+# writes it at the start (end_utc, wall_seconds, exit_code null), and again
+# at the end.
+#
+# Run: `timeout --kill-after=300 12h <python> -m lpcstudy --preset P
+# --out OUT [...]`. Smoke runs in the foreground and returns the exit code
+# of the study command. Pilot, full and phasej always start in the
+# background, in a subshell that ignores SIGHUP like nohup, with output
+# to console.log. The script prints
 # "started pid=... console=... run_log=... meta=...".
-# Exit codes: 64 refusal, 65 weekly GPU hours (or tally failure), 75 lock busy, else the study
-# command's.
-# LPC_PYTHON selects the interpreter (else <root>/.venv/bin/python, else python3).
+#
+# Exit codes:
+#   64   refusal;
+#   65   weekly GPU hours exceeded, or a tally failure;
+#   75   the GPU lock is busy;
+#   else the exit code of the study command.
+#
+# LPC_PYTHON selects the interpreter (else <root>/.venv/bin/python, else
+# python3).
+# Shared machine: if `jobpool` is on PATH and LPC_JOBPOOL is not 0, the
+# study command runs under `jobpool run --cpus LPC_THREADS --`. Thus, while
+# it runs, it holds one CPU slot of the pool of the machine for each thread.
+# The GPU lock does not change. The meta file records the study command
+# without the prefix.
 
 set -u
 
@@ -69,7 +109,8 @@ refuse() {
     exit 64
 }
 
-# Python helper for run.meta.json: start | pid | end. Atomic (temporary file, then replace).
+# Python helper for run.meta.json, with the modes start, pid and end. Each
+# write is atomic (a temporary file, then a replace).
 # shellcheck disable=SC2016
 META_PY='
 import datetime as dt, json, os, shlex, sys
@@ -124,7 +165,8 @@ meta_call() {
     python3 -I -c "$META_PY" "$@"
 }
 
-# on_signal <code>: forward TERM to the run, wait for it, record 128+signal, leave.
+# on_signal <code>: send TERM to the run, wait for it, record the code
+# (128 + signal number) and exit.
 on_signal() {
     kill -TERM "$child" 2>/dev/null
     wait "$child" 2>/dev/null
@@ -132,7 +174,8 @@ on_signal() {
     exit "$1"
 }
 
-# run_recorded <meta> <command>...: run the command as a child and record its end in the meta.
+# run_recorded <meta> <command>...: run the command as a child process, and
+# record its end in the meta file.
 run_recorded() {
     meta="$1"
     shift
@@ -197,7 +240,8 @@ while [ "$#" -gt 0 ]; do
             [ "$dump_given" = 0 ] || refuse "--states-dump is given twice"
             dump_given=1
             shift
-            # A bare flag: a following word that is not another option is an argument (refused).
+            # A bare flag: a next word that is not an option is an
+            # argument, and the script refuses it.
             [ "$#" -eq 0 ] || [[ "$1" == --* ]] || refuse "--states-dump takes no argument"
             passthrough+=(--states-dump)
             ;;
@@ -258,16 +302,20 @@ fi
 
 cd "$root" || exit 64
 export OMP_NUM_THREADS="$threads" MKL_NUM_THREADS="$threads" OPENBLAS_NUM_THREADS="$threads"
-# LPC_THREADS itself is exported too: the run provenance records it, and compare_runs needs it
-# to tell tier T0 from T1 (a shell without it gave tier "undetermined").
+# Export LPC_THREADS too. The run provenance records it, and compare_runs
+# needs it to tell reproduction tier T0 from T1. Without it, compare_runs
+# gives the tier "undetermined".
 export LPC_THREADS="$threads"
-# XLA's CPU client sizes its thread pools from PJRT_NPROC, then NPROC (plain environment variables
-# read by getenv, not XLA flags, so they cannot abort XLA); unset it uses every schedulable CPU.
-# Verified for jaxlib 0.11.2 in WU-0012.4. Never put a thread cap in XLA_FLAGS: an unknown entry aborts.
+# The XLA CPU client sizes its thread pools from PJRT_NPROC, then NPROC.
+# These are plain environment variables that XLA reads with getenv. They are
+# not XLA flags, so they cannot stop XLA. If both are unset, XLA uses each
+# schedulable CPU. This was checked for jaxlib 0.11.2. Never put a thread
+# limit in XLA_FLAGS: an unknown entry stops XLA.
 export PJRT_NPROC="$threads" NPROC="$threads"
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 
-# Lock first (cheap, exit 75 at once), then the tally while holding it, then the probe.
+# Take the lock first (cheap, exit 75 at once). Then check the tally while
+# the lock is held. Then probe the study command.
 if [ "$preset" != smoke ] || [ "$device" = gpu ]; then
     { exec 9>>"$lock"; } 2>/dev/null || refuse "cannot open the GPU lock file ${lock@Q}"
     flock -n 9 || {
@@ -309,21 +357,29 @@ if [ "${#systems[@]}" -ge 1 ]; then command+=(--systems "${systems[@]}"); fi
 command+=("${passthrough[@]}")
 
 export JAX_PLATFORMS="$platform"
+runner=()
+# Inside a pool job (JOBPOOL_HELD set), the parent already holds the slots.
+if [ "${LPC_JOBPOOL:-1}" != 0 ] && [ -z "${JOBPOOL_HELD:-}" ] \
+    && command -v jobpool >/dev/null 2>&1; then
+    runner=(jobpool run --cpus "$threads" --)
+fi
 mkdir -p "$out/$preset" || refuse "cannot create $out/$preset"
 meta_call start "$meta" "$preset" "$seed" "$device" "$(date -u +%s)" "$seed_flag" "$threads" "$$" "${command[@]}" \
     || refuse "cannot write $meta"
 
 if [ "$preset" = smoke ]; then
-    run_recorded "$meta" "${command[@]}"
+    run_recorded "$meta" "${runner[@]}" "${command[@]}"
     exit "$?"
 fi
 
-# Background: a subshell of this already-checked front end (no second entry point). It inherits
-# the lock on fd 9 and the validated argv, ignores SIGHUP like nohup, and outlives this process.
+# Background run: a subshell of this script, after all the checks, so there
+# is no second entry point. It inherits the lock on fd 9 and the checked
+# arguments. It ignores SIGHUP like nohup, and it continues after this
+# process exits.
 (
     ignore_hup=1
     trap '' HUP
-    run_recorded "$meta" "${command[@]}"
+    run_recorded "$meta" "${runner[@]}" "${command[@]}"
 ) >"$out/$preset/console.log" 2>&1 </dev/null &
 disown
 echo "started pid=$! console=$out/$preset/console.log run_log=$out/$preset/run.log meta=$meta"

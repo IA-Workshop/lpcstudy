@@ -1,95 +1,120 @@
-"""The shared RQ5 driver: one process and one ``Study`` per seed (AM-3).
+"""Run every cell of a manifest for one seed, in one process and one study.
 
-For every cell of a manifest the driver runs the core cell, ``fit_rules`` and
-``rule_weights`` (through ``run_hybrid``), the origins and training series, the
-T5b conditions 1 and 2, and, for the cells of the T5c condition pairs, the T5c
-oracle moments. It writes one store cell per manifest cell and logs the peak
-resident memory and the timings. The estimator ``weights_digest`` of every
-noise level goes into each cell's ``meta.json``, so that analyses can assert
-equality (AM-3).
+The study design is docs/study/proposal_and_methods_v3.md (v3). The tests
+of research question 5 (RQ5) share this driver. A *cell* is one (system,
+noise, library size) setting, and the *manifest* of a seed lists the cells
+(``sweep.build_manifest``). One process and one ``Study`` run all cells of
+a seed. Separate processes can train different weights of the PLP state
+estimator, so one process makes sure that all tests use the same weights.
+See AM-3 (one driver per seed) in docs/agent/notes/rq5/plan-master.md.
+
+For each cell, the driver runs the hybrid of CP and PLP (``run_hybrid``,
+with ``fit_rules`` and ``rule_weights``), the origins, the training series
+and the intervention conditions of the failure diagnosis (test T5b). An
+*origin* is a pair (test state, noise draw). For the cells of the
+condition pairs of the shift test (T5c), it also computes the oracle
+moments. It writes one store cell for each manifest cell, and logs the
+peak resident memory and the timings. The ``weights_digest`` of the
+estimator at each noise level goes into ``meta.json`` of each cell, so
+that an analysis can make sure that the weights are equal.
 
 Key table
 ---------
-Cell ``<root>/<DEV-n>/<system>/<label>/``. ``n`` is the number of test states
-(4000 at ``phasej``), ``E`` the evaluation draws, ``H`` the censoring horizon
-in steps, ``W`` the longest history window and ``R`` the T5c rows (every
-construction and calibration state, then the first ``test_states`` test
-states). Horizon columns run over steps 1 to ``H`` unless stated.
+A cell is the directory ``<root>/<DEV-n>/<system>/<label>/``. In the shapes,
+``n`` is the number of test states (4000 at preset ``phasej``), ``E`` the
+number of evaluation draws, ``H`` the censoring horizon (steps) and ``W``
+the longest history window (steps). ``R`` is the number of shift-test
+rows: every construction and calibration state, then the first
+``moment_states`` test states. A horizon axis covers steps 1 to ``H``
+unless stated.
 
 ``deployable.npz``, every cell:
 
-* ``test_times`` ``(n,)``: origin index of each test state.
-* ``cp_err``, ``plp_err``, ``verify_noise`` ``(n, E, H)``: errors against the
-  noise-free truth after the v3 clip, and the verification noise.
-* ``errors_a5`` ``(n, E, H)``: blended error of rule A5 (the T5a method A
-  key, ``t5a.ERRORS_A_KEY``). ``weight_a5`` ``(n, E, H)`` is its CP weight.
+* ``test_times`` ``(n,)``: time index of each test state.
+* ``cp_err``, ``plp_err``, ``verify_noise`` ``(n, E, H)``: the errors
+  against the noise-free truth after the v3 clip, and the verification
+  noise.
+* ``errors_a5`` ``(n, E, H)``: blended error of the deployable rule A5
+  (key ``t5a.ERRORS_A_KEY``). ``weight_a5`` ``(n, E, H)`` is its CP
+  weight. A5 blends CP and PLP with a weight from the LPC profile.
 * ``errors_a2``, ``errors_a3``, ``errors_a4`` ``(n, E, nE)``: the other
   deployable rules at the ``nE`` evaluation horizons ``eval_horizons``.
-* ``eval_horizons`` ``(nE,)``.
-* ``profile_test`` ``(n, E, 4)``: deployable profile of the test states.
-* ``distance0``, ``lm_residual0`` ``(n, E)``: baseline CP distance and final
-  LM cost.
+* ``eval_horizons`` ``(nE,)``, in steps.
+* ``profile_test`` ``(n, E, 4)``: the LPC profile of the test states.
+* ``distance0``, ``lm_residual0`` ``(n, E)``: the baseline CP distance
+  and the final cost of the Levenberg-Marquardt (LM) fit of PLP.
 * ``history`` ``(n, E, W)``: matched noisy windows from ``rq5.origins``.
-* ``training_series`` ``(L,)``: the noisy library series CP sees.
-* ``a5_feature``, ``a5_threshold``, ``a5_left``, ``a5_right`` ``(T,)``: the
-  arrays of the fitted A5 regime tree (sklearn ``tree_``: a node goes left if
-  ``float32(x[feature]) <= threshold``; a leaf has ``a5_left == -1``).
-  ``a5_leaf_ids`` ``(K,)`` are the leaf nodes, ``a5_weights`` ``(K, nH)`` the
-  regime weights over steps 1 to ``nH``, and ``a5_background`` ``(B, 4)`` is
-  ``A5_BACKGROUND`` construction-split profiles drawn with
-  ``make_rng(seed, system, "rq5-t5d-background")`` (T5d).
-* ``errors_ngrc`` ``(n, E, H)``: only when the driver is given an NGRC hook
-  (``t5a.ERRORS_B_KEY``). The T5a NGRC stage (``rq5.ngrc_stage``) writes it
-  instead to ``ngrc_errors.npz`` beside the cell, and the T5a analysis reads
-  that file.
+* ``training_series`` ``(L,)``: the noisy library series of CP.
+* ``a5_feature``, ``a5_threshold``, ``a5_left``, ``a5_right`` ``(T,)``:
+  the arrays of the fitted A5 regime tree, as in sklearn ``tree_``. A
+  node goes left if ``float32(x[feature]) <= threshold``. A leaf has
+  ``a5_left == -1``. ``a5_leaf_ids`` ``(K,)`` are the leaf nodes, and
+  ``a5_weights`` ``(K, nH)`` the regime weights over steps 1 to ``nH``.
+  ``a5_background`` ``(B, 4)`` holds ``A5_BACKGROUND`` profiles of the
+  construction split, drawn with
+  ``make_rng(seed, system, "rq5-t5d-background")`` for test T5d.
+* ``errors_ngrc`` ``(n, E, H)``: only if the driver has an NGRC hook
+  (key ``t5a.ERRORS_B_KEY``). The NGRC stage of T5a (``rq5.ngrc_stage``)
+  writes it to ``ngrc_errors.npz`` beside the cell instead, and the T5a
+  analysis reads that file.
 
-``deployable.npz``, every cell (the CP enhancement, ``ENHANCED_SIZE``, only
-where one exists), steps 1 to 36:
+``deployable.npz``, every cell, steps 1 to 36. Condition 1 exists only if
+``ENHANCED_SIZE`` has a larger library for the cell:
 
-* ``cp_err1`` ``(n, E, 36)``, ``distance1`` ``(n, E)``: condition 1 (CP with
-  the library of ``ENHANCED_SIZE``).
-* ``plp_err2_g2`` ``(n, E, 36)``, ``lm_residual2_g2`` ``(n, E)``: condition 2,
-  the PLP intervention G2 (AM-42), stored for every origin and labelled
-  ``PLP_INTERVENTION`` ("G2, not validated"). The F2 candidates are not run.
+* ``cp_err1`` ``(n, E, 36)``, ``distance1`` ``(n, E)``: condition 1, CP
+  with the library of ``ENHANCED_SIZE``.
+* ``plp_err2_g2`` ``(n, E, 36)``, ``lm_residual2_g2`` ``(n, E)``:
+  condition 2, the PLP intervention G2, for every origin. Its label is
+  ``PLP_INTERVENTION`` ("G2, not validated"). The F2 candidates do not
+  run.
 
-``deployable.npz``, T5c cells (the pairs of ``sweep.CHANGED_PAIRS``):
+``deployable.npz``, shift-test cells (the pairs of
+``sweep.CHANGED_PAIRS``):
 
 * ``state_index`` ``(R,)``, ``is_test`` ``(R,)`` bool.
 * ``profile_deployable`` ``(R, E, 4)``, ``delay_eval`` ``(R, E, D)``.
 
 ``oracle.npz``, every cell:
 
-* ``w_star`` ``(n, H)``: best CP weight of the test states from the M = 200
-  oracle moments of the core cell.
+* ``w_star`` ``(n, H)``: best CP weight of the test states from the
+  M = 200 oracle moments of the core cell.
 * ``oracle_errors_a4o``, ``oracle_errors_astar`` ``(n, E, nE)``: the rules
   that use oracle seeds or moments, at the evaluation horizons.
-* T5b cells: ``oracle_analog_seed_sq_0``, ``oracle_analog_seed_sq_1``,
-  ``oracle_est_seed_sq_0`` and ``oracle_est_seed_sq_g2`` ``(n, E)``.
+* ``oracle_analog_seed_sq_0``, ``oracle_est_seed_sq_0`` and
+  ``oracle_est_seed_sq_g2`` ``(n, E)``, and ``oracle_analog_seed_sq_1``
+  where condition 1 exists.
 
-``oracle.npz``, T5c cells:
+``oracle.npz``, shift-test cells:
 
 * ``oracle_sq_cp``, ``oracle_sq_plp``, ``oracle_cross`` ``(R, G, nH)``,
   ``oracle_horizons`` ``(nH,)``, ``oracle_analog_seed_sq`` and
-  ``oracle_est_seed_sq`` ``(R, G)``.
-* ``oracle_handled`` ``(R, 8)`` int64 (summed over the groups),
-  ``oracle_clip_entries`` ``(3,)`` int64 (summed over groups and splits).
+  ``oracle_est_seed_sq`` ``(R, G)``, for ``G`` groups of draws.
+* ``oracle_handled`` ``(R, 8)`` int64 (sum over the groups) and
+  ``oracle_clip_entries`` ``(3,)`` int64 (sum over groups and splits).
 * ``profile_oracle`` ``(R, E, 4)``: the oracle profile, repeated over the
-  ``E`` draws so that it has the shape of the other input sets.
+  ``E`` draws to give it the shape of the other input sets.
 
-Labels and predictions of T5b (``t5b_label``, ``t5b_pred_lpc``, ``t5b_pred_emp``)
-are not driver outputs. The T5b analysis stage computes the labels from
-``cp_err``, ``plp_err``, ``errors_a5`` and the condition arrays, and the
-predictions from ``profile_test``, ``lm_residual0`` and ``history``. It writes
-them to ``t5b_predictions.npz`` (``store.write_predictions``).
+The labels and predictions of T5b (``t5b_label``, ``t5b_pred_lpc``,
+``t5b_pred_emp``) are not driver outputs. The T5b analysis stage computes
+the labels from ``cp_err``, ``plp_err``, ``errors_a5`` and the condition
+arrays. It computes the predictions from ``profile_test``,
+``lm_residual0`` and ``history``, and writes them to
+``t5b_predictions.npz`` (``store.write_predictions``).
 
-``meta.json``: ``commit``, ``device``, ``timings`` (seconds per step),
-``costs`` (seconds per origin of each action on the driver's device, from the
-``conditions`` timings: ``cp`` for condition 1 where it ran, ``plp_g2``
-for condition 2, and ``origins``; T5e reads them unless it is given frozen
-constants),
-``plp_intervention`` ("G2, not validated"),
-``digests`` (``main_digest`` and the estimator ``weights_digest`` entries),
-``counters`` (draw counters, clip entries, condition checks) and ``label``.
+``meta.json`` holds these keys:
+
+* ``commit``, ``device``, ``timings`` (seconds for each step),
+  ``taps`` (embedding dimension and delay) and ``peak_rss_mb``.
+* ``costs``: seconds per origin of each action on the device of the
+  driver, from the timings of the conditions. The keys are ``cp`` for
+  condition 1 where it ran, ``plp_g2`` for condition 2, and ``origins``,
+  the number of origins. Test T5e reads them if it has no frozen
+  constants.
+* ``plp_intervention`` ("G2, not validated").
+* ``digests``: ``main_digest`` and the ``weights_digest`` entries of the
+  estimator.
+* ``counters`` (draw counters, clip entries, condition checks) and
+  ``label``.
 """
 
 from __future__ import annotations
@@ -138,29 +163,41 @@ from lpcstudy.seeds import with_seed
 
 LOG = logging.getLogger("rq5_driver")
 PLP_ACTION = "G2"
-"""The stored PLP condition-2 intervention (AM-42)."""
+"""The PLP intervention of condition 2 that the driver stores.
+
+G2 starts the state fit of PLP from the latent states of the 8 nearest
+library neighbors.
+"""
+# Length of the intervention forecasts (steps, 30 steps = 1 Lyapunov time).
 INTERVENTION_STEPS = 36
+# Oracle draws M of each state for the shift-test moments.
 MOMENT_DRAWS = 800
+# Number of draw groups G of the shift-test moments.
 MOMENT_GROUPS = 8
+# Random stream label of the shift-test oracle draws.
 MOMENT_LABEL = "rq5-t5c-oracle"
+# Horizons of the shift-test moments (Lyapunov times).
 MOMENT_LYAPUNOV_TIMES = (1, 2, 4)
+# Number of test states in the shift-test rows.
 MOMENT_TEST_STATES = 1000
+# Number of construction profiles of the A5 background for test T5d.
 A5_BACKGROUND = 200
+# Optional hook that returns the NGRC errors of the test split.
 NgrcHook = Callable[[Study, CellSpec, HybridResult], np.ndarray]
 
 
 @dataclass(frozen=True)
 class DriverSettings:
-    """Sizes of the T5c moment cells.
+    """Hold the sizes of the shift-test moment cells.
 
     Attributes
     ----------
     moment_draws : int
-        Oracle draws ``M`` per state.
+        Number of oracle draws ``M`` of each state.
     moment_groups : int
-        Groups ``G``; must divide ``moment_draws``.
+        Number of draw groups ``G``. It must divide ``moment_draws``.
     moment_states : int
-        Test states in the T5c rows.
+        Number of test states in the shift-test rows.
     """
 
     moment_draws: int = MOMENT_DRAWS
@@ -169,22 +206,25 @@ class DriverSettings:
 
 
 def moment_pairs() -> set[tuple[float, int]]:
-    """Return the ``(noise, size)`` conditions of the T5c pairs."""
+    """Return the ``(noise, size)`` conditions of the shift-test pairs."""
     return {condition for pair in CHANGED_PAIRS for condition in pair}
 
 
 def peak_memory_mb() -> float:
-    """Return the peak resident memory of this process in megabytes."""
+    """Return the peak resident memory of this process (MB)."""
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
 
 
 def build_study(seed_id: str, preset: str, scratch: Path) -> Study:
-    """Return a fresh ``Study`` on the config of one development seed.
+    """Return a new ``Study`` on the configuration of one development seed.
 
     Raises
     ------
     lpcstudy.rq5.guard.RQ5Refusal
-        For a sealed id or DEV-5 to DEV-9.
+        For a sealed id, DEV-5 to DEV-9, or DEV-10 to DEV-14 before the
+        freeze.
+    lpcstudy.seeds.SeedRefusal
+        If the id is malformed or unregistered.
     KeyError
         For an unknown preset.
     """
@@ -193,7 +233,7 @@ def build_study(seed_id: str, preset: str, scratch: Path) -> Study:
 
 
 def _commit() -> str:
-    """Return the HEAD commit, or ``"unknown"``."""
+    """Return the HEAD commit, or "unknown" if git fails."""
     try:
         out = subprocess.run(
             ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
@@ -224,7 +264,10 @@ def _entry_vector(entries: dict[str, int]) -> np.ndarray:
 def _arm_errors(
     pred: np.ndarray, truth: np.ndarray, arm: str
 ) -> tuple[np.ndarray, dict[str, int]]:
-    """Return the clipped error of one forecaster arm and its clip counts."""
+    """Return the clipped error of one forecaster and its clip counts.
+
+    ``arm`` is "cp" or "plp". Any other value gives the PLP error.
+    """
     cp_err, plp_err, counts = condition_errors(pred, pred, truth)
     if arm == "cp":
         return cp_err, {"error_clips_cp": counts["error_clips_cp"]}
@@ -235,7 +278,19 @@ def _arm_errors(
 def _conditions(
     study: Study, spec: CellSpec, result: HybridResult, origins: EvalOrigins
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], dict[str, object]]:
-    """Run the T5b conditions 0 (checked), 1 and 2 on the test split."""
+    """Run the conditions 0, 1 and 2 of test T5b on the test split.
+
+    Condition 0 repeats the baseline forecasts, and the record counts the
+    errors that differ from the stored ones. Condition 1 is CP with the
+    enhanced library, if it exists. Condition 2 is the PLP intervention
+    ``PLP_ACTION``.
+
+    Returns
+    -------
+    tuple of dict
+        The deployable arrays, the oracle arrays and the record of counts
+        and timings (seconds).
+    """
     cell, cfg = result.cell, study.config
     ctx, setup = cell.ctx, cell.setup
     evals = cell.splits["test"].evals
@@ -305,7 +360,17 @@ def _conditions(
 def _moment_rows(
     study: Study, spec: CellSpec, result: HybridResult, settings: DriverSettings
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
-    """Return the T5c rows and oracle moments of one cell."""
+    """Return the shift-test rows and the oracle moments of one cell.
+
+    The rows are every construction and calibration state, then the first
+    ``settings.moment_states`` test states. The moment horizons are the
+    ``MOMENT_LYAPUNOV_TIMES`` that do not exceed the censoring horizon.
+
+    Returns
+    -------
+    tuple of dict
+        The deployable arrays and the oracle arrays.
+    """
     cell, cfg = result.cell, study.config
     ctx, noise = cell.ctx, spec.noise
     library = AnalogLibrary.build(ctx, noise, spec.size, cfg.horizon_max)
@@ -364,7 +429,11 @@ def _moment_rows(
 def _a5_arrays(
     study: Study, spec: CellSpec, result: HybridResult
 ) -> dict[str, np.ndarray]:
-    """Return the A5 tree arrays and the construction background profiles."""
+    """Return the A5 tree arrays and the background profiles of test T5d.
+
+    The background is at most ``A5_BACKGROUND`` profiles of the
+    construction split, drawn without replacement, in index order.
+    """
     cell, cfg = result.cell, study.config
     regime_map = result.rules.regimes[result.rules.chosen_regimes]
     tree = regime_map.tree.tree_
@@ -389,7 +458,10 @@ def _a5_arrays(
 
 
 def _costs(record: dict[str, object], origins: int) -> dict[str, float]:
-    """Return seconds per origin of each timed action."""
+    """Return the seconds per origin of each timed action.
+
+    The key ``origins`` holds the number of origins.
+    """
     seconds: dict[str, float] = record["seconds"]  # type: ignore[assignment]
     names = {"cond1": "cp"}
     return {
@@ -408,27 +480,35 @@ def run_cell_record(
     settings: DriverSettings = DriverSettings(),
     ngrc: NgrcHook | None = None,
 ) -> dict[str, object]:
-    """Run and store one manifest cell.
+    """Run one manifest cell and write it to the store.
 
     Parameters
     ----------
     study : Study
-        The seed's study (one per process).
+        The study of the seed, one for each process.
     spec : CellSpec
-        The cell; the variant ``D10`` needs a study at embedding dimension 10
-        (preset ``rq5hd``), and no other variant is accepted.
+        The cell. The variant ``D10`` needs a study at embedding dimension
+        10 (preset ``rq5hd``). Another variant needs a study at another
+        embedding dimension.
     root : Path
         Store root.
     settings : DriverSettings
-        T5c moment sizes.
+        Sizes of the shift-test moments.
     ngrc : callable, optional
-        ``ngrc(study, spec, result)`` returning the NGRC errors of the test
-        split, ``(n, E, H)``, stored as ``errors_ngrc``.
+        ``ngrc(study, spec, result)`` returns the NGRC errors of the test
+        split, ``(n, E, H)``. The cell stores them as ``errors_ngrc``.
 
     Returns
     -------
     dict
-        Timings and the peak memory of the cell.
+        The cell name, the timings (seconds) and the peak memory (MB).
+
+    Raises
+    ------
+    ValueError
+        If the variant does not agree with the embedding dimension of the
+        study, or if the origins and the evaluation draws differ at the
+        shared delay taps.
     """
     cfg = study.config
     if (spec.variant == "D10") != (cfg.embedding_dim == 10):
@@ -447,6 +527,7 @@ def run_cell_record(
         study, ctx, "test", spec.noise, evals.inputs.shape[1],
         length=2 * ctx.history + 1, seed_id=cfg.seed_id,
     )
+    # The delay taps of the history windows must equal the evaluation inputs.
     shared = origins.windows[
         ..., origins.windows.shape[-1] - 1 - np.arange(ctx.embed_dim) * ctx.delay
     ]
@@ -538,20 +619,19 @@ def run_manifest(
     settings: DriverSettings = DriverSettings(),
     ngrc: NgrcHook | None = None,
 ) -> list[dict[str, object]]:
-    """Run every cell of a manifest that the store does not hold yet.
+    """Run every cell of a manifest that is not in the store.
 
-    A cell whose ``meta.json`` exists is skipped and logged. A seed id in the
-    manifest that differs from the study's raises.
+    The driver skips a cell if its ``meta.json`` exists, and logs the skip.
 
     Returns
     -------
     list[dict]
-        One record per run cell.
+        One record for each cell that ran.
 
     Raises
     ------
     ValueError
-        If the manifest names another seed than the study.
+        If the seed of the manifest is not the seed of the study.
     """
     if manifest.seed_id != study.config.seed_id:
         raise ValueError("manifest seed id differs from the study's")

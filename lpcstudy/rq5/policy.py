@@ -1,11 +1,28 @@
-"""T5e: corrective decision utility of the LPC and empirical policies.
+"""Compare policies that choose which forecasts to improve under a budget.
 
-An action is 0 (none), 1 (enhance CP) or 2 (enhance PLP, the G2 intervention,
-not validated; AM-42). Gains are
-``dL_a = L0 - L_a`` in sigma_x^2 units at the 30-step window. The budget
-holds in expectation over a bootstrap, so every reference is recomputed on the
-rows it is given (AM-31). The cost-weighted oracle is the LP relaxation of the
-multiple-choice knapsack, solved by the convex-hull greedy.
+The study design is docs/study/proposal_and_methods_v3.md (v3). The study
+blends an analog forecaster (CP) and a physics-based forecaster (PLP). An
+*origin* is a pair (test state, noise draw). An *action* on an origin is
+0 (none), 1 (enhance CP: a library ten times larger) or 2 (enhance PLP:
+the G2 estimator, which was not validated). See test T5e in
+docs/agent/notes/rq5/plan-t5bde.md, section 2.5.
+
+The *gain* of action ``a`` is ``dL_a = L0 - L_a``. Here ``L0`` and ``L_a``
+are the window losses without and with the action, over a 30-step window
+(sigma_x^2 units). A *policy* picks the actions from predicted gains:
+
+* The *LPC policy* predicts from the deployable profile of the four local
+  predictability conditions (LPC profile).
+* The *empirical policy* predicts from the raw noisy history.
+* The *oracle* policy uses the true gains, and the *random* policy has an
+  analytic expectation. These two are references.
+
+The *count budget* allows actions on a fraction ``beta`` of the origins of
+each seed. The *cost-weighted budget* limits the total cost in seconds. Its
+reference is the linear-programming (LP) relaxation of the multiple-choice
+knapsack, solved by a greedy pass over the convex hull of each origin. The
+budget holds only in expectation over a bootstrap resample. Thus each
+reference is computed again on the rows of each resample.
 """
 
 from __future__ import annotations
@@ -37,36 +54,62 @@ from lpcstudy.rq5.t5b_train import (
 )
 
 NONE, CP, PLP = 0, 1, 2
-"""Action codes."""
+"""Action codes: no action, enhance CP, enhance PLP."""
 
 SPEC = RQ5Spec("t5e", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
+"""Stages and systems of this test."""
 PRIMARY = 0.25
+"""Primary count budget ``beta``: a fraction of the origins (dimensionless)."""
 FRACTIONS = (0.10, 0.25, 0.50)
+"""All count budgets that the test reports (dimensionless)."""
 MODELS_FILE = "t5e_models.joblib"
+"""File name of the gain regressors that the training stage fits."""
 STREAM = ("t5e", "boot")
-"""RQ5 stream labels of the T5e resamples (distinct from T5d's, AM-43)."""
+"""Random-number labels of the resamples of this test.
+
+They differ from the labels of the explanation test (``explain``).
+"""
 COSTS: dict[str, tuple[float, float]] = {
     "lorenz63": (1.6423314809799195e-06, 0.0011028081625699996),
     "rossler": (1.758873462677002e-06, 0.001822386845946312),
     "chua": (1.7746537923812866e-06, 0.005131279483437538),
 }
-"""Seconds per origin of the CP and PLP (G2) actions, frozen (AM-43).
+"""Cost of the CP and the PLP (G2) action of each system (s per origin).
 
-Measured in the DEV-1 cell meta (driver device GPU), recorded in AM-43. T5e
-and its T5f rows read these, not the held-out seed's own meta."""
+The values were measured on DEV-1, with the driver on the GPU, and copied
+from the cell metadata. They are fixed. The variation rows of
+``variation`` read these values, not the metadata of the held-out seed.
+"""
 POLICIES = ("lpc", "emp", "oracle")
+"""Policies with an action for each origin. The random policy is analytic."""
 
 
 def budget_count(count: int, fraction: float) -> int:
-    """Return ``K = floor(fraction * count)`` for a fraction in [0, 1]."""
+    """Return the number of actions ``K = floor(fraction * count)``.
+
+    Raises
+    ------
+    ValueError
+        If ``fraction`` is outside [0, 1].
+    """
     if not 0.0 <= fraction <= 1.0:
         raise ValueError("budget fraction must lie in [0, 1]")
+    # The 1e-12 keeps a product such as 0.1 * 100 = 9.999... at 10.
     return int(np.floor(fraction * count + 1e-12))
 
 
 def _top_actions(
     value_cp: np.ndarray, value_plp: np.ndarray, fraction: float
 ) -> np.ndarray:
+    """Return the actions on the ``K`` origins with the largest positive value.
+
+    Each origin takes the action with the larger value, and CP on a tie.
+
+    Raises
+    ------
+    ValueError
+        If the values are not two 1-D arrays of one length.
+    """
     cp = np.asarray(value_cp, dtype=np.float64)
     plp = np.asarray(value_plp, dtype=np.float64)
     if cp.shape != plp.shape or cp.ndim != 1:
@@ -83,21 +126,23 @@ def _top_actions(
 def budget_policy(
     pred_cp: np.ndarray, pred_plp: np.ndarray, fraction: float
 ) -> np.ndarray:
-    """Enhance the top ``K`` origins by predicted reduction, if positive.
+    """Return the actions of a policy under the count budget.
 
-    Each origin takes the action of the larger prediction (CP on a tie).
+    The policy enhances the ``K`` origins with the largest predicted gain,
+    if that gain is positive. Each origin takes the action of the larger
+    prediction, and CP on a tie.
 
     Parameters
     ----------
     pred_cp, pred_plp : np.ndarray
-        Predicted reductions, ``(N,)``.
+        Predicted gains, shape ``(N,)`` for ``N`` origins (sigma_x^2 units).
     fraction : float
-        Action-count budget ``beta``.
+        Count budget ``beta`` (dimensionless).
 
     Returns
     -------
     np.ndarray
-        Actions, ``(N,)`` int8.
+        Actions, shape ``(N,)``, int8.
     """
     return _top_actions(pred_cp, pred_plp, fraction)
 
@@ -105,10 +150,10 @@ def budget_policy(
 def oracle_policy(
     dl_cp: np.ndarray, dl_plp: np.ndarray, fraction: float
 ) -> np.ndarray:
-    """Return the best actions under the count budget, from true gains.
+    """Return the best actions under the count budget, from the true gains.
 
-    With unit costs the top ``K`` of ``max(dl_cp, dl_plp, 0)`` is exactly
-    optimal.
+    Each action costs 1 unit. Thus the top ``K`` origins of
+    ``max(dl_cp, dl_plp, 0)`` give the exact optimum.
     """
     return _top_actions(dl_cp, dl_plp, fraction)
 
@@ -116,11 +161,16 @@ def oracle_policy(
 def random_expectation(
     dl_cp: np.ndarray, dl_plp: np.ndarray, fraction: float
 ) -> float:
-    """Expected mean reduction per origin of a random policy.
+    """Return the expected mean gain per origin of the random policy.
 
-    Random picks ``K`` origins and one of the two actions with equal chance,
-    so the expectation is ``(K / N) mean((dl_cp + dl_plp) / 2)``, with no
-    Monte Carlo error.
+    The random policy picks ``K`` origins, and one of the two actions with
+    equal probability. Thus the expectation is
+    ``(K / N) mean((dl_cp + dl_plp) / 2)``, with no Monte Carlo error.
+
+    Raises
+    ------
+    ValueError
+        If the gains are not two non-empty 1-D arrays of one length.
     """
     cp = np.asarray(dl_cp, dtype=np.float64)
     plp = np.asarray(dl_plp, dtype=np.float64)
@@ -139,26 +189,35 @@ def policy_outcomes(
     costs: tuple[float, float],
     oracle_gain: float | None = None,
 ) -> dict:
-    """Outcomes of a policy.
+    """Return the outcomes of a policy.
 
     Parameters
     ----------
     actions : np.ndarray
-        Selected actions, ``(N,)``.
+        Selected actions, shape ``(N,)``.
     loss_base, loss_cp, loss_plp : np.ndarray
-        Losses without enhancement and after each enhancement, ``(N,)``.
+        Losses without an action and after each action, shape ``(N,)``
+        (sigma_x^2 units).
     costs : tuple[float, float]
-        Unit cost of the CP and of the PLP action.
+        Cost of one CP action and of one PLP action (s).
     oracle_gain : float, optional
         Mean gain per origin of the oracle on the same rows, for the regret.
 
     Returns
     -------
     dict
-        ``nmse_base``, ``nmse_post``, ``gain`` (mean per origin), ``reduction``
-        (relative), ``cost``, ``n_enhanced``, ``negative_share`` (enhanced
-        origins with a negative gain; NaN if none), ``regret`` (NaN without
-        ``oracle_gain`` or if it is not positive).
+        ``nmse_base`` and ``nmse_post``, the mean losses. ``gain``, the mean
+        per origin. ``reduction``, the gain over ``nmse_base``. ``cost``
+        and ``n_enhanced``. ``negative_share``, the fraction of enhanced
+        origins with a negative gain, NaN if none. ``regret``, NaN if
+        ``oracle_gain`` is None or not positive.
+
+    Raises
+    ------
+    ValueError
+        If an input is not 1-D of the length of ``actions``, an action is
+        not 0, 1 or 2, a loss is not finite, or the mean base loss is not
+        positive.
     """
     act = np.asarray(actions)
     base = np.asarray(loss_base, dtype=np.float64)
@@ -199,14 +258,27 @@ def _hull_steps(
     value_plp: np.ndarray,
     costs: tuple[float, float],
 ) -> tuple[np.ndarray, ...]:
-    """Upper-hull increments of every origin's (cost, value) options.
+    """Return the increments along the upper hull of the options of each origin.
 
-    Returns ``(origin, rank, cost, value, action)`` arrays of the increments
-    with positive value, where ``rank`` orders the increments of one origin.
+    The options of an origin are the points (cost, value): none at (0, 0),
+    and each action with its value floored at 0. An increment is one step
+    along the upper concave hull of these points.
+
+    Returns
+    -------
+    tuple of np.ndarray
+        ``(origin, rank, cost, value, action)`` of each increment with a
+        positive value. ``rank`` orders the increments of one origin.
+
+    Raises
+    ------
+    ValueError
+        If a cost is not positive.
     """
     if min(costs) <= 0.0:
         raise ValueError("costs must be positive")
     cheap, dear = (CP, PLP) if costs[0] <= costs[1] else (PLP, CP)
+    # The action codes CP = 1 and PLP = 2 index costs from 1.
     c1, c2 = costs[cheap - 1], costs[dear - 1]
     values = {CP: np.maximum(value_cp, 0.0), PLP: np.maximum(value_plp, 0.0)}
     v1, v2 = values[cheap], values[dear]
@@ -215,6 +287,8 @@ def _hull_steps(
         slope_second = np.where(
             c2 > c1, (v2 - v1) / (c2 - c1), np.where(v2 > v1, np.inf, -np.inf)
         )
+    # If the second slope is steeper, the cheap point is below the hull. Then
+    # the hull goes from the origin to the dear point in one increment.
     skip = (v2 > v1) & (slope_second > slope_first)
     two = (v2 > v1) & ~skip
     n = len(v1)
@@ -238,6 +312,11 @@ def _hull_steps(
 def _ordered_steps(
     value_cp: np.ndarray, value_plp: np.ndarray, costs: tuple[float, float]
 ) -> tuple[np.ndarray, ...]:
+    """Return the hull increments in decreasing order of value per cost.
+
+    Ties go by rank, then by origin. The output is
+    ``(origin, cost, value, action)``.
+    """
     origin, rank, cost, value, action = _hull_steps(
         np.asarray(value_cp, dtype=np.float64),
         np.asarray(value_plp, dtype=np.float64),
@@ -253,15 +332,21 @@ def mckp_bound(
     costs: tuple[float, float],
     budget: float,
 ) -> float:
-    """LP relaxation of the multiple-choice knapsack: an upper bound on gain.
+    """Return the LP relaxation of the multiple-choice knapsack.
 
-    Each origin picks at most one action. Hull increments are taken in order
-    of value per cost, the last one fractionally (AM-31).
+    The relaxation is an upper bound on the total gain. Each origin picks
+    at most one action. The hull increments go in order of value per cost,
+    and the last increment can be fractional.
 
     Returns
     -------
     float
-        The largest total gain over fractional choices within ``budget``.
+        The largest total gain of fractional choices in ``budget`` (s).
+
+    Raises
+    ------
+    ValueError
+        If ``budget`` is negative, or a cost is not positive.
     """
     if budget < 0.0:
         raise ValueError("budget must not be negative")
@@ -277,9 +362,16 @@ def cost_budget_policy(
     costs: tuple[float, float],
     budget: float,
 ) -> np.ndarray:
-    """Greedy integral policy by predicted reduction per unit cost.
+    """Return the actions of a greedy policy under the cost-weighted budget.
 
-    Hull increments are taken in order until the next does not fit.
+    The policy takes whole hull increments of the predicted gains, in order
+    of gain per cost, and stops at the first that does not fit. A second
+    increment of an origin changes its action to the dearer one.
+
+    Raises
+    ------
+    ValueError
+        If a cost is not positive.
     """
     origin, cost, _, action = _ordered_steps(pred_cp, pred_plp, costs)
     fits = np.cumsum(cost) <= budget + 1e-12
@@ -292,18 +384,18 @@ def cost_budget_policy(
 
 @dataclass
 class ActionRecord:
-    """Per-origin selected actions of each policy (AM-32).
+    """Hold the selected action of each policy for each origin.
 
     Attributes
     ----------
     system, seed_id : str
-        Identifiers of the origins.
+        System and development seed ID of the origins.
     origin : np.ndarray
-        Origin index in the cell, ``(N,)``.
+        Index of each origin in the cell, shape ``(N,)``.
     budget : float
-        Action-count fraction.
+        Count budget ``beta`` (dimensionless).
     actions : dict[str, np.ndarray]
-        Policy name to ``(N,)`` int8 actions.
+        Policy name to its int8 actions, shape ``(N,)``.
     """
 
     system: str
@@ -313,7 +405,13 @@ class ActionRecord:
     actions: dict[str, np.ndarray]
 
     def save(self, directory: Path) -> Path:
-        """Write ``actions_<system>_<seed>.npz`` and a label sidecar."""
+        """Write ``actions_<system>_<seed>.npz`` and a JSON file of labels.
+
+        Returns
+        -------
+        Path
+            Path of the ``.npz`` file.
+        """
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"actions_{self.system}_{self.seed_id}.npz"
         np.savez(
@@ -347,34 +445,40 @@ def fit_reduction_models(
     rows_per_state: int = 4,
     grid: Sequence[Setting] = GRID,
 ) -> dict:
-    """Fit the CP and PLP reduction regressors, tuned by leave-one-seed-out.
+    """Fit the regressors of the CP and PLP gains.
 
-    The grid is ``contribution.GRID``. A configuration is scored by the mean
-    over held-out seeds of the realized gain of :func:`budget_policy` at
-    ``fraction``, the same rule for every policy.
+    Each fold of the tuning leaves one seed out. The score of a setting is
+    the mean, over the held-out seeds, of the realized gain of
+    ``budget_policy`` at ``fraction``. Each policy uses the same rule.
 
     Parameters
     ----------
     features : np.ndarray
-        ``(N, p)``, without the residual block.
+        Shape ``(N, p)`` for ``N`` origins and ``p`` features. They do not
+        include the residual block.
     dl_cp, dl_plp : np.ndarray
-        Realized gains, ``(N,)``.
+        Realized gains, shape ``(N,)`` (sigma_x^2 units).
     seed_id : np.ndarray
-        Seed of each origin, ``(N,)``; at least two distinct seeds.
+        Seed of each origin, shape ``(N,)``, with two or more seeds.
     fraction : float
-        Primary budget.
+        Primary count budget (dimensionless).
     seed : int
-        Master seed for the learner.
+        Master seed of the learner.
     rows_per_state : int
-        Draws per test state, for the leaf size.
+        Draws for each test state, for the leaf size.
     grid : sequence of Setting
-        Settings tried.
+        Settings to try. The default is ``contribution.GRID``.
 
     Returns
     -------
     dict
-        ``models`` (the ``(cp, plp)`` regressors refit on all rows),
-        ``setting`` (name), ``scores`` (name to CV gain).
+        ``models``, the (cp, plp) regressors refit on all rows. ``setting``,
+        the name of the selected setting. ``scores``, name to score.
+
+    Raises
+    ------
+    ValueError
+        If there are fewer than two seeds.
     """
     x = np.asarray(features, dtype=np.float64)
     gains = (np.asarray(dl_cp, dtype=np.float64),
@@ -412,21 +516,23 @@ def fit_reduction_models(
 
 @dataclass
 class SeedOrigins:
-    """The T5e origins of one seed and system, flattened over (state, draw).
+    """Hold the origins of one seed and system, flat over (state, draw).
 
     Attributes
     ----------
     features : dict[str, np.ndarray]
-        Candidate name to ``(N, p)``: ``lpc`` is the deployable profile and
-        ``history_<length>`` the raw history. Neither holds the residual
-        block, the conditions or any outcome.
+        Input name to ``(N, p)``. "lpc" is the deployable profile, and
+        "history_<length>" the raw history. No input has the residual
+        block, the conditions or an outcome.
     base, loss_cp, loss_plp : np.ndarray
-        Window-30 loss without enhancement and after each, ``(N,)``, under the
-        original A5 weight.
+        Window loss over ``WINDOW`` steps without an action and after each
+        action, shape ``(N,)`` (sigma_x^2 units). The blend weight is
+        that of allocation rule A5, unchanged.
     draws : int
-        Draws per test state ``E`` (origin ``i`` is state ``i // E``).
+        Draws ``E`` for each test state. Origin ``i`` is state ``i // E``.
     costs : tuple[float, float]
-        Seconds per origin of the CP and PLP action, from the cell's meta.
+        Cost of the CP and the PLP action, from the cell metadata (s per
+        origin).
     """
 
     features: dict[str, np.ndarray]
@@ -438,12 +544,15 @@ class SeedOrigins:
 
 
 def load_origins(directory: Path, variant: str = VARIANT) -> SeedOrigins:
-    """Read one cell of the store into per-origin features and losses.
+    """Read one cell of the store into the features and losses of each origin.
+
+    ``variant`` selects only the cost of the PLP action. The PLP errors
+    always come from the module constant ``VARIANT``.
 
     Raises
     ------
     KeyError
-        If the cell lacks a driver array, or the ``costs`` meta entry.
+        If the cell has no driver array, or no "costs" metadata entry.
     """
     data = store.read_deployable(directory)
     meta = store.read_meta(directory)
@@ -454,6 +563,7 @@ def load_origins(directory: Path, variant: str = VARIANT) -> SeedOrigins:
     taps = tuple(int(v) for v in meta["taps"])  # type: ignore[attr-defined]
 
     def flat(array: np.ndarray) -> np.ndarray:
+        """Return the array with one row for each origin."""
         return array.reshape(n_states * draws, -1)
 
     features = {"lpc": flat(data["profile_test"])}
@@ -476,7 +586,7 @@ def load_origins(directory: Path, variant: str = VARIANT) -> SeedOrigins:
 def realized_gain(
     actions: np.ndarray, dl_cp: np.ndarray, dl_plp: np.ndarray
 ) -> np.ndarray:
-    """Return each origin's gain under its action."""
+    """Return the gain of each origin under its action (sigma_x^2 units)."""
     return np.where(actions == CP, dl_cp, np.where(actions == PLP, dl_plp, 0.0))
 
 
@@ -487,11 +597,11 @@ def seed_actions(
     dl_plp: np.ndarray,
     fraction: float,
 ) -> dict[str, np.ndarray]:
-    """Return the actions of each policy, budget applied per seed.
+    """Return the actions of each policy, with the budget applied per seed.
 
-    All arrays have a leading seed axis: predictions ``(S, N, 2)`` (CP and
-    PLP reduction), gains ``(S, N)``. The decisions of ``lpc`` and ``emp`` use
-    the predictions only (AM-31).
+    Each array has a leading seed axis of length ``S``. The predictions are
+    ``(S, N, 2)``, the CP and PLP gains. The true gains are ``(S, N)``. The
+    "lpc" and "emp" policies use only the predictions.
     """
     return {
         "lpc": np.stack([budget_policy(p[:, 0], p[:, 1], fraction) for p in pred_lpc]),
@@ -509,7 +619,13 @@ def _resample_statistics(
     seeds: int,
     size: int,
 ) -> dict[str, float]:
-    """Pooled outcomes of one resample; oracle and random are recomputed."""
+    """Return the outcomes of one resample, pooled over the seeds.
+
+    ``rows`` index the flat ``(S * N)`` arrays, with ``N = size``. The
+    oracle and random references are computed again on these rows. The
+    outcomes are reductions: each mean gain over the mean base loss. The
+    regrets are relative to the oracle gain.
+    """
     base = arrays["base"][rows].mean()
     owner = rows // size
     oracle_gain = random_gain = 0.0
@@ -546,33 +662,28 @@ def evaluate_system(
     fractions: Sequence[float] = FRACTIONS,
     skip_states: int = 0,
 ) -> dict:
-    """Outcomes of the LPC, empirical, random and oracle policies of a system.
+    """Return the outcomes of the four policies of one system.
 
-    The first four arguments after ``base`` have a leading seed axis: losses
-    ``(S, N)`` and predictions ``(S, N, 2)``. The budget holds per seed.
-    Primary budget ``PRIMARY``: point outcomes and, from a stratified
-    moving-block bootstrap of test states with the selection fixed, the
-    unadjusted intervals of the reduction differences and regrets; random and
-    oracle are recomputed inside every resample (AM-31). Other budgets and the
-    cost-weighted budget ``B = beta N c_PLP`` (greedy against the LP bound of
-    the multiple-choice knapsack) are point values. Gains and the bound are
-    per origin (the bound is the seed total divided by ``N``). Each
-    cost-weighted row counts the seeds whose budget binds, that is, is below
-    the total cost of all useful hull increments (``binding_seeds`` of
-    ``seeds``).
+    ``base``, the losses and the predictions have a leading seed axis:
+    ``(S, N)`` and ``(S, N, 2)``. The budget holds per seed. Each count
+    budget gives point outcomes. The primary budget also gets a stratified
+    moving-block bootstrap of test states with fixed selections. Each
+    resample computes the oracle and random references again. Each
+    cost-weighted budget ``B = beta N c_PLP`` compares the greedy policy
+    with the LP bound, as point values per origin. A budget *binds* if it is
+    less than the total cost of all useful hull increments.
 
-    ``skip_states`` is the number of earlier test states that were removed
-    from the arrays (recalibration states, AM-43). The resampler still draws
-    blocks over all ``skip_states + N / E`` states, so that a variation's
-    resamples align with the base condition's; the removed states have no
-    origins and carry zero weight.
+    ``skip_states`` earlier test states are not in the arrays (states of
+    the recalibration). The resampler draws blocks over all
+    ``skip_states + N / E`` states, so the resamples of a variation align
+    with those of the base condition. A removed state has no origins.
 
     Returns
     -------
     dict
-        ``budgets`` (per fraction), ``cost_weighted`` (per fraction), and
-        ``bootstrap`` (arrays under the key ``"samples"``, removed from the
-        JSON form by the stage) plus ``readings``.
+        "budgets" and "cost_weighted", each by fraction. "samples", the
+        resampled outcomes at the primary budget. "actions", the actions
+        at the primary budget. The stage removes the last two from the JSON.
     """
     dl_cp, dl_plp = base - loss_cp, base - loss_plp
     seed_count, size = base.shape
@@ -643,13 +754,17 @@ def evaluate_system(
 
 
 def summarize(samples: dict[str, np.ndarray], point: dict) -> dict:
-    """Intervals and readings from resampled reductions.
+    """Return the intervals and readings from the resampled reductions.
 
-    ``point`` is the primary budget's point row. Readings: "LPC policy
-    better" if the one-sided 95 % lower bound of ``reduction_lpc -
-    reduction_emp`` is positive, "empirical better" if its upper bound is
-    negative, else "not resolved"; a policy is "useful" if the lower bound of
-    its reduction minus the random expectation is positive.
+    ``point`` is the point row of the primary budget. The readings are:
+
+    * "LPC policy better" if the one-sided 95 % lower bound of
+      ``reduction_lpc - reduction_emp`` is positive.
+    * "empirical better" if its upper bound is negative.
+    * "not resolved" otherwise.
+
+    A policy is "useful" if the lower bound of its reduction minus the
+    random expectation is positive.
     """
     diff = samples["lpc"] - samples["emp"]
     pairs = {
@@ -674,10 +789,12 @@ def summarize(samples: dict[str, np.ndarray], point: dict) -> dict:
 
 
 def _stack(origins: Sequence[SeedOrigins], name: str) -> np.ndarray:
+    """Return the input ``name`` of each seed, stacked on a seed axis."""
     return np.stack([o.features[name] for o in origins])
 
 
 def _gains(origins: Sequence[SeedOrigins]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return the base, CP and PLP losses, each stacked on a seed axis."""
     base = np.stack([o.base for o in origins])
     return (
         base,
@@ -690,6 +807,10 @@ def _flat_fit(
     origins: Sequence[SeedOrigins], name: str, setting: Setting, held: int | None,
     seed: int,
 ) -> tuple:
+    """Fit the two gain regressors on input ``name`` of all seeds but ``held``.
+
+    If ``held`` is None, the fit uses all seeds.
+    """
     keep = [i for i in range(len(origins)) if i != held]
     x = np.concatenate([origins[i].features[name] for i in keep])
     gains = [
@@ -715,13 +836,18 @@ def train_system(
     grid: Sequence[Setting] = GRID,
     with_oof: bool = True,
 ) -> dict:
-    """Tune and refit the LPC and empirical reduction models of one system.
+    """Tune and refit the gain models of the LPC and empirical policies.
 
-    The empirical family also chooses its history length, the more favorable
-    choice to it, by the same CV metric. Returns ``selection`` (names and CV
-    scores), ``models`` (refit on all seeds) and ``oof`` (leave-one-seed-out
-    predictions per seed, both families, ``(S, N, 2)``; empty with
-    ``with_oof`` false, which also allows seeds with different numbers of origins).
+    The empirical policy also selects its history length by the same
+    cross-validation (CV) score. This choice is in its favor.
+
+    Returns
+    -------
+    dict
+        "selection", the names and CV scores. "models", refit on all seeds.
+        "oof", the leave-one-seed-out predictions of each seed for both
+        policies, ``(S, N, 2)``. If ``with_oof`` is False, "oof" is empty,
+        and the seeds can have different numbers of origins.
     """
     ids = np.concatenate([np.full(len(o.base), s) for s, o in zip(seeds, origins)])
     dl_cp = np.concatenate([o.base - o.loss_cp for o in origins])
@@ -768,6 +894,11 @@ def _system_costs(
     root: Path, system: str,
     override: tuple[float, float] | Mapping[str, tuple[float, float]] | None,
 ) -> tuple[float, float]:
+    """Return the action costs of a system (s per origin).
+
+    ``override`` is one pair or a map from system to pair. If it is None,
+    the costs come from the cell metadata of the first training seed.
+    """
     if isinstance(override, Mapping):
         return override[system]
     if override is not None:
@@ -779,6 +910,7 @@ def _system_costs(
 def _record(
     out_dir: Path, system: str, seeds: Sequence[str], result: dict
 ) -> None:
+    """Write the action record of each seed at the primary budget."""
     for position, seed in enumerate(seeds):
         ActionRecord(
             system, seed, np.arange(result["actions"]["lpc"].shape[1]),
@@ -787,11 +919,12 @@ def _record(
 
 
 def binding_counts(systems: Mapping[str, Mapping[str, object]]) -> dict[str, int]:
-    """Count the cost-weighted budgets that bind, over systems, budgets and seeds.
+    """Count the cost-weighted budgets that bind.
 
-    A budget binds when it is below the total cost of all useful hull increments. A count of
-    zero in ``binding`` means the cost-weighted secondary never separated the
-    budgets (reported, not changed).
+    The count is over the systems, budgets and seeds. A budget binds if it
+    is less than the total cost of all useful hull increments. A count of 0
+    in "binding" means that the cost-weighted rows never separated the
+    budgets. The count is reported, and nothing changes because of it.
     """
     rows = [
         row
@@ -814,31 +947,27 @@ def run(
     learner: Learner | None = None,
     costs: tuple[float, float] | Mapping[str, tuple[float, float]] | None = None,
 ) -> Mapping[str, object]:
-    """Run a T5e stage (the ``RQ5Run`` protocol).
+    """Run one stage of this test (the ``RQ5Run`` protocol).
 
-    Stage ``train`` fits both policies' reduction models per system on
-    ``TRAIN_SEEDS`` (leave-one-seed-out tuning of the realized gain at the
-    primary budget) and evaluates their out-of-fold decisions there. Stage
-    ``heldout`` applies the saved models to ``HELD_OUT_SEEDS``. A decision
-    uses a seed's deployable features only; losses enter the evaluation, the
-    references and the training targets. Both policies get the same actions,
-    the same budget ``beta N`` per seed and the same rows. The per-origin
-    actions of the LPC, empirical and oracle policies go to
-    ``actions_<system>_<seed>.npz`` (AM-32); the random policy is analytic.
-    Costs default to the seconds per origin in DEV-1's cell metadata;
-    ``costs`` is one pair or a per-system mapping (the frozen ``COSTS``). Writes ``t5e_train.json``
-    or ``t5e_analysis.json``; a second call raises ``FileExistsError``. If
-    ``out_dir/overrides.json`` exists, one held-out seed is read at the
-    condition it names (``rq5.variation``). The summary counts the
-    cost-weighted budgets that bind (``cost_weighted_binding``).
+    Stage "train" fits the gain models of both policies on ``TRAIN_SEEDS``,
+    and scores their out-of-fold actions there. Stage "heldout" applies the
+    saved models to ``HELD_OUT_SEEDS``. A decision uses only the
+    deployable inputs of a seed. Both policies get the same actions, budget
+    and rows. The actions go to ``actions_<system>_<seed>.npz``. The costs
+    are ``costs`` (one pair, or a map such as ``COSTS``), else the DEV-1
+    cell metadata. If ``out_dir/overrides.json`` exists, ``variation``
+    runs one held-out seed at the condition that the file names.
 
     Raises
     ------
     ValueError
-        For an unknown stage.
+        If the stage is not known.
     lpcstudy.rq5.guard.RQ5Refusal
-        For a refused seed id.
+        If the seed ID is refused.
+    FileExistsError
+        If the output file of the stage exists.
     """
+    # Import here: variation imports this module (circular import).
     from lpcstudy.rq5 import variation
 
     rng_seed = spec.check(seed_id, stage)
@@ -847,6 +976,7 @@ def run(
         return variation.t5e_variation(
             spec, seed_id, stage, out_dir, condition, n_resamples=n_resamples
         )
+    # The cells are beside the "t5e" output directory, or in it.
     root = out_dir.parent if out_dir.name == "t5e" else out_dir
     learner = learner or Learner(seed=rng_seed)
     seeds = TRAIN_SEEDS if stage == "train" else HELD_OUT_SEEDS
@@ -913,6 +1043,6 @@ def run(
     summary = {"stage": stage, "seeds": list(seeds), "systems": systems,
                "average": average, "plp_action": PLP_INTERVENTION,
                "cost_weighted_binding": binding_counts(systems),
-               "label": label_text(seed_id)}
+               "label": label_text(seeds)}
     target.write_text(json.dumps(summary, indent=2, sort_keys=True, default=float))
     return summary

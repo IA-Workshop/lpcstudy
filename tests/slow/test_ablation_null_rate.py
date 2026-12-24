@@ -1,49 +1,54 @@
 """Null rate of the profile ablation for conditions that carry no information.
 
-WU-0039b (ROADMAP WU-0039): "on a synthetic target that depends on known
-conditions, the irrelevant conditions stay within the WU-0006.3 null rate". The
-production function ``lpcstudy.ablation.profile_ablation_block`` is run on a
-design in which the targets depend on R and O only, and I and N are
-independent noise. An irrelevant condition is read "distinct" (or
-"substantial") when the lower bound of its 95% interval is above 0; that must
-not happen more often than the WU-0006.3 N2 bound allows.
+Acceptance criterion: "on a synthetic target that depends on known
+conditions, the irrelevant conditions stay within the null rate". The null
+rate is that of the null delta-R2 study,
+``tests/slow/test_analysis_null_delta_r2.py``.
+The production function ``lpcstudy.ablation.profile_ablation_block`` is run
+on a design in which the targets depend on R and O only, and I and N are
+independent noise. R, O, I and N are the four local predictability
+conditions: recurrence, observability, instability and noise sensitivity. An
+irrelevant condition is read "distinct" (or "substantial") when the lower
+bound of its 95% interval is above 0. That must not occur more often than
+the bound N2 of the null study allows.
 
-**Design** (the WU-0006.3 null design of ``tests/slow/wu0006_harness.py``,
-with the roles changed). x1, x2, x3, x4, e, e' are independent stationary
-AR(1) with lag-1 phi = 0.3 (``wu.ar1``); the profile is (R, O, I, N) = (x1,
-x2, x3, x4). L = x1 - 0.5 x2^2 + 0.5 x1 x2 + e; w* = 0 where L is below the
-harness's threshold ``wu.DELTA_Q15`` (about 15% of states), else expit(L);
-log horizon = 0.5 x1 + 0.3 x2 + 0.5 e'. All three targets depend on x1 and x2
-and on noise independent of x3 and x4, so the population leave-one-out gain and
-the population Shapley share of I and of N are 0 for every target. phi = 0.3
-is the dependent case of WU-0006.3, where the block bootstrap must account for
-the serial correlation. Sizes are the harness's (the full preset): 2000 + 1000
-training states on two independent paths, one test path of 1000, 2000
-resamples of blocks of 5, level 95%.
+**Design** (the null design of ``tests/slow/wu0006_harness.py``, with the
+roles changed). x1, x2, x3, x4, e, e' are independent stationary AR(1) with
+lag-1 phi = 0.3 (``wu.ar1``). The profile is (R, O, I, N) = (x1, x2, x3, x4).
+L = x1 - 0.5 x2^2 + 0.5 x1 x2 + e. w* = 0 where L is below the threshold
+``wu.DELTA_Q15`` of the harness (about 15% of states), else expit(L). The
+log horizon is 0.5 x1 + 0.3 x2 + 0.5 e'. All three targets depend on x1 and
+x2 and on noise independent of x3 and x4. So the population leave-one-out
+gain and the population Shapley share of I and of N are 0 for every target.
+phi = 0.3 is the dependent case of the null study, where the block bootstrap
+must account for the serial correlation. The sizes are those of the harness
+(the full preset): 2000 + 1000 training states on two independent paths, one
+test path of 1000, 2000 resamples of blocks of 5, level 95%.
 
-**Bound** (WU-0006.3 N2, the same rule at the same R): a false "distinct" has
-nominal probability 0.025 (one tail of a 95% interval); over R = 500
-replications the count must be at most ``floor(500 (0.025 + 3 sqrt(0.025 x
-0.975 / 500))) = 22``, the N2 bound of 22 of 500 (0.045946). There are 12
-counts: {I, N} x {logit w* interior, 1{w* = 0}, log horizon} x {leave-one-out,
-Shapley}. WU-0006.3 measured the false-distinct rate of Q-N's gain at 0.009 to
-0.019 (the learner pays for an irrelevant feature, so the conditional gain has
-a negative mean); at a rate of 0.02 one count exceeds 22 with probability
-about 3e-5, and at the nominal 0.025 about 0.002, so about 0.024 for the
-family of 12 in the worst case. Monte Carlo error of a rate: sqrt(p (1 - p) /
-500) = 0.007 at p = 0.025.
+**Bound** (N2 of the null study, the same rule at the same R). A false
+"distinct" has nominal probability 0.025 (one tail of a 95% interval). Over
+R = 500 replications, the count must be at most
+``floor(500 (0.025 + 3 sqrt(0.025 x 0.975 / 500))) = 22``, the N2 bound of 22
+of 500 (0.045946). There are 12 counts: {I, N} x {logit w* interior,
+1{w* = 0}, log horizon} x {leave-one-out, Shapley}. The null study measured
+the false-distinct rate of the gain of Q-N at 0.009 to 0.019. The learner
+pays for an irrelevant feature, so the conditional gain has a negative mean.
+At a rate of 0.02, one count exceeds 22 with probability about 3e-5, and at
+the nominal 0.025 about 0.002. So the family of 12 has about 0.024 in the
+worst case. Monte Carlo error of a rate: sqrt(p (1 - p) / 500) = 0.007 at
+p = 0.025.
 
-**Design check** (not a criterion): the relevant conditions must be detected,
-or the null rate would be vacuous. R and O carry all the explainable variance
-of every target (Var L = 2.75; dropping x1 removes the x1 and x1 x2 terms,
-45% of it, and dropping x2 the x2^2 and x1 x2 terms, 27%), so their
-leave-one-out lower bound must be above
-0 in at least half of the replications. The bound is loose on purpose: a miss
-means the design is too weak (a test defect), not a code defect.
+**Design check** (not a criterion): the relevant conditions must be
+detected, or the null rate would be vacuous. R and O carry all the
+explainable variance of every target (Var L = 2.75). A drop of x1 removes the
+x1 and x1 x2 terms, 45% of it, and a drop of x2 removes the x2^2 and x1 x2
+terms, 27%. So their leave-one-out lower bound must be above 0 in at least
+half of the replications. The bound is loose on purpose: a miss means that
+the design is too weak (a test defect), not a code defect.
 
-Slow tier: about 4.5 s per replication on one thread (measured for the profile
-block at these sizes), 500 replications on ``wu.pool_size()`` workers (at most
-4): about 10 minutes. Counts are written to
+Slow tier: about 4.5 s per replication on one thread (measured for the
+profile block at these sizes), 500 replications on ``wu.pool_size()``
+workers (at most 4): about 10 minutes. Counts are written to
 ``runs/tests/wu0039b_null_rate.json``.
 """
 
@@ -79,7 +84,7 @@ CHUNK = 25
 def null_states(
     rng: np.random.Generator, n: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Profile ``(n, 4)``, oracle weight and log horizon of the design."""
+    """Return the profile ``(n, 4)``, oracle weight and log horizon."""
     x1, x2, x3, x4, e, e2 = (wu.ar1(rng, n, PHI) for _ in range(6))
     latent = x1 - 0.5 * x2**2 + 0.5 * x1 * x2 + e
     weight = np.where(latent < wu.DELTA_Q15, 0.0, expit(latent))
@@ -88,7 +93,7 @@ def null_states(
 
 
 def replicate(r: int) -> dict[str, float]:
-    """One replication: 1.0 where a lower bound is above 0, per row."""
+    """Run one replication: 1.0 where a lower bound is above 0, per row."""
     key = (SEED, "wu0039b", "null-rate", f"{PHI:g}", r)
     rng, seed_rng = make_rng(*key, "data"), make_rng(*key, "boot")
     xa, wa, ta = null_states(rng, FULL.n_construction)
@@ -120,7 +125,7 @@ def replicate(r: int) -> dict[str, float]:
 
 
 def _task(bounds: tuple[int, int]) -> list[dict[str, float]]:
-    """A chunk of replications (the unit of work of a worker)."""
+    """Run a chunk of replications, the unit of work of a worker."""
     return [replicate(r) for r in range(*bounds)]
 
 
@@ -154,7 +159,7 @@ def counts() -> dict[str, float]:
 
 
 def test_bound_is_the_wu0006_n2_bound() -> None:
-    """The bound is N2's: 22 of 500 (0.025 + 3 SE at R = 500)."""
+    """The bound is N2: 22 of 500 (0.025 + 3 SE at R = 500)."""
     assert BOUND == 22
 
 
@@ -182,5 +187,8 @@ def test_relevant_condition_is_detected(
 def test_shapley_shares_sum_in_every_replication(
     counts: dict[str, float],
 ) -> None:
-    """Efficiency holds in every replication within 1e-12 (round-off)."""
+    """The Shapley shares sum to the full gain within 1e-12 (round-off).
+
+    This is the efficiency property of Shapley shares, in every replication.
+    """
     assert counts["max_shapley_gap"] <= 1e-12

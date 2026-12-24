@@ -1,64 +1,70 @@
-"""Test A6: the largest Lyapunov exponent of the extension systems (WU-0021).
+"""Test the largest Lyapunov exponent of the extension systems.
 
-The study's time unit is one Lyapunov time, ``1 / lambda_max``, with
-``lambda_max`` from Benettin's method (``systems.lyapunov_guarded``, cached by
-``data.lyapunov_record``). For each extension system (S1 ``rossler_hyper``,
-S2 ``lorenz63_r166``, S3 ``rossler_z``) this test checks three things.
+The time unit of the study is one Lyapunov time, ``1 / lambda_max``. The
+exponent ``lambda_max`` (1 per natural time unit) comes from the Benettin
+method (``systems.lyapunov_guarded``, cached by ``data.lyapunov_record``).
+The *Benettin method* follows a tangent matrix along the orbit and
+re-orthonormalizes it by QR at fixed intervals. The log growth gives the
+exponents. The extension systems are S1 ``rossler_hyper``, S2
+``lorenz63_r166``, S3 ``rossler_z``, S4 ``hindmarsh_rose``, S5
+``hyper_jha`` and S6 ``lorenz96_4``. The specification notes are
+docs/agent/notes/2026-10-20-math-extension-specs.md (S1 to S3) and
+docs/agent/notes/2026-10-20-math-extension-specs-2.md (note 2, S4 to S6).
+For each system, the tests check three things.
 
-1. **Regression guard (not correctness evidence), host- and build-bound.**
-   ``lyapunov_record`` on a fresh cache equals the value of the specification
-   note section 0 (``docs/agent/notes/2026-10-20-math-extension-specs.md``) to
-   a relative 1e-12, and its orbit maximum is below the spec's bound. The
-   expected values were produced by the code's own ``lyapunov_guarded`` on
-   the development host (Intel i9-14900K, CPU, jax and jaxlib 0.11.2), so this
-   compares the code with its earlier output (LPC.PC.21). A chaotic Benettin
-   run of 1e6 to 4e6 steps decorrelates under any change of rounding, so on
-   another CPU or XLA build the value differs at the level of its standard
-   error (0.2% to 1%), not at 1e-12: the test is then skipped with the
-   reason stated, and only check 2 applies. The tolerance is 1e-12 relative
-   (the observed difference on this host is 0 for S2 and S3 and 8.9e-16 for
-   S1). The test name starts with ``test_regression_``.
-2. **The code agrees with an independent Benettin/QR implementation.** The
-   reference below is written in this file and imports nothing from
-   ``lpcstudy.systems``: its own fields, its own hand-derived Jacobians, its
-   own RK4 on the system together with the tangent matrix (the variational
-   equations; RK4 on them is exactly the derivative of the RK4 flow map, so the
-   discretization is the code's), its own QR re-orthonormalization. Both start
-   from the spec's initial state and use the interval ``20 max_dt`` with 20
+1. Regression guard, bound to one host and build. It is not correctness
+   evidence. ``lyapunov_record`` on a new cache equals the value of section
+   0 of the specification note to 1e-12 relative. Its orbit maximum is
+   below the bound of the specification. The code's own ``lyapunov_guarded``
+   made the expected values on the development host (Intel i9-14900K, CPU,
+   jax and jaxlib 0.11.2), so this compares the code with its earlier
+   output. A chaotic Benettin run of 1e6 to 4e6 steps decorrelates under
+   each change of rounding. Thus on another CPU or XLA build, the value
+   differs at the level of its standard error (SE, 0.2% to 1%), not at
+   1e-12. The test then skips with the reason, and only check 2 applies.
+   The observed difference on this host is 0 for S2 and S3 and 8.9e-16 for
+   S1. The test name starts with ``test_regression_``.
+2. Agreement with an independent Benettin and QR implementation. The
+   reference in this file imports nothing from ``lpcstudy.systems``. It has
+   its own fields, Jacobians derived by hand, RK4 integrator and QR step.
+   The RK4 runs on the system and the tangent matrix (the variational
+   equations). RK4 on them is exactly the derivative of the RK4 flow map, so
+   the discretization is that of the code. Both start from the initial
+   state of the specification. Both use the interval ``20 max_dt`` with 20
    substeps and 5 000 burn-in steps, as ``lyapunov_record`` does.
-   The chaotic orbits separate after a few dozen steps (rounding differs), so
-   the two numbers agree only statistically: ``|lambda_code - lambda_ref| <=
-   3 sqrt(SE_code^2 + SE_ref^2)``, with the standard errors from 20 batch means
-   of ``n / 20`` steps each. ``SE_ref`` uses the reference's own batch means.
-   ``lyapunov_guarded`` returns only a total, so ``SE_code`` is the standard
-   error of 20 calls of it, one from each batch start state of the reference
-   orbit (``n / 20`` steps each, 5 000 burn-in steps). The 3 is the z of a
-   two-sided test at about 0.3% for a normal difference. The batch SE of
-   long-memory systems underestimates the true uncertainty (S2: about 2% true
-   against 1% block, specification note section 1.2), which makes the test
-   stricter, not looser; the specification note's own run agrees with the
-   cached value within 1 SE. This is the correctness check, valid on any
-   host; its tolerance is the 3 sigma above, not the 1e-12 of check 1.
-   The same reference also checks the volume identity (sum of the exponents
-   against the orbit mean of the divergence) for S4, as specification note 2
-   section 12 asks; it is printed for the other systems.
-3. **A literature value is reported, and asserted only where confirmed.** S1:
+
+   The chaotic orbits separate after a few dozen steps, because the rounding
+   differs. Thus the two numbers agree only statistically:
+   ``|lambda_code - lambda_ref| <= 3 sqrt(SE_code^2 + SE_ref^2)``. Each SE
+   comes from 20 batch means of ``n / 20`` steps. ``SE_ref`` uses the batch
+   means of the reference. ``lyapunov_guarded`` returns only a total, so
+   ``SE_code`` is the SE of 20 calls of it. Each call starts from a batch
+   start state of the reference orbit (``n / 20`` steps, 5 000 burn-in
+   steps). The 3 is the z of a two-sided test at about 0.3% for a normal
+   difference. For systems with long memory, the batch SE is less than the
+   true uncertainty (S2: about 2% true against 1% block, section 1.2 of the
+   specification note). This makes the test stricter, not looser. The run
+   of the specification note agrees with the cached value within 1 SE. This
+   check is valid on each host. Its tolerance is the 3 sigma above, not the
+   1e-12 of check 1. The same reference also checks the volume identity
+   (sum of the exponents against the orbit mean of the divergence) for S4,
+   as section 12 of note 2 asks. The test prints it for the other systems.
+3. A literature value, reported, and asserted only where confirmed. S1:
    0.1121 (Ramasubramanian and Sriram, arXiv:chao-dyn/9909029, Table 1,
-   standard method; the researcher read it directly; their second method gives
-   0.1128). Relative difference printed; asserted within 3% (the tolerance of
-   ``report.LYAPUNOV_REFERENCES``; the specification note's own value is
-   +0.4%). S2 and S3 have no confirmed published value, so nothing is
-   asserted (the S3 value is compared with the registry Rossler's cached
-   0.07193978510879935 in the printed output only).
+   standard method, read directly by the researcher). Their second method
+   gives 0.1128. The test prints the relative difference and asserts it
+   within 3%, the tolerance of ``report.LYAPUNOV_REFERENCES``. The value of
+   the specification note is +0.4%. The other systems have no confirmed
+   published value, so the test asserts nothing for them. The printed
+   output compares S3 with the cached 0.07193978510879935 of the registry
+   Rossler system.
 
-Slow tier (``@pytest.mark.slow``): about 3.5 times ``lyapunov_steps`` Benettin
-steps per system (the cached run, the reference, and the 20 batch runs of the
-code), measured in the unit log; the specification note timed the cached run
-alone at 7 s (S1), 23 s (S2) and 6 s (S3) on one thread. Run once, by the
-developer of the unit, with the output in the unit log. DEVELOPMENT only: no
-seed is involved (the orbits start from the spec's fixed initial state).
-
-No tolerance is to be changed to pass (PRIME.2).
+Slow tier (``@pytest.mark.slow``): about 3.5 times ``lyapunov_steps``
+Benettin steps for each system (the cached run, the reference, and the 20
+batch runs of the code). The specification note timed the cached run alone
+at 7 s (S1), 23 s (S2) and 6 s (S3) on one thread. No seed is used: the
+orbits start from the fixed initial state of the specification. Never
+change a tolerance to make the test pass.
 """
 
 from __future__ import annotations
@@ -82,30 +88,33 @@ pytestmark = pytest.mark.slow
 N_BATCHES = 20
 VARIABLE_DIVERGENCE = ("hindmarsh_rose",)
 BURN_IN = 5_000
-SUBSTEPS = 20  # interval = 20 max_dt, so exactly 20 RK4 substeps of max_dt
+SUBSTEPS = 20  # interval = 20 max_dt, so 20 RK4 substeps of max_dt
 
-# Specification note section 0: expected cached exponents (this host, bitwise).
+# Expected cached exponents, from section 0 of the specification note (this
+# host, bitwise), in 1 per natural time unit.
 EXPECTED = {
     "rossler_hyper": 0.11220508610149857,
     "lorenz63_r166": 0.6217010154674514,
     "rossler_z": 0.07133265490530956,
-    # Specification note 2 section 0 (S4 to S6).
+    # Section 0 of specification note 2 (S4 to S6).
     "hindmarsh_rose": 0.21688316515721046,
     "hyper_jha": 0.3603046265219353,
     "lorenz96_4": 1.2018430962199733,
 }
 
 
-# --------------------------------------------- independent reference code
+# Independent reference code.
 
 
 def _field_s1(s):
+    """Return the vector field of S1, the hyperchaotic Rossler system."""
     x, y, z, w = s
     a, b, c, d = 0.25, 3.0, 0.5, 0.05
     return jnp.stack([-y - z, x + a * y + w, b + x * z, -c * z + d * w])
 
 
 def _jac_s1(s):
+    """Return the Jacobian of S1, derived by hand."""
     x, y, z, w = s
     a, c, d = 0.25, 0.5, 0.05
     return jnp.array(
@@ -119,12 +128,14 @@ def _jac_s1(s):
 
 
 def _field_s2(s):
+    """Return the vector field of S2, Lorenz-63 at r = 166.1."""
     x, y, z = s
     sg, rho, bt = 10.0, 166.1, 8.0 / 3.0
     return jnp.stack([sg * (y - x), x * (rho - z) - y, x * y - bt * z])
 
 
 def _jac_s2(s):
+    """Return the Jacobian of S2, derived by hand."""
     x, y, z = s
     sg, rho, bt = 10.0, 166.1, 8.0 / 3.0
     return jnp.array(
@@ -133,12 +144,14 @@ def _jac_s2(s):
 
 
 def _field_s3(s):
+    """Return the vector field of S3, Rossler in the order (z, x, y)."""
     z, x, y = s
     a, b, c = 0.2, 0.2, 5.7
     return jnp.stack([b + z * (x - c), -y - z, x + a * y])
 
 
 def _jac_s3(s):
+    """Return the Jacobian of S3, derived by hand."""
     z, x, y = s
     a, c = 0.2, 5.7
     return jnp.array(
@@ -147,7 +160,8 @@ def _jac_s3(s):
 
 
 def _field_s4(s):
-    # Relay of Dysts ``HindmarshRose._rhs`` (researcher note 2026-10-20).
+    """Return the vector field of S4, the Hindmarsh-Rose system."""
+    # Copy of Dysts ``HindmarshRose._rhs`` (researcher note 2026-10-20).
     x, y, z = s
     a, b, c, d, sp, tx, tz = 0.49, 1.0, 0.0322, 1.0, 1.0, 0.03, 0.8
     return jnp.stack(
@@ -160,6 +174,7 @@ def _field_s4(s):
 
 
 def _jac_s4(s):
+    """Return the Jacobian of S4, derived by hand."""
     x, y, z = s
     a, b, d, sp, tx, tz = 0.49, 1.0, 1.0, 1.0, 0.03, 0.8
     return jnp.array(
@@ -172,13 +187,15 @@ def _jac_s4(s):
 
 
 def _field_s5(s):
-    # Relay of Dysts ``HyperJha._rhs``.
+    """Return the vector field of S5, the hyperchaotic Jha system."""
+    # Copy of Dysts ``HyperJha._rhs``.
     x, y, z, w = s
     a, b, c, d = 10.0, 28.0, 2.667, 1.3
     return jnp.stack([a * y - a * x + w, -x * z + b * x - y, x * y - c * z, -x * z + d * w])
 
 
 def _jac_s5(s):
+    """Return the Jacobian of S5, derived by hand."""
     x, y, z, w = s
     a, b, c, d = 10.0, 28.0, 2.667, 1.3
     return jnp.array(
@@ -192,7 +209,8 @@ def _jac_s5(s):
 
 
 def _field_s6(s):
-    # Relay of Dysts ``Lorenz96.rhs`` for N = 4, F = 20, written out.
+    """Return the vector field of S6, Lorenz-96 with N = 4 and F = 20."""
+    # Copy of Dysts ``Lorenz96.rhs`` for N = 4, F = 20, written out.
     x0, x1, x2, x3 = s
     f = 20.0
     return jnp.stack(
@@ -206,6 +224,7 @@ def _field_s6(s):
 
 
 def _jac_s6(s):
+    """Return the Jacobian of S6, derived by hand."""
     x0, x1, x2, x3 = s
     return jnp.array(
         [
@@ -217,8 +236,8 @@ def _jac_s6(s):
     )
 
 
-# name -> (field, Jacobian, initial state, max_dt), typed from the note
-# section 0 (not read from the registry).
+# name -> (field, Jacobian, initial state, max_dt), typed from section 0 of
+# the notes, not read from the registry.
 REFERENCE = {
     "rossler_hyper": (_field_s1, _jac_s1, (-10.0, -6.0, 0.0, 10.0), 0.005),
     "lorenz63_r166": (_field_s2, _jac_s2, (1.0, 1.0, 1.0), 0.002),
@@ -230,15 +249,16 @@ REFERENCE = {
 
 
 def _rk4_pair(field, jac, dt, s, q, v):
-    """One RK4 step of the state, the tangent matrix ``q`` and ``v``.
+    """Do one RK4 step of the state, the tangent matrix ``q`` and ``v``.
 
-    ``v`` accumulates the integral of the divergence ``trace J`` along the
-    orbit with the same RK4 weights (the stages of the state), so that its
+    ``v`` adds up the integral of the divergence ``trace J`` along the
+    orbit, with the same RK4 weights (the stages of the state). Thus its
     mean is a quadrature of the orbit mean of the divergence that does not
     depend on the observation interval.
     """
 
     def deriv(state, tangent):
+        """Return the derivatives of the state, the tangent and v."""
         return field(state), jac(state) @ tangent, jnp.trace(jac(state))
 
     k1s, k1q, k1v = deriv(s, q)
@@ -252,10 +272,14 @@ def _rk4_pair(field, jac, dt, s, q, v):
 
 
 def _flow(name, s, q):
-    """One observation interval (``SUBSTEPS`` RK4 substeps): state, tangent, v."""
+    """Advance one observation interval of ``SUBSTEPS`` RK4 substeps.
+
+    Returns the state, the tangent matrix and v.
+    """
     field, jac, _, dt = REFERENCE[name]
 
     def body(_, carry):
+        """Do one RK4 substep."""
         return _rk4_pair(field, jac, dt, *carry)
 
     return jax.lax.fori_loop(0, SUBSTEPS, body, (s, q, jnp.asarray(0.0)))
@@ -267,6 +291,7 @@ def _post_burn_state(name, state):
     identity = jnp.eye(state.shape[0])
 
     def step(carry, _):
+        """Advance one interval and keep the largest |x|."""
         s, big = carry
         return (_flow(name, s, identity)[0], jnp.maximum(big, jnp.abs(s[0]))), None
 
@@ -279,13 +304,15 @@ def _post_burn_state(name, state):
 def _benettin_batch(name, state, n_steps):
     """Sum the log growth over ``n_steps`` steps.
 
-    Returns ``(sums, final state, max |x| over the steps)`` where ``sums`` holds
-    the sum of ``log |R_00|`` (the largest exponent), of ``sum_i log |R_ii|``
-    (the sum of all exponents) and of the RK4-integrated divergence ``trace J``.
+    Returns ``(sums, final state, max |x| over the steps)``. ``sums`` holds
+    the sum of ``log |R_00|`` (the largest exponent), of
+    ``sum_i log |R_ii|`` (the sum of all exponents), and of the divergence
+    ``trace J`` integrated by RK4.
     """
     identity = jnp.eye(state.shape[0])
 
     def body(carry, _):
+        """Advance one interval, do the QR step and add the log growth."""
         s, q, big = carry
         s_next, tangent, vol = _flow(name, s, q)
         q_next, r = jnp.linalg.qr(tangent)
@@ -301,11 +328,13 @@ def _benettin_batch(name, state, n_steps):
 
 
 def reference_benettin(name: str, n_steps: int):
-    """Return the reference exponent, its batch SE, the batch start states.
+    """Return the reference exponent, its batch SE and the batch start states.
 
-    The orbit runs from the spec's initial state through ``BURN_IN`` steps and
-    then ``N_BATCHES`` batches of ``n_steps / N_BATCHES`` steps. The exponent
-    is per natural time unit (interval ``20 max_dt``).
+    The orbit runs from the initial state of the specification through
+    ``BURN_IN`` steps, then ``N_BATCHES`` batches of ``n_steps / N_BATCHES``
+    steps. The exponent is in 1 per natural time unit (interval
+    ``20 max_dt``). The function also returns the orbit maximum and the
+    volume statistics.
     """
     _, _, initial, max_dt = REFERENCE[name]
     interval = SUBSTEPS * max_dt
@@ -321,7 +350,7 @@ def reference_benettin(name: str, n_steps: int):
     sums = np.asarray(sums)
     batch_lambda = sums[:, 0] / (per_batch * interval)
     batch_sum = sums[:, 1] / (per_batch * interval)
-    batch_div = sums[:, 2] / (per_batch * interval)  # mean divergence per time
+    batch_div = sums[:, 2] / (per_batch * interval)  # mean divergence
     lam = float(np.mean(batch_lambda))
     se = float(np.std(batch_lambda, ddof=1) / math.sqrt(N_BATCHES))
     stats = {
@@ -331,11 +360,11 @@ def reference_benettin(name: str, n_steps: int):
     return lam, se, starts, biggest, stats
 
 
-# ------------------------------------------------------------------ test
+# Tests.
 
 
 def _build_matches_the_recorded_one() -> str | None:
-    """Return why this is not the recorded host and build, or ``None`` if it is."""
+    """Return why this is not the recorded host and build, or None if it is."""
     cpu = ""
     try:
         with open("/proc/cpuinfo") as handle:
@@ -356,7 +385,10 @@ def _build_matches_the_recorded_one() -> str | None:
 
 @pytest.fixture(scope="module", params=sorted(EXPECTED))
 def cached(request, tmp_path_factory) -> tuple[str, float, float]:
-    """Compute ``lyapunov_record`` once per system: (name, value, orbit max)."""
+    """Compute ``lyapunov_record`` once for each system.
+
+    Returns (name, value, orbit maximum).
+    """
     name = request.param
     spec = SYSTEMS[name]
     path = tmp_path_factory.mktemp(name) / "lyapunov.json"
@@ -366,15 +398,16 @@ def cached(request, tmp_path_factory) -> tuple[str, float, float]:
 
 
 def test_regression_cached_lambda_equals_the_recorded_value(cached) -> None:
-    """Regression guard, host- and build-bound: cached lambda equals the note's.
+    """Make sure that the cached lambda equals the value of the note.
 
-    This compares the code with its own earlier output (specification note
-    section 0, produced by ``lyapunov_guarded`` on the Intel i9-14900K, CPU,
-    jax 0.11.2), so it is not correctness evidence; the independent Benettin
-    test below is. Tolerance: relative 1e-12 (the observed differences are 0 for
-    S2 and S3 and 8.9e-16 for S1 on the recorded host). Skipped, with the
-    reason, on another CPU or XLA build, where the Benettin value differs at
-    the level of its standard error. The orbit maximum must be below the bound.
+    This is a regression guard, bound to one host and build. It compares the
+    code with its own earlier output: section 0 of the specification note,
+    made by ``lyapunov_guarded`` on the Intel i9-14900K, CPU, jax 0.11.2.
+    Thus it is not correctness evidence, but the Benettin test below is.
+    Tolerance: 1e-12 relative. The observed differences on the recorded host
+    are 0 for S2 and S3 and 8.9e-16 for S1. On another CPU or XLA build, the
+    test skips with the reason, because the Benettin value differs at the
+    level of its SE. The orbit maximum must be below the bound.
     """
     name, value, orbit_max = cached
     spec = SYSTEMS[name]
@@ -390,11 +423,12 @@ def test_regression_cached_lambda_equals_the_recorded_value(cached) -> None:
 def test_extension_lyapunov_matches_an_independent_benettin_run(
     cached, capsys
 ) -> None:
-    """A6 (correctness): cached lambda against an independent Benettin/QR run.
+    """Make sure that the cached lambda agrees with an independent Benettin run.
 
-    Valid on any host. See the module docstring for the reference, the
-    tolerance ``3 sqrt(SE_code^2 + SE_ref^2)`` (20 batch means each) and its
-    justification; the 1e-12 of the regression guard does not apply here.
+    This is the correctness check, valid on each host. The module docstring
+    gives the reference, the tolerance ``3 sqrt(SE_code^2 + SE_ref^2)`` (20
+    batch means each) and its justification. The 1e-12 of the regression
+    guard does not apply here.
     """
     name, cached_value, orbit_max = cached
     spec = SYSTEMS[name]
@@ -403,18 +437,21 @@ def test_extension_lyapunov_matches_an_independent_benettin_run(
 
     lam_ref, se_ref, starts, ref_max, stats = reference_benettin(name, n_steps)
     assert ref_max < spec.orbit_bound
-    # Volume identity of the reference itself (independent of the code): the
-    # sum of all exponents equals the orbit mean of the divergence, up to the
-    # RK4 discretization of the volume factor (per substep about
-    # sum_i (h lambda_i)^5 / 120 relative). Asserted for S4 only, as specification
-    # note 2 section 12 asks (h lambda up to 0.2 in the spikes, the discretization
-    # error is far below the batch SE): tolerance 3 sqrt(SE_sum^2 + SE_div^2),
-    # 20 batch means each, the divergence integrated along the orbit with the RK4
-    # stage states. Printed for the others: S2, S5, S6 have constant divergence
-    # (pinned exactly by the unit test of the traces); S1 agrees within its SE;
-    # S3 differs by 2.5e-3 (0.05%) with SEs of 1e-4, which is the RK4 volume error
-    # at its large step (h = 0.04, h lambda up to 0.6 at the spikes), not a defect
-    # (the unit log records the failed first version that asserted it).
+    # Volume identity of the reference itself, independent of the code: the
+    # sum of all exponents equals the orbit mean of the divergence. The
+    # identity holds up to the RK4 discretization of the volume factor,
+    # about sum_i (h lambda_i)^5 / 120 relative for each substep.
+    # The test asserts it only for S4, as section 12 of note 2 asks. There
+    # h lambda is up to 0.2 in the spikes, so the discretization error is
+    # far below the batch SE. Tolerance: 3 sqrt(SE_sum^2 + SE_div^2), with
+    # 20 batch means each, and the divergence integrated along the orbit
+    # with the RK4 stage states.
+    # The test prints it for the others. S2, S5 and S6 have a constant
+    # divergence, which the unit test of the traces checks exactly. S1
+    # agrees within its SE. S3 differs by 2.5e-3 (0.05%) with SEs of 1e-4.
+    # This is the RK4 volume error at its large step (h = 0.04, h lambda up
+    # to 0.6 at the spikes), not a defect. An earlier version that asserted
+    # it for S3 failed.
     (spectrum_sum, se_sum), (mean_div, se_div) = stats["sum"], stats["div"]
     volume_tolerance = 3.0 * math.sqrt(se_sum**2 + se_div**2)
     with capsys.disabled():

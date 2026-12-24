@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Extract the C7 inputs of the DEV-0 pilots P0 and P1 into small committed fixtures (WU-0003.3a).
+"""Copy the precision-report inputs of pilots P0 and P1 into small fixtures.
 
 What this script does for the study
 -----------------------------------
-``tools/rehearsal_report.py`` projects pilot results onto the pre-registered
-criteria of the study (the "C7 projection"). To test that tool on real
-numbers, the tests need pilot data, but the two full ``results.json`` files
-are about 2 MB each and are not committed. This script copies out only the
-few numbers the tool reads, so the tests can use small files (about 8 KB
-each).
+``tools/rehearsal_report.py`` projects the pilot results to the full size
+for the pre-registered criteria of the study. This is the *C7 projection*.
+See criterion C7 (precision report) in
+docs/agent/records/work/WU-0003-dev-rehearsal.md. The pilots P0 and P1 ran
+on the development seed DEV-0. To test the tool on real numbers, the tests
+need pilot data. But the two full ``results.json`` files are about 2 MB
+each and are not committed. This script copies out only the
+few numbers that the tool reads, so the tests can use small committed files
+(about 8 KB each).
 
-DEVELOPMENT (DEV-0): not a hypothesis test. The script reads the two
-``results.json`` files read-only. It copies, bit for bit (JSON floats
-round-trip exactly in Python, so nothing is rounded), only the leaves that
-``tools/rehearsal_report.py`` reads:
+DEVELOPMENT (DEV-0): not a hypothesis test. The script only reads the two
+``results.json`` files. It copies bit for bit only the leaves that
+``tools/rehearsal_report.py`` reads. JSON floats read back exactly in
+Python, so nothing is rounded. The leaves are:
 
 * the configuration;
 * a few provenance keys (``PROVENANCE``: which run it was, and which code);
@@ -35,6 +38,7 @@ with ``P0`` = ``lpcstudy-wt/run/p0-1b20db9/runs/dev/p0/pilot/results.json``
 import json
 import sys
 
+# Provenance keys to copy: which run it was, and which code.
 PROVENANCE = (
     "schema",
     "seed_id",
@@ -45,8 +49,9 @@ PROVENANCE = (
     "dirty",
     "preset",
 )
-# Keys of the "systems/<name>" tree: a path inside the tree -> the leaf names
-# to copy from there (the criteria named after each hypothesis, such as H1b).
+# Keys of the "systems/<name>" tree: a path in the tree maps to the leaf
+# names to copy from there (the criteria named after each hypothesis, such as
+# H1b).
 LEAVES = {
     "H1b/PLP": ("slope", "ci"),
     "H1c/PLP": ("median_ratio", "ci"),

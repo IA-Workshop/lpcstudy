@@ -1,20 +1,35 @@
-"""Fill the generated tables of ``docs/agent/notes/rq5/report.md`` (RQ5-21).
+"""Fill the generated tables of the RQ5 held-out development report.
 
-The report holds blocks ``<!-- GEN Tn -->`` ... ``<!-- /GEN Tn -->``. This tool
-replaces each block's body with a markdown table built from stored files:
-``runs/dev/rq5/heldout/{t5a,t5b,t5d,t5e,family,t5c}``, the per-seed stores
-``runs/dev/rq5/DEV-10`` to ``DEV-14`` (``t5c_analysis.json``, ``meta.json``,
-``ngrc_meta.json``, ``ngrc_errors.npz``, ``t5b_predictions.npz``) and the
-design-seed outputs ``runs/dev/rq5/analysis/t5b/t5b_secondary.json``. It runs no
-analysis stage and computes no statistic beyond sums, means, minima, maxima and
-the per-class F1 of ``tools/rq5_report_figures.py`` (checked there against the
-stored macro-F1). Each block's source line names the file and keys. A block
-missing from the report, a missing stored value or an unmet stored minimum stops
-the tool with a nonzero exit (nothing is skipped silently).
+The report is ``docs/agent/notes/rq5/report.md``. Its section "Terms used"
+defines the words and symbols of the tables. The report holds generated
+blocks ``<!-- GEN Tn -->`` ... ``<!-- /GEN Tn -->``. Here ``Tn`` is the
+number of a table in the report, for example T7. The names T5a to T5f are
+different: they are the six held-out tests, and the summary table of the
+report gives the question of each test.
+
+The tool replaces the body of each block with a Markdown table. It reads:
+
+* the held-out outputs ``runs/dev/rq5/heldout/{t5a,t5b,t5d,t5e,family,t5c}``,
+* the stores of the seeds ``runs/dev/rq5/DEV-10`` to ``DEV-14``
+  (``t5c_analysis.json``, ``meta.json``, ``ngrc_meta.json``,
+  ``ngrc_errors.npz`` and ``t5b_predictions.npz``),
+* the design-seed output ``runs/dev/rq5/analysis/t5b/t5b_secondary.json``.
+
+The tool runs no analysis stage. It computes only sums, means, minima,
+maxima and the F1 score of each class. The F1 scores come from
+``tools/rq5_report_figures.py``, which checks them against the stored
+macro-F1. The source line of each block names the file and the keys.
 
 Usage::
 
-    .venv/bin/python tools/rq5_report_tables.py [--report docs/agent/notes/rq5/report.md]
+    .venv/bin/python tools/rq5_report_tables.py [--report PATH]
+
+The default report path is ``docs/agent/notes/rq5/report.md``.
+
+Exit codes: 0 if the tool fills all blocks. 1 if a block is not in the
+report, and then the tool writes nothing. A missing stored value or a
+stored minimum that is not met stops the tool with an exception (nonzero
+exit). The tool skips nothing silently.
 """
 
 from __future__ import annotations
@@ -29,13 +44,20 @@ from typing import Any
 
 import numpy as np
 
+# Root of the repository.
 ROOT = Path(__file__).resolve().parents[1]
+# Import the figure tool from tools/, which is not a package.
 sys.path.insert(0, str(ROOT / "tools"))
 import rq5_report_figures as figs  # noqa: E402
 
+# Held-out output folder and the folder of the seed stores, from the figure
+# tool.
 HELD, STORE = figs.HELD, figs.STORE
+# Held-out seeds, the three core systems and their display names.
 SEEDS, SYSTEMS, NAMES = figs.SEEDS, figs.SYSTEMS, figs.NAMES
+# Frozen thresholds of the held-out tests.
 FROZEN = ROOT / "docs/agent/notes/rq5/rq5-frozen.json"
+# Development label at the end of each source paragraph.
 HELD_LABEL = f"Label: {figs.LABEL}."
 
 
@@ -51,19 +73,30 @@ def load_json(path: Path) -> dict[str, Any]:
     -------
     dict[str, Any]
         Parsed content.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the file does not exist.
+    json.JSONDecodeError
+        If the file is not valid JSON.
     """
     return json.loads(path.read_text())
 
 
 def format_number(value: float | None, digits: int = 3) -> str:
-    """Format a float with fixed digits; small or large values in scientific form.
+    """Format a number with fixed decimals, or in scientific form.
+
+    A nonzero value below ``10**-digits`` in magnitude, or at least 1e5,
+    uses scientific form with ``digits`` significant digits. A value of at
+    least 100 in magnitude uses one decimal.
 
     Parameters
     ----------
     value : float or None
-        Number to format; None prints "n/a" and nan prints "nan".
+        Number to format. None gives "n/a", and NaN gives "nan".
     digits : int
-        Decimals (or significant digits in scientific form).
+        Number of decimals in fixed form.
 
     Returns
     -------
@@ -80,7 +113,7 @@ def format_number(value: float | None, digits: int = 3) -> str:
 
 
 def format_sig(value: float, digits: int) -> str:
-    """Format a float to a number of significant digits (``.{digits}g``).
+    """Format a number with a number of significant digits (``.{digits}g``).
 
     Parameters
     ----------
@@ -98,14 +131,14 @@ def format_sig(value: float, digits: int) -> str:
 
 
 def markdown_table(header: list[str], rows: list[list[str]]) -> str:
-    """Build a markdown table.
+    """Build a Markdown table.
 
     Parameters
     ----------
     header : list[str]
         Column titles.
     rows : list[list[str]]
-        Table rows; each cell is converted with ``str``.
+        Table rows. The function converts each cell with ``str``.
 
     Returns
     -------
@@ -118,15 +151,16 @@ def markdown_table(header: list[str], rows: list[list[str]]) -> str:
 
 
 def family_table() -> str:
-    """T6: H5a and H5b readings.
+    """Build table T6: the readings of the formal hypotheses H5a and H5b.
 
-    Source: ``heldout/family/family_analysis.json`` keys ``h5a_systems``, ``h5b``,
-    ``holm``; ``heldout/t5b/t5b_analysis.json`` key ``h5b.bound_p_disagree``.
+    The sources are ``heldout/family/family_analysis.json``, keys
+    ``h5a_systems``, ``h5b`` and ``holm``, and
+    ``heldout/t5b/t5b_analysis.json``, key ``h5b.bound_p_disagree``.
 
     Returns
     -------
     str
-        Markdown tables and source paragraph.
+        Markdown tables and the source paragraph.
     """
     fam = load_json(HELD / "family/family_analysis.json")
     t5b = load_json(HELD / "t5b/t5b_analysis.json")
@@ -178,15 +212,17 @@ def family_table() -> str:
 
 
 def q_table() -> str:
-    """T7: Q per system, per-seed Q_s, block 20 and 40.
+    """Build table T7: the error ratio Q of each system and each seed.
 
-    Source: ``heldout/t5a/t5a_analysis.json`` keys ``<system>.q`` and
+    Q is NMSE(A5) / NMSE(NGRC) (dimensionless). The table also gives the
+    rows for bootstrap blocks of 20 and 40 states. The source is
+    ``heldout/t5a/t5a_analysis.json``, keys ``<system>.q`` and
     ``<system>.sensitivity.blocks``.
 
     Returns
     -------
     str
-        Markdown tables and source paragraph.
+        Markdown tables and the source paragraph.
     """
     analysis = load_json(HELD / "t5a/t5a_analysis.json")
     rows, rows_seed = [], []
@@ -216,15 +252,16 @@ def q_table() -> str:
 
 
 def cost_table() -> str:
-    """T8: cost and data needs.
+    """Build table T8: the computational cost and the data needs.
 
-    Source: ``heldout/t5a/t5a_supporting.json`` keys ``S5.<system>.<seed>`` and
-    ``systems.<system>.{smallest_library_nmse_a, smallest_library_nmse_b, missing}``.
+    The source is ``heldout/t5a/t5a_supporting.json``, keys
+    ``S5.<system>.<seed>`` and ``systems.<system>.{smallest_library_nmse_a,
+    smallest_library_nmse_b, missing}``.
 
     Returns
     -------
     str
-        Markdown table and source paragraph.
+        Markdown table and the source paragraph.
     """
     supporting = load_json(HELD / "t5a/t5a_supporting.json")
     rows = []
@@ -251,16 +288,17 @@ def cost_table() -> str:
 
 
 def macro_f1_table() -> str:
-    """T9: macro-F1 per model and system, dF1.
+    """Build table T9: the macro-F1 of each model and system, and dF1.
 
-    Source: ``heldout/t5b/t5b_analysis.json`` keys ``systems.<system>`` and ``h5b``
-    (``by_system.<s>.{lower_95, upper_95}`` are the 5% and 95% bounds, a two-sided
-    90% interval: ``diagnosis.py`` computes them with a 0.90 level).
+    The source is ``heldout/t5b/t5b_analysis.json``, keys ``systems.<system>``
+    and ``h5b``. The keys ``by_system.<s>.{lower_95, upper_95}`` are the 5 %
+    and 95 % bounds, a two-sided 90 % interval. ``diagnosis.py`` computes
+    them with the level 0.90.
 
     Returns
     -------
     str
-        Markdown table and source paragraph.
+        Markdown table and the source paragraph.
     """
     analysis = load_json(HELD / "t5b/t5b_analysis.json")
     rows = []
@@ -288,15 +326,16 @@ def macro_f1_table() -> str:
 
 
 def class_f1_table() -> str:
-    """T10: per-class F1, frequencies and calibration note.
+    """Build table T10: the F1 and the frequency of each class.
 
-    Source: ``heldout/t5b/t5b_analysis.json`` and the stored predictions of
-    ``DEV-10..14`` through ``rq5_report_figures.class_table``.
+    The source paragraph also gives the calibration note. The sources are
+    ``heldout/t5b/t5b_analysis.json`` and the stored predictions of
+    ``DEV-10`` to ``DEV-14``, through ``rq5_report_figures.class_table``.
 
     Returns
     -------
     str
-        Markdown table and source paragraph.
+        Markdown table and the source paragraph.
     """
     analysis = load_json(HELD / "t5b/t5b_analysis.json")
     rows = []
@@ -326,16 +365,17 @@ def class_f1_table() -> str:
 
 
 def secondary_table() -> str:
-    """T11: secondaries, including Rössler theta 0.1.
+    """Build table T11: the secondary analyses of the diagnosis test.
 
-    Source: ``analysis/t5b/t5b_secondary.json`` (design seeds) and
-    ``heldout/t5b/t5b_analysis.json`` keys ``refit_delta_avg``,
+    The rows include Rössler at the tolerance theta 0.1. The sources are
+    ``analysis/t5b/t5b_secondary.json`` (design seeds) and
+    ``heldout/t5b/t5b_analysis.json``, keys ``refit_delta_avg`` and
     ``systems.<s>.refit_delta_hat``.
 
     Returns
     -------
     str
-        Markdown tables and source paragraph.
+        Markdown tables and the source paragraph.
     """
     secondary = load_json(STORE / "analysis/t5b/t5b_secondary.json")
     rows = []
@@ -385,15 +425,15 @@ def secondary_table() -> str:
 
 
 def fidelity_table() -> str:
-    """T12: fidelity and stability of the allocator explanations.
+    """Build table T12: the fidelity and stability of allocator explanations.
 
-    Source: ``heldout/t5d/t5d_analysis.json`` keys
+    The source is ``heldout/t5d/t5d_analysis.json``, keys
     ``systems.<s>.allocation.{fidelity, deletion, faithful, stability}``.
 
     Returns
     -------
     str
-        Markdown table and source paragraph.
+        Markdown table and the source paragraph.
     """
     analysis = load_json(HELD / "t5d/t5d_analysis.json")
     rows = []
@@ -419,13 +459,15 @@ def fidelity_table() -> str:
 
 
 def format_check(entry: dict[str, Any]) -> str:
-    """Render one T5d failure check (B1, B2, B4, B5) as a table cell.
+    """Write one failure-explanation check as a table cell.
+
+    The checks are B1, B2, B4 and B5 of the explanation test (table T13).
 
     Parameters
     ----------
     entry : dict[str, Any]
-        Stored check, with ``estimable``/``distinct_states``, ``point``/``ci_95``
-        or ``agreement``/``majority``/``n``.
+        Stored check. It has ``estimable`` and ``distinct_states``, or
+        ``point`` and ``ci_95``, or ``agreement``, ``majority`` and ``n``.
 
     Returns
     -------
@@ -441,7 +483,7 @@ def format_check(entry: dict[str, Any]) -> str:
 
 
 def format_b3(entry: dict[str, Any]) -> str:
-    """Render one stored B3 item with its interval and modification reading.
+    """Write one stored B3 check with its interval and modification reading.
 
     Parameters
     ----------
@@ -460,16 +502,16 @@ def format_b3(entry: dict[str, Any]) -> str:
 
 
 def failure_table() -> str:
-    """T13: failure-explanation checks (part B).
+    """Build table T13: the failure-explanation checks (part B).
 
-    Source: ``heldout/t5d/t5d_analysis.json`` keys
+    The source is ``heldout/t5d/t5d_analysis.json``, keys
     ``systems.<s>.failures.{b1,b2,b3,b4,b5_cp,b5_plp,gates}`` and
     ``systems.rossler.supporting``.
 
     Returns
     -------
     str
-        Markdown table and source paragraph.
+        Markdown table and the source paragraph.
     """
     analysis = load_json(HELD / "t5d/t5d_analysis.json")
     rows = []
@@ -495,20 +537,22 @@ def failure_table() -> str:
 
 
 def utility_table() -> str:
-    """T14: reduction, NMSE, cost, negative share and regret.
+    """Build table T14: the reduction, cost, negative share and regret.
 
-    Source: ``heldout/t5e/t5e_analysis.json`` keys
-    ``systems.<s>.{budgets,cost_weighted,summary}``, ``average``,
+    The table uses the budget 0.25 and the cost-weighted budgets. The source
+    is ``heldout/t5e/t5e_analysis.json``, keys
+    ``systems.<s>.{budgets,cost_weighted,summary}``, ``average`` and
     ``cost_weighted_binding``.
 
     Returns
     -------
     str
-        Markdown tables and source paragraph.
+        Markdown tables and the source paragraph.
     """
     analysis = load_json(HELD / "t5e/t5e_analysis.json")
 
     def interval(ci: list[float]) -> str:
+        """Write an interval with 3 significant digits for each bound."""
         return f"[{format_sig(ci[0], 3)}, {format_sig(ci[1], 3)}]"
 
     rows = []
@@ -555,26 +599,27 @@ def utility_table() -> str:
 
 
 def t5c_by_seed() -> dict[str, dict[str, Any]]:
-    """Load the per-seed ``t5c_analysis.json`` stores.
+    """Load the ``t5c_analysis.json`` store of each held-out seed.
 
     Returns
     -------
     dict[str, dict[str, Any]]
-        Parsed analysis keyed by seed id.
+        Parsed analysis of each seed, by seed ID.
     """
     return {seed: load_json(STORE / seed / "t5c_analysis.json") for seed in SEEDS}
 
 
 def clip_table() -> str:
-    """T15: clip categories and jackknife error.
+    """Build table T15: the clip categories and the jackknife error of dw*.
 
-    Source: ``DEV-10..14/t5c_analysis.json`` keys
+    The table also gives the label-noise guard (output keys "b1_*"). The
+    source is ``DEV-10..14/t5c_analysis.json``, keys
     ``systems.<s>.<mod>.30.{handling.categories, guards}``.
 
     Returns
     -------
     str
-        Markdown table and source paragraph.
+        Markdown table and the source paragraph.
     """
     per_seed = t5c_by_seed()
     n_seeds = len(SEEDS)
@@ -608,16 +653,17 @@ def clip_table() -> str:
 
 
 def ratio_table() -> str:
-    """T16: MAE and MSE ratios.
+    """Build table T16: the MAE and MSE ratios of the shift predictors.
 
-    Source: ``DEV-10..14/t5c_analysis.json`` keys
-    ``systems.<s>.<mod>.30.readings.{mae,mse}_empirical_over_lpc`` and
-    ``heldout/t5c/t5c_consistency.json`` keys ``rows.<s>|<mod>.{counts,consistent,modal}``.
+    The sources are ``DEV-10..14/t5c_analysis.json``, keys
+    ``systems.<s>.<mod>.30.readings.{mae,mse}_empirical_over_lpc``, and
+    ``heldout/t5c/t5c_consistency.json``, keys
+    ``rows.<s>|<mod>.{counts,consistent,modal}``.
 
     Returns
     -------
     str
-        Markdown table and source paragraph.
+        Markdown table and the source paragraph.
     """
     per_seed = t5c_by_seed()
     consistency = load_json(HELD / "t5c/t5c_consistency.json")
@@ -645,17 +691,19 @@ def ratio_table() -> str:
 
 
 def direction_table() -> str:
-    """T17: direction accuracy and switch F1.
+    """Build table T17: the direction accuracy and the switch F1.
 
-    Source: ``DEV-10..14/t5c_analysis.json`` keys
-    ``systems.<s>.<mod>.30.{rows.<model>.direction, rows.<model>.switch.f1, meaningful, switches,
-    readings.delta_rows.0.1.direction_lpc_minus_empirical.reading}``;
-    the frozen minimum switch count is ``rq5-frozen.json`` key ``t5c.min_switches``.
+    The source is ``DEV-10..14/t5c_analysis.json``, keys
+    ``systems.<s>.<mod>.30.{rows.<model>.direction,
+    rows.<model>.switch.f1, meaningful, switches,
+    readings.delta_rows.0.1.direction_lpc_minus_empirical.reading}``.
+    The frozen minimum switch count is ``rq5-frozen.json``, key
+    ``t5c.min_switches``.
 
     Returns
     -------
     str
-        Markdown table and source paragraph.
+        Markdown table and the source paragraph.
 
     Raises
     ------
@@ -701,15 +749,16 @@ def direction_table() -> str:
 
 
 def hyper_table() -> str:
-    """T19: rossler_hyper T5a rows.
+    """Build table T19: the error ratio Q of the hyperchaotic Rössler system.
 
-    Source: ``heldout/t5a/t5a_analysis.json`` keys ``rossler_hyper.q``,
+    The rows are the embedding dimensions D = 7 and D = 10. The source is
+    ``heldout/t5a/t5a_analysis.json``, keys ``rossler_hyper.q`` and
     ``rossler_hyper_D10.q``.
 
     Returns
     -------
     str
-        Markdown table and source paragraph.
+        Markdown table and the source paragraph.
     """
     analysis = load_json(HELD / "t5a/t5a_analysis.json")
     rows = []
@@ -725,16 +774,17 @@ def hyper_table() -> str:
 
 
 def counter_table() -> str:
-    """T21: driver counters and NGRC clip counts.
+    """Build table T21: the driver counters and the NGRC clip counts.
 
-    Source: ``DEV-10..14/<system>/<cell>/meta.json`` key ``counters`` and
-    ``ngrc_meta.json`` keys ``counts.{clipped, nonfinite}``, ``alpha``; the entry
-    count per cell is the shape of ``ngrc_errors.npz`` key ``errors_ngrc``.
+    The sources are ``DEV-10..14/<system>/<cell>/meta.json``, key
+    ``counters``, and ``ngrc_meta.json``, keys ``counts.{clipped,
+    nonfinite}`` and ``alpha``. The number of entries in a cell is the
+    shape of ``ngrc_errors.npz``, key ``errors_ngrc``.
 
     Returns
     -------
     str
-        Markdown tables and source paragraph.
+        Markdown tables and the source paragraph.
 
     Raises
     ------
@@ -808,7 +858,8 @@ def collect_not_estimable(node: object, path: str) -> list[str]:
     Returns
     -------
     list[str]
-        Paths of all nested dicts whose ``estimable`` is False.
+        Paths of all nested dicts whose ``estimable`` is False. A node
+        that is not a dict gives an empty list.
     """
     found: list[str] = []
     if isinstance(node, dict):
@@ -820,16 +871,19 @@ def collect_not_estimable(node: object, path: str) -> list[str]:
 
 
 def count_summary_table() -> str:
-    """T21C: guarded, not estimable and missing counts, run times, overflow warnings.
+    """Build table T21C: the counts of guarded and not estimable rows.
 
-    Source: ``DEV-10..14/t5c_analysis.json`` (``handling``, ``learner``),
-    ``heldout/t5d/t5d_analysis.json``, ``heldout/t5b/t5b_analysis.json``,
-    ``heldout/stages.jsonl`` and ``runs/dev/rq5/logs/ngrc-DEV-n.log``.
+    The table also gives the run time of each stage and the count of
+    overflow warnings in each NGRC log. A lost log reads "log lost". The
+    sources are ``DEV-10..14/t5c_analysis.json`` (``handling`` and
+    ``learner``), ``heldout/t5d/t5d_analysis.json``,
+    ``heldout/t5b/t5b_analysis.json``, ``heldout/stages.jsonl`` and
+    ``runs/dev/rq5/logs/ngrc-DEV-n.log``.
 
     Returns
     -------
     str
-        Markdown tables and source paragraphs.
+        Markdown tables and the source paragraphs.
     """
     per_seed = t5c_by_seed()
     guarded: Counter = Counter()
@@ -884,16 +938,17 @@ def count_summary_table() -> str:
 
 
 def class_counts_table() -> str:
-    """T5: class counts, exclusions and estimable systems.
+    """Build table T5: the class counts, exclusions and estimable systems.
 
-    Source: ``heldout/t5b/t5b_analysis.json`` keys
-    ``systems.<s>.{categories, distinct_states, origins_dropped, estimable}`` and
-    ``heldout/t5d/t5d_analysis.json`` keys ``systems.<s>.failures.gates``.
+    The sources are ``heldout/t5b/t5b_analysis.json``, keys
+    ``systems.<s>.{categories, distinct_states, origins_dropped,
+    estimable}``, and ``heldout/t5d/t5d_analysis.json``, keys
+    ``systems.<s>.failures.gates``.
 
     Returns
     -------
     str
-        Markdown table and source paragraph.
+        Markdown table and the source paragraph.
     """
     t5b = load_json(HELD / "t5b/t5b_analysis.json")
     t5d = load_json(HELD / "t5d/t5d_analysis.json")
@@ -924,12 +979,16 @@ def class_counts_table() -> str:
 
 
 def persistence_table() -> str:
-    """Build T18: reading counts per T5f row, summed over system pairs and seeds.
+    """Build table T18: the count of each reading in the robustness test.
+
+    Each row is one variation of one test. The counts are sums over the
+    system pairs and the seeds. The source is
+    ``heldout/t5f/persistence_analysis.json``, key ``counts``.
 
     Returns
     -------
     str
-        Markdown table from ``heldout/t5f/persistence_analysis.json`` key ``counts``.
+        Markdown table, with no source paragraph.
     """
     counts = load_json(HELD / "t5f" / "persistence_analysis.json")["counts"]
     readings = ["persists", "attenuated", "attenuated (sign change)", "appears", "reversed",
@@ -945,6 +1004,8 @@ def persistence_table() -> str:
     return markdown_table(["Test", "Variation", *readings, "Total"], rows)
 
 
+# Builder function of each generated block, by the table number in the
+# report.
 BUILDERS = {"T5": class_counts_table, "T6": family_table, "T7": q_table, "T8": cost_table,
             "T9": macro_f1_table, "T10": class_f1_table, "T11": secondary_table, "T12": fidelity_table,
             "T13": failure_table, "T14": utility_table, "T15": clip_table, "T16": ratio_table,
@@ -957,12 +1018,13 @@ def main(argv: list[str]) -> int:
     Parameters
     ----------
     argv : list[str]
-        Command-line arguments (``--report`` path).
+        Command-line arguments: the optional ``--report`` path.
 
     Returns
     -------
     int
-        0 on success; 1 if a block is missing from the report (nothing is written).
+        0 if the tool fills all blocks. 1 if a block is not in the report,
+        and then the tool writes nothing.
     """
     parser = argparse.ArgumentParser()
     parser.add_argument("--report", default=str(ROOT / "docs/agent/notes/rq5/report.md"))

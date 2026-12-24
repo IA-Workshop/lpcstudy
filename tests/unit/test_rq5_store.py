@@ -1,10 +1,10 @@
-"""Tests of ``lpcstudy/rq5/store.py`` (AM-34).
+"""Test ``lpcstudy/rq5/store.py``, the store of RQ5 cells.
 
-Reference: NumPy and ``json`` read the files back directly in the test; the
-expected counts are written by hand. Tolerance: none (the round trip is
-bitwise; the counts are exact integers). The oracle file must be separate, so
-``read_deployable`` must not expose an oracle key, and a payload with an
-oracle-named key is refused.
+Reference: NumPy and ``json`` read the files back directly in the test, and
+the expected counts are written by hand. Tolerance: none (the round trip
+is bitwise, and the counts are exact integers). The oracle file must be
+separate, so ``read_deployable`` must not expose an oracle key, and a
+payload with an oracle-named key is refused.
 """
 
 from __future__ import annotations
@@ -21,7 +21,10 @@ META = {"commit": "abc", "device": "cpu", "timings": {"fit": 1.5}, "digests": {}
 
 
 def test_round_trip_is_bitwise_and_files_are_separate(tmp_path: Path) -> None:
-    """Written arrays read back equal; the oracle file holds only oracle keys."""
+    """Make sure that written arrays read back equal.
+
+    The oracle file holds only oracle keys.
+    """
     rng = np.random.default_rng(7)
     errors = rng.standard_normal((5, 2, 3))
     w_star = rng.random(5)
@@ -51,7 +54,10 @@ def test_nonfinite_values_are_counted_in_meta(tmp_path: Path) -> None:
 
 
 def test_oracle_key_in_deployable_is_refused(tmp_path: Path) -> None:
-    """A deployable payload with an oracle-named key raises and writes nothing."""
+    """Make sure that an oracle-named key in a deployable payload raises.
+
+    Nothing is written.
+    """
     with pytest.raises(ValueError, match="oracle"):
         store.write_cell(tmp_path / "c", {"w_star_x": np.zeros(2)}, {}, META)
     assert not (tmp_path / "c").exists()

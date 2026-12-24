@@ -8,7 +8,18 @@ checks: the report only formats numbers that the analysis already stored, so
 there is nothing to approximate and no tolerance is needed.
 
 The confirmatory seed value used below is synthetic and made up for the test
-(LPC.PC.7); the real sealed seed is never read.
+because the project rule is that no code reads the confirmatory seed. The
+real sealed seed is never read.
+
+The verdict rules come from docs/study/proposal_and_methods_v3.md (v3),
+sections 2 and 7. Three words appear often below:
+
+- *verdict*: "pass", "fail" or "inconclusive", from an interval and a target
+  band.
+- *pending* row: a row of the verdict table whose statistic is not final. Its
+  text says so.
+- *sentinel*: a counter that is 0 by a theorem hypothesis or by
+  construction. A nonzero sentinel is a defect, so the report labels it.
 """
 
 from __future__ import annotations
@@ -43,7 +54,7 @@ ABSENT = "**UNPROMOTED** · provenance absent (output written before WU-0001)"
 
 @pytest.fixture(autouse=True)
 def _clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make sure no test can see a confirmatory seed or salt (LPC.PC.7)."""
+    """Make sure that no test can see a confirmatory seed or salt."""
     monkeypatch.delenv("LPC_CONF_SEED", raising=False)
     monkeypatch.delenv("LPC_CONF_SALT", raising=False)
 
@@ -95,7 +106,7 @@ def test_confirmatory_value_is_in_neither_output_file(tmp_path: Path) -> None:
 def test_header_labels_are_exact_in_the_markdown_file(tmp_path: Path) -> None:
     """Line 3 of ``RESULTS.md`` is the exact DEV or CONF label.
 
-    Reference: the strings fixed by the plan (Q3). A development run prints the
+    Reference: the fixed label strings. A development run prints the
     DEV label and "UNPROMOTED"; a confirmatory run prints "CONFIRMATORY:
     UNPROMOTED". Exact checks.
     """
@@ -144,7 +155,7 @@ def test_missing_provenance_is_flagged_and_stored_block_is_used_as_is() -> None:
 
     A block that went through ``json`` (as when ``--report-only`` reads it back
     from ``results.json``) must render the same lines as the original.
-    Reference: the plan's ``--report-only`` rule. Exact checks.
+    Reference: the ``--report-only`` rule. Exact checks.
     """
     assert header_lines(None) == [ABSENT]
     results, _ = fake_results("DEV-0")
@@ -177,13 +188,13 @@ def test_a_pipe_in_a_value_cannot_break_the_table() -> None:
 
 
 def test_header_has_the_platform_line_under_the_label_a8() -> None:
-    """The header prints one ``Platform:`` line under the label (A8, WU-0001.6).
+    """The header prints one ``Platform:`` line under the label.
 
-    Reference: the exact string fixed by the plan, for a hand-built block (not
-    the live probe): ``Platform: CPU <model> · BLAS <library> <corename>, ...``.
+    Reference: the exact fixed string, for a hand-built block (not the live
+    probe): ``Platform: CPU <model> · BLAS <library> <corename>, ...``.
     The per-key table is unchanged: it still has a row for every key (including
     ``cpu`` and ``blas``) except ``config``. A library whose probe failed prints
-    ``unknown (<error>)`` (R1). A failed BLAS probe prints ``BLAS probe failed
+    ``unknown (<error>)``. A failed BLAS probe prints ``BLAS probe failed
     (<error>)``, and a working probe that found no library prints ``BLAS none
     mapped``. Exact checks.
     """
@@ -244,10 +255,10 @@ def test_header_has_the_platform_line_under_the_label_a8() -> None:
 def test_platform_line_never_shows_a_failed_probe_as_a_value_r1() -> None:
     """A failed probe is named in the platform line, never shown as a value.
 
-    Reference: hand-written expected strings from the review finding R1. A
-    library entry with an error prints ``<library> unknown (<error>)``. An
-    unknown CPU model prints its source and the read error. A model taken from
-    ``platform.processor`` prints its source. Exact checks.
+    Reference: hand-written expected strings. A library entry with an error
+    prints ``<library> unknown (<error>)``. An unknown CPU model prints its
+    source and the read error. A model taken from ``platform.processor`` prints
+    its source. Exact checks.
     """
     results, _ = fake_results("DEV-0")
     block = dict(results["provenance"])
@@ -284,12 +295,12 @@ def test_platform_line_never_shows_a_failed_probe_as_a_value_r1() -> None:
 
 
 def test_platform_line_says_not_recorded_for_an_older_block_a8() -> None:
-    """An old block without ``cpu`` and ``blas`` is flagged (A8).
+    """Flag an old block that has no ``cpu`` and no ``blas`` key.
 
     This is the old ``/1`` block that ``--report-only`` can read.
 
-    Reference: the plan. The line reads "Platform: not recorded", and the table
-    rows are those of the block's own keys. Exact checks.
+    Reference: the fixed strings. The line reads "Platform: not recorded", and
+    the table rows are those of the block's own keys. Exact checks.
     """
     results, _ = fake_results("DEV-0")
     old = {
@@ -397,9 +408,9 @@ def fake_system(config: StudyConfig, skip: tuple[str, ...] = ()) -> dict:
             "verdict": "pass",
             "reason": None,
         },
-        # mean, interval and relative are consistent: relative = mean
-        # / (mean of the reference), with reference means 1.5 (A2) and
-        # 1.0 (A1), so -0.15 / 1.5 = -10% and -0.05 / 1.0 = -5%
+        # Mean, interval and relative value agree: relative = mean / (mean
+        # of the reference rule). The reference means are 1.5 (rule A2) and
+        # 1.0 (rule A1), so -0.15 / 1.5 = -10% and -0.05 / 1.0 = -5%.
         "H2c": {
             "A4_minus_A2": {
                 "mean": -0.15,
@@ -514,10 +525,12 @@ def test_markdown_lists_the_table_ids_in_order_and_marks_pending_rows(
     """The verdict table has one row per id, in order; pending rows say so.
 
     Reference: the 14 rows of the identifier table (the decision-log map, in the
-    order of v3 section 2) and the pending markers, written out below. WU-0002.7
-    and .8 computed H2b, H2e, H3a and H3c, and WU-0002.9 decides H2d by its
-    interval, so none of those rows is pending. Q-N is done (WU-0002.6). The
-    gain bound stays pending on the gain-bound screen row (DEC-0016 O2).
+    order of v3 section 2) and the pending markers, written out below. The
+    analysis computes H2b, H2e, H3a and H3c, and decides H2d by its interval,
+    so none of those rows is pending. Q-N, "how much does N add to the other
+    three" (v3 section 2), is an estimate and is not pending. The gain bound
+    stays pending until a gain-bound screen exists. See DEC-0016 O2 (gain-bound
+    row) in docs/agent/records/decisions.md.
 
     The example with no result is H2d: the fake results leave it out, so its row
     reads its criterion with no pending note, its cell "n/a: no result" and its
@@ -597,11 +610,13 @@ def test_verdicts_skip_a_row_without_results_and_raise_on_a_partial_one() -> (
 ):
     """``verdicts`` skips a key absent everywhere and raises on a partial key.
 
-    Reference: the plan for WU-0002.2. H2e has no result in this example, so it
-    is skipped rather than an error (V7 is not a hypothesis). With every other
-    row passing on both systems, the overall verdict is "inconclusive" for the
-    11 decided keys, because chua was not run (v3 section 7 and DEC-0016 O1: a
-    missing system is not a pass). The result lists ``missing_systems ==
+    Reference: the verdict rules. H2e has no result in this example, so it
+    is skipped and is not an error (V7, the efficiency check of v3 section 6,
+    is not a hypothesis). With every other row passing on both systems, the
+    overall verdict is "inconclusive" for the 11 decided keys, because chua
+    was not run. A missing system is not a pass (v3 section 7, and DEC-0016 O1
+    (overall verdict rule) in docs/agent/records/decisions.md). The result
+    lists ``missing_systems ==
     ["chua"]`` and the verdict strings in ``by_system``.
 
     Q-N (an estimate) carries the oracle interior reading and no pass/fail
@@ -631,8 +646,8 @@ def test_verdicts_skip_a_row_without_results_and_raise_on_a_partial_one() -> (
         "by_system": {"lorenz63": "reported", "rossler": "reported"},
         "verdict": "reported (no pass/fail)",
     }
-    # Q-N is an estimate (WU-0002.6(c)): the interior reading of the
-    # oracle profile, no pass/fail.
+    # Q-N is an estimate: the interior reading of the oracle profile, with
+    # no pass or fail.
     assert out["Q-N"] == {
         "by_system": {"lorenz63": "reduces", "rossler": "reduces"},
         "verdict": "estimate (read, no pass/fail)",
@@ -689,10 +704,10 @@ def test_key_numbers_are_exact_for_every_v3_key() -> None:
 
 
 def test_key_numbers_h1_show_fail_and_inconclusive_with_reason() -> None:
-    """The H1 key numbers show fail and inconclusive, with the reason (R1).
+    """The H1 key numbers show fail and inconclusive, with the reason.
 
     Reference: v3 section 7 (pass, fail and inconclusive are separate
-    categories) and the strings of review fix R1, written out by hand. An
+    categories) and the expected strings, written out by hand. An
     inconclusive row must not read as a fail. The H1b string for the smoke's PLP
     slope 0.801 [0.744, 0.95] says "inconclusive (interval meets band edge)", an
     H1d with a failing row says "fail", and an H1a rho with fewer than 50 states
@@ -738,7 +753,8 @@ def test_key_numbers_of_wu_0002_7_8_rows_show_the_verdict_and_the_reason() -> (
     """The H2b, H3a and H3b key numbers end with the verdict and any reason.
 
     Reference: hand strings built with the same number-format rule as the H1
-    test above (the DEC-0012 contract of ``verdict`` and ``reason``, review R1).
+    test above. Each result holds a ``verdict`` and a ``reason``. See DEC-0012
+    (shared verdict contract) in docs/agent/records/decisions.md.
     An inconclusive result must read as such, not as a fail. Exact string
     checks.
     """
@@ -770,8 +786,8 @@ def test_library_figure_axis_reads_n_lib(
 
     The regret-versus-K figure must also be drawn.
 
-    Reference: the WU-0002.2 acceptance rule (every figure axis for library size
-    reads ``n_lib``). The figures are kept open by replacing ``plt.close`` for
+    Reference: the rule that every figure axis for library size reads
+    ``n_lib``. The figures are kept open by replacing ``plt.close`` for
     the call (``monkeypatch`` restores it), then read through matplotlib's
     ``get_xlabel``. The regret-versus-K figure reads ``regime_curve``, so it
     must exist and be labeled "Number of regimes K". Exact string checks.
@@ -831,15 +847,14 @@ def test_markdown_validation_table_has_the_two_v7_rows(tmp_path: Path) -> None:
 
     The rows are the efficiency at every rho and the slope.
 
-    Reference: the WU-0002.10 plan, with hand strings built from the fake V7
-    dictionaries. System A passes everywhere (efficiencies 0.95 and 1.04, slope
-    1.05). System B fails one level (0.9 to 1.3) and the slope (1.2). System C
-    has no V7 result and must render "n/a" without raising. The rows read the
-    flags in the dictionary, not the numbers. Exact checks.
+    V7 is the efficiency check of v3 section 6. Reference: hand strings built
+    from the fake V7 dictionaries. System A passes everywhere (efficiencies 0.95
+    and 1.04, slope 1.05). System B fails one level (0.9 to 1.3) and the slope
+    (1.2). System C has no V7 result and must render "n/a" without raising. The
+    rows read the flags in the dictionary, not the numbers. Exact checks.
     """
-    # WU-0002.9 plan-listed edit (R4): the config is a pilot one, because
-    # at the smoke preset the V7 row names carry the plumbing label
-    # (tested in test_markdown_labels_v7_as_plumbing_at_smoke).
+    # Use a pilot config. At the smoke preset the V7 row names carry the
+    # plumbing label (see test_markdown_labels_v7_as_plumbing_at_smoke).
     config = dataclasses.replace(
         SMOKE, name="pilot", core_systems=("lorenz63", "rossler", "chua")
     )
@@ -891,17 +906,19 @@ def test_markdown_lyapunov_section_has_comparisons_convention_and_referent(
 ) -> None:
     """The validation section compares lambda_max with published values.
 
-    Reference: hand strings (WU-0007.3 plan and amendment A6). Fake lambda_max
+    Reference: hand strings. The fake largest Lyapunov exponent lambda_max
     for lorenz63 is 0.9, which gives 0.9 / 0.90563 - 1 = -0.00622, shown as
     "-0.62%", inside 1% (PASS). Rossler 0.08 gives 0.08 / 0.0714 - 1 = +0.12045
     ("+12.04%") and 0.08 / 0.07062 - 1 = +0.13282 ("+13.28%"), both outside 3%
-    (FAIL, with the LPC.NV.1 phrase). Chua 0.43 has no reference, so the row
-    shows the limitation text and no difference.
+    (FAIL, with the discrete-map phrase). Chua 0.43 has no reference, so the
+    row shows the limitation text and no difference.
 
     The memo row names the unit test and says the parameter set is a different
-    one. The LPC.NV.1 convention sentence, the NVVUQ.13 real-world-referent
-    sentence and the report-only sentence are checked word for word. A lorenz63
-    result without ``context`` gives "n/a" cells, not a skipped row (PRIME.4).
+    one. Three sentences are checked word for word: the convention sentence
+    (every quantity is defined for the fixed-step RK4 flow map), the
+    real-world-referent sentence and the report-only sentence. A lorenz63
+    result without ``context`` gives "n/a" cells, not a skipped row. A
+    missing input is stated, never hidden.
 
     Tolerance: none, because the strings are exact. The percentages are rounded
     to 2 decimals by the format, and the hand values 12.0448 and 13.2822 are far
@@ -1010,15 +1027,15 @@ SMOKE_NOTE = (
 )
 
 
-# WU-0002.11b: the Handling section of RESULTS.md (DEF-0001: nothing silent).
-# (A delimited block, kept away from the end of the file.)
+# Tests of the Handling section of RESULTS.md. This section lists every
+# count of clipped, replaced or skipped values, so nothing is silent.
 def _handling_results(tmp_path: Path) -> tuple[list[str], dict]:
     """Build a fake ``handling`` block and return its Handling section.
 
-    The function returns the lines of the section and the results dictionary
-    used.
-
-    The second returned value is the results dictionary used.
+    Returns
+    -------
+    tuple[list[str], dict]
+        The lines of the section, and the results dictionary used.
     """
     results, config = fake_results("DEV-0")
     system = fake_system(config)
@@ -1096,10 +1113,10 @@ def test_handling_section_lists_only_nonzero_counters(
     Reference: the hand-built block of ``_handling_results``, whose nonzero
     entries are written out in the expected lines below. A zero counter, the V3
     block that holds only zeros, and the zero result count must not appear.
-    Pipes in a block id are escaped so each table row keeps its cells. Sentinels
-    (counters that should be 0 by a theorem hypothesis or by construction:
-    ``error_clips_cp``, ``local_dim_zero_distance``, ``H1b/PLP/n_floored``) are
-    labeled; rate counters are not. Exact string checks.
+    Pipes in a block id are escaped so each table row keeps its cells. The
+    sentinels ``error_clips_cp``, ``local_dim_zero_distance`` and
+    ``H1b/PLP/n_floored`` are labeled. Rate counters are not labeled. Exact
+    string checks.
     """
     section, _ = _handling_results(tmp_path)
     text = "\n".join(section)
@@ -1142,20 +1159,20 @@ def test_handling_section_lists_only_nonzero_counters(
 def test_handling_section_marks_nothing_provisional_and_says_so(
     tmp_path: Path,
 ) -> None:
-    """The Handling section only reports; no result is marked provisional.
+    """The Handling section only reports. No result is marked provisional.
 
-    This is the ruling of Q6, DEC-0017.
+    See DEC-0017 Q6 (Handling section reports only) in
+    docs/agent/records/decisions.md.
 
-    Reference: the plan (Q6 proposed "report only"; the rule for sentinels and a
-    collapsed nu cap is the owner's to make). The text must say both facts. The
+    Reference: that decision. The owner sets the rule for sentinels and for a
+    collapsed nu cap. The text must say both facts. The
     validation-gate sentence of the verdict table is unchanged: the section adds
     no "provisional" mark anywhere else.
     """
     section, _ = _handling_results(tmp_path)
     text = "\n".join(section)
     assert "none marks a result provisional" in text and "owner" in text
-    # fix R3 of WU-0002.11b: the two statements about what is not listed
-    # or not logged
+    # The two statements about what is not listed or not logged.
     assert "result counts have no log line" in text
     assert (
         "counters of the robustness variants are there too, under "
@@ -1236,9 +1253,10 @@ def test_verdicts_overall_rule_over_the_three_v3_systems() -> None:
 
     It returns the verdict strings per system and the overall verdict.
 
-    Reference (plan R1): v3 section 7 ("supported: pass on all three systems;
+    Reference: v3 section 7 ("supported: pass on all three systems;
     not supported: fail on at least one; inconclusive: otherwise") and DEC-0016
-    O1, as a hand table over the H2a verdicts of three systems. (pass, pass,
+    O1 (overall verdict rule) in docs/agent/records/decisions.md, as a hand
+    table over the H2a verdicts of three systems. (pass, pass,
     pass) is supported. Any fail is not supported, whatever the others are. All
     inconclusive, or two pass and one inconclusive, is inconclusive and never
     "not supported". ``missing_systems`` is empty for three systems.
@@ -1247,8 +1265,8 @@ def test_verdicts_overall_rule_over_the_three_v3_systems() -> None:
     inconclusive with ``missing_systems == ["rossler", "chua"]`` (the required
     systems are the three v3 systems, not whatever the config lists), and a lone
     fail reads not supported. A system outside the three raises. A decided row
-    with ``pass`` and no ``verdict``, or an unknown verdict, also raises (stale
-    schema, R3). Exact checks.
+    with ``pass`` and no ``verdict``, or an unknown verdict, also raises (an
+    out-of-date schema). Exact checks.
     """
     config = dataclasses.replace(SMOKE, name="pilot", core_systems=THREE)
     table = [
@@ -1301,15 +1319,11 @@ def test_verdicts_overall_rule_over_the_three_v3_systems() -> None:
 def test_markdown_flags_inconclusive_rows_gain_bound_has_none(
     tmp_path: Path,
 ) -> None:
-    """Flags read PASS, FAIL or INCONCLUSIVE; the gain bound has none.
+    """Flags read PASS, FAIL or INCONCLUSIVE. The gain bound has no flag.
 
     The intro sentence must also be exact.
 
-    The intro sentence must also be exact.
-
-    The intro sentence must also be exact.
-
-    Reference (plan R2): hand strings. With H2a inconclusive on all three
+    Reference: hand strings. With H2a inconclusive on all three
     systems the row has three "INCONCLUSIVE" cells, no "FAIL", no "not
     supported", and ends "| inconclusive |". With one fail (and the rest
     passing) it has one "FAIL" and ends "| not supported |". With only two
@@ -1376,9 +1390,12 @@ def test_markdown_flags_inconclusive_rows_gain_bound_has_none(
 def test_markdown_labels_v7_as_plumbing_at_smoke_and_adds_the_gate_note(
     tmp_path: Path,
 ) -> None:
-    """At the smoke preset the V7 rows carry the DEC-0015 label and a gate note.
+    """At the smoke preset the V7 rows carry the plumbing label and a gate note.
 
-    Reference (plan R4, DEC-0015): hand strings. The smoke config gives both V7
+    V7 is only a plumbing check at the smoke preset. See DEC-0015 (V7 is a
+    plumbing check at smoke) in docs/agent/records/decisions.md.
+
+    Reference: hand strings. The smoke config gives both V7
     row names the label ``V7_LABEL`` and prints ``SMOKE_NOTE`` after the
     "Validation gate:" line; a pilot config gives neither. The V7 numbers and
     PASS/FAIL text are the same at both (the smoke row with the label removed
@@ -1442,13 +1459,13 @@ def test_key_numbers_show_inconclusive_h1c_h2c_h2d_with_their_reasons() -> None:
 
     Absent numbers read "n/a".
 
-    Reference (plan R5): hand strings built with the three-significant-digit
+    Reference: hand strings built with the three-significant-digit
     rule of ``_fmt``. An H1c PLP with fewer than 10 states has no median and no
     interval ("n/a n/a"), and the reason names the 50-state minimum. An H2c with
     one inconclusive part and one fail shows each part's verdict, the failing
     whole, and no reason. An H2d that is inconclusive at the band edge shows its
     reason in parentheses. A gain-bound result without the screen counts fails
-    loudly with ``KeyError`` (R3, PRIME.4). Exact checks.
+    loudly with ``KeyError``, never silently. Exact checks.
     """
     system = fake_system(SMOKE)
     system["H1c"] = {
@@ -1475,8 +1492,8 @@ def test_key_numbers_show_inconclusive_h1c_h2c_h2d_with_their_reasons() -> None:
         "edge); A4-A1 -0.05 [-0.1, -0.01] (-5%) fail; A4o-A2 -20% (reported): "
         "fail"
     )
-    # R3: a gain-bound result without the screen counts fails loudly
-    # (PRIME.4), not silently
+    # A gain-bound result without the screen counts fails loudly, not
+    # silently.
     bare = {
         key: value
         for key, value in system["gain_bound"].items()
@@ -1498,7 +1515,7 @@ def _p2c_block(
 ) -> dict:
     """Return the fields of ``verification.P2c`` that the report reads.
 
-    The values are planned by hand.
+    The values are chosen by hand.
     """
     return {
         "n_states": 1400,
@@ -1518,14 +1535,15 @@ def test_markdown_p2c_section_is_labeled_report_only_and_shows_defects(
 ) -> None:
     """The Theorem P2(c) subsection is report-only and shows defects in bold.
 
-    It has one row per system.
+    It has one row per system. Theorem P2(c) is in
+    docs/study/proposal_and_methods_v3.md.
 
-    Reference: hand strings (WU-0005.5 plan, ``results.json`` and the report
-    paragraph). Lorenz has no violation and the draws match ("yes"). Rossler has
+    Reference: hand strings from the ``results.json`` fields and the report
+    paragraph. Lorenz has no violation and the draws match ("yes"). Rossler has
     3 violating states, a chain count per item, no state with B > 0 (a median of
     ``None`` gives "n/a") and a bitwise mismatch ("NO: DEFECT"). Chua has no
-    block and must show "n/a", not a skipped row (PRIME.4). The label sentence
-    is word for word from the plan. The numbers use the three-significant-digit
+    block and must show "n/a", not a skipped row. The label sentence is
+    checked word for word. The numbers use the three-significant-digit
     rule of ``_fmt``. Exact strings, no tolerance.
     """
     config = dataclasses.replace(
@@ -1593,11 +1611,11 @@ def test_markdown_p2c_section_is_labeled_report_only_and_shows_defects(
     )  # no verdict row
 
 
-# WU-0005.4 (L7): the Levenberg-Marquardt diagnostics subsection of RESULTS.md.
+# Tests of the Levenberg-Marquardt (LM) diagnostics subsection of RESULTS.md.
 def _lm_part(n: int, noise: float, **kwargs) -> dict:
     """Return a hand-written ``lm`` summary.
 
-    The keys are those of ``lm_summary``; unspecified values are None.
+    The keys are those of ``lm_summary``. Unspecified values are None.
     """
     out = {
         "n_estimates": n,
@@ -1669,11 +1687,11 @@ def _lm_results() -> tuple[dict, StudyConfig]:
 
 
 def test_lm_lines_exact_rows_note_and_missing_block() -> None:
-    """L7: the LM table has one row per cell and kind with n > 0.
+    """The LM table has one row per cell and kind with n > 0.
 
-    A missing block gives one line.
+    A missing block gives one line. LM is the fit that estimates the
+    starting state.
 
-    (LM is the Levenberg-Marquardt fit that estimates the starting state.)
     Reference: the hand-written ``lm`` summaries of ``_lm_results``, formatted
     by hand to three significant digits. For the oracle kind: c = 3.36e-4 prints
     as 0.000336 and the 95th percentile 9.49e-4 as 0.000949; c/rho^2 with rho =
@@ -1731,7 +1749,7 @@ def test_lm_lines_exact_rows_note_and_missing_block() -> None:
 def test_write_markdown_places_the_lm_subsection_after_p2c_and_before_handling(
     tmp_path: Path,
 ) -> None:
-    """L7: the LM subsection comes after P2(c) and before Handling.
+    """The LM subsection comes after P2(c) and before Handling.
 
     Reference: the heading strings and their order in the written file (list
     indices). The section is also present, with its one-line message, for
@@ -1755,9 +1773,8 @@ def test_write_markdown_places_the_lm_subsection_after_p2c_and_before_handling(
     p2c = lines.index(
         "### Theorem P2(c) bound (verification check, not a hypothesis)"
     )
-    # Ordering rule for the merger: the LM subsection follows P2(c) and
-    # precedes every later `##` section (Robustness, Handling, and the
-    # WU-0008 Uncertainty budget once it is merged).
+    # The LM subsection follows P2(c) and comes before every later `##`
+    # section (Robustness, Handling, and the Uncertainty budget).
     assert (
         p2c
         < lines.index(heading)
@@ -1889,11 +1906,12 @@ def _clip_rows(tmp_path: Path, block: dict | None) -> tuple[dict, list[str]]:
 def test_clip_column_texts_per_criterion(tmp_path: Path) -> None:
     """The ``clip`` column has one cell per verdict row, with the right text.
 
-    Reference: the plan's section 4 (it shows "—" when no input is clipped, "ok
-    (|Δ|/hw = x)", or "CLIP-SENSITIVE (|Δ|/hw = x; at 20 σ_x: verdict)") and its
-    tier table, applied to a hand-written block. Pipes in "|Δ|" are escaped for
-    the Markdown table. H1b has no clipped input, so "—". H2a shows (i)
-    invariant and (ii) one fired part with ratio 2 and verdict "fail". H2c,
+    Reference: the clip-sensitivity rules, applied to a hand-written block. A
+    cell shows "—" when no input is clipped, "ok (|Δ|/hw = x)", or
+    "CLIP-SENSITIVE (|Δ|/hw = x; at 20 σ_x: verdict)". Here Δ is the change of
+    the statistic and hw the half-width of its interval. Pipes in "|Δ|" are
+    escaped for the Markdown table. H1b has no clipped input, so "—". H2a shows
+    (i) invariant and (ii) one fired part with ratio 2 and verdict "fail". H2c,
     whose best single forecaster changes, says so. H2d fired at 0.35 with
     "fail". H2e has parts that are not computed or have no clipped inputs (the
     mixed text keeps the reason). H3c is "ok" with ratio 0.04.
@@ -1949,9 +1967,9 @@ def test_clip_column_texts_per_criterion(tmp_path: Path) -> None:
     ) in text
     assert (
         "it marks no result provisional" in text
-    )  # OD6, stated next to the column
-    # the verdict cells are untouched by the column (a fired flag changes
-    # no verdict)
+    )  # the rule is stated next to the column
+    # The column does not change the verdict cells. A fired flag changes no
+    # verdict.
     plain, _ = _clip_rows(tmp_path, None)
     for key, row in rows.items():
         assert row.rsplit(" | ", 1)[0] == plain[key].removesuffix(" |"), key
@@ -1962,13 +1980,12 @@ def test_clip_column_says_not_computed_and_is_absent_without_a_block(
 ) -> None:
     """A block that was not computed shows its reason in every row.
 
-    Results with no block have no ``clip`` column. A block that was not computed
-    never reads "—" or "ok".
+    Results with no block have no ``clip`` column. A block that was not
+    computed never reads "—" or "ok".
 
-    Never "—" or "ok" for a block that was not computed. Reference: the plan's
-    section 4 ("not_computed with a reason ... never False") and the
-    backward-compatibility rule that results written before WU-0002.11e render
-    as before. Exact strings.
+    Reference: the clip-sensitivity rule ("not_computed with a reason ...
+    never False") and the rule that results written before the clip column
+    existed render as before. Exact strings.
     """
     block = {
         "clip_level": 10.0,
@@ -1999,8 +2016,8 @@ def test_clip_column_says_not_computed_and_is_absent_without_a_block(
     )
 
 
-# The exposure sentence, typed from the owner's ruling (packet B6b) and
-# independent of ``report.H3A_EXPOSURE``.
+# The exposure sentence, typed from the owner's ruling and independent of
+# ``report.H3A_EXPOSURE``.
 EXPOSURE_TEXT = (
     "Exposure (DEF-0018; owner ruling B6b: keep as is, report the counts, "
     "state the exposure as a limitation): the H3a log-rank test sets no "
@@ -2013,7 +2030,7 @@ EXPOSURE_TEXT = (
 )
 
 
-# The variant for results without the counts, typed from review R4 (option b).
+# The variant for results without the counts, typed by hand.
 EXPOSURE_NO_COUNTS_TEXT = (
     "Exposure (DEF-0018; owner ruling B6b: keep as is, report the counts, "
     "state the exposure as a limitation): the H3a log-rank test sets no "
@@ -2046,7 +2063,7 @@ def _h3a_markdown(tmp_path: Path, counts: dict | None) -> list[str]:
 def test_h3a_section_prints_one_event_among_100_states_and_the_exposure(
     tmp_path: Path,
 ) -> None:
-    """RESULTS.md shows regime counts and the exposure sentence (A4).
+    """RESULTS.md shows regime counts and the exposure sentence.
 
     Reference: a hand-typed expectation for a regime of 100 states with ONE
     event (99 censored) and a regime of 100 states with all events: the rows ``|
@@ -2066,9 +2083,9 @@ def test_h3a_section_prints_one_event_among_100_states_and_the_exposure(
         "| lorenz63 | 0 | 100 | 1 | 99 |",
         "| lorenz63 | 1 | 100 | 100 | 0 |",
     ]
-    # R1 of the review: the pair table puts each p beside the counts of
-    # its two regimes (pair (1, 0): regime 1 has 100 events / 0 censored,
-    # regime 0 has 1 event / 99 censored)
+    # The pair table puts each p-value beside the counts of its two regimes.
+    # Pair (1, 0): regime 1 has 100 events and 0 censored, regime 0 has 1
+    # event and 99 censored.
     assert lines[head + 7 : head + 12] == [
         "Tested pairs, in test order (regime indices as above; events/censored "
         "of each regime of the pair):",
@@ -2088,12 +2105,12 @@ def test_h3a_section_prints_one_event_among_100_states_and_the_exposure(
 def test_h3a_section_says_not_recorded_for_results_without_the_counts(
     tmp_path: Path,
 ) -> None:
-    """Old results print "not recorded", not a gap, an error or a zero (A4).
+    """Old results print "not recorded", not a gap, an error or a zero.
 
-    This covers results written before WU-0004d.
+    This covers results written before the regime counts existed.
 
-    Reference: the backward-compatibility rule (PRIME.4: a missing input is
-    stated). Exact strings.
+    Reference: the backward-compatibility rule. A missing input is stated.
+    Exact strings.
     """
     lines = _h3a_markdown(tmp_path, None)
     head = lines.index("## H3a: events/censored per regime (DEF-0018)")
@@ -2102,8 +2119,8 @@ def test_h3a_section_says_not_recorded_for_results_without_the_counts(
         "lorenz63: events/censored per regime not recorded (results written "
         "before WU-0004d)." in lines[head : head + 6]
     )
-    # R4: with no counts anywhere the sentence must not point at a pair
-    # table or counts
+    # With no counts anywhere, the sentence must not point at a pair table
+    # or at counts.
     assert lines[head + 4] == EXPOSURE_NO_COUNTS_TEXT
     assert EXPOSURE_TEXT not in lines and "pair table" not in lines[head + 4]
     assert not any(
@@ -2112,11 +2129,12 @@ def test_h3a_section_says_not_recorded_for_results_without_the_counts(
 
 
 def test_h3a_section_refuses_inconsistent_counts() -> None:
-    """Events plus censored must equal the states of each regime (A4).
+    """Make sure that events plus censored equal the states of each regime.
 
     The lists must also have one common length.
 
-    Reference: the definition (a state is either an event or censored). Hand
+    Reference: the definition. A state is either an event or *censored*
+    (still accurate at the cutoff). Hand
     cases: 1 + 98 != 100, and a list one entry short. Both raise ``ValueError``
     naming the system.
     """
@@ -2173,15 +2191,15 @@ def test_h3a_pair_table_prints_not_computed_and_stored_p_unchanged() -> None:
 
 
 def test_h3a_section_refuses_a_block_with_only_one_of_the_two_lists() -> None:
-    """A block with only one of the two count lists is corrupt and raises (R2).
+    """A block with only one of the two count lists is corrupt and raises.
 
     The error is ``ValueError`` and it names the system.
 
-    Reference: no results file written before WU-0004d can hold one list without
-    the other, so "not recorded (written before WU-0004d)" would state a false
+    Reference: no results file written before the regime counts existed can hold
+    one list without the other. The "not recorded" text would then state a false
     cause. Hand cases: events only, censored only. A pairs list of a different
-    length than the p lists also raises. A regime index outside 0 to K-1 (R5)
-    would print another regime's counts (a negative index counts from the end in
+    length than the p lists also raises. A regime index outside 0 to K-1 would
+    print another regime's counts (a negative index counts from the end in
     Python) or fail late, so hand cases with K = 2 regimes must raise too.
     """
     base = {
@@ -2208,9 +2226,9 @@ def test_h3a_section_refuses_a_block_with_only_one_of_the_two_lists() -> None:
     }
     with pytest.raises(ValueError, match="pairs are inconsistent"):
         report.h3a_regime_lines({"systems": {"lorenz63": both}}, ["lorenz63"])
-    # R5: a regime index outside 0..K-1 would print another regime's
-    # counts (a negative index counts from the end in Python) or fail
-    # late; hand cases with K = 2 regimes
+    # A regime index outside 0..K-1 would print the counts of another regime
+    # (a negative index counts from the end in Python) or fail late. Hand
+    # cases with K = 2 regimes.
     for pairs in ([[0, 2]], [[-1, 0]]):
         bad = {
             "H3a": {
@@ -2226,8 +2244,8 @@ def test_h3a_section_refuses_a_block_with_only_one_of_the_two_lists() -> None:
             )
 
 
-# WU-0004f: skipped_variants and the clip-sensitivity counters in the Handling
-# section. (A delimited block.)
+# Tests of skipped_variants and of the clip-sensitivity counters in the
+# Handling section.
 def _handling_section_for(
     tmp_path: Path, run_extra: dict, counts: dict
 ) -> list[str]:
@@ -2263,12 +2281,12 @@ def _handling_section_for(
 def test_handling_section_prints_skipped_variants_and_older_results_say_so_a7(
     tmp_path: Path,
 ) -> None:
-    """A7 (WU-0004f): the Handling section states ``skipped_variants``.
+    """The Handling section states ``skipped_variants``.
 
     Reference: the lines written out by hand. With the key present (3), the
     exact line sits next to the ``failed_variants`` line, which is unchanged.
-    Without it (results written before WU-0004f) there is one line saying it is
-    not recorded, and no number. Exact strings.
+    Without it (results written before the key existed) there is one line
+    saying it is not recorded, and no number. Exact strings.
     """
     section = _handling_section_for(tmp_path, {"skipped_variants": 3}, {})
     assert "Robustness variants that raised (`failed_variants`): 0." in section
@@ -2292,11 +2310,11 @@ def test_handling_section_prints_skipped_variants_and_older_results_say_so_a7(
 def test_handling_section_labels_the_clip_sensitivity_sentinels_a7(
     tmp_path: Path,
 ) -> None:
-    """A7 (WU-0004f): nonzero clip-sensitivity counters are listed as sentinels.
+    """Nonzero clip-sensitivity counters are listed as sentinels.
 
     Reference: hand rows. ``n_floored`` of the H1b part and ``n_floored_2L``
     (floors that should never bind) and ``n_caught_exceptions`` (an exception
-    inside a report-only block is a defect) are labeled; a zero count is not
+    inside a report-only block is a defect) are labeled. A zero count is not
     listed. Exact table rows.
     """
     base = "clip_sensitivity/by_hypothesis/H1b/parts/PLP"
@@ -2323,15 +2341,17 @@ def test_handling_section_labels_the_clip_sensitivity_sentinels_a7(
     }
 
 
-# --------------------------------------- extension systems (WU-0021, DEC-0037)
+# Tests of runs that contain an extension system: an attractor outside the
+# three v3 systems. See DEC-0037 (extension program) in
+# docs/agent/records/decisions.md.
 
 
 def test_verdicts_of_an_extension_run_are_per_system_only() -> None:
     """An extension system never yields "supported" or "not supported".
 
-    Reference: the specification note 2026-10-20 section 5 and the main
-    session's ruling on WU-0021 (verdict-reporting change): a run that contains
-    an extension system stores ``by_system`` and the word "per-system only" for
+    Reference: the specification note of 2026-10-20, section 5, and the
+    ruling on the verdict-reporting change. A run that contains an extension
+    system stores ``by_system`` and the word "per-system only" for
     every decided row, with no ``missing_systems``, and never calls the v3
     decision rule. Hand cases: each of pass, fail and inconclusive on one
     extension system, and a mix of a v3 system and an extension system, all give
@@ -2348,6 +2368,7 @@ def test_verdicts_of_an_extension_run_are_per_system_only() -> None:
     config = dataclasses.replace(SMOKE, core_systems=("rossler_z",))
 
     def results_with(flag: str, names: tuple) -> dict:
+        """Return three-system results with the given H2a verdict."""
         systems = {}
         for name in names:
             res = fake_system(config)
@@ -2381,8 +2402,8 @@ def test_verdicts_of_an_extension_run_are_per_system_only() -> None:
     odd = dataclasses.replace(SMOKE, core_systems=("lorenz96", "rossler_z"))
     with pytest.raises(ValueError, match="lorenz96"):
         verdicts(results_with("pass", ("lorenz96", "rossler_z")), odd)
-    # A run of v3 systems alone is unchanged: a lone pass is inconclusive and
-    # lists the missing systems; a fail is not supported (the pinned v3 rule).
+    # A run of v3 systems alone is unchanged. A lone pass is inconclusive
+    # and lists the missing systems. A fail is not supported (the v3 rule).
     lone = dataclasses.replace(SMOKE, core_systems=("lorenz63",))
     assert verdicts(results_with("pass", ("lorenz63",)), lone)["H2a"] == {
         "by_system": {"lorenz63": "pass"},
@@ -2412,10 +2433,10 @@ def test_extension_note_appears_only_for_per_system_runs() -> None:
 
 
 def test_extension_text_fixes_the_v3_only_wording_and_fails_on_drift() -> None:
-    """``extension_text`` rewrites the five v3-only phrases and drops Chua lines.
+    """``extension_text`` rewrites the five v3-only phrases, drops Chua lines.
 
-    Reference: the phrases are copied from the generated report of the A7
-    smoke runs of WU-0021 (reviewed text, hand-typed here), and the expected
+    Reference: the phrases are copied from a generated report of the
+    extension smoke runs (reviewed text, typed here by hand), and the expected
     result is written by hand. The Chua paragraph and the Chua memo row go
     only when Chua is not in the run. A pattern that is absent raises
     ``ValueError`` (a silent no-op would hide a change of the report text).
@@ -2455,11 +2476,12 @@ def test_extension_text_fixes_the_v3_only_wording_and_fails_on_drift() -> None:
 
 
 def test_lyapunov_rows_of_extension_systems_do_not_cite_dec_0010() -> None:
-    """S2 and S3 have no published value and the row must not cite DEC-0010.
+    """S2 and S3 have no published value, so the row must not cite DEC-0010.
 
-    Reference: DEC-0010 is the Chua parameter retrieval decision (the study's
-    own Chua parameters); it does not cover the extension systems. Chua keeps
-    its row unchanged (known limitation, DEC-0010). Exact substring checks.
+    Reference: DEC-0010 (Chua reference value) in
+    docs/agent/records/decisions.md covers only the Chua parameters of the
+    study. It does not cover the extension systems. Chua keeps its row
+    unchanged, as a known limitation. Exact substring checks.
     """
     from lpcstudy import report
 

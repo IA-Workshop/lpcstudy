@@ -1,7 +1,21 @@
-"""Tests for ``tools/rq5_freeze_check.py`` (RQ5-16): P1 to P3 against real git.
+"""Tests of ``tools/rq5_freeze_check.py``: the freeze checks against real git.
 
-Reference: a throwaway git repository whose state is set up with git itself, so
-the tool's verdicts are checked against what git reports for known states.
+The *joint freeze* fixes each rule, constant and model of the tests of
+research question 5 (RQ5) before a run on the held-out seeds. The tool has
+three run-phase checks:
+
+* P1: the freeze tag exists, holds the frozen spec, and is older than each
+  held-out output;
+* P2: the code and the frozen files equal the code reference of the tag;
+* P3: each held-out seed holds its manifest and ran once, and each analysis
+  stage started once.
+
+See AM-2 (joint freeze) and AM-44 (second code reference, one restart) in
+docs/agent/notes/rq5/plan-master.md.
+
+Reference: a throwaway git repository whose state is set up with git
+itself. So the verdicts of the tool are checked against what git reports
+for known states.
 """
 
 from __future__ import annotations
@@ -51,7 +65,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def test_p1_needs_the_tag_and_p2_sees_every_change(repo: Path) -> None:
-    """No tag fails P1; with the tag P2 passes until a frozen path changes."""
+    """No tag fails P1. With the tag, P2 passes until a frozen path changes."""
     root = repo / "runs"
     assert not tool.check_p1(repo, root)["pass"]
     git(repo, "tag", tool.TAG)
@@ -82,12 +96,12 @@ def test_p1_fails_for_output_older_than_the_tag(repo: Path) -> None:
 
 
 def test_p3_flags_extra_cells_and_repeated_stages(repo: Path) -> None:
-    """A cell outside the manifest and a stage started twice fail P3; five per-seed files pass.
+    """A cell outside the manifest and a repeated stage fail P3.
 
-    Reference: the stage log written by hand in the format of
-    ``tools/rq5_heldout.py``. The old check counted ``*_analysis.json`` by file
-    name and failed the five legitimate per-seed T5c files (R3); here those
-    pass, and the repeat is read from the log.
+    Five per-seed files pass. Reference: the stage log written by hand in the
+    format of ``tools/rq5_heldout.py``. A count of ``*_analysis.json`` by file
+    name fails the five legitimate per-seed files of the shift test. Here
+    those files pass, and the repeat is read from the log.
     """
     root = repo / "runs"
     frozen = json.loads((repo / tool.FROZEN_RELATIVE).read_text())
@@ -128,7 +142,7 @@ def test_p1_needs_the_code_commit(repo: Path) -> None:
 def test_spec_file_equals_the_code_constants() -> None:
     """The committed frozen spec equals the spec rebuilt from the code.
 
-    Reference: the file itself, generated once by ``--write``; this guards
+    Reference: the file itself, generated once by ``--write``. This guards
     drift between code constants and the frozen record (a regression guard).
     """
     result = tool.check_spec()
@@ -136,7 +150,7 @@ def test_spec_file_equals_the_code_constants() -> None:
 
 
 def _second_tag(repo: Path, change: str = "lpcstudy/rq5/guard.py") -> None:
-    """Commit one change after tag 1, then the second frozen file, and tag it."""
+    """Commit a change after tag 1, then the second frozen file, and tag it."""
     from lpcstudy.rq5 import guard
 
     git(repo, "tag", tool.TAG)
@@ -153,11 +167,12 @@ def _second_tag(repo: Path, change: str = "lpcstudy/rq5/guard.py") -> None:
 
 
 def test_p2_accepts_tag_two_for_allowed_files_only(repo: Path) -> None:
-    """P2 compares with rq5-freeze-2 when it exists; the tags may differ only in allowed files.
+    """P2 compares with rq5-freeze-2 if it exists, and allows only listed files.
 
-    Reference: a throwaway git repository; verdicts are what ``git diff`` lists
-    (AM-44). Report tools are excluded; a changed file outside the allowed list
-    fails; a change after the second tag fails.
+    The two tags can differ only in the allowed files. Reference: a throwaway
+    git repository. The verdicts are what ``git diff`` lists. Report tools
+    are excluded. A changed file outside the allowed list fails, and a change
+    after the second tag fails.
     """
     _second_tag(repo)
     result = tool.check_p2(repo)
@@ -170,17 +185,21 @@ def test_p2_accepts_tag_two_for_allowed_files_only(repo: Path) -> None:
 
 
 def test_p2_refuses_tags_differing_outside_the_allowed_files(repo: Path) -> None:
-    """A second tag whose diff from the first touches a non-allowed file fails P2 (AM-44)."""
+    """A second tag that differs from the first in another file fails P2.
+
+    Here another file is a file outside the allowed list.
+    """
     _second_tag(repo, change="lpcstudy/a.py")
     result = tool.check_p2(repo)
     assert not result["pass"] and "allowed" in result["detail"]["error"]
 
 
 def test_p3_accepts_one_authorized_t5f_restart(repo: Path) -> None:
-    """An aborted t5f passes P3 only with the authorization file, and only one restart is allowed.
+    """An aborted t5f stage passes P3 only with the authorization file.
 
-    Reference: stage logs written by hand in the tool's format (AM-44 rule:
-    one authorized restart, a second failure closes the stage).
+    Only one restart is allowed. Reference: stage logs written by hand in the
+    format of the tool. The rule allows one authorized restart, and a second
+    failure closes the stage.
     """
     root = repo / "runs"
     frozen = json.loads((repo / tool.FROZEN_RELATIVE).read_text())

@@ -1,12 +1,25 @@
-"""T5b training stage: tables from the driver's store, matched fits, predictions.
+"""Train the two T5b diagnosis models and write their predictions.
 
-The driver stores per-origin errors and deployable features. This module turns
-them into the T5b response labels (stable failed origins, AM-4), reports the
-class counts per distinct state against the AM-27 minimum, tunes the LPC and
-empirical models with the same learner, grid, folds and rows
-(``diagnosis.fit_matched``), and writes each origin's label and predictions
-beside the cell (``store.write_predictions``, AM-32). Neither model sees
-intervention outcomes as inputs.
+The study design is docs/study/proposal_and_methods_v3.md (v3). See test
+T5b in docs/agent/notes/rq5/plan-t5bde.md, section 2.3. An *origin* is a
+pair (test state, noise draw). For each origin, the driver stores the
+errors and the deployable features. This module makes the T5b response
+labels from them (see ``interventions``). The labeled population is the
+*stable failed origins*: the origins whose blend fails within the window
+and whose response category is stable.
+
+The module then:
+
+* counts the distinct states of each class against the minimum
+  ``MIN_STATES``
+* tunes the LPC model (inputs: the deployable profile of the local
+  predictability conditions) and the empirical model (inputs: the noisy
+  history) with the same learner, grid, folds and rows
+  (``diagnosis.fit_matched``)
+* writes the label and the two predictions of each origin beside the cell
+  (``store.write_predictions``).
+
+Neither model gets an intervention outcome as an input.
 """
 
 from __future__ import annotations
@@ -49,36 +62,50 @@ from lpcstudy.rq5.interventions import (
 from lpcstudy.statistics import MIN_STATES
 
 TRAIN_SEEDS: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(1, 5))
+"""The training seeds DEV-1 to DEV-4."""
 STEPS = 36
+"""Number of stored steps that the tables read."""
 THETA = 0.2
+"""Failure tolerance of the blend (units of sigma_x)."""
 VARIANT = "g2"
-"""PLP condition-2 intervention read here: G2, not validated (AM-42)."""
+"""The PLP intervention of condition 2 that this module reads.
+
+It is candidate G2. That candidate did not pass the validation of the PLP
+intervention.
+"""
 NOISE = 0.01
+"""Noise level of the training cell (fraction of sigma_x)."""
 SIZE = 10_000
+"""Library size of the training cell (points)."""
 MODELS_FILE = "t5b_models.joblib"
+"""Name of the file of the fitted models."""
 CATEGORIES_FILE = "t5b_categories.json"
+"""Name of the file of the categories of each trained system."""
 LENGTHS = ("taps", "base", "full")
+"""History length options of the empirical candidates (``history_features``)."""
 
 
 @dataclass
 class OriginTable:
-    """The T5b table of one seed and system.
+    """Hold the T5b table of one seed and system.
+
+    The shapes use ``n`` states, ``E`` draws and ``W`` history samples.
 
     Attributes
     ----------
     codes : np.ndarray
-        ``(n, E)`` category code of each stable failed origin, else
-        ``NOT_PRIMARY``.
+        Category code of each counted origin, else ``NOT_PRIMARY``,
+        ``(n, E)``. The code is an index into ``CATEGORIES``.
     status : dict[str, int]
-        Counts of failed origins by stability status, and ``failed``/``total``.
-    profile : np.ndarray
-        Deployable profile, ``(n, E, 4)``.
-    history : np.ndarray
-        Noisy history windows, ``(n, E, W)``.
+        Counts of failed origins for each stability status, and the counts
+        ``failed`` and ``total``.
+    profile, history : np.ndarray
+        Deployable profile ``(n, E, 4)`` and noisy history ``(n, E, W)``.
     shared : np.ndarray
-        Residual block and conditions, ``(n, E, 6)``.
+        Residual block, then noise level and log10 library size,
+        ``(n, E, 6)``.
     taps : tuple[int, int]
-        Embedding dimension and delay.
+        Embedding dimension and delay (steps).
     """
 
     codes: np.ndarray
@@ -90,7 +117,7 @@ class OriginTable:
 
     @property
     def primary(self) -> np.ndarray:
-        """Boolean ``(n, E)`` mask of the stable failed origins."""
+        """Return the ``(n, E)`` mask of the counted origins."""
         return self.codes != NOT_PRIMARY
 
 
@@ -104,10 +131,10 @@ def residual_block(
 ) -> np.ndarray:
     """Return the baseline residual features, ``(n, E, 4)``.
 
-    The columns are the first step at which the blend residual crosses
-    ``theta`` (``window + 1`` if it does not), and the log RMS over steps
-    1 to ``window`` of the blend, CP and PLP residuals against the noisy
-    observation.
+    The first column is the first step at which the blend residual is above
+    ``theta``, or ``window + 1`` if it never is in the window. The other
+    three are ``log(RMS + 1e-12)`` of the blend, CP and PLP residuals over
+    steps 1 to ``window``. A residual is against the noisy observation.
     """
     duration, event = realized_policy_horizon(
         weight, cp_err, plp_err, verify_noise, theta
@@ -124,6 +151,7 @@ def residual_block(
 
 
 def _weight(raw: np.ndarray) -> np.ndarray:
+    """Return the stored weight with a step axis, cut to ``STEPS`` steps."""
     return raw[..., None] if raw.ndim == 2 else raw[..., :STEPS]
 
 
@@ -132,13 +160,15 @@ def history_features(
 ) -> np.ndarray:
     """Return the raw-history columns of one length option.
 
-    ``taps`` keeps the D samples at the delay positions, ``base`` the last
-    ``(D - 1) tau + 1`` samples and ``full`` the whole window.
+    ``taps`` is (``D``, ``tau``): embedding dimension and delay (steps).
+    The option ``"taps"`` keeps the ``D`` samples at the delay positions,
+    ``"base"`` the last ``(D - 1) tau + 1`` samples, and ``"full"`` the
+    whole window.
 
     Raises
     ------
     ValueError
-        For an unknown option.
+        If the option is unknown.
     """
     dimension, delay = taps
     width = history.shape[-1]
@@ -159,20 +189,21 @@ def build_table(
     noise: float = NOISE,
     size: int = SIZE,
 ) -> OriginTable:
-    """Build the T5b table of one cell from the driver's store.
+    """Return the T5b table of one cell from the store of the driver.
 
-    Gains are relative reductions of the window loss at windows 24, 30 and 36
-    under the baseline weight (``interventions``). The primary population is
-    the stable failed origins at ``theta``; with ``stable_only`` false it is
-    every failed origin with its point label (secondary analysis a). ``noise``
-    and ``size`` are the cell's condition features.
+    The gains are the relative reductions of the window loss at the windows
+    24, 30 and 36, with the baseline weight (``interventions``). The counted
+    origins are the stable failed origins at ``theta``. If ``stable_only``
+    is False, they are all failed origins, each with its label at the main
+    window (a secondary analysis). ``noise`` and ``size`` are the condition
+    features of the cell. ``variant`` names the PLP intervention.
 
     Raises
     ------
     KeyError
-        If the cell lacks a driver array or the ``taps`` meta entry.
+        If the cell has no driver array or no ``taps`` meta entry.
     ValueError
-        From ``relative_gain`` for a non-positive baseline loss.
+        From ``relative_gain``, for a baseline loss that is not positive.
     """
     data = store.read_deployable(directory)
     meta = store.read_meta(directory)
@@ -223,15 +254,16 @@ def family_features(
     Parameters
     ----------
     table : OriginTable
-        One seed's table.
+        The table of one seed.
     rows : np.ndarray
-        Boolean ``(n, E)`` mask of origins.
+        Mask of the origins, ``(n, E)``.
 
     Returns
     -------
     lpc, empirical : dict
-        Candidate name to ``(rows, p)``. Both share the residual block and
-        the conditions.
+        Candidate name to a matrix ``(r, p)``: ``r`` selected origins,
+        ``p`` features. Both families also get the residual block and the
+        condition features.
     """
     shared = table.shared[rows]
     lpc = {"lpc": np.concatenate([table.profile[rows], shared], axis=1)}
@@ -248,6 +280,14 @@ def family_features(
 def _stack(
     tables: Mapping[str, OriginTable],
 ) -> tuple[dict, dict, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return the counted origins of all tables, one table after another.
+
+    Returns
+    -------
+    tuple
+        The LPC and empirical candidate matrices, then for each row: the
+        category name, the table key, the state index and the table index.
+    """
     lpc: dict[str, list[np.ndarray]] = {}
     emp: dict[str, list[np.ndarray]] = {}
     labels, seeds, states, origins = [], [], [], []
@@ -274,8 +314,8 @@ def _stack(
 def select_categories(counts: Mapping[str, int]) -> tuple[str, ...]:
     """Return the categories with at least ``MIN_STATES`` distinct states.
 
-    The order is that of ``CATEGORIES``. Categories below the minimum are
-    dropped, never merged (AM-42).
+    The order is that of ``CATEGORIES``. A category below the minimum is
+    left out. It is never merged with another category.
     """
     return tuple(c for c in CATEGORIES if counts.get(c, 0) >= MIN_STATES)
 
@@ -283,22 +323,27 @@ def select_categories(counts: Mapping[str, int]) -> tuple[str, ...]:
 def train_system(
     tables: Mapping[str, OriginTable], learner: Learner
 ) -> dict[str, object]:
-    """Tune and refit both families of one system on the training seeds.
+    """Tune and fit again both model families of one system.
 
-    Both families get the same rows, folds (leave-one-seed-out), class
+    Both families get the same rows, folds (leave one seed out), class
     weights, grid and selection metric. The categories are those with at
-    least ``MIN_STATES`` distinct states in the training pool (AM-27, AM-42),
-    never merged; the rows of the others are not used, and their counts are
-    reported. A system with fewer than two categories is not fitted.
+    least ``MIN_STATES`` distinct states in the training pool, never
+    merged. The rows of the other categories are not used, and their counts
+    are reported. A system with fewer than two categories is not fitted.
 
     Returns
     -------
     dict
-        ``distinct_states`` and ``origins`` per class (all four, so the B and
-        C counts are reported), ``categories`` (those used), ``estimable``,
-        and, if estimable, ``fits`` (the two ``MatchedFit``), ``oof`` (the
-        leave-one-seed-out predictions of each seed's primary origins) and
-        report entries.
+        ``distinct_states`` and ``origins`` of each of the four classes,
+        ``categories`` (those used), ``status`` and ``estimable``. If the
+        system is estimable, also ``fits`` (the two ``MatchedFit``),
+        ``oof`` (the out-of-fold predictions of the counted origins of each
+        seed), ``lpc_cv``, ``emp_cv``, ``oof_f1`` and ``unpredicted``.
+
+    Raises
+    ------
+    ValueError
+        If the two families trained on different rows.
     """
     lpc, emp, y, seeds, states, order = _stack(tables)
     counts = distinct_states(y, states, order)
@@ -342,6 +387,7 @@ def train_system(
 
 
 def _summary(fit: MatchedFit) -> dict[str, object]:
+    """Return the report entries of one fit: choice, grid size and score."""
     return {
         "selected": fit.name,
         "setting": fit.setting.name,
@@ -359,6 +405,11 @@ def _refit(
     learner: Learner,
     categories: Sequence[str] = CATEGORIES,
 ) -> np.ndarray:
+    """Return the predictions on the ``test`` rows of a fit on the others.
+
+    The fit uses the candidate and the setting of ``fit``, with class
+    weights over ``categories``.
+    """
     model = make_estimator("classifier", fit.setting, learner.seed, 1)
     model.fit(matrix[~test], y[~test], sample_weight=_class_weights(y[~test], categories))
     return model.predict(matrix[test])
@@ -371,13 +422,18 @@ def write_cell_predictions(
     predictions: tuple[np.ndarray, np.ndarray] | None = None,
     categories: Sequence[str] = CATEGORIES,
 ) -> None:
-    """Write a cell's labels and both models' predictions, once (AM-32).
+    """Write the labels and the predictions of both models for one cell.
 
-    Arrays are ``(n, E)`` category codes. The label array keeps every stable
-    failed origin, so the counts of the dropped categories stay readable;
-    the prediction arrays are ``NOT_PRIMARY`` off the origins whose category
-    is in ``categories`` (AM-42). With ``predictions`` (those rows in
-    row-major order) the models are not called.
+    Each array holds ``(n, E)`` category codes. The label array keeps every
+    counted origin, so the counts of the left-out categories stay readable.
+    The prediction arrays are ``NOT_PRIMARY`` except at the origins with a
+    category in ``categories``. If ``predictions`` is given (those rows in
+    row-major order), the models are not called.
+
+    Raises
+    ------
+    FileExistsError
+        If the cell already has a predictions file.
     """
     rows = table.primary & np.isin(
         table.codes, np.searchsorted(np.asarray(CATEGORIES), list(categories))
@@ -399,7 +455,7 @@ def write_cell_predictions(
 def tables_for(
     root: Path, seeds: Sequence[str], system: str, cell: str
 ) -> dict[str, OriginTable]:
-    """Build the table of each seed for one system."""
+    """Return the table of each seed for one system at the cell ``cell``."""
     return {
         seed: build_table(store.cell_directory(root, seed, system, cell))
         for seed in seeds
@@ -411,7 +467,10 @@ def save_models(
     fits: Mapping[str, tuple[MatchedFit, MatchedFit]],
     categories: Mapping[str, Sequence[str]] | None = None,
 ) -> None:
-    """Write the fitted models and the categories of every estimable system."""
+    """Write the fitted models and the categories of each estimable system.
+
+    Without ``categories``, every system gets all of ``CATEGORIES``.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     joblib.dump(dict(fits), directory / MODELS_FILE)
     used = {
@@ -421,7 +480,7 @@ def save_models(
 
 
 def load_categories(directory: Path) -> dict[str, tuple[str, ...]]:
-    """Read the categories each system was trained on (AM-42)."""
+    """Return the categories of each trained system, or {} with no file."""
     path = directory / CATEGORIES_FILE
     if not path.exists():
         return {}
@@ -430,7 +489,10 @@ def load_categories(directory: Path) -> dict[str, tuple[str, ...]]:
 
 
 def load_models(directory: Path) -> dict[str, tuple[MatchedFit, MatchedFit]]:
-    """Read the models saved by ``save_models`` (a local, trusted file)."""
+    """Return the models of ``save_models``.
+
+    The file is local and trusted, so ``joblib.load`` is safe here.
+    """
     return joblib.load(directory / MODELS_FILE)
 
 
@@ -442,18 +504,20 @@ def refit_predictions(
     learner: Learner,
     held_tables: Sequence[OriginTable],
 ) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Predict held-out origins with the four leave-one-training-seed-out refits.
+    """Predict the held-out origins with four refits, each without one seed.
 
-    Each refit drops one of ``TRAIN_SEEDS`` and refits both families on the
-    other three, with the selected candidate and setting of ``fits`` kept
-    fixed (AM-10, AM-43). The held-out primary origins are those of
-    ``write_cell_predictions``: ``table.primary`` in ``categories``, in
-    row-major order, tables concatenated in the order given.
+    Each refit leaves out one of ``TRAIN_SEEDS`` and fits both families on
+    the other three. The candidate and the setting of ``fits`` stay fixed.
+    ``diagnosis`` reads the range of the refit results for the qualifier
+    "not replicated across training seeds". The held-out origins are those
+    of ``write_cell_predictions``: counted, with a category in
+    ``categories``, in row-major order, and the tables one after another in
+    the given order.
 
     Returns
     -------
     list[tuple[np.ndarray, np.ndarray]]
-        One ``(LPC, empirical)`` pair of predicted category names per refit.
+        One pair (LPC, empirical) of predicted category names per refit.
     """
     cell = CellSpec(system, NOISE, SIZE).label
     lpc, emp, y, seeds, _, _ = _stack(tables_for(root, TRAIN_SEEDS, system, cell))
@@ -489,11 +553,19 @@ def refit_predictions(
 def run_train(
     spec: RQ5Spec, root: Path, out_dir: Path, learner: Learner, seed_id: str
 ) -> dict[str, object]:
-    """Train every system of ``spec`` on ``TRAIN_SEEDS`` and write the outputs.
+    """Train each system of ``spec`` on ``TRAIN_SEEDS`` and write the output.
 
-    Each seed goes through ``guard.resolve_seed``. Writes the out-of-fold
-    predictions of each training cell, ``t5b_models.joblib`` and
-    ``t5b_train.json``; a second call raises ``FileExistsError``.
+    Each seed goes through ``guard.resolve_seed``. The function writes the
+    out-of-fold predictions of each training cell, ``t5b_models.joblib``,
+    ``t5b_categories.json`` and ``t5b_train.json``.
+
+    Raises
+    ------
+    FileExistsError
+        If a training cell of an estimable system already has predictions,
+        for example in a second call.
+    guard.RQ5Refusal
+        If a training seed is not available to RQ5 code.
     """
     for seed in TRAIN_SEEDS:
         resolve_seed(seed)
@@ -527,17 +599,22 @@ def run_train(
 def predict_heldout(
     spec: RQ5Spec, root: Path, out_dir: Path, seeds: Sequence[str]
 ) -> int:
-    """Write predictions of every held-out cell of a trained system.
+    """Write the predictions of each held-out cell of a trained system.
 
-    Returns the number of cells written; a cell with predictions is not
-    rewritten. Systems absent from an existing models file are skipped
-    (reported by the analysis as "no trained model").
+    A cell that already has predictions is skipped. A system that is not in
+    the models file is skipped, and the analysis reports it as "no trained
+    model".
+
+    Returns
+    -------
+    int
+        Number of cells written.
 
     Raises
     ------
     FileNotFoundError
-        If the models file or the categories file is missing: a wrong
-        ``out_dir`` must stop the run, not read as "not estimable" (AM-43).
+        If the models file or the categories file is missing. A wrong
+        ``out_dir`` stops the run, so it cannot read as "not estimable".
     """
     for name in (MODELS_FILE, CATEGORIES_FILE):
         if not (out_dir / name).exists():

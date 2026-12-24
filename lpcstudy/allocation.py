@@ -1,27 +1,28 @@
-"""Allocation rules A0-A5: how much weight to put on each forecaster.
+"""Compute the allocation rules A0 to A5, the weights on the two forecasters.
 
-The study blends two forecasts: CP (the analog forecaster, which copies the
-future of the most similar past state) and PLP (the physics forecaster, which
-estimates the current state and runs the model forward). A blend is
-``w * CP + (1 - w) * PLP``, and an *allocation rule* chooses the weight ``w``
-for each state and each forecast horizon (steps ahead). Every rule here
-returns weights of shape ``(n, E, nH)``: ``n`` states, ``E`` evaluation
+The study design is docs/study/proposal_and_methods_v3.md (v3). *CP*, the
+analog forecaster (context parroting), copies the future of the nearest past
+delay vector. *PLP*, the physics-based forecaster (latent-state
+propagation), estimates the hidden state, then integrates the known
+equations. A blend is ``w * CP + (1 - w) * PLP``. An *allocation rule* gives
+the weight ``w`` on CP for each state and each horizon (steps ahead). The
+weights have the shape ``(n, E, nH)``, with ``n`` states, ``E`` evaluation
 draws and ``nH`` horizons.
 
 The rules are A0 (CP alone), A1 (PLP alone), A2 (one global weight), A3 (a
-learned error predictor), A4 (the closed-form weight built from the four
-local predictability conditions) and A5 (a few regimes found by a decision
-tree). The oracle rules A4o and A* use quantities that a real forecaster
-could not know, so they only serve as references.
+learned error predictor), A4 (the closed-form weight from the four local
+predictability conditions) and A5 (a few regimes from a decision tree).
+*Oracle* values use the true state. *Deployable* values use only the
+observations. The oracle rules A4o and A* are references only.
 
-Leakage rule L2: oracle quantities (computed from the true state) are used
-only as training targets on the construction and calibration splits. At
-evaluation time A0-A5 see only deployable information.
+Leakage rule (Methods v2, section M8): oracle values are training targets
+only, on the construction and calibration splits. At evaluation, A0 to A5
+use only deployable values.
 
-This module is fed by ``ensemble`` (moments and evaluation draws) and
-``oracle`` (the exact optimal weights), and is called by ``pipeline`` (which
-fits and scores the rules) and ``analysis`` (which tests the hypotheses).
-Read ``ensemble`` and ``oracle`` first for the meaning of the moments.
+The inputs come from ``ensemble`` (moments, evaluation draws) and
+``oracle`` (the exact best weights). ``pipeline`` fits and scores the
+rules, and ``analysis`` tests the hypotheses. The moments are defined in
+``ensemble`` and ``oracle``.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from .oracle import (
 from .provenance import index_digest
 from .statistics import kaplan_meier
 
+# Display label of each allocation rule, by rule ID.
 RULE_LABELS: dict[str, str] = {
     "A0": "CP alone",
     "A1": "PLP alone",
@@ -63,19 +65,18 @@ def log_scale_fit(
 ) -> tuple[np.ndarray, int, int]:
     """Fit ``seed^2 ~ sum_j c_j columns[j]`` by robust log-scale least squares.
 
-    This is the fit of :class:`SeedProxy` (v3 section 5), for any number of
+    This is the fit of :class:`SeedProxy` (v3, section 5), for any number of
     non-negative terms. The coefficients are ``c = exp(x)``, so they stay
-    positive; ``x`` minimizes the ``soft_l1`` loss of the residuals
-    ``ln(sum_j c_j columns[j]) - ln(seed^2)``, both sides divided by the median
-    of ``seed^2``. The start is the non-negative least squares solution,
-    floored at ``1e-6`` under its logarithm (a starting value, not data
-    handling). With the two columns of a proxy it is the long-standing fit
-    (same operations, so bitwise the same result); with one column it is the
-    refit of a proxy with one term removed (WU-0039b, ablation (a)).
+    positive. The vector ``x`` minimizes the ``soft_l1`` loss of the
+    residuals ``ln(sum_j c_j columns[j]) - ln(seed^2)``. Both sides are
+    divided by the median of ``seed^2``. The start is the non-negative least
+    squares (NNLS) solution, floored at ``1e-6`` under its logarithm. With
+    two columns, the result is bit for bit that of the original proxy fit.
+    With one column, it is the refit of a proxy with one term removed.
 
-    A coefficient whose term the data do not support is driven towards 0,
-    which ``exp(x)`` reaches only in the limit, so it comes out as a small
-    positive number (1e-16 to 1e-7 in WU-0036), not as an exact 0.
+    If the data do not support a term, its coefficient goes toward 0.
+    ``exp(x)`` reaches 0 only in the limit, so the coefficient is a small
+    positive number (1e-16 to 1e-7 in the development runs), not exactly 0.
 
     Parameters
     ----------
@@ -97,6 +98,7 @@ def log_scale_fit(
     log_seed = np.log(seed_sq / scale)
 
     def residual(log_coef: np.ndarray) -> np.ndarray:
+        """Return the log residuals for log coefficients ``log_coef``."""
         return np.log(design @ np.exp(log_coef) + 1e-300) - log_seed
 
     sol = least_squares(residual, start, loss="soft_l1")
@@ -105,41 +107,43 @@ def log_scale_fit(
 
 @dataclass
 class SeedProxy:
-    """A deployable estimate of a "seed" (an error source) from observables.
+    """Hold a deployable estimate of one seed, fitted from observables.
 
-    The seed estimate is ``seed_hat^2 = a f^2 + b g^2``. Here ``f`` is a
-    feature we can compute from data and ``g`` is the scale of the noise
-    floor. The two kinds of seed use different features:
+    A *seed* is a source of forecast error: the *analog seed* of CP or the
+    *estimation seed* of PLP. The estimate is
+    ``seed_hat^2 = a f^2 + b g^2``, with ``f`` a feature from the data and
+    ``g`` the scale of the noise floor. ``FW`` is Mathematical Framework v2,
+    as cited in docs/study/methods_experimental_procedures_v2.md.
 
-    * analog seed: ``f = R nu_hat`` (FW Lemma 1: the distance to the nearest
-      analog in delay space maps to state space through the local
-      conditioning of the delay map) and ``g = rho nu_hat`` (FW eq. 3.1: the
-      floor is proportional to ``rho nu``);
-    * estimation seed: ``f = rho nu_hat`` (the Cramer-Rao floor, the smallest
-      error any unbiased estimator can reach, evaluated at the estimate) and
-      ``g = rho`` (the leftover estimator error).
+    * Analog seed: ``f = R nu_hat`` and ``g = rho nu_hat``. By FW Lemma 1,
+      the local conditioning of the delay map takes the distance ``R`` to the
+      nearest analog into state space. By FW eq. 3.1, the floor is
+      proportional to ``rho nu``.
+    * Estimation seed: ``f = rho nu_hat`` and ``g = rho``. The first term is
+      the Cramer-Rao floor at the estimate, the smallest error of an
+      unbiased estimator. The second is the remaining estimator error.
 
-    Both terms scale with ``rho`` (the noise level), so a proxy fitted at one
-    noise level also applies at another. The coefficients ``(a, b)`` are
-    fitted by least squares on the log scale. The blend weight depends on
-    seed *ratios*, so being accurate in relative terms is what matters. The
-    fit starts from a non-negative least squares solution.
+    Both terms scale with the noise level ``rho``, so a proxy fitted at one
+    noise level applies at another. The blend weight depends on seed ratios,
+    so relative accuracy is what matters. ``log_scale_fit`` gives ``(a, b)``.
+
+    Attributes
+    ----------
+    slope, floor : float
+        Coefficients ``a`` and ``b`` (dimensionless).
+    nfev, status : int or None
+        Function evaluations and termination status of ``least_squares``.
+        Status 1 to 4 means a tolerance was met, 0 the evaluation limit. A
+        changed stopping test can move a coefficient by up to about
+        ``sqrt(ftol)``. These record where the fit stopped and change no
+        coefficient. None for a hand-built proxy.
 
     Notes
     -----
-    Two floors here are not data handling (DEF-0001, WU-0002.11, J): the
-    ``1e-6`` under the logarithm of the starting guess is only an initial
-    value, and the ``1e-300`` inside the residual's logarithm can never bind,
-    because every design row is positive (the floor columns are
-    ``rho^2 nu^2 > 0`` and ``rho^2 > 0``).
-
-    ``nfev`` and ``status`` are the number of function evaluations and the
-    termination status of the ``least_squares`` call (scipy's
-    ``OptimizeResult``; 1 to 4 mean a tolerance was met, 0 means the
-    evaluation limit was hit). They record where the fit stopped (WU-0003.7a:
-    a flipped stopping test moves a coefficient by up to about
-    ``sqrt(ftol)``), change no coefficient, and are ``None`` for a hand-built
-    proxy that was not fitted.
+    Two floors are not data handling. The ``1e-6`` under the logarithm of
+    the start is only an initial value. The ``1e-300`` in the logarithm of
+    the residual cannot bind, because every design row is positive. The
+    floor columns are ``rho^2 nu^2 > 0`` and ``rho^2 > 0``.
     """
 
     slope: float
@@ -159,9 +163,9 @@ class SeedProxy:
         Parameters
         ----------
         feature_sq : np.ndarray
-            Per-state squared feature (median over draws), shape ``(n,)``.
+            Squared feature per state (median over draws), shape ``(n,)``.
         floor_sq : np.ndarray
-            Per-state squared floor scale, shape ``(n,)``.
+            Squared floor scale per state, shape ``(n,)``.
         seed_sq : np.ndarray
             Oracle squared seed per state, shape ``(n,)``.
 
@@ -183,7 +187,7 @@ class SeedProxy:
     def predict(
         self, feature: np.ndarray, floor_scale: np.ndarray | float
     ) -> np.ndarray:
-        """Return the seed estimate for the given feature and floor scale."""
+        """Return the seed estimate for a feature and a floor scale."""
         return np.sqrt(
             self.slope * feature**2 + self.floor * np.square(floor_scale)
         )
@@ -191,7 +195,7 @@ class SeedProxy:
 
 @dataclass
 class ProfileProxies:
-    """The two seed proxies that define the deployable profile.
+    """Hold the two seed proxies that define the deployable profile.
 
     Attributes
     ----------
@@ -199,9 +203,9 @@ class ProfileProxies:
         Proxies of ``epsilon_s`` (the analog seed) and ``delta`` (the
         estimation seed).
     nu_cap : float
-        Winsorization cap of ``nu_hat`` (the 99th percentile on the
-        construction split). Winsorizing means replacing values above the
-        cap by the cap, which guards against rare estimates that did not
+        Winsorization cap of ``nu_hat``: the 99th percentile on the
+        construction split. *Winsorization* replaces each value above the
+        cap with the cap. It guards against rare estimates that did not
         converge.
     """
 
@@ -216,7 +220,11 @@ class ProfileProxies:
         noise: float,
         nu_cap: float,
     ) -> dict[str, np.ndarray]:
-        """Return the features and floor scales of both proxies."""
+        """Return the features and floor scales of both proxies.
+
+        The keys are ``analog_f``, ``analog_g``, ``est_f`` and ``est_g``.
+        ``nu_hat`` is capped at ``nu_cap`` first.
+        """
         nu = np.minimum(nu_hat, nu_cap)
         return {
             "analog_f": distance * nu,
@@ -244,7 +252,7 @@ class ProfileProxies:
         analog_seed, est_seed : np.ndarray
             Oracle seeds per state, shape ``(n,)``.
         noise : float
-            Noise level.
+            Noise level ``rho`` (fraction of sigma_x).
 
         Returns
         -------
@@ -265,7 +273,11 @@ class ProfileProxies:
     def seeds(
         self, ev: EvaluationDraws, noise: float
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Return the deployable ``(eps_hat, delta_hat)``, each ``(n, E)``."""
+        """Return the deployable seeds ``(eps_hat, delta_hat)``.
+
+        Each has the shape ``(n, E)``. ``noise`` is ``rho`` (fraction of
+        sigma_x).
+        """
         f = self.features(ev.distance, ev.est_nu, noise, self.nu_cap)
         return (
             self.analog.predict(f["analog_f"], f["analog_g"]),
@@ -273,6 +285,8 @@ class ProfileProxies:
         )
 
 
+# Constant c added to the noise sensitivity before its logarithm in the
+# profile (dimensionless).
 NOISE_SENS_FLOOR: float = 1e-2
 
 
@@ -284,14 +298,14 @@ def deployable_profile(
 ) -> np.ndarray:
     """Build the deployable four-number LPC profile of each state.
 
-    The profile ``F_hat`` is
-    ``(ln eps_hat/rho, ln delta_hat/rho, Lambda_hat/lambda_max,
-    ln(N_hat + c))``. In words, the four local predictability conditions are
-    recurrence (the analog seed), observability (the estimation seed),
-    dynamical instability (how fast nearby states separate), and the
-    sensitivity of analog retrieval to observation noise. The constant
-    ``c = NOISE_SENS_FLOOR`` keeps the last logarithm finite when retrieval
-    never changes.
+    The *LPC profile* is the deployable profile of the four local
+    predictability conditions: recurrence, observability, instability and
+    noise sensitivity. Here it is ``F_hat = (ln eps_hat/rho,
+    ln delta_hat/rho, Lambda_hat/lambda_max, ln(N_hat + c))``. The terms are
+    the analog seed, the estimation seed, the separation rate of near
+    states, and the sensitivity of analog retrieval to observation noise.
+    The constant ``c = NOISE_SENS_FLOOR`` keeps the last logarithm finite
+    when retrieval never changes.
 
     Parameters
     ----------
@@ -300,7 +314,7 @@ def deployable_profile(
     proxies : ProfileProxies
         Seed proxies.
     noise : float
-        Noise level ``rho``.
+        Noise level ``rho`` (fraction of sigma_x).
     steps_per_lyapunov : int
         Steps per Lyapunov time (``lambda_max = 1 / steps_per_lyapunov`` per
         step).
@@ -308,7 +322,7 @@ def deployable_profile(
     Returns
     -------
     np.ndarray
-        Profile, shape ``(n, E, 4)``.
+        Profile, shape ``(n, E, 4)`` (dimensionless).
     """
     eps_hat, delta_hat = proxies.seeds(ev, noise)
     return np.stack(
@@ -325,8 +339,10 @@ def deployable_profile(
 def closed_form_weight(eps_sq: np.ndarray, delta_sq: np.ndarray) -> np.ndarray:
     """Return the closed-form weight on CP (FW Corollary 1).
 
-    The weight is ``w = delta^2 / (eps^2 + delta^2)``: the more accurate CP
-    is (small ``eps``, the analog seed), the more weight it gets.
+    The weight is ``w = delta^2 / (eps^2 + delta^2)``, with ``eps`` the
+    analog seed and ``delta`` the estimation seed. A smaller ``eps`` gives CP
+    more weight. The denominator is floored at ``1e-300``. The arguments
+    have any common shape.
     """
     return delta_sq / np.maximum(eps_sq + delta_sq, 1e-300)
 
@@ -335,10 +351,10 @@ def closed_form_floor_count(eps_sq: np.ndarray, delta_sq: np.ndarray) -> int:
     """Count the entries where the ``1e-300`` floor of the weight binds.
 
     The floor in :func:`closed_form_weight` binds where
-    ``eps^2 + delta^2 < 1e-300`` (DEF-0001). Under the theory ``eps^2 > 0``
-    (FW Lemma 1), so a nonzero count on oracle seeds (A4o) or on proxies (A4)
-    is a warning sign. A NaN does not count (``NaN < x`` is False); it
-    propagates to the weight instead.
+    ``eps^2 + delta^2 < 1e-300``. The theory gives ``eps^2 > 0`` (FW
+    Lemma 1). Thus a nonzero count on oracle seeds (A4o) or on proxies (A4)
+    is a warning sign. A NaN does not count, because ``NaN < x`` is False.
+    The NaN goes into the weight.
 
     Parameters
     ----------
@@ -356,13 +372,12 @@ def closed_form_floor_count(eps_sq: np.ndarray, delta_sq: np.ndarray) -> int:
 def nu_cap_clip_count(est_nu: np.ndarray, nu_cap: float) -> int:
     """Count the estimates changed by the cap of :class:`ProfileProxies`.
 
-    ``ProfileProxies.features`` takes ``np.minimum(nu_hat, nu_cap)``, which
-    changes exactly the entries with ``nu_hat > nu_cap`` (strictly greater:
-    an entry equal to the cap is not changed). On the construction split the
-    cap is the 99th percentile, so about 1% of the entries are changed by
-    construction (exactly ``ceil(0.01 (N - 1))`` when there are no ties). On
-    other splits the rate is only a diagnostic. The result is reported as
-    ``nu_cap_clips``.
+    ``ProfileProxies.features`` takes ``np.minimum(nu_hat, nu_cap)``. This
+    changes exactly the entries with ``nu_hat > nu_cap``. An entry equal to
+    the cap does not change. On the construction split, the cap is the 99th
+    percentile, so about 1% of the ``N`` entries change. With no ties, the
+    count is exactly ``ceil(0.01 (N - 1))``. On other splits, the rate is
+    only a diagnostic. The output key is ``nu_cap_clips``.
 
     Parameters
     ----------
@@ -384,12 +399,11 @@ def constant_target_count(
 ) -> int:
     """Count the tree targets whose spread is below the ``1e-12`` guard.
 
-    :func:`fit_regime_tree` standardizes each target by ``std + 1e-12``. A
-    constant target (standard deviation 0, or round-off of order 1e-16) is
-    then divided by the guard instead of its spread. This counts the columns
-    (0 to 2) for which the guard is larger than the spread. The targets do
-    not depend on the number of regimes ``K``, so the caller counts once per
-    fit (D7).
+    :func:`fit_regime_tree` divides each target by ``std + 1e-12``. For a
+    constant target (standard deviation 0, or round-off of order 1e-16),
+    the guard is then larger than the spread. This function counts such
+    target columns. The targets do not depend on the number of regimes
+    ``K``, so the caller counts once for each fit.
 
     Parameters
     ----------
@@ -410,9 +424,11 @@ def _pooled_sums(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return ``(sum b, sum c)`` per horizon over a pool of states.
 
-    Here ``b = E[e_P (e_P - e_C)]`` and ``c = E[(e_C - e_P)^2]`` are the
-    per-state moments (the second is the "curvature"). With ``members=None``
-    the pool is every state; otherwise it is the listed state indices.
+    The per-state moments are ``b = E[e_P (e_P - e_C)]`` and the curvature
+    ``c = E[(e_C - e_P)^2]`` (squared error units). ``e_C`` and ``e_P`` are
+    the CP and PLP forecast errors against the noise-free truth. ``E`` is
+    the mean over the noise draws of a state. With ``members=None``, the
+    pool is every state. Otherwise it is the listed state indices.
     """
     rows = slice(None) if members is None else np.asarray(members)
     numerator = np.sum((moments.sq_plp - moments.cross)[rows], axis=0)
@@ -425,15 +441,15 @@ def pooled_floor_count(
 ) -> int:
     """Count horizons where a pooled curvature is below the ``1e-300`` floor.
 
-    This applies to A2 (:func:`global_weight`, all states) and to the regime
-    weights (:func:`regime_weight`, the given members). The denominator is
-    ``sum_i c_i`` per horizon, the same expression those functions use.
-    The pooled weight divides by that sum, so a sum below the floor would
-    leave the weight undefined at that horizon. No per-state lower bound on
-    ``c_i`` is claimed: a bound such as ``c_i >= rho^2 / k`` needs the
-    expectation to include the library noise, a hypothesis not established
-    here, and the smallest per-state curvature in the DEV-2 prototype data
-    is ``0.012 rho^2`` (DEF-0030). A nonzero count is a warning sign.
+    The count applies to A2 (:func:`global_weight`, all states) and to the
+    regime weights (:func:`regime_weight`, the given members). The
+    denominator is ``sum_i c_i`` per horizon, as in those functions. The
+    pooled weight divides by that sum. A sum below the floor leaves the
+    weight undefined at that horizon. No per-state lower bound on ``c_i`` is
+    claimed. A bound such as ``c_i >= rho^2 / k`` needs the expectation to
+    include the library noise, and that hypothesis is not established. The
+    smallest per-state curvature in the DEV-2 prototype data is
+    ``0.012 rho^2``. A nonzero count is a warning sign.
 
     Parameters
     ----------
@@ -453,19 +469,26 @@ def pooled_floor_count(
 
 @dataclass
 class ErrorPredictor:
-    """A3, the Heuer-inspired allocator: learned error sizes of each forecaster.
+    """Hold A3, the Heuer-inspired allocator of learned forecast errors.
 
-    Heuer et al. (2026) give the machine-learning component a second output
-    that predicts its own loss, and they blend the ML and physics forecasts
-    with a ramp on that predicted error. With two forecasters, the adaptation
-    here predicts ``log e^2`` (the log of the squared error) for both CP and
-    PLP from the raw delay vector, and combines them by inverse expected
-    squared error, ``w = e_P^2 / (e_C^2 + e_P^2)``. This is Bates-Granger
-    weighting with learned, state-dependent error variances.
+    Heuer et al. (2026) give the machine-learning (ML) part a second output
+    that predicts its own loss. They blend the ML and physics forecasts with
+    a ramp on that predicted error. The adaptation here predicts the log
+    squared error ``log e^2`` of CP and of PLP from the raw delay vector. It
+    combines them by inverse expected squared error,
+    ``w = e_P^2 / (e_C^2 + e_P^2)``. This is Bates-Granger weighting with
+    learned error variances that change with the state.
 
     ``weights`` clips the log ratio of the two predicted errors to ``+-50``
-    before ``exp``. That is an overflow guard which changes the weight by less
-    than ``2e-22``, so it is not counted (DEF-0001, WU-0002.11, J).
+    before ``exp``. This overflow guard changes the weight by less than
+    ``2e-22``, so it is not counted.
+
+    Attributes
+    ----------
+    network : TrainedNetwork
+        Network that predicts ``log e^2`` of CP, then of PLP, at ``grid``.
+    grid : np.ndarray
+        Horizons of the network outputs (steps).
     """
 
     network: TrainedNetwork
@@ -483,18 +506,21 @@ class ErrorPredictor:
         epochs: int,
         rng: np.random.Generator,
     ) -> "ErrorPredictor":
-        """Train on construction states and their retained oracle draws.
+        """Train on the construction states and their kept oracle draws.
 
         Parameters
         ----------
         inputs : np.ndarray
-            Noisy delay vectors, shape ``(n, K, D)``.
+            Noisy delay vectors, shape ``(n, K, D)``, with ``K`` draws and
+            delay dimension ``D``.
         cp_err, plp_err : np.ndarray
-            Realized errors at ``grid``, shape ``(n, K, nG)``.
+            Realized errors at ``grid``, shape ``(n, K, nG)``, with ``nG``
+            grid horizons.
         grid : np.ndarray
-            Horizons of the network outputs.
+            Horizons of the network outputs (steps).
         noise : float
-            Noise level (it sets the log floor ``(0.1 rho)^2``).
+            Noise level ``rho`` (fraction of sigma_x). It sets the floor
+            ``(0.1 rho)^2`` under the logarithm.
         width : int
             Hidden width of the network.
         epochs : int
@@ -502,7 +528,7 @@ class ErrorPredictor:
         rng : np.random.Generator
             Randomness for the network (see ``networks.train_mlp``). The
             caller builds it from ``make_rng(seed, system, embed_dim,
-            "allocator")``. Needs owner review before freeze.
+            "allocator")``. The owner is to review this before the freeze.
 
         Returns
         -------
@@ -523,7 +549,10 @@ class ErrorPredictor:
         return cls(network=net, grid=np.asarray(grid))
 
     def weights(self, inputs: np.ndarray, horizons: np.ndarray) -> np.ndarray:
-        """Return the weights on CP at ``horizons`` for inputs ``(n, E, D)``."""
+        """Return the weights on CP at ``horizons`` for inputs ``(n, E, D)``.
+
+        The result has the shape ``(n, E, len(horizons))``.
+        """
         pred = np.asarray(
             self.network.predict(inputs.reshape(-1, inputs.shape[-1]))
         )
@@ -531,6 +560,7 @@ class ErrorPredictor:
         log_cp, log_plp = pred[:, :n_grid], pred[:, n_grid:]
 
         def interp(logs: np.ndarray) -> np.ndarray:
+            """Interpolate each row from ``grid`` to ``horizons``."""
             return np.stack(
                 [np.interp(horizons, self.grid, row) for row in logs]
             )
@@ -543,16 +573,20 @@ class ErrorPredictor:
 def _pooled_weight(
     moments: EnsembleMoments, members: np.ndarray | None = None
 ) -> np.ndarray:
-    """Return the clipped pooled minimizer ``clip(sum b / sum c, 0, 1)``."""
+    """Return the clipped pooled minimizer ``clip(sum b / sum c, 0, 1)``.
+
+    The denominator is floored at ``1e-300``. ``b`` and ``c`` are as in
+    ``_pooled_sums``.
+    """
     numerator, denominator = _pooled_sums(moments, members)
     return np.clip(numerator / np.maximum(denominator, 1e-300), 0.0, 1.0)
 
 
 def global_weight(moments: EnsembleMoments) -> np.ndarray:
-    """A2: the single weight that minimizes the pooled error, per horizon.
+    """Return A2, the one weight that minimizes the pooled error, per horizon.
 
-    The result has shape ``(nH,)``: one weight for every state, chosen
-    separately at each horizon.
+    The result has the shape ``(nH,)``: one weight for all states at each
+    horizon (dimensionless).
     """
     return _pooled_weight(moments)
 
@@ -560,11 +594,12 @@ def global_weight(moments: EnsembleMoments) -> np.ndarray:
 def state_horizon_target(
     moments: EnsembleMoments, noise: float, theta: float
 ) -> np.ndarray:
-    """Return the oracle hybrid's characteristic horizon (steps) per state.
+    """Return the characteristic horizon of the oracle blend per state.
 
-    The characteristic horizon is the first horizon at which the error of the
-    best possible blend exceeds the tolerance ``theta``. It is censored at
-    ``H_max`` (the largest horizon) when the tolerance is never exceeded.
+    The *characteristic horizon* is the first horizon (steps) at which the
+    error of the best blend exceeds the tolerance ``theta``. If the error
+    never exceeds it, the horizon is *censored* at the largest horizon
+    ``H_max``. ``noise`` is ``rho`` (fraction of sigma_x).
     """
     mse = hybrid_mse(moments, oracle_weight(moments))
     horizon, _ = characteristic_horizon(mse, moments.horizons, noise, theta)
@@ -573,10 +608,10 @@ def state_horizon_target(
 
 @dataclass
 class RegimeMap:
-    """A5: a regression tree that sorts profiles into regimes.
+    """Hold A5, a regression tree that puts profiles into regimes.
 
-    The map goes ``F_hat -> k -> (w_k(H), T_k)``: a profile is assigned to a
-    regime ``k``, and each regime has one weight per horizon and one median
+    The map is ``F_hat -> k -> (w_k(H), T_k)``. Each profile goes to one
+    regime ``k``. Each regime has one weight per horizon and one median
     horizon.
 
     Attributes
@@ -584,22 +619,22 @@ class RegimeMap:
     tree : DecisionTreeRegressor
         Tree fitted on the construction split.
     leaf_ids : np.ndarray
-        Leaf node ids; regime ``k`` is ``leaf_ids[k]``.
+        Leaf node IDs. Regime ``k`` is leaf ``leaf_ids[k]``.
     weights : np.ndarray
-        Optimal regime weights, shape ``(K, nH)``, from the calibration split
-        (Theorem P3(a)).
+        Best regime weights from the calibration split, shape ``(K, nH)``
+        (Theorem P3(a), proposal_and_methods_v3.md).
     horizons_km : np.ndarray
-        Kaplan-Meier median horizon per regime (steps; ``nan`` if the median
-        is not reached).
+        Kaplan-Meier median horizon per regime (steps). NaN if the median is
+        not reached.
     empty : np.ndarray or None
-        Boolean ``(K,)``. True where regime ``k`` had no calibration (state,
-        draw), so its weights are the ``fallback`` row (A2) and its
-        Kaplan-Meier horizon is NaN (``empty_regime_fallback``). ``None`` for
+        Boolean, shape ``(K,)``. True where regime ``k`` had no calibration
+        (state, draw). Its weights are then the ``fallback`` row (A2) and its
+        Kaplan-Meier horizon is NaN (``empty_regime_fallback``). None for
         hand-built maps.
     pooled_curvature_floor : int
-        Number of (regime, horizon) pools whose summed curvature was below the
-        ``1e-300`` floor of :func:`regime_weight` (a warning sign; 0 for
-        hand-built maps).
+        Number of (regime, horizon) pools whose summed curvature was below
+        the ``1e-300`` floor of :func:`regime_weight`. A nonzero value is a
+        warning sign. 0 for hand-built maps.
     """
 
     tree: DecisionTreeRegressor
@@ -615,7 +650,10 @@ class RegimeMap:
         return len(self.leaf_ids)
 
     def assign(self, profile: np.ndarray) -> np.ndarray:
-        """Return the regime index for profiles of shape ``(..., 3)``."""
+        """Return the regime index for profiles of shape ``(..., p)``.
+
+        ``p`` is the number of profile columns that the tree was fitted on.
+        """
         leaves = self.tree.apply(profile.reshape(-1, profile.shape[-1]))
         return np.searchsorted(self.leaf_ids, leaves).reshape(
             profile.shape[:-1]
@@ -624,14 +662,14 @@ class RegimeMap:
     def leaf_digest(self, *profiles: np.ndarray) -> str:
         """Return a SHA-256 fingerprint of the leaf of every (state, draw).
 
-        The leaf ids are ``tree.apply`` of each array (``(n, E, p)`` is
-        flattened to ``(n E, p)`` in C order), concatenated in the order given
-        and hashed by :func:`lpcstudy.provenance.index_digest` as int64. A
-        change of one state's leaf, or of the order of the arrays, changes the
-        digest. It only reads the fitted tree: no random number, and no change
-        to the tree or the profiles (WU-0003.7a; it records the A5 leaf
-        membership of the calibration and test states so two runs can be
-        compared).
+        The leaf IDs are ``tree.apply`` of each array, with ``(n, E, p)``
+        flattened to ``(n E, p)`` in C order. They are joined in the given
+        order and hashed as int64 by :func:`lpcstudy.provenance.index_digest`.
+        A change of the leaf of one state, or of the array order, changes the
+        digest. The function only reads the fitted tree. It uses no random
+        number and changes neither the tree nor the profiles. It records the
+        A5 leaf membership of the calibration and test states, so two runs
+        can be compared.
 
         Parameters
         ----------
@@ -657,27 +695,28 @@ def fit_regime_tree(
 ) -> DecisionTreeRegressor:
     """Fit a two-output CART tree on the deployable profile.
 
-    CART is a decision tree that splits the profile space greedily. The tree
-    is fitted on the construction split only.
+    A classification and regression tree (CART) splits the profile space
+    greedily. The fit uses only the construction split.
 
     Parameters
     ----------
     profile : np.ndarray
         Profiles, shape ``(n, E, p)``.
     w_target : np.ndarray
-        State-optimal weight at ``H_ref`` per state, shape ``(n,)``.
+        Best weight of each state at the reference horizon ``H_ref``, shape
+        ``(n,)`` (dimensionless).
     log_t_target : np.ndarray
         Log characteristic horizon per state, shape ``(n,)``.
     n_regimes : int
         Number of leaves ``K``.
     seed : int
-        Study seed (the tree's own seed is derived from it).
+        Study seed. The seed of the tree comes from it.
 
     Returns
     -------
     DecisionTreeRegressor
-        The fitted tree. Both targets are standardized so that they count
-        equally.
+        The fitted tree. Both targets are standardized, so they have equal
+        importance.
     """
     n_states, n_draws, _ = profile.shape
     targets = np.column_stack([w_target, log_t_target])
@@ -695,22 +734,22 @@ def fit_regime_tree(
 
 
 def regime_weight(moments: EnsembleMoments, members: np.ndarray) -> np.ndarray:
-    """Return the optimal common weight of a regime, per horizon.
+    """Return the best common weight of a regime, per horizon.
 
-    This is Theorem P3(a). The mean excess error over the members is
-    ``sum_i c_i (w - u_i)^2 / n + const``, a strictly convex quadratic in
-    ``w`` whose vertex is ``sum_i c_i u_i / sum_i c_i``, built from the
-    *unclipped* per-state optima ``u_i = b_i / c_i``. Its minimizer on
-    ``[0, 1]`` is the projection of the vertex: sum first, then clip,
-    ``w_S = clip(sum_i b_i / sum_i c_i, 0, 1)``, with
-    ``b_i = E[e_P (e_P - e_C)]`` and ``c_i = E[(e_C - e_P)^2]`` for state
-    ``i``. Averaging the already-clipped ``w*_i`` weighted by ``c_i`` would
-    give a different, wrong answer (DEF-0003).
+    This is Theorem P3(a), proposal_and_methods_v3.md. The mean excess error
+    over the members is ``sum_i c_i (w - u_i)^2 / n + const``. It is a
+    strictly convex quadratic in ``w``, with ``b_i`` and ``c_i`` as in
+    ``_pooled_sums`` and the unclipped optima ``u_i = b_i / c_i``. Its vertex
+    is ``sum_i c_i u_i / sum_i c_i``. The minimizer on ``[0, 1]`` is the
+    clipped vertex, ``w_S = clip(sum_i b_i / sum_i c_i, 0, 1)``: sum first,
+    then clip. A ``c_i``-weighted mean of the clipped ``w*_i`` gives a
+    different, wrong answer.
 
-    The denominator keeps the ``1e-300`` floor of ``oracle_weight``. It
-    cannot bind under P1(a), where ``c >= rho^2 / k``. The function
-    ``pooled_floor_count`` counts the pools where it would bind, reported as
-    ``pooled_curvature_floor`` in the ``fitting`` block of ``handling``.
+    The denominator keeps the ``1e-300`` floor of ``oracle_weight``. No
+    per-state lower bound on ``c_i`` is claimed (see ``pooled_floor_count``).
+    ``pooled_floor_count`` counts the pools where the floor binds. The output
+    key is ``pooled_curvature_floor`` in the ``fitting`` block of
+    ``handling``.
 
     Parameters
     ----------
@@ -723,7 +762,7 @@ def regime_weight(moments: EnsembleMoments, members: np.ndarray) -> np.ndarray:
     Returns
     -------
     np.ndarray
-        Weights, shape ``(nH,)``.
+        Weights, shape ``(nH,)`` (dimensionless).
 
     Raises
     ------
@@ -746,39 +785,40 @@ def calibrate_regimes(
 ) -> RegimeMap:
     """Compute the weight and median horizon of each regime on calibration.
 
-    The weight of each regime is optimal for it (Theorem P3(a)), and its
-    median horizon comes from a Kaplan-Meier estimate (a standard way to
-    handle runs that never reach the tolerance, which are "censored").
+    The weight of each regime is its best weight (Theorem P3(a)). The median
+    horizon comes from a Kaplan-Meier estimate. That estimate handles
+    *censored* runs: runs that are still accurate at the cutoff.
 
     Parameters
     ----------
     tree : DecisionTreeRegressor
         Fitted tree.
     profile : np.ndarray
-        Calibration profiles, shape ``(n, E, 3)``.
+        Calibration profiles, shape ``(n, E, p)``, with ``p`` the number of
+        profile columns of the tree.
     moments : EnsembleMoments
-        Calibration oracle moments (horizons must match ``ev.horizons``).
+        Calibration oracle moments. Their horizons are ``ev.horizons``.
     ev : EvaluationDraws
-        Calibration evaluation draws (used for the realized horizons).
+        Calibration evaluation draws, for the realized horizons.
     theta : float
-        Tolerance for regime horizons.
+        Error tolerance of the regime horizons.
     fallback : np.ndarray
         Weights, shape ``(nH,)``, for a regime with no calibration states.
 
     Returns
     -------
     RegimeMap
-        The calibrated regime map. ``empty`` marks the regimes that fell back
-        to ``fallback`` (with a NaN Kaplan-Meier horizon), and
+        The calibrated regime map. ``empty`` marks the regimes that use
+        ``fallback``, with a NaN Kaplan-Meier horizon.
         ``pooled_curvature_floor`` counts the floored pools. Neither changes
         a weight.
 
     Notes
     -----
-    The Kaplan-Meier horizon is computed only when the horizons are
-    contiguous from 1. This function sees only the core cells, whose horizons
-    are ``1..H_max`` (``fit_rules``), so the branch always runs here
-    (DEF-0001, WU-0002.11, J: not a silent skip).
+    The Kaplan-Meier horizon is computed only if the horizons are
+    ``1, 2, ...`` with no gap. This function sees only the core cells, whose
+    horizons are ``1..H_max`` (``fit_rules``). Thus the branch always runs
+    here, and no regime is skipped without a report.
     """
     leaf_ids = np.nonzero(tree.tree_.children_left == -1)[0]
     leaves = tree.apply(profile.reshape(-1, profile.shape[-1])).reshape(
@@ -823,32 +863,33 @@ def regime_regret(
 ) -> tuple[float, float]:
     """Return the mean abstraction regret and its ratio to the best single one.
 
-    "Regret" is the extra error caused by using a regime's shared weight
-    instead of the state's own best weight.
+    The *abstraction regret* is the extra error from the common weight of a
+    regime instead of the best weight of the state.
 
     Parameters
     ----------
     regime_map : RegimeMap
         Regime map.
     profile : np.ndarray
-        Profiles, shape ``(n, E, 3)``.
+        Profiles, shape ``(n, E, p)``.
     moments : EnsembleMoments
         Oracle moments of the same states.
     column : int
-        Horizon column.
+        Index of the horizon column.
 
     Returns
     -------
     tuple[float, float]
-        The mean exact excess error ``V(w_k) - V(w*)`` (Theorem P1(a); it
-        equals ``c (w_k - w*)^2`` only for states whose ``w*`` is unclipped),
-        and its ratio to the mean ``min(E e_C^2, E e_P^2)``. The minimum is
-        the definition of the best single forecaster per state, not a guard
-        (DEF-0001, J).
+        The mean exact excess error ``V(w_k) - V(w*)`` (squared error
+        units), Theorem P1(a). It equals ``c (w_k - w*)^2`` only for states
+        whose ``w*`` is not clipped. The second value is its ratio to the
+        mean of ``min(E e_C^2, E e_P^2)`` (dimensionless). The minimum is
+        the definition of the best single forecaster of a state, not a
+        guard.
     """
     regime = regime_map.assign(profile)
     w_k = regime_map.weights[regime, column]  # (n, E)
-    # Only the three second moments enter ``excess_mse``; slice them to one
+    # Only the three second moments enter ``excess_mse``. Slice them to one
     # column.
     one_column = replace(
         moments,
