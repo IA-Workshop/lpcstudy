@@ -7,8 +7,7 @@ paths:
 
 - **Docstring.** Every test's docstring states the behavior it fixes, its **reference**, and the **justification of its tolerance**.
 - **Regression guards.** A test against the code's own earlier output is a regression guard: name it `test_regression_*` and say so. It is not correctness evidence.
-- **Fix the code, not the test.** Never loosen a tolerance, change a reference or skip a test to make it pass. If the test is wrong, record the decision in `docs/agent/records/decisions.md` and keep the original in history (QA.6, PRIME.2).
+- **Fix the code, not the test.** Never loosen a tolerance, change a reference or skip a test to make it pass. If the test itself is wrong, correct it and say so in the commit message and the pull request.
 - **Statistical tests** use fixed seeds and enough replications that their own Monte Carlo error is below the tolerance. State that error in the test.
-- **Layout and tiers.** `tests/unit/test_<module>.py` mirrors `lpcstudy/<module>.py`. `tests/integration/`, `tests/slow/` and `tests/gpu/` carry their markers from the directory (WU-0010). Place a test by its cost and device, not by convenience.
-- **Once.** Never run a test twice without a change between the runs (DEVELOPMENT_WORKFLOW.md §4.4).
-- **Speed.** Keep each test under 5 s. Slow tests get `@pytest.mark.slow` and a reason.
+- **Layout and tiers.** `tests/unit/test_<module>.py` mirrors `lpcstudy/<module>.py`. The folder sets the tier. A unit test takes at most about 5 s. Longer ones go to `integration` or `slow`.
+- **Smoke runs.** An integration test that only reads a smoke run uses the `shared_smoke` fixture. Do not start another run.

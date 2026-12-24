@@ -21,4 +21,4 @@ argument-hint: "[quantity] [parameter to refine]"
    Compare p with the formal order: 4 for RK4. A mismatch means a bug, or a solution that is not smooth enough, as at Chua's diode breakpoints.
 5. **Stochastic refinement** (draws, samples): report the Monte Carlo standard error at each level and check that it scales as `n^(-1/2)`. The error estimate at the chosen n is the standard error, or a bootstrap half-width for the median or for an interval endpoint.
 6. **Report a table:** level, QoI, difference, observed order or standard error. Add one sentence comparing the final error with the acceptance tolerance or with the sampling uncertainty of the QoI. Numerical error well below the sampling uncertainty is the goal (NVVUQ.9).
-7. **Put the script** in `tools/` or the unit's folder and commit it, so the study can be regenerated (REPRO.10). Run on development seeds only.
+7. **Put the script** in `docs/agent/notes/<date>-<topic>-scripts/` and commit it, so the study can be regenerated (REPRO.10). Run on development seeds only.
