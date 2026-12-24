@@ -478,7 +478,23 @@ def _gain_bound_numbers(r: dict) -> str:
     return (
         f"within bound {_fmt(r['fraction_within_bound'], 3)} "
         f"(n={r['n_states']}{screens}, "
-        f"max gain {_fmt(r['max_gain_lyapunov'], 2)} LT)"
+        f"max gain {_fmt(r['max_gain_lyapunov'], 2)} LT); "
+        f"{_p1_subset_text(r)}"
+    )
+
+
+def _p1_subset_text(r: dict) -> str:
+    """Format the gain bound on the states of Theorem P1(d).
+
+    An older result has no such group, and the text says so.
+    """
+    if "p1_subset" not in r:
+        return "raw covariance>=0 at every horizon: not computed in this run"
+    subset = r["p1_subset"]
+    return (
+        "raw covariance>=0 at every horizon: "
+        f"{_fmt(subset['fraction_within_bound'], 3)} (n={subset['n_states']}; "
+        f"negative at some horizon {subset['n_raw_cross_negative']})"
     )
 
 
@@ -1137,6 +1153,47 @@ def _p2c_lines(results: dict, systems: list[str]) -> list[str]:
         "slack is the round-off bound of the check (κ = 1e-13, τ_N), not a "
         "tolerance fitted to results. N/√B near 0 means the bound is loose "
         "for that state.",
+    ]
+    return lines
+
+
+def _p1d_prime_lines(results: dict, systems: list[str]) -> list[str]:
+    """Return the table that checks the exact gain bound P1(d').
+
+    A system without the block shows "n/a", not a skip. The check has no
+    verdict. A violation shows as a defect.
+    """
+    lines = [
+        "| System | Checked states | Violations | Screened out (envelope "
+        "censored, censored at twice the error, C < 0) | Gain in steps "
+        "(median, max) | Bound in steps (median, max) |",
+        "|---|---|---|---|---|---|",
+    ]
+    for s in systems:
+        block = results["systems"][s].get("verification", {}).get("P1d_prime")
+        if block is None:
+            lines.append(f"| {s} | n/a: no P1(d') result | | | | |")
+            continue
+        found = block["n_violations"]
+        out = block["n_screened_out"]
+        gain, bound = block["gain_steps"], block["bound_steps"]
+        lines.append(
+            f"| {s} | {block['n_checked']} of {block['n_total_states']} | "
+            + (f"{found}" if not found else f"**{found}: DEFECT**")
+            + f" | {out['censored_envelope']}, "
+            f"{out['censored_at_twice_the_error']}, "
+            f"{out['negative_raw_cross']} | "
+            f"{_fmt(gain['median'], 4)}, {_fmt(gain['max'], 4)} | "
+            f"{_fmt(bound['median'], 4)}, {_fmt(bound['max'], 4)} |"
+        )
+    lines += [
+        "",
+        "Verification check, not a hypothesis test, with no verdict. The "
+        "envelope is the smaller of the two expected squared errors. If "
+        "C = E[e_C e_P] is not negative at the step where the envelope "
+        "reaches twice the tolerated squared error, the oracle blend loses "
+        "accuracy no later than that step. This holds exactly, so a "
+        "violation is a code defect.",
     ]
     return lines
 
@@ -2114,6 +2171,10 @@ def write_markdown(results: dict, config: StudyConfig, path: Path) -> None:
         "### Theorem P2(c) bound (verification check, not a hypothesis)",
         "",
         *_p2c_lines(results, systems),
+        "",
+        "### Theorem P1(d') bound (verification check, not a hypothesis)",
+        "",
+        *_p1d_prime_lines(results, systems),
         "",
         "### Levenberg–Marquardt diagnostics "
         "(verification, NVVUQ.10; not a hypothesis)",

@@ -448,6 +448,12 @@ def fake_system(config: StudyConfig, skip: tuple[str, ...] = ()) -> dict:
                 "negative_covariance": 52,
             },
             "max_gain_lyapunov": 1.5,
+            "envelope": {"fraction_within_bound": 0.5, "n_states": 92},
+            "p1_subset": {
+                "fraction_within_bound": 0.96875,
+                "n_states": 32,
+                "n_raw_cross_negative": 61,
+            },
         },
         "H3a": {
             "chosen_K": 3,
@@ -519,24 +525,22 @@ def fake_system(config: StudyConfig, skip: tuple[str, ...] = ()) -> dict:
     return system
 
 
-def test_markdown_lists_the_table_ids_in_order_and_marks_pending_rows(
+def test_markdown_lists_the_table_ids_in_order_and_no_pending_row(
     tmp_path: Path,
 ) -> None:
-    """The verdict table has one row per id, in order; pending rows say so.
+    """The verdict table has one row per id, in order, none pending.
 
     Reference: the 14 rows of the identifier table (the decision-log map, in the
     order of v3 section 2) and the pending markers, written out below. The
     analysis computes H2b, H2e, H3a and H3c, and decides H2d by its interval,
     so none of those rows is pending. Q-N, "how much does N add to the other
     three" (v3 section 2), is an estimate and is not pending. The gain bound
-    stays pending until a gain-bound screen exists. See DEC-0016 O2 (gain-bound
-    row) in docs/agent/records/decisions.md.
+    was the last pending row. The code now computes its P1 subset. See
+    DEC-0040 (gain screen, option C) in docs/agent/records/decisions.md.
 
     The example with no result is H2d: the fake results leave it out, so its row
     reads its criterion with no pending note, its cell "n/a: no result" and its
-    verdict "no result". The row with a result and a pending marker
-    ("(reported)") reads "computed with the v1 statistic until the gain-bound
-    screen row". Exact string checks.
+    verdict "no result". Exact string checks.
     """
     results, config = fake_results("DEV-0")
     system = fake_system(config, skip=("H2d",))
@@ -572,7 +576,7 @@ def test_markdown_lists_the_table_ids_in_order_and_marks_pending_rows(
         row.split(" | ")[0][2:]: "[computed with the v1 statistic until " in row
         for row in rows
     }
-    assert {i for i, m in marked.items() if m} == {"(reported)"}
+    assert not any(marked.values())
     qn = rows[
         ids.index("Q-N")
     ]  # an estimate: read, never PASS or FAIL (v3 section 7)
@@ -589,14 +593,10 @@ def test_markdown_lists_the_table_ids_in_order_and_marks_pending_rows(
     )
     gain = rows[ids.index("(reported)")]
     assert (
-        "[computed with the v1 statistic until the gain-bound screen row "
-        "(amendments note "
-        "section 11; ROADMAP row not yet opened)]" in gain
-    )
-    assert (
         "within bound 0.95 (n=40 of 100; screened out: growth<=0 3, censored "
         "5, "
-        "covariance<0 52, max gain 1.5 LT)" in gain
+        "covariance<0 52, max gain 1.5 LT); raw covariance>=0 at every "
+        "horizon: 0.969 (n=32; negative at some horizon 61)" in gain
     )
     assert (
         "PASS" not in gain
@@ -693,7 +693,8 @@ def test_key_numbers_are_exact_for_every_v3_key() -> None:
         "H2e": "rho=0.01: median change 0.1 [0.05, 0.15]; rho=0.02: median "
         "change n/a n/a: pass",
         "gain_bound": "within bound 0.95 (n=40 of 100; screened out: growth<=0 "
-        "3, censored 5, covariance<0 52, max gain 1.5 LT)",
+        "3, censored 5, covariance<0 52, max gain 1.5 LT); raw covariance>=0 at "
+        "every horizon: 0.969 (n=32; negative at some horizon 61)",
         "H3a": "K=3: largest Holm p 0.004, IQR 0.4 LT: pass",
         "H3b": "Lambda imp: weight 0.1 [0, 0.15], D 0.6 [0.3, 0.8], stability "
         "0.97: pass",
@@ -1501,6 +1502,15 @@ def test_key_numbers_show_inconclusive_h1c_h2c_h2d_with_their_reasons() -> None:
     }
     with pytest.raises(KeyError, match="n_screened_out"):
         _key_number("gain_bound", dict(system, gain_bound=bare))
+    # A result stored before WU-0002.15 has no P1 subset, and the text says so.
+    older = {
+        key: value
+        for key, value in system["gain_bound"].items()
+        if key != "p1_subset"
+    }
+    assert _key_number("gain_bound", dict(system, gain_bound=older)).endswith(
+        "raw covariance>=0 at every horizon: not computed in this run"
+    )
     system["H2d"] = dict(
         system["H2d"], verdict="inconclusive", reason="interval meets band edge"
     )

@@ -25,22 +25,10 @@ the gain bound, it is the sentence after the RQ3 table.
 This module defines no statistic, band, level or verdict rule. It only
 names things. The v2 identifiers and the v1 keys below are historical data
 of the map, not live identifiers of the code. The verdict code reads
-``role``. The report reads ``pending``, which only the gain bound has.
+``role``. The report reads ``pending``, and no row has it now.
 """
 
 from dataclasses import dataclass
-
-GAIN_BOUND_PENDING = (
-    "the gain-bound screen row (amendments note section 11; "
-    "ROADMAP row not yet opened)"
-)
-"""The work that the gain-bound row waits for.
-
-The work is a screen on the raw covariance ``E[e_C e_P] >= 0`` at every
-horizon. It reports the subset and the counts of each screen, with no pass
-or fail bar. ``ROADMAP.md`` now has a row for this work (gain-bound
-screen). The end of that work removes this constant.
-See DEC-0016 O2 (gain-bound row) in docs/agent/records/decisions.md."""
 
 
 @dataclass(frozen=True)
@@ -185,7 +173,6 @@ HYPOTHESIS_TABLE: tuple[Hypothesis, ...] = (
         "The hybrid's horizon gain over the better forecaster is reported "
         "against the P1 bound, "
         "without a pass/fail bar.",
-        (GAIN_BOUND_PENDING,),
     ),
     Hypothesis(
         "H3a",

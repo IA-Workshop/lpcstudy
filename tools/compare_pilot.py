@@ -1869,6 +1869,15 @@ def _build_rules() -> list[Rule]:
     add(
         _rules(
             "new",
+            f"{h2b}/library_change_largest/**",
+            "M3",
+            "M2 section M12",
+            "paired change between the two largest libraries",
+        )
+    )
+    add(
+        _rules(
+            "new",
             f"{h2b}/noise/ci_mc_se/[]",
             "WU-0008.2a",
             "WU-0008",
@@ -2077,6 +2086,15 @@ def _build_rules() -> list[Rule]:
             "WU-0002.9",
             "D-21",
             "screen counts",
+        )
+    )
+    add(
+        _rules(
+            "new",
+            f"{gb}/{{envelope/*,envelope/n_screened_out/*,p1_subset/*}}",
+            "WU-0002.15",
+            "D-21(b), D-21(c)",
+            "envelope horizon gain, and P1 subset",
         )
     )
     # Rules for H3a.

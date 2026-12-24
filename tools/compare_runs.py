@@ -1365,6 +1365,7 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "fixture",
             f"{S}/H2b/library_change_reported/*/level "
+            f"{S}/H2b/library_change_largest/*/*/level "
             f"{S}/H2b/library_curves/*/*/level",
             CONSTANT + "h2.py:h2b_knob_response writes the literal level 0.95",
         )
@@ -1506,6 +1507,16 @@ def _build_tags() -> list[cp.Rule]:
     )
     add(
         _tags(
+            "network",
+            f"{S}/verification/P1d_prime/{{gain_steps,bound_steps}}/median "
+            f"{S}/gain_bound/{{envelope,p1_subset}}/fraction_within_bound",
+            "gain_bound.py:gain_horizon_bound and "
+            "gain_bound.py:p1d_prime_check on the oracle moments of the core "
+            "cell, which include the PLP errors",
+        )
+    )
+    add(
+        _tags(
             "cp",
             f"{S}/verification/P2c/{{fraction_switching_draws,"
             "fraction_violations,population/*,"
@@ -1607,6 +1618,7 @@ def _build_tags() -> list[cp.Rule]:
             f"{S}/H2b/noise/ci_mc_se/[] "
             f"{S}/H2b/library_change/{{ci/[],ci_mc_se/[],mean_change}} "
             f"{S}/H2b/library_change_reported/*/{{ci/[],mean_change}} "
+            f"{S}/H2b/library_change_largest/*/*/{{change,ci/[]}} "
             f"{S}/H2b/library_curves/*/*/{{mean,median,mean_ci/[],"
             f"median_ci/[]}}",
             "h2.py:h2b_knob_response: " + NETWORK_W,
