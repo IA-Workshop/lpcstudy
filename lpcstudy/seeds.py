@@ -53,6 +53,8 @@ SEED_LIMIT = 2**64
 SEED_ID_PATTERN = re.compile(r"DEV-(0|[1-9][0-9]*)")
 # Form of a sealed seed ID: CONF-n, with n >= 1 and no leading zero.
 SEALED_ID_PATTERN = re.compile(r"CONF-[1-9][0-9]*")
+HELD_OUT_IDS = frozenset(f"DEV-{n}" for n in range(10, 15))
+"""RQ5 held-out ids. Only RQ5 code, at its freeze tag, may read them."""
 # Environment variable that holds the confirmatory seed.
 SEED_VARIABLE = "LPC_CONF_SEED"
 # Environment variable that holds the salt of the confirmatory seed.

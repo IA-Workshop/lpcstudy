@@ -990,7 +990,7 @@ def test_split_oracle_profile_is_the_formula_of_its_own_dumped_columns() -> (
     Lambda_bar x 30, ln(N + 0.01))``. Reference: the formula of the plan
     (section 3.1, "exactly as Q-N builds it"), written here from the dumped
     ``eps_s``, ``delta``, ``Lambda_bar``, ``N``, ``meta/core_noise`` and
-    ``meta/steps_per_lyapunov``. It is not ``analysis._oracle_profile``.
+    ``meta/steps_per_lyapunov``. It is not ``records.oracle_profile``.
 
     Tolerance: exact. The four elementwise IEEE operations are the same, on
     the same float64 values. ``0.01`` is the double of

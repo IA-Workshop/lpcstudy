@@ -29,7 +29,7 @@ import pytest
 from lpcstudy.config import SMOKE
 from lpcstudy.ensemble import EvaluationDraws
 from lpcstudy.experiments import _sweep_subset, context_record, fitted_record
-from lpcstudy.pipeline import Cell, SplitData
+from lpcstudy.records import Cell, SplitData
 from unit_helpers import _moments_from_draws
 
 
