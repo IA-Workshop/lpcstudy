@@ -1718,11 +1718,11 @@ def test_segment_specs_and_groups_follow_the_pilot_design() -> None:
     H2b(ii) is the core test rows. H3c is the core oracle and eval on all
     splits.
 
-    Reference: ``config.PILOT`` values and ``pipeline.cell_id`` (the key of
+    Reference: ``config.PILOT`` values and ``handling.cell_id`` (the key of
     ``handling.cells``).
     """
     from lpcstudy.config import PILOT
-    from lpcstudy.pipeline import cell_id
+    from lpcstudy.handling import cell_id
 
     specs = lm.segment_specs(PILOT)
     core = cell_id("base", 0.01, 10_000, True)
@@ -1762,19 +1762,19 @@ def test_segment_specs_and_groups_follow_the_pilot_design() -> None:
 def test_kinds_are_the_pipelines() -> None:
     """``KINDS`` and ``CHUNK_TRAJ`` equal the package's values.
 
-    The tool does not import ``pipeline`` at module level, so a test pins the
+    The tool does not import ``handling`` at module level, so a test pins the
     copies.
     """
     import inspect
-    from lpcstudy import ensemble, pipeline
+    from lpcstudy import ensemble, handling
 
-    assert lm.KINDS == pipeline.KINDS
+    assert lm.KINDS == handling.KINDS
     for function in (ensemble.ensemble_moments, ensemble.evaluation_draws):
         assert (
             inspect.signature(function).parameters["chunk_traj"].default
             == lm.CHUNK_TRAJ
         )
-    assert set(lm.LM_COUNTS) <= set(pipeline.CELL_COUNTERS)
+    assert set(lm.LM_COUNTS) <= set(handling.CELL_COUNTERS)
 
 
 # Refusals, GPU lock and thread environment

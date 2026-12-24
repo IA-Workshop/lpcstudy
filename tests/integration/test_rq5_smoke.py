@@ -36,7 +36,9 @@ import pytest
 
 from lpcstudy.config import SMOKE
 from lpcstudy.ensemble import AnalogLibrary, ensemble_moments
-from lpcstudy.pipeline import Study, fit_rules, rule_weights
+from lpcstudy.pipeline import Study
+from lpcstudy.rules import fit_rules
+from lpcstudy.scoring import rule_weights
 from lpcstudy.rq5.baseline import run_hybrid
 from lpcstudy.rq5.moments import combine_groups, grouped_moments
 from lpcstudy.seeds import with_seed

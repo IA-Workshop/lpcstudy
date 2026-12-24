@@ -168,7 +168,7 @@ It is the dependence model of the study."""
 # Components of a part: the point estimate and the two interval ends.
 COMPONENTS = ("pt", "lo", "hi")
 KINDS = ("oracle", "eval", "check")
-"""Kinds of noise draws, as ``pipeline.KINDS``.
+"""Kinds of noise draws, as ``handling.KINDS``.
 
 A test makes sure that the two are equal, so this tool does not import the
 pipeline here."""
@@ -2238,7 +2238,7 @@ def pooled_summary(
     ``lm_summary`` is ``lpcstudy.estimation.lm_summary``. It is an argument,
     so that this tool imports no jax at module level. The function flattens
     the residual, accepted and late arrays and joins them in the given order,
-    as ``pipeline._lm_arrays`` does.
+    as ``handling._lm_arrays`` does.
     """
     first = segments[0]
     joined = [
@@ -2780,7 +2780,7 @@ def segment_specs(cfg) -> list[Spec]:
     """
     # Import here, as the other lpcstudy imports of this tool that need jax.
     from lpcstudy.data import SPLITS
-    from lpcstudy.pipeline import cell_id
+    from lpcstudy.handling import cell_id
 
     core_id = cell_id("base", cfg.core_noise, cfg.core_library, True)
     specs = [

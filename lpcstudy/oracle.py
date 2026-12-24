@@ -393,7 +393,7 @@ def excess_mse(moments: EnsembleMoments, weight: np.ndarray) -> np.ndarray:
     The theorem needs ``kappa > 0`` (``kappa >= rho^2 / k``). This function
     does not filter a curvature that is not positive or not finite. The
     entries with ``kappa < 1e-300`` are counted as ``curvature_floor`` in
-    ``handling`` (``pipeline.moment_counters``).
+    ``handling`` (``handling.moment_counters``).
 
     Parameters
     ----------

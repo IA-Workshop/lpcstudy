@@ -28,12 +28,9 @@ from lpcstudy.config import StudyConfig
 from lpcstudy.data import make_rng
 from lpcstudy.ensemble import EvaluationDraws
 from lpcstudy.oracle import curvature, oracle_weight
-from lpcstudy.pipeline import (
-    SplitData,
-    _choose_regimes,
-    choose_regime_count,
-    score_rules,
-)
+from lpcstudy.records import SplitData
+from lpcstudy.rules import _choose_regimes, choose_regime_count
+from lpcstudy.scoring import score_rules
 from unit_helpers import moments_from_triples, realizable_triples
 
 
@@ -253,7 +250,7 @@ def test_concat_moments_stacks_the_correlation_fields_and_refuses_a_mixture() ->
     """
     import dataclasses
 
-    from lpcstudy.pipeline import _concat_moments
+    from lpcstudy.rules import _concat_moments
     from unit_helpers import _moments_from_draws
 
     rng = np.random.default_rng(6)
@@ -296,7 +293,7 @@ def test_concat_carries_handled_and_sums_entry_totals() -> None:
     """
     import dataclasses
 
-    from lpcstudy.pipeline import _concat_evals, _concat_moments
+    from lpcstudy.rules import _concat_evals, _concat_moments
     from unit_helpers import _moments_from_draws
 
     rng = np.random.default_rng(6)
@@ -408,7 +405,7 @@ def test_moment_counters_a4_union_and_h2e_slice() -> None:
     Tolerance: exact integers.
     """
     from lpcstudy.analysis import h2e_noise_matching
-    from lpcstudy.pipeline import moment_counters
+    from lpcstudy.handling import moment_counters
     from lpcstudy.records import Cell
 
     moments = _flag_moments(
@@ -461,7 +458,7 @@ def test_moment_counters_a5_floors_and_bad_input() -> None:
 
     Tolerance: exact integers.
     """
-    from lpcstudy.pipeline import moment_counters
+    from lpcstudy.handling import moment_counters
 
     moments = _flag_moments(4, [], [])
     moments.sq_cp[0, 0], moments.sq_plp[0, 0], moments.cross[0, 0] = (
@@ -501,7 +498,7 @@ def test_fit_counters_sum_by_k_and_chosen() -> None:
     """
     import json
 
-    from lpcstudy.pipeline import fit_counters
+    from lpcstudy.handling import fit_counters
 
     def regime_map(empty: list[bool], pooled: int) -> RegimeMap:
         """Return a regime map with the given empty masks and floor."""
@@ -556,7 +553,7 @@ def test_fit_rules_records_fit_counters(monkeypatch) -> None:
     from dataclasses import replace
     from types import SimpleNamespace
 
-    from lpcstudy import pipeline
+    from lpcstudy import rules as rules_module
     from lpcstudy.ensemble import EvaluationDraws
 
     config = replace(
@@ -608,13 +605,13 @@ def test_fit_rules_records_fit_counters(monkeypatch) -> None:
         },
     )
     monkeypatch.setattr(
-        pipeline,
+        rules_module,
         "ProfileProxies",
         SimpleNamespace(fit=lambda *a, **k: "proxies"),
     )
     allocator_rngs: list = []
     monkeypatch.setattr(
-        pipeline,
+        rules_module,
         "ErrorPredictor",
         SimpleNamespace(
             fit=lambda *a, **k: (allocator_rngs.append(k["rng"]), "predictor")[
@@ -623,12 +620,12 @@ def test_fit_rules_records_fit_counters(monkeypatch) -> None:
         ),
     )
     monkeypatch.setattr(
-        pipeline,
+        rules_module,
         "deployable_profile",
         lambda ev, *a, **k: ev.growth_proxy[..., None],
     )
-    rules = pipeline.fit_rules([cell], config)
-    # the allocator network draws from
+    rules = rules_module.fit_rules([cell], config)
+    # WU-0002.14: the allocator network draws from
     # make_rng(seed, system, embed_dim, "allocator")
     assert len(allocator_rngs) == 1
     assert (
@@ -734,7 +731,8 @@ def test_cell_handling_and_system_assembly_a11(tmp_path) -> None:
     from lpcstudy.ensemble import DRAW_COUNTERS
     from lpcstudy.experiments import run_handling
     from lpcstudy.oracle import StateOracles
-    from lpcstudy.pipeline import ALL_COUNTERS, Study, cell_handling, cell_id
+    from lpcstudy.handling import ALL_COUNTERS, cell_handling, cell_id
+    from lpcstudy.pipeline import Study
 
     n, m_draws, width = 4, 2, len(DRAW_COUNTERS)
     study = Study(StudyConfig(), tmp_path)
@@ -943,7 +941,7 @@ def test_cell_handling_lm_block_hand_values() -> None:
     import json
 
     from lpcstudy.ensemble import DRAW_COUNTERS
-    from lpcstudy.pipeline import cell_handling
+    from lpcstudy.handling import cell_handling
 
     n, width = 4, len(DRAW_COUNTERS)
     clip = {
@@ -1052,7 +1050,7 @@ def test_cell_handling_refuses_moments_without_lm_arrays() -> None:
     Tolerance: exact.
     """
     from lpcstudy.ensemble import DRAW_COUNTERS
-    from lpcstudy.pipeline import cell_handling
+    from lpcstudy.handling import cell_handling
 
     n, width = 4, len(DRAW_COUNTERS)
     clip = {
@@ -1083,7 +1081,7 @@ def test_check_record_lm_block_and_size_check() -> None:
     Tolerance: exact.
     """
     from lpcstudy.ensemble import DRAW_COUNTERS
-    from lpcstudy.pipeline import check_record
+    from lpcstudy.handling import check_record
 
     handled = dict.fromkeys(DRAW_COUNTERS, 0)
     handled["lm_nonfinite_cost"], handled["lm_nonfinite_jacobian"] = 3, 1
@@ -1147,7 +1145,7 @@ def test_concat_stacks_lm_arrays_and_refuses_partial() -> None:
     """
     import dataclasses
 
-    from lpcstudy.pipeline import _concat_evals, _concat_moments
+    from lpcstudy.rules import _concat_evals, _concat_moments
     from unit_helpers import _moments_from_draws
 
     rng = np.random.default_rng(6)

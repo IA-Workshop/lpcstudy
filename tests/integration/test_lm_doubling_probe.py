@@ -164,12 +164,12 @@ def test_pooled_summary_of_the_capture_is_the_pipelines_lm_summary(
 ) -> None:
     """The pooled segments of two splits give the stored ``lm_summary``.
 
-    Reference: ``pipeline.lm_block`` (the function that builds the stored block)
+    Reference: ``handling.lm_block`` (the function that builds the stored block)
     on the moments of the same two splits made by ``ensemble_moments`` with
     new estimators. The comparison is exact (None equal to None included).
     """
     from lpcstudy.estimation import lm_summary
-    from lpcstudy.pipeline import lm_block
+    from lpcstudy.handling import lm_block
 
     config, study, ctx, setup, library = world
     horizons = np.array([30, 60, 120])

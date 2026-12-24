@@ -35,7 +35,7 @@ statistic is right. The checks:
   mean absolute deviation, the Q-N Delta R^2 (``analysis.delta_r2``), the
   H1b PLP slope (``statistics.ols_slope``), the median weight profile, the
   H2b median weights, the per-rule MSE at ``H_ref`` and the
-  Levenberg-Marquardt (LM) block of the cell (``pipeline.lm_block``). The
+  Levenberg-Marquardt (LM) block of the cell (``handling.lm_block``). The
   match is bitwise where the function and the order of operations are the
   same (V4, Q-N, H1b, weight profile, H2b, LM). The per-rule MSE leaf is the
   mean over all (state, draw) pairs, but the dump holds per-state means. So
@@ -196,7 +196,7 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
     """
     from lpcstudy import analysis as an
     from lpcstudy.config import SMOKE
-    from lpcstudy.pipeline import lm_block
+    from lpcstudy.handling import lm_block
     from lpcstudy.statistics import ols_slope
 
     a, res = runs["arrays"], runs["results"]["on"]["systems"][SYSTEM]

@@ -26,7 +26,7 @@ from pathlib import Path
 
 from lpcstudy.config import SMOKE
 from lpcstudy.experiments import RESULT_COUNT_KEYS
-from lpcstudy.pipeline import ALL_COUNTERS, cell_id
+from lpcstudy.handling import ALL_COUNTERS, cell_id
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TIMEOUT_SECONDS = 300

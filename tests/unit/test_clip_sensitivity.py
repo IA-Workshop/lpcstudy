@@ -75,7 +75,7 @@ from lpcstudy.ensemble import (
     forecast_draws,
 )
 from lpcstudy.oracle import oracle_weight
-from lpcstudy.pipeline import rule_weights, score_rules
+from lpcstudy.scoring import rule_weights, score_rules
 from lpcstudy.records import FittedRules, SplitData
 
 LEVEL = 10.0

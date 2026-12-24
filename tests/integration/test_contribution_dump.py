@@ -11,7 +11,7 @@ check codes f1 and g of the plan. The tests then check:
 * Stored scores (f1): ``contribution.check_stored_scores`` recomputes
   ``core/state_mse/<rule>`` from the dumped per-draw errors and weights (A0
   to A4 at each evaluation horizon, A5 at ``H_ref``). Reference: the scores
-  of the run (``pipeline.score_rules``, an independent code path). The bound
+  of the run (``scoring.score_rules``, an independent code path). The bound
   is 1e-12 relative: a blend, a square and a mean of ``E`` terms give a few
   units in the last place (ulps) of round-off.
 * Reproduction check (g, output key ``g_wu0039b``):
@@ -202,7 +202,7 @@ def test_realized_policy_horizon_reproduces_the_stored_km_aggregates(
     mean and curve of the run exactly.
 
     Reference: ``scores/<rule>/km_median_lyapunov``, ``rmst_lyapunov`` and
-    ``km_curves/<rule>`` of ``results.json`` (``pipeline.score_rules``, the
+    ``km_curves/<rule>`` of ``results.json`` (``scoring.score_rules``, the
     run's own code path). The rebuilt A2 equals the dumped A2 bitwise at the
     evaluation horizons. Tolerance: exact (the same float64 operations on
     the same arrays, and the JSON floats read back exactly).

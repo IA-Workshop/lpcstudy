@@ -30,7 +30,15 @@ LAYERS = (
         "ensemble",
         "oracle",
     ),
-    ("allocation", "records", "dump", "pipeline"),
+    (
+        "allocation",
+        "records",
+        "dump",
+        "handling",
+        "rules",
+        "scoring",
+        "pipeline",
+    ),
     ("analysis", "validation"),
     (
         "experiments",

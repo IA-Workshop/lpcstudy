@@ -413,7 +413,7 @@ def test_log_handling_writes_one_warning_per_nonzero_counter_a12(
     import logging
 
     from lpcstudy.experiments import log_handling
-    from lpcstudy.pipeline import ALL_COUNTERS, CELL_COUNTERS, CELL_DENOMINATORS
+    from lpcstudy.handling import ALL_COUNTERS, CELL_COUNTERS, CELL_DENOMINATORS
 
     counts = dict.fromkeys(CELL_COUNTERS, 0)
     counts.update(error_clips_cp=4, gain_floor=2)

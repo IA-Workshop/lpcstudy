@@ -284,7 +284,7 @@ def realized_policy_horizon(
 
     The passage is ``oracle.realized_horizon`` of
     ``w e_C + (1 - w) e_P - verify_noise``, the error of the blend against
-    the noisy truth, as in ``pipeline.score_rules``.
+    the noisy truth, as in ``scoring.score_rules``.
 
     Parameters
     ----------
