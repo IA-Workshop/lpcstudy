@@ -367,7 +367,7 @@ def markdown(record: dict) -> str:
             "",
             "| item | value |",
             "|---|---|",
-            f"| H3c interval widths | "
+            "| H3c interval widths | "
             + ", ".join(f"{s} {fmt(w)}" for s, w in r["widths"].items())
             + " |",
             f"| pattern (Lorenz-63 widest, Rössler narrowest) reproduced | "
@@ -376,7 +376,7 @@ def markdown(record: dict) -> str:
             f"{fmt(r.get('lorenz63_tail_share'))}, median I percentile "
             f"{fmt(r.get('lorenz63_top_median_I_percentile'))}) | "
             f"{r.get('lorenz63_part')} |",
-            f"| Rössler part (BC deployable: "
+            "| Rössler part (BC deployable: "
             + ", ".join(
                 f"{k} {fmt(v)}"
                 for k, v in r.get("rossler_bimodality", {}).items()
@@ -736,7 +736,7 @@ def _h3c(res: dict) -> list[str]:
         f"| top-1% share: A5 loss / A4 loss / abs(A5 - A4) | "
         f"{fmt(b['tail_share']['A5'])} / {fmt(b['tail_share']['A4'])} / "
         f"{fmt(b['tail_share']['abs_difference'])} |",
-        f"| autocorrelation of d = A5 - A4, lags 1..5 | "
+        "| autocorrelation of d = A5 - A4, lags 1..5 | "
         + ", ".join(fmt(v, 2) for v in b["autocorrelation_difference"])
         + " |",
         f"| block-{b['block_means']['block']} means: lag-1 autocorrelation, "
@@ -756,7 +756,7 @@ def _h3c(res: dict) -> list[str]:
         "| Spearman pairs (oracle) | "
         + ", ".join(f"{k} {fmt(v, 2)}" for k, v in b["spearman_oracle"].items())
         + " |",
-        f"| top-1% abs(d) states: mean percentile R/O/I/N | "
+        "| top-1% abs(d) states: mean percentile R/O/I/N | "
         + "/".join(fmt(v, 2) for v in top["mean_percentile"].values())
         + " |",
         f"| top-1% abs(d) states: median I pct; share high-I; median abs(x) "
