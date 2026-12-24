@@ -91,7 +91,7 @@ def test_believed_systems_have_the_stated_size(ctx) -> None:
     The reference is the formula in NumPy. The term is the difference of two
     fields that are up to about 1e3 times larger, so the bound is 1e-7 of it.
     """
-    cases = eb.believed_systems(ctx, 7)
+    cases = eb.believed_systems(ctx, np.array([1.0, -1.0, 1.0]))
     for name, value in ctx.spec.params.items():
         change = cases["parameters"].params[name] / value - 1.0
         assert abs(change) == pytest.approx(0.05, abs=1e-12)

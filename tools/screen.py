@@ -71,6 +71,12 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--study", choices=("conditions", "budget"), default="conditions"
     )
+    parser.add_argument(
+        "--wrong",
+        type=float,
+        default=0.05,
+        help="relative size of the errors of the equations (budget)",
+    )
     parser.add_argument("--precision", choices=("double", "single", "paired"))
     parser.add_argument("--noise", type=float, default=0.01)
     parser.add_argument("--states", type=int, default=600)
@@ -179,8 +185,12 @@ def run_screen(args: argparse.Namespace) -> dict:
             with jax.default_device(jax.devices("cpu")[0]):
                 ctx = build_context(system, config, args.out)
             start = time.perf_counter()
-            study = screen_budget if args.study == "budget" else screen_system
-            scores, arrays = study(ctx, seed, settings)
+            if args.study == "budget":
+                scores, arrays = screen_budget(
+                    ctx, seed, settings, share=args.wrong
+                )
+            else:
+                scores, arrays = screen_system(ctx, seed, settings)
             if args.network:
                 width = max(FULL.estimator_widths)
                 net = train_mlp(
@@ -320,6 +330,7 @@ def run_repeats(args: argparse.Namespace) -> int:
         command += ["--systems", *args.systems, "--seeds", *args.seeds]
         for name in (
             "study",
+            "wrong",
             "precision",
             "noise",
             "states",

@@ -83,7 +83,7 @@ from .screening import (
 from .systems import SystemSpec, make_flow_step
 
 WRONG_SHARE: float = 0.05
-"""Relative size of each parameter error, and of the false term."""
+"""Relative size of each parameter error, and of the false term, in the test."""
 
 SIZE_BAR: float = 0.5
 """Smallest explained share for ``size_rule``."""
@@ -106,10 +106,10 @@ def shift_parameters(spec: SystemSpec, changes: dict[str, float]) -> SystemSpec:
     return replace(spec, params=params)
 
 
-def add_term(ctx: SystemContext) -> SystemSpec:
+def add_term(ctx: SystemContext, share: float = WRONG_SHARE) -> SystemSpec:
     """Return the system with the false term ``c sin(3 u)``.
 
-    ``c`` is ``0.05 sqrt(2)`` times the root mean square of the first equation
+    ``c`` is ``share sqrt(2)`` times the root mean square of the first equation
     over every 50th library state. The long-window method uses the same term.
     """
     spec = ctx.spec
@@ -121,7 +121,7 @@ def add_term(ctx: SystemContext) -> SystemSpec:
 
     states = jnp.asarray(ctx.library_states[::50])
     slope = jax.vmap(lambda s: spec.field_fn(s, spec.params)[0])(states)
-    amplitude = float(WRONG_SHARE * jnp.sqrt(2.0 * jnp.mean(slope**2)))
+    amplitude = float(share * jnp.sqrt(2.0 * jnp.mean(slope**2)))
 
     def field(state: jnp.ndarray, params: dict[str, float]) -> jnp.ndarray:
         """Evaluate the vector field with the false term."""
@@ -130,17 +130,19 @@ def add_term(ctx: SystemContext) -> SystemSpec:
     return replace(spec, field_fn=field)
 
 
-def believed_systems(ctx: SystemContext, seed: int) -> dict[str, SystemSpec]:
-    """Return the believed equations of the three cases."""
+def believed_systems(
+    ctx: SystemContext, signs: np.ndarray, share: float = WRONG_SHARE
+) -> dict[str, SystemSpec]:
+    """Return the believed equations of the three cases.
+
+    ``signs`` has -1 or +1 for each parameter, in the order of the system.
+    """
     names = list(ctx.spec.params)
-    signs = make_rng(seed, ctx.spec.name, "misspec").choice(
-        [-1.0, 1.0], size=len(names)
-    )
-    changes = {k: WRONG_SHARE * float(s) for k, s in zip(names, signs)}
+    changes = {k: share * float(s) for k, s in zip(names, signs)}
     return {
         "exact": ctx.spec,
         "parameters": shift_parameters(ctx.spec, changes),
-        "term": add_term(ctx),
+        "term": add_term(ctx, share),
     }
 
 
@@ -275,7 +277,11 @@ def blame_rule(blame: dict[str, dict[str, float]]) -> bool | None:
 
 
 def screen_budget(
-    ctx: SystemContext, seed: int, settings: ScreenSettings, split: str = "test"
+    ctx: SystemContext,
+    seed: int,
+    settings: ScreenSettings,
+    split: str = "test",
+    share: float = WRONG_SHARE,
 ) -> tuple[dict, dict[str, np.ndarray]]:
     """Test the error budget on one system and seed.
 
@@ -290,6 +296,9 @@ def screen_budget(
         the model error can be close to the float32 rounding error.
     split : str
         The split of ``ctx`` that gives the evaluated states.
+    share : float
+        Relative size of the errors of the equations. The rules were fixed for
+        ``WRONG_SHARE``. Another size is a follow-up.
 
     Returns
     -------
@@ -321,10 +330,13 @@ def screen_budget(
     queries = np.concatenate([clean + noise * draw, clean[None]])
     flat = jnp.asarray(queries.reshape(-1, ctx.embed_dim))
 
-    believed = believed_systems(ctx, seed)
+    # The label and the draw are those of Study.setup, so the signs are equal.
+    signs = make_rng(seed, ctx.spec.name, "misspec").choice(
+        [-1.0, 1.0], size=len(ctx.spec.params)
+    )
+    believed = believed_systems(ctx, signs, share)
     single = [
-        shift_parameters(ctx.spec, {name: WRONG_SHARE})
-        for name in ctx.spec.params
+        shift_parameters(ctx.spec, {name: share}) for name in ctx.spec.params
     ]
     budget = make_budget(ctx, [*believed.values(), *single], last)
     parts = {k: np.asarray(v) for k, v in budget(jnp.asarray(old)).items()}
@@ -349,6 +361,7 @@ def screen_budget(
 
     scores = {
         "system": ctx.spec.name,
+        "wrong_share": share,
         "states": len(times),
         "fits": len(flat),
         "fits_without_step": unmoved,
