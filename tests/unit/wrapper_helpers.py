@@ -10,7 +10,8 @@ fakes in place of the programs the wrappers start. The fakes only record how
 they were called, so a test can check what a wrapper did.
 
 * ``fakepy`` (used through ``LPC_PYTHON``) records its arguments and environment
-  as one JSON line in ``$FAKE_DIR/python.jsonl``. It answers ``--help`` with or
+  as one JSON line in ``$FAKE_DIR/python.jsonl``. For ``-c`` (the probe for
+  pytest-xdist) it only exits, with 0 if ``FAKE_XDIST=1``. It answers ``--help`` with or
   without ``--seed-id`` (``FAKE_HELP_SEED``). For ``-m lpcstudy`` it writes
   ``<out>/<preset>/results.json``, waits for the sentinel file ``$FAKE_DIR/go``
   (only if ``FAKE_WAIT=1``, capped at 10 s) and exits with ``$FAKE_EXIT``
@@ -45,6 +46,8 @@ from pathlib import Path
 
 fake_dir = Path(os.environ["FAKE_DIR"])
 argv = sys.argv[1:]
+if argv[:1] == ["-c"]:  # the probe of run_tests.sh for pytest-xdist
+    sys.exit(0 if os.environ.get("FAKE_XDIST") == "1" else 1)
 with open(fake_dir / "python.jsonl", "a") as handle:
     handle.write(json.dumps({{"argv": argv, "env": dict(os.environ), "pid": os.getpid()}}) + "\\n")
 if "--help" in argv:

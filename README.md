@@ -135,14 +135,14 @@ The official full-size run took about 4.3 hours on a CPU. The sealed seed itself
 
 ```bash
 pip install -r requirements.txt                    # pinned (LPC.PC.17)
-tools/run_tests.sh unit tests/unit/test_oracle.py # tests of one module; see the note below
+tools/run_tests.sh unit tests/unit/test_oracle.py # tests of one module
 python -m lpcstudy --preset smoke --out results   # end-to-end plumbing check (about 1 min)
 python -m lpcstudy --preset pilot --out results   # pilot sample sizes (about 70 min, 2 CPU cores)
 python -m lpcstudy --preset full  --out results   # study sample sizes (hours on CPU; use a GPU)
 python -m lpcstudy --preset pilot --out results --report-only   # rebuild report from results.json
 ```
 
-Run tests through `tools/run_tests.sh`, which sets the device, the thread count and the time limit of each tier. `python3 tools/test_impact.py --explain` lists the tests that a change affects. The whole suite runs only at a gate (`.claude/rules/test-discipline.md`).
+`tools/run_tests.sh` sets the device and runs a tier in parallel processes. `python3 tools/test_impact.py --run` runs only the tests that a change can affect, and `tools/run_tests.sh gate` runs all unit and integration tests. See `DEVELOPMENT_WORKFLOW.md`.
 
 Useful options of `python -m lpcstudy`:
 

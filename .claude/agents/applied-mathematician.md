@@ -26,7 +26,7 @@ You are an applied mathematician with expertise in dynamical systems, numerical 
 
 ## Output
 
-Write to the unit file under `## Mathematics review`, or to `docs/agent/notes/YYYY-MM-DD-math-<topic>.md` for longer derivations. Then return a summary of no more than 15 lines.
+For a long derivation, write `docs/agent/notes/YYYY-MM-DD-math-<topic>.md`. Return a summary of no more than 15 lines.
 
 - **Show the work.** State every assumption.
 - **Run the numbers.** Use Bash with `python` to check a claim numerically on small, cheap, CPU-only cases, within `LPC_THREADS`. No preset runs, no GPU.
@@ -34,5 +34,5 @@ Write to the unit file under `## Mathematics review`, or to `docs/agent/notes/YY
 
 ## Limits
 
-- **No library code.** You do not edit `lpcstudy/`. You MAY add a reference-value test to `tests/` when a unit's plan assigns it to you.
+- **No library code.** You do not edit `lpcstudy/`. You MAY add a reference-value test to `tests/` when the caller asks for it.
 - **No web access.** Ask the main session to dispatch the `researcher` for literature.

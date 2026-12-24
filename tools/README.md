@@ -1,0 +1,20 @@
+# Tools
+
+**In use**
+
+| Tool | Purpose |
+|---|---|
+| `test_impact.py` | Select and run the tests that a change can affect |
+| `run_tests.sh` | Run tests: one file, one tier, or the merge gate |
+| `run_preset.sh`, `gpu_hours.py` | Start a study run; add up the weekly GPU hours |
+| `leafdiff.py`, `compare_runs.py` | Compare the numbers of two runs |
+| `ledger.py` | Append to and verify the ledger |
+| `seal_confirmatory_seed.py`, `owner_freeze_run.sh` | Seal and freeze (owner only) |
+
+**Finished.** These tools made a stored result. They stay so that the result can be reproduced from its tag. Do not extend them.
+
+| Tools | Result | Reproduce from |
+|---|---|---|
+| `findings_build.py`, `findings/`, `compare_pilot.py`, `rehearsal_*.py`, `lm_doubling.py` | CONF-1 and its rehearsals | tag `v3-conf1-promoted` |
+| `lpc_contrib.py`, `lpc_contrib_ce.py`, `lpc_replicate.py`, `lpc_confirm.py`, `phasej_figures.py` | Phase J, CONF-5 to CONF-9 | tag `freeze-j` |
+| `rq5_*.py` | RQ5 Central Fair | tag `rq5-freeze-2` |

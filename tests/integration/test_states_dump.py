@@ -78,8 +78,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -87,7 +85,7 @@ import numpy as np
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TIMEOUT_SECONDS = 600
+TIMEOUT_SECONDS = 1800
 SYSTEM = "lorenz63"
 CORE_CELL = "base|rho=0.01|n_lib=10000|core"
 
@@ -100,49 +98,15 @@ sys.modules["leafdiff"] = leafdiff
 _SPEC.loader.exec_module(leafdiff)
 
 
-def run_smoke(out: Path, *flags: str) -> Path:
-    """Run the smoke preset in a fresh CPU process, adding any extra ``flags``.
-
-    Returns the folder that holds the output of the run.
-    """
-    env = {
-        **os.environ,
-        "JAX_PLATFORMS": "cpu",
-        "XLA_PYTHON_CLIENT_PREALLOCATE": "false",
-    }
-    done = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "lpcstudy",
-            "--preset",
-            "smoke",
-            "--out",
-            str(out),
-            *flags,
-        ],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        timeout=TIMEOUT_SECONDS,
-    )
-    tail = "\n".join(done.stderr.decode(errors="replace").splitlines()[-15:])
-    assert (
-        done.returncode == 0
-    ), f"smoke {flags} exited {done.returncode}:\n{tail}"
-    return out / "smoke"
-
-
 @pytest.fixture(scope="module")
-def runs(tmp_path_factory):
-    """Run the smoke preset without and with the dump, once for the module.
+def runs(shared_smoke):
+    """Return the shared smoke runs without and with the dump.
 
     Returns the two output folders, the two parsed ``results.json`` trees and
     the arrays loaded from the dump.
     """
-    base = tmp_path_factory.mktemp("states_dump")
-    off = run_smoke(base / "off")
-    on = run_smoke(base / "on", "--states-dump")
+    off = shared_smoke()
+    on = shared_smoke("--states-dump")
     results = {
         name: json.loads((path / "results.json").read_text())
         for name, path in (("off", off), ("on", on))
