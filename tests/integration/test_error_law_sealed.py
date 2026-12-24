@@ -24,7 +24,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools" / "run_sealed_v4.sh"
 SEED, SALT = 123456789012345, "0f" * 16
 IDS = [f"CONF-{n}" for n in range(10, 15)]
-SYSTEMS = ["lorenz63", "rossler", "chua", "lorenz84", "thomas"]
+# The systems of the confirmatory run in the draft of methods version 4.
+SYSTEMS = ["lorenz63", "rossler", "chua"]
+SYSTEMS += ["rossler_hyper", "lorenz63_r166", "rossler_z"]
+SYSTEMS += ["hindmarsh_rose", "hyper_jha", "lorenz96_4"]
+SYSTEMS += ["lorenz84", "thomas"]
 HYPOTHESES = [f"G{k}" for k in range(1, 7)]
 
 # Runs the tool with a synthetic ledger, a small size and one known system.
@@ -125,12 +129,12 @@ def test_sealed_run_refuses_and_writes_nothing(tmp_path, change) -> None:
 
 
 def test_sealed_plan_is_fixed(tool) -> None:
-    """The plan has five systems at full size, and no option changes it."""
+    """The plan has eleven systems at full size, and no option changes it."""
     from lpcstudy.systems import UNSCREENED_SYSTEMS
 
     args = tool.parse_arguments(["--sealed", "CONF-14", "--out", "x"])
     assert args.systems == SYSTEMS
-    assert tuple(SYSTEMS[3:]) == UNSCREENED_SYSTEMS
+    assert tuple(SYSTEMS[9:]) == UNSCREENED_SYSTEMS
     assert (args.states, args.draws, args.pairs) == (1000, 200, 100_000)
     for extra in (["--states", "10"], ["--systems", "chua"], ["--repeat", "2"]):
         with pytest.raises(SystemExit):
@@ -181,6 +185,21 @@ def test_combined_verdicts_and_missing_seed(tool, tmp_path) -> None:
     write_run(tmp_path / IDS[4], IDS[4], "fail", "a")
     report = tool.combine_sealed(tmp_path)
     assert set(report["combined"]["thomas"].values()) == {"inconclusive"}
+
+
+def test_joint_verdict_needs_the_three_core_systems(tool) -> None:
+    """All three must pass; one failure is enough for "not supported"."""
+    words = {
+        "lorenz63": {"G1": "pass", "G2": "pass", "G3": "pass"},
+        "rossler": {"G1": "pass", "G2": "inconclusive", "G3": "inconclusive"},
+        "chua": {"G1": "pass", "G2": "pass", "G3": "fail"},
+        "thomas": {"G1": "fail", "G2": "fail", "G3": "pass"},
+    }
+    assert tool.judge_hypotheses(words) == {
+        "G1": "supported",
+        "G2": "inconclusive",
+        "G3": "not supported",
+    }
 
 
 def test_mixed_commits_are_not_combined(tool, tmp_path) -> None:

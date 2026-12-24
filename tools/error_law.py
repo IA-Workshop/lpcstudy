@@ -17,7 +17,7 @@ study results. It refuses the systems that are kept for the sealed run.
 Sealed runs (owner only)
 ------------------------
 ``tools/run_sealed_v4.sh`` starts them. ``--sealed CONF-n`` runs one sealed
-seed on all five systems at the planned size, and accepts no other setting.
+seed on all eleven systems at the planned size, and accepts no other setting.
 It needs a clean commit, and takes the seed and its salt from the environment,
 as ``lpcstudy.seeds.confirmatory_seed`` describes. ``--combine DIR`` reads
 the runs ``DIR/CONF-n`` and gives the verdict of each system over the seeds.
@@ -49,8 +49,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 DEVELOPMENT_SYSTEMS = ("lorenz63", "rossler", "chua")
-# The two systems of ``systems.UNSCREENED_SYSTEMS`` come last. A test compares.
-SEALED_SYSTEMS = (*DEVELOPMENT_SYSTEMS, "lorenz84", "thomas")
+# The first three systems decide the hypotheses. The others are reported one by
+# one. The last two are ``systems.UNSCREENED_SYSTEMS``. A test compares them.
+SEALED_SYSTEMS = (
+    *DEVELOPMENT_SYSTEMS,
+    "rossler_hyper",
+    "lorenz63_r166",
+    "rossler_z",
+    "hindmarsh_rose",
+    "hyper_jha",
+    "lorenz96_4",
+    "lorenz84",
+    "thomas",
+)
 SEALED_IDS = tuple(f"CONF-{n}" for n in range(10, 15))
 PLANNED_SIZE = {"states": 1000, "draws": 200, "pairs": 100_000}
 
@@ -194,6 +205,24 @@ def combine_results(results: list[dict], systems: list[str], window: int):
     }
 
 
+def judge_hypotheses(combined: dict) -> dict[str, str]:
+    """Return the joint verdict of each hypothesis on the first three systems.
+
+    A hypothesis is supported if all three systems pass, and not supported if
+    any of them fails.
+    """
+    verdicts = {}
+    for name in combined[DEVELOPMENT_SYSTEMS[0]]:
+        words = {combined[system][name] for system in DEVELOPMENT_SYSTEMS}
+        if words == {"pass"}:
+            verdicts[name] = "supported"
+        elif "fail" in words:
+            verdicts[name] = "not supported"
+        else:
+            verdicts[name] = "inconclusive"
+    return verdicts
+
+
 def combine_sealed(folder: Path) -> dict:
     """Combine the sealed runs in a folder and write ``combined.json``.
 
@@ -234,18 +263,21 @@ def combine_sealed(folder: Path) -> dict:
     if any(s != settings[0] for s in settings):
         raise ValueError("the sealed runs differ in commit, device or size")
     results = [r for report in reports.values() for r in report["results"]]
+    by_system = combine_results(
+        results, list(SEALED_SYSTEMS), settings[0]["window"]
+    )
     combined = settings[0] | {
         "seeds": list(reports),
         "missing": [name for name in SEALED_IDS if name not in reports],
         "repeats": repeats,
-        "combined": combine_results(
-            results, list(SEALED_SYSTEMS), settings[0]["window"]
-        ),
+        "combined": by_system,
+        "hypotheses": judge_hypotheses(by_system),
     }
     (folder / "combined.json").write_text(json.dumps(combined, indent=1))
     for system, verdicts in combined["combined"].items():
         words = " ".join(f"{k}={v}" for k, v in verdicts.items())
         print(f"{system}: {words}")
+    print(f"hypotheses: {combined['hypotheses']}")
     print(f"missing seeds: {combined['missing']}")
     for seed_id, count in repeats.items():
         print(
