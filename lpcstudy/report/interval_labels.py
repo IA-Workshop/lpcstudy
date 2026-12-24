@@ -139,93 +139,94 @@ H3B_COVERAGE = (
 )
 
 
-def interval_label(row: Hypothesis, level: float, config: StudyConfig) -> str:
-    """Return the interval label of one row.
+# Labels of the two rows with no bootstrap interval, by result key.
+FIXED_LABELS = {
+    "gain_bound": (
+        "procedure: none, a fraction of states within the P1 bound is "
+        "reported with no interval; level: not applicable; dependence: not "
+        "applicable; multiplicity: none (reported with no pass/fail bar)"
+    ),
+    "H3a": (
+        "procedure: Holm-adjusted log-rank tests between consecutive "
+        "regimes, p-values with no interval; level: each adjusted p must "
+        "be below 0.01; dependence: the log-rank test treats states as "
+        "independent, serial dependence between neighboring states is not "
+        "modeled; multiplicity: Holm over the consecutive comparisons "
+        "within a system, intersection–union across systems"
+    ),
+}
 
-    The block length and the number of resamples come from ``config``. H3a
-    (adjusted p-values), H3b (bootstrap over construction states) and the
-    gain bound (no interval) have their own words.
 
-    Parameters
-    ----------
-    row : Hypothesis
-        The table row.
-    level : float
-        Level of the interval (dimensionless).
-    config : StudyConfig
-        Source of ``bootstrap_block`` and ``bootstrap_resamples``.
-
-    Returns
-    -------
-    str
-        ``procedure: ...; level: ...; dependence: ...; multiplicity: ...``
-    """
+def _procedure(row: Hypothesis, config: StudyConfig) -> str:
+    """Return the label text about the bootstrap procedure of a row."""
     block, resamples = config.bootstrap_block, config.bootstrap_resamples
-    if row.key == "gain_bound":
-        return (
-            "procedure: none, a fraction of states within the P1 bound is "
-            "reported with no interval; level: not applicable; dependence: not "
-            "applicable; multiplicity: none (reported with no pass/fail bar)"
-        )
-    if row.key == "H3a":
-        return (
-            "procedure: Holm-adjusted log-rank tests between consecutive "
-            "regimes, p-values with no interval; level: each adjusted p must "
-            "be below 0.01; dependence: the log-rank test treats states as "
-            "independent, serial dependence between neighboring states is not "
-            "modeled; multiplicity: Holm over the consecutive comparisons "
-            "within a system, intersection–union across systems"
-        )
     if row.key == "H3b":
-        procedure = (
+        return (
             "moving-block bootstrap percentile interval over construction "
             f"states, blocks of {block} consecutive states in time order, B = "
             f"{resamples}"
         )
-        dependence = _dependence(config, "construction states")
-    else:
-        procedure = (
-            f"moving-block bootstrap percentile interval, blocks of {block} "
-            f"consecutive test states in time order, B = {resamples}"
-        )
+    states, redone = "test states", ""
+    if row.key == "H2a":
         # H2a resamples all states and evaluates the domains again in each
         # resample. See DEC-0008 A4 (definitions) in
         # docs/agent/records/decisions.md.
-        if row.key == "H2a":
-            procedure = procedure.replace(
-                "test states",
-                "test states (all of them, not only the eligible ones)",
-            ) + (
-                ", with the eligibility of part (i) and the domain of part "
-                "(ii) re-evaluated inside each resample (DEC-0008 A4)"
-            )
-        dependence = _dependence(config)
+        states = "test states (all of them, not only the eligible ones)"
+        redone = (
+            ", with the eligibility of part (i) and the domain of part "
+            "(ii) re-evaluated inside each resample (DEC-0008 A4)"
+        )
+    return (
+        f"moving-block bootstrap percentile interval, blocks of {block} "
+        f"consecutive {states} in time order, B = {resamples}{redone}"
+    )
+
+
+def _multiplicity(row: Hypothesis) -> str:
+    """Return the label text about the correction for several tests."""
     if row.key in PRIMARY_KEYS:
-        multiplicity = (
+        return (
             "Bonferroni over the three primaries (H2a, H2b, H3c), "
             "intersection–union across systems, every part of the criterion "
             "must pass"
         )
-    elif row.role == "estimate":
-        multiplicity = (
+    if row.role == "estimate":
+        return (
             "none (an estimate, read by the table of v3 section 7, not decided)"
         )
-    else:
-        multiplicity = (
-            "none (secondary, unadjusted), intersection–union across systems, "
-            "every part of the criterion must pass"
-        )
-    label = (
-        f"procedure: {procedure}; level: {level_text(level)}; dependence: "
-        f"{dependence}; multiplicity: {multiplicity}"
-    )
-    if row.key == "H3b":
-        return f"{label}; {H3B_COVERAGE}"
     return (
-        f"{label}; {iterative_label(config)}"
-        if row.key in PRIMARY_KEYS
-        else label
+        "none (secondary, unadjusted), intersection–union across systems, "
+        "every part of the criterion must pass"
     )
+
+
+def interval_label(row: Hypothesis, level: float, config: StudyConfig) -> str:
+    """Return the interval label of one row.
+
+    ``level`` is the level of the interval (dimensionless). The block
+    length and the number of resamples come from ``config``. H3a (adjusted
+    p-values) and the gain bound (no interval) have fixed labels.
+
+    Returns
+    -------
+    str
+        ``procedure: ...; level: ...; dependence: ...; multiplicity: ...``,
+        then a statement of what is not verified, for H3b and a primary.
+    """
+    if row.key in FIXED_LABELS:
+        return FIXED_LABELS[row.key]
+    units = "construction states" if row.key == "H3b" else "test states"
+    parts = [
+        f"procedure: {_procedure(row, config)}",
+        f"level: {level_text(level)}",
+        f"dependence: {_dependence(config, units)}",
+        f"multiplicity: {_multiplicity(row)}",
+    ]
+    if row.key == "H3b":
+        parts.append(H3B_COVERAGE)
+    elif row.key in PRIMARY_KEYS:
+        parts.append(iterative_label(config))
+    return "; ".join(parts)
 
 
 def interval_label_lines(

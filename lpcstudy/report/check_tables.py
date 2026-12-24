@@ -169,6 +169,102 @@ LYAPUNOV_MEMO_TEST = (
 )
 
 
+def _missing_reference_row(system: str, code: str) -> str:
+    """Return the row of a system with no confirmed published exponent."""
+    if system in EXTENSION_SYSTEMS:
+        # DEC-0010 (Chua reference) does not cover the extension systems.
+        other = (
+            "; published Lorenz-96 spectra are for other N and F, not "
+            "this system (N = 4, F = 20)"
+            if system == "lorenz96_4"
+            else ""
+        )
+        reason = (
+            "no confirmed published value at these parameters "
+            f"(extension system, WU-0021{other})"
+        )
+    else:
+        reason = (
+            "no published reference at these parameters (known limitation, "
+            "NVVUQ.13, DEC-0010)"
+        )
+    return (
+        f"| {system} | {code} | none | no confirmed published value | "
+        f"n/a | not validated: {reason} |"
+    )
+
+
+def _exponent_comparison(
+    found: float | None, value: float, tolerance: float
+) -> tuple[str, str]:
+    """Return the relative difference and the result, as two cell texts.
+
+    ``found`` is the exponent of the code and ``value`` the published one,
+    in the same units. ``tolerance`` is relative (dimensionless).
+    """
+    if found is None:
+        return "n/a", "n/a: no λ_max in the results"
+    relative = found / value - 1.0
+    if abs(relative) <= tolerance:
+        verdict = f"PASS: within {100 * tolerance:g}%"
+    else:
+        verdict = (
+            f"FAIL: outside {100 * tolerance:g}%; step size "
+            "suspected (LPC.NV.1), reported, not tuned"
+        )
+    return f"{100 * relative:+.2f}%", verdict
+
+
+def _lyapunov_rows(system: str, found: float | None) -> list[str]:
+    """Return one row for each published exponent of a system."""
+    code = "n/a" if found is None else format_number(found, 6)
+    # A system without an entry raises KeyError.
+    references = LYAPUNOV_REFERENCES[system]
+    if not references:
+        return [_missing_reference_row(system, code)]
+    rows = []
+    for value, tolerance, source in references:
+        gap, verdict = _exponent_comparison(found, value, tolerance)
+        rows.append(
+            f"| {system} | {code} | {format_number(value, 4)} | {source} "
+            f"| {gap} | {verdict} |"
+        )
+    return rows
+
+
+def _lyapunov_memo_row() -> str:
+    """Return the row of the memo reference, for other Chua parameters."""
+    value, tolerance, source = LYAPUNOV_MEMO
+    return (
+        "| chua, memo parameter set (α=9, β=100/7, m0=−8/7, m1=−5/7) | "
+        f"not computed in this run | {format_number(value, 4)} | {source} | n/a | "
+        f"within {100 * tolerance:g}% is asserted by "
+        f"`{LYAPUNOV_MEMO_TEST}`; a different parameter set from the "
+        "study's: validates the routine and the field form, not the "
+        "study's Chua parameters |"
+    )
+
+
+# Notes under the Lyapunov table: what is compared, and the limits.
+LYAPUNOV_NOTES = (
+    "Every quantity is defined for the fixed-step RK4 flow map at the "
+    "configured observation interval, not for the continuous ODE "
+    "(LPC.NV.1). λ_max is estimated on that map by Benettin's method "
+    "and compared in natural time units with published values for the "
+    "continuous systems.",
+    "",
+    "Chua at the study's own parameters (α=15.6, β=28, m0=−1.143, "
+    "m1=−0.714) has no confirmed published value (known limitation, "
+    "NVVUQ.13, DEC-0010): its λ_max is reported but not validated.",
+    "",
+    "Validation against a real-world referent does not apply: the "
+    "three systems are mathematical models (NVVUQ.13).",
+    "",
+    "This comparison is report-only: it does not enter the validation "
+    "gate or any verdict.",
+)
+
+
 def lyapunov_lines(results: dict, systems: list[str]) -> list[str]:
     """Return the table that compares the λ_max of the code with references.
 
@@ -176,11 +272,9 @@ def lyapunov_lines(results: dict, systems: list[str]) -> list[str]:
     move apart. It sets the time unit of the study (one Lyapunov time), so
     a wrong value would give a wrong label to each horizon.
 
-    The value of the code comes from ``systems.<s>.context.lambda_max``.
-    The references and tolerances are ``LYAPUNOV_REFERENCES`` and
-    ``LYAPUNOV_MEMO``. A system without that value shows "n/a", not a
-    skip. The comparison is only a report. It is not part of the
-    validation gate or of a verdict.
+    The value of the code comes from ``systems.<s>.context.lambda_max``. A
+    system without that value shows "n/a", not a skip. The comparison is
+    only a report. It is not part of the validation gate or of a verdict.
 
     Raises
     ------
@@ -194,137 +288,87 @@ def lyapunov_lines(results: dict, systems: list[str]) -> list[str]:
     ]
     for s in systems:
         found = results["systems"][s].get("context", {}).get("lambda_max")
-        code = "n/a" if found is None else format_number(found, 6)
-        # A system without an entry raises KeyError.
-        references = LYAPUNOV_REFERENCES[s]
-        if s in EXTENSION_SYSTEMS and not references:
-            # DEC-0010 (Chua reference) does not cover the extension systems.
-            other = (
-                "; published Lorenz-96 spectra are for other N and F, not "
-                "this system (N = 4, F = 20)"
-                if s == "lorenz96_4"
-                else ""
-            )
-            lines.append(
-                f"| {s} | {code} | none | no confirmed published value | "
-                "n/a | not validated: no confirmed published value at these "
-                f"parameters (extension system, WU-0021{other}) |"
-            )
-            continue
-        if not references:
-            lines.append(
-                f"| {s} | {code} | none | no confirmed published value | "
-                "n/a | not validated: no published reference at these "
-                "parameters (known limitation, NVVUQ.13, DEC-0010) |"
-            )
-        for value, tolerance, source in references:
-            if found is None:
-                gap, verdict = "n/a", "n/a: no λ_max in the results"
-            else:
-                relative = found / value - 1.0
-                gap = f"{100 * relative:+.2f}%"
-                if abs(relative) <= tolerance:
-                    verdict = f"PASS: within {100 * tolerance:g}%"
-                else:
-                    verdict = (
-                        f"FAIL: outside {100 * tolerance:g}%; step size "
-                        "suspected (LPC.NV.1), reported, not tuned"
-                    )
-            lines.append(
-                f"| {s} | {code} | {format_number(value, 4)} | {source} | {gap} "
-                f"| {verdict} |"
-            )
-    value, tolerance, source = LYAPUNOV_MEMO
-    lines.append(
-        "| chua, memo parameter set (α=9, β=100/7, m0=−8/7, m1=−5/7) | "
-        f"not computed in this run | {format_number(value, 4)} | {source} | n/a | "
-        f"within {100 * tolerance:g}% is asserted by "
-        f"`{LYAPUNOV_MEMO_TEST}`; a different parameter set from the "
-        "study's: validates the routine and the field form, not the "
-        "study's Chua parameters |"
+        lines += _lyapunov_rows(s, found)
+    return [*lines, _lyapunov_memo_row(), "", *LYAPUNOV_NOTES]
+
+
+def _violation_text(count: int) -> str:
+    """Return the number of violations, marked as a defect if not zero."""
+    return f"**{count}: DEFECT**" if count else f"{count}"
+
+
+def _same_draws_text(same: bool | None) -> str:
+    """Return the text for "the check used the same draws as N"."""
+    if same is None:
+        return "not compared"
+    return "yes" if same else "**NO: DEFECT**"
+
+
+def _p2c_row(system: str, block: dict | None) -> str:
+    """Return the row of one system from its ``verification.P2c`` block."""
+    if block is None:
+        return f"| {system} | n/a: no P2(c) result | | | | | | |"
+    chain = block["n_chain_violations"]
+    spread = block["tightness"]["N_over_sqrt_B"]
+    if spread["median"] is None:
+        tight = "n/a"
+    else:
+        tight = ", ".join(
+            format_number(spread[name], 3) for name in ("median", "p90", "max")
+        )
+    return (
+        f"| {system} | {block['n_states']} | "
+        f"{_violation_text(block['n_violations'])} | "
+        f"{chain['N_le_A']}, {chain['A_le_B']}, {chain['p2a']}, "
+        f"{chain['triangle']}, {chain['consistency']} | "
+        f"{block['n_switching_states']} | "
+        f"{block['n_zero_bound_states']} | {tight} | "
+        f"{_same_draws_text(block['same_draws_identical'])} |"
     )
-    lines += [
-        "",
-        "Every quantity is defined for the fixed-step RK4 flow map at the "
-        "configured observation interval, not for the continuous ODE "
-        "(LPC.NV.1). λ_max is estimated on that map by Benettin's method "
-        "and compared in natural time units with published values for the "
-        "continuous systems.",
-        "",
-        "Chua at the study's own parameters (α=15.6, β=28, m0=−1.143, "
-        "m1=−0.714) has no confirmed published value (known limitation, "
-        "NVVUQ.13, DEC-0010): its λ_max is reported but not validated.",
-        "",
-        "Validation against a real-world referent does not apply: the "
-        "three systems are mathematical models (NVVUQ.13).",
-        "",
-        "This comparison is report-only: it does not enter the validation "
-        "gate or any verdict.",
-    ]
-    return lines
+
+
+# Note under the P2(c) table. It defines N, A and B.
+P2C_NOTE = (
+    "Verification check (NVVUQ.14, v3 Theorem P2(c)); not a hypothesis "
+    "test; no verdict; not in the validation gate. At the core cell "
+    "(k = 1) and on the same oracle draws as N, every state must "
+    "satisfy N² ≤ A ≤ B, where A = mean ‖Y_r − X₁‖² / (ρ²D) is the "
+    "spread of the retrieved analogs Y_r about the clean-query analog "
+    "X₁ and B = 4 mean (r₁ + ‖η_r‖)² 1{‖η_r‖ ≥ Δ/2} / (ρ²D) is the "
+    "bound, both over the M draws, in the units of N². This holds "
+    "exactly, so a violation is a code defect, not sampling noise; the "
+    "slack is the round-off bound of the check (κ = 1e-13, τ_N), not a "
+    "tolerance fitted to results. N/√B near 0 means the bound is loose "
+    "for that state."
+)
 
 
 def p2c_lines(results: dict, systems: list[str]) -> list[str]:
     """Return the table that checks the bound of Theorem P2(c).
 
     Theorem P2(c), proposal_and_methods_v3.md, says that each state on the
-    same draws satisfies N² ≤ A ≤ B. The note under the table defines N, A
-    and B. The table counts the states where the code breaks this bound.
-    It has one row for each system, from ``systems.<s>.verification.P2c``.
-    A system without the block shows "n/a", not a skip. The check is only
-    a report. It has no verdict, and it is not part of the validation gate
-    or of a verdict. A violation shows as a defect, never as a flag on the
-    results.
+    same draws satisfies N² ≤ A ≤ B. ``P2C_NOTE`` defines N, A and B. The
+    table counts the states where the code breaks this bound. It has one
+    row for each system, from ``systems.<s>.verification.P2c``. A system
+    without the block shows "n/a", not a skip.
+
+    The check is only a report. It has no verdict, and it is not part of
+    the validation gate or of a verdict. A violation shows as a defect,
+    never as a flag on the results.
     """
-    lines = [
+    rows = [
+        _p2c_row(s, results["systems"][s].get("verification", {}).get("P2c"))
+        for s in systems
+    ]
+    return [
         "| System | States | Violations | Chain violations (N≤A, A≤B, "
         "P2(a), triangle, consistency) | Switching states | States with "
         "B = 0 | N/√B (median, p90, max) | Same draws as N |",
         "|---|---|---|---|---|---|---|---|",
-    ]
-    for s in systems:
-        block = results["systems"][s].get("verification", {}).get("P2c")
-        if block is None:
-            lines.append(f"| {s} | n/a: no P2(c) result | | | | | | |")
-            continue
-        chain = block["n_chain_violations"]
-        spread = block["tightness"]["N_over_sqrt_B"]
-        if spread["median"] is None:
-            tight = "n/a"
-        else:
-            tight = (
-                f"{format_number(spread['median'], 3)}, {format_number(spread['p90'], 3)}, "
-                f"{format_number(spread['max'], 3)}"
-            )
-        found = block["n_violations"]
-        same = block["same_draws_identical"]
-        if same is None:
-            same_text = "not compared"
-        else:
-            same_text = "yes" if same else "**NO: DEFECT**"
-        lines.append(
-            f"| {s} | {block['n_states']} | "
-            + (f"{found}" if not found else f"**{found}: DEFECT**")
-            + f" | {chain['N_le_A']}, {chain['A_le_B']}, {chain['p2a']}, "
-            f"{chain['triangle']}, {chain['consistency']} | "
-            f"{block['n_switching_states']} | "
-            f"{block['n_zero_bound_states']} | {tight} | {same_text} |"
-        )
-    lines += [
+        *rows,
         "",
-        "Verification check (NVVUQ.14, v3 Theorem P2(c)); not a hypothesis "
-        "test; no verdict; not in the validation gate. At the core cell "
-        "(k = 1) and on the same oracle draws as N, every state must "
-        "satisfy N² ≤ A ≤ B, where A = mean ‖Y_r − X₁‖² / (ρ²D) is the "
-        "spread of the retrieved analogs Y_r about the clean-query analog "
-        "X₁ and B = 4 mean (r₁ + ‖η_r‖)² 1{‖η_r‖ ≥ Δ/2} / (ρ²D) is the "
-        "bound, both over the M draws, in the units of N². This holds "
-        "exactly, so a violation is a code defect, not sampling noise; the "
-        "slack is the round-off bound of the check (κ = 1e-13, τ_N), not a "
-        "tolerance fitted to results. N/√B near 0 means the bound is loose "
-        "for that state.",
+        P2C_NOTE,
     ]
-    return lines
 
 
 def p1d_prime_lines(results: dict, systems: list[str]) -> list[str]:
@@ -349,8 +393,7 @@ def p1d_prime_lines(results: dict, systems: list[str]) -> list[str]:
         gain, bound = block["gain_steps"], block["bound_steps"]
         lines.append(
             f"| {s} | {block['n_checked']} of {block['n_total_states']} | "
-            + (f"{found}" if not found else f"**{found}: DEFECT**")
-            + f" | {out['censored_envelope']}, "
+            f"{_violation_text(found)} | {out['censored_envelope']}, "
             f"{out['censored_at_twice_the_error']}, "
             f"{out['negative_raw_cross']} | "
             f"{format_number(gain['median'], 4)}, {format_number(gain['max'], 4)} | "

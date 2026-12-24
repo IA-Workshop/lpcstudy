@@ -36,15 +36,12 @@ class CoverageCase:
     ----------
     rate : float
         Reference coverage of the block-5 percentile interval, from an
-        independent implementation with scratch seed 20261011
-        (dimensionless). The cases here have 2*10^4 to 4*10^4 replications
-        and a standard error below 0.0013.
+        independent implementation (scratch seed 20261011).
     rate_se : float
-        Monte Carlo standard error of ``rate`` (dimensionless).
+        Monte Carlo standard error of ``rate``.
     r_ref : int
         Replications of the reference run, copied by hand from the math
-        note and its scripts. C1, C4 and C8 have 40000. C3, C7 and C4h have
-        20000. The pooled 60000 of C7 is for its verdict counts only.
+        note. The pooled 60000 of C7 is for its verdict counts only.
     count : int
         Run-2 coverage count out of 1000: the production check.
     n_states : int

@@ -111,55 +111,60 @@ def clip_cells(results: dict, systems: list[str], key: str) -> str:
     return text.replace("|", "\\|")
 
 
+# Note under the verdict table: what the ``clip`` column is.
+CLIP_NOTE = (
+    "Clip sensitivity (the `clip` column; WU-0002.11e, DEC-0017 Q6): "
+    "each verdict is recomputed with every clipped PLP error at H_ref "
+    "moved from 10 σ_x to 20 σ_x (the same states, draws, proxies, A3 "
+    "network, regime tree and bootstrap resamples). "
+    f"`{CLIP_MARK}` means 10 |Δ| exceeds the half-width of the "
+    "verdict's own interval, or the verdict at 20 σ_x differs (Δ is "
+    "the change of the estimate); `—` means no clipped H_ref entry "
+    "feeds the verdict; a quantity that cannot be computed says so. It "
+    "is reported next to the verdicts and changes none of them; it "
+    "marks no result provisional (the clip is part of the estimand, v3 "
+    "§4)."
+)
+
+
+def _clip_system_notes(block: dict | None) -> list[str]:
+    """Return the notes on the ``clip_sensitivity`` block of one system.
+
+    A block that is absent or not computed gets one note. A computed block
+    gets a note for the clipped inputs that stay fixed, and a note for an
+    H3a invariance that is not guaranteed.
+    """
+    if block is None:
+        return [
+            "no `clip_sensitivity` block (results written before WU-0002.11e)."
+        ]
+    if block["status"] != "computed":
+        return [f"clip sensitivity not computed: {block['reason']}."]
+    notes = []
+    if block["held_fixed_entries"]:
+        notes.append(
+            "tree, A3 and KM inputs contain "
+            f"{block['held_fixed_entries']} clipped entries; not recomputed."
+        )
+    if block["invariance"]["H3a"].startswith(INVARIANCE_NOT_GUARANTEED):
+        notes.append(f"H3a invariance {block['invariance']['H3a']}.")
+    return notes
+
+
 def clip_lines(results: dict, systems: list[str]) -> list[str]:
     """Return the note about the ``clip`` column under the verdict table.
 
     The result is ``[]`` if no system has a ``clip_sensitivity`` block
-    (older results). Otherwise one line tells what the column is, and that
-    it is only a report: a fired flag marks nothing provisional. Then each
-    system gets a line for a block that was not computed, and a line for
-    the clipped inputs that stay fixed. The regime tree, A3 and
-    Kaplan-Meier inputs are not computed again. The last line of a system
-    is for an H3a invariance that is not guaranteed.
+    (older results). Otherwise ``CLIP_NOTE`` tells what the column is, and
+    that it is only a report: a fired flag marks nothing provisional. Then
+    come the notes on each system. The regime tree, A3 and Kaplan-Meier
+    inputs are not computed again.
     """
     blocks = {s: results["systems"][s].get("clip_sensitivity") for s in systems}
     if not any(blocks.values()):
         return []
-    lines = [
-        "",
-        "Clip sensitivity (the `clip` column; WU-0002.11e, DEC-0017 Q6): "
-        "each verdict is recomputed with every clipped PLP error at H_ref "
-        "moved from 10 σ_x to 20 σ_x (the same states, draws, proxies, A3 "
-        "network, regime tree and bootstrap resamples). "
-        f"`{CLIP_MARK}` means 10 |Δ| exceeds the half-width of the "
-        "verdict's own interval, or the verdict at 20 σ_x differs (Δ is "
-        "the change of the estimate); `—` means no clipped H_ref entry "
-        "feeds the verdict; a quantity that cannot be computed says so. It "
-        "is reported next to the verdicts and changes none of them; it "
-        "marks no result provisional (the clip is part of the estimand, v3 "
-        "§4).",
-    ]
+    lines = ["", CLIP_NOTE]
     for s, block in blocks.items():
-        if block is None:
-            lines += [
-                "",
-                f"{s}: no `clip_sensitivity` block "
-                "(results written before WU-0002.11e).",
-            ]
-            continue
-        if block["status"] != "computed":
-            lines += [
-                "",
-                f"{s}: clip sensitivity not computed: {block['reason']}.",
-            ]
-            continue
-        if block["held_fixed_entries"]:
-            lines += [
-                "",
-                f"{s}: tree, A3 and KM inputs contain "
-                f"{block['held_fixed_entries']} clipped entries; not "
-                "recomputed.",
-            ]
-        if block["invariance"]["H3a"].startswith(INVARIANCE_NOT_GUARANTEED):
-            lines += ["", f"{s}: H3a invariance {block['invariance']['H3a']}."]
+        for note in _clip_system_notes(block):
+            lines += ["", f"{s}: {note}"]
     return lines

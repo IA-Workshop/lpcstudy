@@ -9,6 +9,7 @@ import numpy as np
 
 from lpcstudy.config import StudyConfig
 from lpcstudy.report.ablation_tables import ablation_lines
+from lpcstudy.report.budget.table import budget_lines
 from lpcstudy.report.captions import figure_caption_lines
 from lpcstudy.report.check_tables import (
     lyapunov_lines,
@@ -27,7 +28,6 @@ from lpcstudy.report.result_tables import (
     h3a_regime_lines,
     robustness_lines,
 )
-from lpcstudy.report.uncertainty_budget import budget_lines
 from lpcstudy.report.verdict_table import verdict_rows
 
 # Introduction of the report: how a verdict is decided and combined.
@@ -50,58 +50,41 @@ SMOKE_GATE_NOTE = (
 )
 
 
-def write_markdown(results: dict, config: StudyConfig, path: Path) -> None:
-    """Write the results report ``RESULTS.md`` for a human reader.
+def _gate_lines(results: dict, systems: list[str], preset: str) -> list[str]:
+    """Return the line with the validation gate of each system.
 
-    The sections are, in order: the provenance header, the verdict table
-    with its clip column and interval labels, the quantities of interest,
-    the allocation rules, the H3a counts and the validation gate. Then come
-    the verification subsections, the uncertainty budget, the robustness
-    tables, the ablations, the figure captions and the Handling section.
-    An extension run also gets ``EXTENSION_NOTE`` and the text changes of
-    ``extension_text``.
-
-    Parameters
-    ----------
-    results : dict
-        Study results.
-    config : StudyConfig
-        Configuration.
-    path : Path
-        Output file.
+    The smoke preset also gets ``SMOKE_GATE_NOTE``.
     """
-    systems = [s for s in config.core_systems if s in results["systems"]]
-    # The clip column appears only if a system has a clip_sensitivity
-    # block.
-    with_clip = any(
-        "clip_sensitivity" in results["systems"][s] for s in systems
-    )
-    gate = {
-        s: results["systems"][s]["validation"].get("gate", {}).get("gate_pass")
-        for s in systems
-    }
-    gate_words = {
+    words = {
         True: "PASS",
         False: "FAIL (results provisional)",
         None: "n/a",
     }
-    gate_text = ", ".join(
-        f"{s} {gate_words[None if g is None else bool(g)]}"
-        for s, g in gate.items()
+    texts = []
+    for s in systems:
+        gate = results["systems"][s]["validation"].get("gate", {})
+        passed = gate.get("gate_pass")
+        texts.append(f"{s} {words[None if passed is None else bool(passed)]}")
+    lines = ["", "Validation gate: " + ", ".join(texts)]
+    if preset == "smoke":
+        lines += ["", SMOKE_GATE_NOTE]
+    return lines
+
+
+def _verdict_section(
+    results: dict, systems: list[str], config: StudyConfig
+) -> list[str]:
+    """Return the verdict table, its clip notes and its interval labels.
+
+    The clip column appears only if a system has a ``clip_sensitivity``
+    block.
+    """
+    with_clip = any(
+        "clip_sensitivity" in results["systems"][s] for s in systems
     )
-    gate_lines = ["", "Validation gate: " + gate_text]
-    if config.name == "smoke":
-        gate_lines += ["", SMOKE_GATE_NOTE]
-    lines = [
-        f"# Results — preset `{config.name}`",
-        "",
-        *header_lines(results.get("provenance")),
-        "",
-        INTRO,
-        *extension_note_lines(results),
-        "",
+    return [
         "## Hypothesis verdicts",
-        *gate_lines,
+        *_gate_lines(results, systems, config.name),
         "",
         "| ID | Hypothesis | "
         + " | ".join(systems)
@@ -114,17 +97,15 @@ def write_markdown(results: dict, config: StudyConfig, path: Path) -> None:
         *verdict_rows(results, systems, with_clip),
         *clip_lines(results, systems),
         *interval_label_lines(results, systems, config),
-        "",
-        *qoi_declaration_lines(config),
-        *allocation_lines(results, systems),
     ]
-    # The H3a section comes after the allocation rules. Thus the interval
-    # label lines of the verdict table still come before the next heading.
-    # tests/unit/lpcstudy/test_budget.py checks this order.
-    h3a_section = h3a_regime_lines(results, systems)
-    lines += [*h3a_section, ""] if h3a_section else []
-    lines += validation_lines(results, systems, config)
-    lines += [
+
+
+def _verification_section(
+    results: dict, systems: list[str], config: StudyConfig
+) -> list[str]:
+    """Return the validation gate and the four verification tables."""
+    return [
+        *validation_lines(results, systems, config),
         "",
         v4_label_line(config),
         "",
@@ -144,21 +125,50 @@ def write_markdown(results: dict, config: StudyConfig, path: Path) -> None:
         "(verification, NVVUQ.10; not a hypothesis)",
         "",
         *lm_lines(results, systems, config),
+    ]
+
+
+def report_lines(results: dict, config: StudyConfig) -> list[str]:
+    """Return the lines of the results report, for a human reader.
+
+    The list below shows the sections in order. An extension run also gets
+    ``EXTENSION_NOTE`` and the text changes of ``extension_text``.
+    """
+    systems = [s for s in config.core_systems if s in results["systems"]]
+    # The H3a section comes after the allocation rules. Thus the interval
+    # label lines of the verdict table still come before the next heading.
+    # tests/unit/lpcstudy/test_budget.py checks this order.
+    h3a_section = h3a_regime_lines(results, systems)
+    extension_note = extension_note_lines(results)
+    lines = [
+        f"# Results — preset `{config.name}`",
+        "",
+        *header_lines(results.get("provenance")),
+        "",
+        INTRO,
+        *extension_note,
+        "",
+        *_verdict_section(results, systems, config),
+        "",
+        *qoi_declaration_lines(config),
+        *allocation_lines(results, systems),
+        *([*h3a_section, ""] if h3a_section else []),
+        *_verification_section(results, systems, config),
         "",
         *budget_lines(results, systems, config),
-    ]
-    if "robustness" in results:
-        lines += robustness_lines(results)
-    lines += ablation_lines(results, systems)
-    lines += [
+        *(robustness_lines(results) if "robustness" in results else []),
+        *ablation_lines(results, systems),
         "",
         *figure_caption_lines(config),
         "",
         *handling_lines(results, systems),
     ]
-    if extension_note_lines(results):
-        lines = extension_text(lines, systems)
-    path.write_text("\n".join(lines) + "\n")
+    return extension_text(lines, systems) if extension_note else lines
+
+
+def write_markdown(results: dict, config: StudyConfig, path: Path) -> None:
+    """Write the results report ``RESULTS.md`` to ``path``."""
+    path.write_text("\n".join(report_lines(results, config)) + "\n")
 
 
 def save_json(obj: dict, path: Path) -> None:

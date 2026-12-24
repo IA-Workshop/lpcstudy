@@ -15,15 +15,9 @@ def platform_line(provenance: dict) -> str:
     floating-point sum. Thus a reader who compares runs needs it.
 
     A failed probe never shows as a value. An unknown model shows its
-    source and the read error. A failed BLAS probe prints ``BLAS probe
-    failed (<error>)``. A failed library prints ``<library> unknown
-    (<error>)``.
-
-    Parameters
-    ----------
-    provenance : dict
-        The provenance block. A block with neither ``cpu`` nor ``blas``
-        (schema ``/1``, older output) gives ``Platform: not recorded``.
+    source and the read error. A failed BLAS probe or library shows its
+    error. A provenance block with neither ``cpu`` nor ``blas`` (schema
+    ``/1``, older output) gives ``Platform: not recorded``.
 
     Returns
     -------

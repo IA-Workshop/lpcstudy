@@ -1,6 +1,6 @@
-"""Test the interval labels, figure captions and QoI tables of budget.py.
+"""Test the interval labels, figure captions and QoI tables of a report.
 
-``lpcstudy/report/uncertainty_budget.py`` writes the fixed texts that tell a
+``lpcstudy/report/`` writes the fixed texts that tell a
 reader how far to trust each reported number: the label of each confidence
 interval, the caption of each figure, the table that declares each quantity of
 interest (QoI), and the *uncertainty budget*. The budget has one table for each
@@ -41,7 +41,12 @@ from lpcstudy.report import coverage
 from lpcstudy.report import figures
 from lpcstudy.report import interval_labels
 from lpcstudy.report import quantities
-from lpcstudy.report import uncertainty_budget
+from lpcstudy.report.budget import formulas
+from lpcstudy.report.budget import wording
+from lpcstudy.report.budget.cells import lm_summary_present
+from lpcstudy.report.budget.formulas import DrawCheck
+from lpcstudy.report.budget.parts import IntervalPart
+from lpcstudy.report.budget.table import budget_lines
 from lpcstudy.report.document import write_markdown
 from lpcstudy.report.figures import make_figures
 from lpcstudy.report.verdict_table import verdicts
@@ -149,7 +154,9 @@ def test_every_label_has_the_four_elements_and_reads_its_config() -> None:
     assert "over construction states" in interval_labels.interval_label(
         rows["H3b"], 0.95, config
     )
-    h2a = interval_labels.interval_label(rows["H2a"], 0.9833333333333333, config)
+    h2a = interval_labels.interval_label(
+        rows["H2a"], 0.9833333333333333, config
+    )
     # The bootstrap resamples all test states. It evaluates the eligibility
     # of part (i) and the domain of part (ii) again in each resample. It
     # does not resample only the eligible states. See DEC-0008 A4
@@ -167,7 +174,8 @@ def test_every_label_has_the_four_elements_and_reads_its_config() -> None:
     # (definitions), and the docstring of h3b in h3.py).
     assert "coverage not measured" in h3b and "not guaranteed to cover" in h3b
     assert all(
-        "coverage not measured" not in interval_labels.interval_label(r, 0.95, config)
+        "coverage not measured"
+        not in interval_labels.interval_label(r, 0.95, config)
         for r in HYPOTHESIS_TABLE
         if r.key != "H3b"
     )
@@ -307,8 +315,14 @@ def test_results_without_stored_levels_use_the_role_level() -> None:
     results["systems"] = {"lorenz63": system}
     row = next(r for r in HYPOTHESIS_TABLE if r.key == "H3c")
     assert interval_labels.stored_levels(row, system["H3c"]) == []
-    assert interval_labels.row_level(row, results, ["lorenz63"]) == 1.0 - 0.05 / 3.0
-    assert interval_labels.row_level(HYPOTHESIS_TABLE[0], results, ["lorenz63"]) == 0.95
+    assert (
+        interval_labels.row_level(row, results, ["lorenz63"])
+        == 1.0 - 0.05 / 3.0
+    )
+    assert (
+        interval_labels.row_level(HYPOTHESIS_TABLE[0], results, ["lorenz63"])
+        == 0.95
+    )
 
 
 @pytest.fixture
@@ -357,7 +371,11 @@ def test_every_figure_file_has_one_caption_in_the_markdown_and_the_png(
         "regret_vs_regimes.png",
         "knob_response_library.png",
     ]
-    assert [p.name for p in written] == names == list(report_captions.FIGURE_CAPTIONS)
+    assert (
+        [p.name for p in written]
+        == names
+        == list(report_captions.FIGURE_CAPTIONS)
+    )
     start = lines.index("## Figures")
     section = lines[
         start : next(
@@ -414,7 +432,9 @@ def test_an_interval_caption_states_level_and_procedure() -> None:
     because each figure has a caption.
     """
     captions = {
-        "x.png": report_captions.FigureCaption("Medians with bands.", 1.0 - 0.05 / 3.0)
+        "x.png": report_captions.FigureCaption(
+            "Medians with bands.", 1.0 - 0.05 / 3.0
+        )
     }
     text = report_captions.figure_caption("x.png", SMOKE, captions)
     assert text == (
@@ -561,9 +581,7 @@ def test_declaration_texts_state_the_statistics_of_the_decision_log() -> None:
 
 # Tests of the budget tables.
 
-NOTE_WU0006 = (
-    ROOT / "docs" / "archive" / "notes" / "2026-10-11-math-wu0006.md"
-)
+NOTE_WU0006 = ROOT / "docs" / "archive" / "notes" / "2026-10-11-math-wu0006.md"
 NOTE_WU0008_M7B = (
     ROOT
     / "docs"
@@ -575,7 +593,7 @@ NOTE_WU0008_M7B = (
 WU0006_UNIT = (
     ROOT / "docs" / "archive" / "records" / "work" / "WU-0006-simstudies.md"
 )
-SOURCES = [name for name, _ in uncertainty_budget.ROW_NAMES]
+SOURCES = [name for name, _ in wording.ROW_NAMES]
 PART_LABEL = re.compile(r"(?:^|; )(zero|interior|one|all): ")
 
 
@@ -671,9 +689,9 @@ def test_every_table_has_nine_rows_and_no_empty_cell() -> None:
     cell is blank. Exact.
     """
     results, systems = budget_results(full_system(), full_system())
-    lines = uncertainty_budget.budget_lines(results, systems, SMOKE)
+    lines = budget_lines(results, systems, SMOKE)
     tables = tables_of(lines)
-    assert list(tables) == list(uncertainty_budget.QOI_TITLES.values())
+    assert list(tables) == list(wording.QOI_TITLES.values())
     skill_rows = [
         "Oracle Monte Carlo (M draws per state)",
         "Sampling of test states",
@@ -697,7 +715,7 @@ def test_every_table_has_nine_rows_and_no_empty_cell() -> None:
                         and value[15:].strip()
                     ), (title, cells[0], value)
     assert [ln for ln in lines if ln.startswith("### ")] == [
-        f"### {t}" for t in uncertainty_budget.QOI_TITLES.values()
+        f"### {t}" for t in wording.QOI_TITLES.values()
     ]
 
 
@@ -715,24 +733,24 @@ def test_old_schema_or_missing_result_gives_not_estimated_cells() -> None:
     short = full_system()
     del short["H3c"], short["validation"]
     results, systems = budget_results(old, short, names=("lorenz63", "rossler"))
-    tables = tables_of(uncertainty_budget.budget_lines(results, systems, SMOKE))
+    tables = tables_of(budget_lines(results, systems, SMOKE))
     assert all(len(rows) == 9 for rows in tables.values())
-    h3c = tables[uncertainty_budget.QOI_TITLES["H3c"]]
+    h3c = tables[wording.QOI_TITLES["H3c"]]
     assert all(r[4].startswith("not estimated: no H3c result") for r in h3c)
-    bootstrap = tables[uncertainty_budget.QOI_TITLES["H2b(ii)"]][2]
+    bootstrap = tables[wording.QOI_TITLES["H2b(ii)"]][2]
     assert bootstrap[3].startswith(
         "not estimated: no ci_mc_se in these results"
     )
     assert (
         bootstrap[4] == "0.002 (lower 0.001, upper 0.002)"
     )  # the second system has the keys
-    assert tables[uncertainty_budget.QOI_TITLES["H2a(i)"]][4][3] == uncertainty_budget.LM_ABSENT
+    assert tables[wording.QOI_TITLES["H2a(i)"]][4][3] == wording.LM_ABSENT
     # The old fake V4 has convergence entries but no used_M. This gives a
     # separate reason.
-    assert tables[uncertainty_budget.QOI_TITLES["H2a(i)"]][0][3].endswith(
+    assert tables[wording.QOI_TITLES["H2a(i)"]][0][3].endswith(
         "F1 not computable: V4 present but used_M missing"
     )
-    discretization = tables[uncertainty_budget.QOI_TITLES["H2a(i)"]][3][4]
+    discretization = tables[wording.QOI_TITLES["H2a(i)"]][3][4]
     assert (
         discretization.startswith("0 (LPC.NV.1")
         and "V6 not in these results" in discretization
@@ -747,18 +765,20 @@ def test_the_ten_percent_flag_is_strict() -> None:
     float64, 0.1 * 1.0 == 0.1 exactly, so a size of 0.1 is not below it. An
     unbounded half-width and a missing size are "not estimated". Exact.
     """
-    assert [uncertainty_budget.below_tenth(s, 1.0) for s in (0.09, 0.10, 0.11)] == [
+    assert [formulas.below_tenth(s, 1.0) for s in (0.09, 0.10, 0.11)] == [
         "yes",
         "no",
         "no",
     ]
-    assert uncertainty_budget.below_tenth(0.0, 1.0) == "yes"
+    assert formulas.below_tenth(0.0, 1.0) == "yes"
     assert (
-        uncertainty_budget.below_tenth(0.5, float("inf"))
+        formulas.below_tenth(0.5, float("inf"))
         == "not estimated: interval unbounded"
     )
-    assert uncertainty_budget.below_tenth(0.5, None) == "not estimated: interval unbounded"
-    assert uncertainty_budget.below_tenth(None, 1.0) == "not estimated"
+    assert (
+        formulas.below_tenth(0.5, None) == "not estimated: interval unbounded"
+    )
+    assert formulas.below_tenth(None, 1.0) == "not estimated"
 
 
 def test_coverage_constants_equal_the_wu0006_documents() -> None:
@@ -840,21 +860,23 @@ def test_oracle_row_formulas_equal_the_hand_expressions() -> None:
 
     level = 1.0 - 0.05 / 3.0
     f1 = 3.0 / math.sqrt(math.pi) * 0.02 / norm.ppf(0.975)
-    assert uncertainty_budget.oracle_range_bound(0.02) == pytest.approx(f1, rel=1e-15)
+    assert formulas.oracle_range_bound(0.02) == pytest.approx(f1, rel=1e-15)
     s_mean = 0.03 / (math.sqrt(2.0 / math.pi) * math.sqrt(1.0 - 200 / 800))
     f2 = (
         norm.ppf((1.0 + level) / 2.0) * math.sqrt(2.0) * s_mean / math.sqrt(300)
     )
-    assert uncertainty_budget.oracle_change_share(
-        0.03, 200, 800, 300, level
+    assert formulas.oracle_change_share(
+        DrawCheck(math.nan, 0.03, 200, 800), 300, level
     ) == pytest.approx(f2, rel=1e-15)
-    assert uncertainty_budget.oracle_range_bound(0.02, horizons=2) == pytest.approx(
+    assert formulas.oracle_range_bound(0.02, horizons=2) == pytest.approx(
         2.0 / math.sqrt(math.pi) * 0.02 / norm.ppf(0.975), rel=1e-15
     )
     with pytest.raises(ValueError):
-        uncertainty_budget.oracle_change_share(0.03, 800, 800, 300, level)
+        formulas.oracle_change_share(
+            DrawCheck(math.nan, 0.03, 800, 800), 300, level
+        )
     with pytest.raises(ValueError):
-        uncertainty_budget.oracle_range_bound(0.02, horizons=4)
+        formulas.oracle_range_bound(0.02, horizons=4)
 
 
 def test_oracle_cell_shows_f1_and_f2_with_three_digits() -> None:
@@ -868,13 +890,15 @@ def test_oracle_cell_shows_f1_and_f2_with_three_digits() -> None:
     n = 300.
     """
     results, systems = budget_results(full_system(), names=("lorenz63",))
-    tables = tables_of(uncertainty_budget.budget_lines(results, systems, SMOKE))
+    tables = tables_of(budget_lines(results, systems, SMOKE))
     level = 1.0 - 0.05 / 3.0
-    f1 = uncertainty_budget.oracle_range_bound(0.01)
-    f2 = uncertainty_budget.oracle_change_share(0.02, 30, 120, 300, level)
-    assert f"F1 = {f1:.3g}" in tables[uncertainty_budget.QOI_TITLES["H2a(i)"]][0][3]
-    assert f"F2 = {f2:.3g}" in tables[uncertainty_budget.QOI_TITLES["H2b(ii)"]][0][3]
-    assert tables[uncertainty_budget.QOI_TITLES["H2b(ii)"]][0][5] == "not estimated"
+    f1 = formulas.oracle_range_bound(0.01)
+    f2 = formulas.oracle_change_share(
+        DrawCheck(math.nan, 0.02, 30, 120), 300, level
+    )
+    assert f"F1 = {f1:.3g}" in tables[wording.QOI_TITLES["H2a(i)"]][0][3]
+    assert f"F2 = {f2:.3g}" in tables[wording.QOI_TITLES["H2b(ii)"]][0][3]
+    assert tables[wording.QOI_TITLES["H2b(ii)"]][0][5] == "not estimated"
 
 
 def test_coverage_shortfall_matches_the_applied_mathematician_table() -> None:
@@ -901,9 +925,9 @@ def test_coverage_shortfall_matches_the_applied_mathematician_table() -> None:
     assert f == pytest.approx(0.023, abs=2e-3) and se == pytest.approx(
         0.009, abs=1e-3
     )
-    assert coverage.coverage_shortfall(0.9705, 0.001, level)[0] == pytest.approx(
-        0.10, abs=2e-3
-    )
+    assert coverage.coverage_shortfall(0.9705, 0.001, level)[
+        0
+    ] == pytest.approx(0.10, abs=2e-3)
     assert (
         coverage.coverage_shortfall(0.99, 0.001, level)[0] < 0.0
     )  # above nominal: no shortfall
@@ -941,8 +965,8 @@ def test_table_cells_for_each_numerical_row() -> None:
     the zero discretization size. Exact strings, 3 significant digits.
     """
     results, systems = budget_results(full_system(), names=("lorenz63",))
-    rows = tables_of(uncertainty_budget.budget_lines(results, systems, SMOKE))[
-        uncertainty_budget.QOI_TITLES["H3c"]
+    rows = tables_of(budget_lines(results, systems, SMOKE))[
+        wording.QOI_TITLES["H3c"]
     ]
     assert rows[1][3] == "0.025" and rows[1][5] == "—"
     assert (
@@ -995,15 +1019,21 @@ def test_failed_resamples_tie_and_unbounded_interval_cells() -> None:
     """
     level = 1.0 - 0.05 / 3.0
     assert (
-        uncertainty_budget.mc_error_reason([0.0, 1.0], 0, 50, level)
+        formulas.mc_error_reason(
+            IntervalPart("", [0.0, 1.0], None, 0), 50, level
+        )
         == "B = 50 too small for the binomial window"
     )
     assert (
-        uncertainty_budget.mc_error_reason([-math.inf, 1.0], 20, 2000, level)
+        formulas.mc_error_reason(
+            IntervalPart("", [-math.inf, 1.0], None, 20), 2000, level
+        )
         == "bound infinite (A3)"
     )
     assert (
-        uncertainty_budget.mc_error_reason([0.0, 1.0], 13, 2000, level)
+        formulas.mc_error_reason(
+            IntervalPart("", [0.0, 1.0], None, 13), 2000, level
+        )
         == "failed resamples (F = 13) within one binomial SE of the endpoint"
     )
     system = full_system()
@@ -1014,13 +1044,13 @@ def test_failed_resamples_tie_and_unbounded_interval_cells() -> None:
     system["H2a"]["range_ci"] = [-math.inf, math.inf]
     system["H2a"]["ci_mc_se"] = [None, None]
     results, systems = budget_results(system, names=("lorenz63",))
-    tables = tables_of(uncertainty_budget.budget_lines(results, systems, SMOKE))
-    h3c = tables[uncertainty_budget.QOI_TITLES["H3c"]][2]
+    tables = tables_of(budget_lines(results, systems, SMOKE))
+    h3c = tables[wording.QOI_TITLES["H3c"]][2]
     assert h3c[3] == "not estimated: B = 50 too small for the binomial window"
     assert h3c[5] == "not estimated"
-    tie = tables[uncertainty_budget.QOI_TITLES["H2b(ii)"]][2]
+    tie = tables[wording.QOI_TITLES["H2b(ii)"]][2]
     assert tie[3] == "0 (tie at the endpoint)" and tie[5] == "yes"
-    unbounded = tables[uncertainty_budget.QOI_TITLES["H2a(i)"]]
+    unbounded = tables[wording.QOI_TITLES["H2a(i)"]]
     assert unbounded[1][3].startswith("not estimated: interval unbounded")
     assert unbounded[2][3] == "not estimated: bound infinite (A3)"
     assert (
@@ -1043,8 +1073,8 @@ def test_h2a_ii_cells_are_labeled_by_part_zero_part_has_no_case() -> None:
     system = full_system()
     system["H2a"]["part_ii"]["one"] = dict(system["H2a"]["part_ii"]["zero"])
     results, systems = budget_results(system, names=("lorenz63",))
-    rows = tables_of(uncertainty_budget.budget_lines(results, systems, SMOKE))[
-        uncertainty_budget.QOI_TITLES["H2a(ii)"]
+    rows = tables_of(budget_lines(results, systems, SMOKE))[
+        wording.QOI_TITLES["H2a(ii)"]
     ]
     assert [m.group(1) for m in PART_LABEL.finditer(rows[1][3])] == [
         "zero",
@@ -1113,8 +1143,8 @@ def test_lm_row_is_not_estimated_with_and_without_the_summary() -> None:
     results, systems = budget_results(
         present, *absent_cases, names=("a", "b", "c", "d", "e")
     )
-    row = tables_of(uncertainty_budget.budget_lines(results, systems, SMOKE))[
-        uncertainty_budget.QOI_TITLES["H3c"]
+    row = tables_of(budget_lines(results, systems, SMOKE))[
+        wording.QOI_TITLES["H3c"]
     ][4]
     assert row[3] == (
         "not estimated: the residual bounds the error in the observation "
@@ -1124,14 +1154,14 @@ def test_lm_row_is_not_estimated_with_and_without_the_summary() -> None:
         "subsection (a diagnostic, not an estimate of this error)"
     )
     assert all(v not in row[3] for v in ("6.72e-4", "0.25", "= 2"))
-    assert row[4:8] == [uncertainty_budget.LM_ABSENT] * 4
-    assert uncertainty_budget.LM_ABSENT == (
+    assert row[4:8] == [wording.LM_ABSENT] * 4
+    assert wording.LM_ABSENT == (
         "not estimated: no Levenberg–Marquardt summary (handling.cells[*].lm "
         "with estimates) in these results"
     )
     assert row[9] == "not estimated"
-    assert uncertainty_budget.lm_summary_present(present) and not any(
-        uncertainty_budget.lm_summary_present(s) for s in absent_cases
+    assert lm_summary_present(present) and not any(
+        lm_summary_present(s) for s in absent_cases
     )
 
 
@@ -1146,7 +1176,7 @@ def test_text_under_every_table() -> None:
     without provenance says that the seed is not recorded.
     """
     results, systems = budget_results(full_system(), names=("lorenz63",))
-    text = "\n".join(uncertainty_budget.budget_lines(results, systems, SMOKE))
+    text = "\n".join(budget_lines(results, systems, SMOKE))
     assert text.count("Interval label — procedure:") == 5
     assert (
         text.count(
@@ -1158,19 +1188,19 @@ def test_text_under_every_table() -> None:
         == 5
     )
     assert (
-        text.count(uncertainty_budget.WIDENING_SENTENCE)
+        text.count(wording.WIDENING_SENTENCE)
         == 5
-        == text.count(uncertainty_budget.CONDITIONAL_SENTENCE)
+        == text.count(wording.CONDITIONAL_SENTENCE)
     )
     assert (
-        text.count(uncertainty_budget.H3C_SENTENCE)
+        text.count(wording.H3C_SENTENCE)
         == 1
         == text.count("Conditional on the fitted A4")
     )
-    assert text.count(uncertainty_budget.ITERATIVE_SENTENCE) == 5
+    assert text.count(wording.ITERATIVE_SENTENCE) == 5
     del results["provenance"]
     assert "seed not recorded" in "\n".join(
-        uncertainty_budget.budget_lines(results, systems, SMOKE)
+        budget_lines(results, systems, SMOKE)
     )
     assert all(
         tag in ln
@@ -1205,7 +1235,7 @@ def test_lm_development_note_under_every_table() -> None:
     from lpcstudy.config import FULL, PILOT
 
     results, systems = budget_results(full_system(), names=("lorenz63",))
-    lines = uncertainty_budget.budget_lines(results, systems, SMOKE)
+    lines = budget_lines(results, systems, SMOKE)
     heads = [i for i, ln in enumerate(lines) if ln.startswith("### ")]
     assert len(heads) == 5
     sizes = {
@@ -1231,20 +1261,20 @@ def test_lm_development_note_under_every_table() -> None:
         "10% for the other 13 (X, not negligible, 6; U, not certified, 7)."
     )
     factors = []
-    for q in uncertainty_budget.QOI_TITLES:
+    for q in wording.QOI_TITLES:
         size_field = sizes[q][0]
         ratio = getattr(FULL, size_field) / getattr(PILOT, size_field)
         factors.append(f"{math.sqrt(ratio):.3g}")
     assert factors == ["1.41", "1.41", "1.83", "1.83", "1.41"]
     for qoi, start, stop in zip(
-        uncertainty_budget.QOI_TITLES, heads, [*heads[1:], len(lines)]
+        wording.QOI_TITLES, heads, [*heads[1:], len(lines)]
     ):
         block = lines[start:stop]
         notes = [ln for ln in block if "lm_doubling_dev0_report_v3.md" in ln]
         assert len(notes) == 1, qoi
         note = notes[0]
         assert (
-            block.index(note) == block.index(uncertainty_budget.ITERATIVE_SENTENCE) + 2
+            block.index(note) == block.index(wording.ITERATIVE_SENTENCE) + 2
         ), qoi
         attribute, word = sizes[qoi]
         small, big = getattr(PILOT, attribute), getattr(FULL, attribute)
@@ -1272,7 +1302,7 @@ def test_lm_development_note_under_every_table() -> None:
         assert note.endswith(
             "The iterative row of this report stays not estimated."
         ), qoi
-    table = tables_of(lines)[uncertainty_budget.QOI_TITLES["H3c"]]
+    table = tables_of(lines)[wording.QOI_TITLES["H3c"]]
     assert (
         table[4][3].startswith("not estimated: ")
         and table[4][5] == "not estimated"
@@ -1285,8 +1315,8 @@ def test_markdown_has_the_budget_section_between_validation_and_robustness(
     """Make sure that the budget is once between validation and Handling."""
     lines = markdown(tmp_path)
     heads = [ln for ln in lines if ln.startswith("## ")]
-    assert heads.count(uncertainty_budget.BUDGET_HEADING) == 1
-    i = heads.index(uncertainty_budget.BUDGET_HEADING)
+    assert heads.count(wording.BUDGET_HEADING) == 1
+    i = heads.index(wording.BUDGET_HEADING)
     assert heads[i - 1] == "## Validation gate" and heads[i + 1] == "## Figures"
 
 
@@ -1383,14 +1413,14 @@ def test_interval_procedure_cell_names_seeds_and_def0020() -> None:
     cites the uq-budget rule, not DEF-0020 or DEC-0018. Exact substrings.
     """
     results, systems = budget_results(full_system(), names=("lorenz63",))
-    tables = tables_of(uncertainty_budget.budget_lines(results, systems, SMOKE))
-    h2b = tables[uncertainty_budget.QOI_TITLES["H2b(ii)"]][8][2]
+    tables = tables_of(budget_lines(results, systems, SMOKE))
+    h2b = tables[wording.QOI_TITLES["H2b(ii)"]][8][2]
     assert (
         "R_ref 40000" in h2b
         and "scratch seed 20261011" in h2b
         and "seed 6006" in h2b
     )
-    assert "R_ref 20000" in tables[uncertainty_budget.QOI_TITLES["H3c"]][8][2]
+    assert "R_ref 20000" in tables[wording.QOI_TITLES["H3c"]][8][2]
     assert (
         "Option C in force (owner-ratified 2026-10-12, DEC-0026; "
         "ASSERT_ROADMAP_BOUNDS = "
@@ -1428,12 +1458,12 @@ def test_interval_procedure_cell_names_seeds_and_def0020() -> None:
         and "make_rng(6006" in addendum_a1()
     )
     assert (
-        "DEF-0020" not in uncertainty_budget.WIDENING_SENTENCE
-        and "DEC-0018" not in uncertainty_budget.WIDENING_SENTENCE
+        "DEF-0020" not in wording.WIDENING_SENTENCE
+        and "DEC-0018" not in wording.WIDENING_SENTENCE
     )
     assert (
         "uq-budget skill is to widen the interval or refine"
-        in uncertainty_budget.WIDENING_SENTENCE
+        in wording.WIDENING_SENTENCE
     )
 
 
@@ -1454,8 +1484,8 @@ def test_coverage_provenance_names_the_exact_log_file() -> None:
         and "\u2026" not in coverage.COVERAGE_PROVENANCE
     )
     results, systems = budget_results(full_system(), names=("lorenz63",))
-    tables = tables_of(uncertainty_budget.budget_lines(results, systems, SMOKE))
-    assert log_name in tables[uncertainty_budget.QOI_TITLES["H2b(ii)"]][8][2]
+    tables = tables_of(budget_lines(results, systems, SMOKE))
+    assert log_name in tables[wording.QOI_TITLES["H2b(ii)"]][8][2]
 
 
 def test_included_cell_of_the_oracle_row_is_per_qoi() -> None:
@@ -1470,7 +1500,7 @@ def test_included_cell_of_the_oracle_row_is_per_qoi() -> None:
     decided once on the full sample. Exact.
     """
     results, systems = budget_results(full_system(), names=("lorenz63",))
-    lines = uncertainty_budget.budget_lines(results, systems, SMOKE)
+    lines = budget_lines(results, systems, SMOKE)
     tables = tables_of(lines)
     expected = {
         "H2a(i)": "variance: yes (states resampled with their M-draw w*; "
@@ -1496,15 +1526,15 @@ def test_included_cell_of_the_oracle_row_is_per_qoi() -> None:
     parsed["H2a(ii)"] = parsed.pop("H2a(ii), all parts")
     assert parsed == expected  # the literals equal the addendum
     for qoi, text in parsed.items():
-        cell = tables[uncertainty_budget.QOI_TITLES[qoi]][0][4]
+        cell = tables[wording.QOI_TITLES[qoi]][0][4]
         assert cell == text and len(cell) <= 140, qoi
     text = "\n".join(lines)
     assert (
         "inside every primary" not in text
         and "propagates through the state resampling" not in text
     )
-    assert text.count(uncertainty_budget.H2A_ONE_NOTE) == 1
-    assert uncertainty_budget.H2A_ONE_NOTE == (
+    assert text.count(wording.H2A_ONE_NOTE) == 1
+    assert wording.H2A_ONE_NOTE == (
         "Whether the w* = 1 part is added at all is decided once on the full "
         "sample and is not resampled."
     )
@@ -1533,7 +1563,7 @@ def test_not_estimated_reasons_are_true_in_each_reachable_case() -> None:
     def table(system: dict, config=SMOKE) -> dict:  # noqa: ANN001
         """Return the budget tables of one system."""
         results, systems = budget_results(system, names=("lorenz63",))
-        return tables_of(uncertainty_budget.budget_lines(results, systems, config))
+        return tables_of(budget_lines(results, systems, config))
 
     unavailable = full_system()
     unavailable["H2b"]["library_change"] = {
@@ -1543,7 +1573,7 @@ def test_not_estimated_reasons_are_true_in_each_reachable_case() -> None:
         "n_states": None,
         "n_failed_resamples": None,
     }
-    rows = table(unavailable)[uncertainty_budget.QOI_TITLES["H2b(ii)"]]
+    rows = table(unavailable)[wording.QOI_TITLES["H2b(ii)"]]
     assert rows[2][3] == "not estimated: no interval in these results"
     assert "written before WU-0008.2a" not in rows[2][3]
 
@@ -1551,7 +1581,7 @@ def test_not_estimated_reasons_are_true_in_each_reachable_case() -> None:
         """Return the F2 cell of the H2b(ii) table after ``mutate``."""
         system = full_system()
         mutate(system)
-        return table(system)[uncertainty_budget.QOI_TITLES["H2b(ii)"]][0][3]
+        return table(system)[wording.QOI_TITLES["H2b(ii)"]][0][3]
 
     same_m = f2_text(
         lambda s: s["validation"]["convergence"].pop(
@@ -1588,7 +1618,7 @@ def test_not_estimated_reasons_are_true_in_each_reachable_case() -> None:
         "(or its median_half_width) is missing"
     )
     f1_absent = table({**full_system(), "validation": {}})[
-        uncertainty_budget.QOI_TITLES["H2a(i)"]
+        wording.QOI_TITLES["H2a(i)"]
     ][0][3]
     assert f1_absent.endswith(
         "; F1 not computable: V4 absent from these results"
@@ -1596,23 +1626,23 @@ def test_not_estimated_reasons_are_true_in_each_reachable_case() -> None:
 
     assert (
         "across the 2 ρ cells"
-        in table(full_system())[uncertainty_budget.QOI_TITLES["H2b(i)"]][0][3]
+        in table(full_system())[wording.QOI_TITLES["H2b(i)"]][0][3]
     )
     four = dataclasses.replace(SMOKE, noise_levels=(0.005, 0.01, 0.02, 0.05))
     assert (
         "across the 4 ρ cells"
-        in table(full_system(), four)[uncertainty_budget.QOI_TITLES["H2b(i)"]][0][3]
+        in table(full_system(), four)[wording.QOI_TITLES["H2b(i)"]][0][3]
     )
 
     proxy = full_system()
     proxy["oracle_recovery"] = {"A4_vs_A4o": None, "A5_vs_Astar": float("nan")}
-    text = table(proxy)[uncertainty_budget.QOI_TITLES["H3c"]][6][3]
+    text = table(proxy)[wording.QOI_TITLES["H3c"]][6][3]
     assert "A4 recovers not computable (A2 ≤ A4o) gain over A2" in text
     assert "A5 recovers not computable (A2 ≤ A*) gain" in text
     proxy["oracle_recovery"] = {"A4_vs_A4o": 0.5}
     assert (
         "A5 recovers not available (no A5_vs_Astar in these results) gain"
-        in table(proxy)[uncertainty_budget.QOI_TITLES["H3c"]][6][3]
+        in table(proxy)[wording.QOI_TITLES["H3c"]][6][3]
     )
 
 
@@ -1633,8 +1663,8 @@ def test_f1_uses_the_number_of_long_horizons_of_the_configuration() -> None:
     def cell(config) -> str:  # noqa: ANN001
         """Return the oracle cell of the H2a(i) table for ``config``."""
         results, systems = budget_results(full_system(), names=("lorenz63",))
-        return tables_of(uncertainty_budget.budget_lines(results, systems, config))[
-            uncertainty_budget.QOI_TITLES["H2a(i)"]
+        return tables_of(budget_lines(results, systems, config))[
+            wording.QOI_TITLES["H2a(i)"]
         ][0][3]
 
     z = norm.ppf(0.975)
@@ -1687,16 +1717,16 @@ def test_iterative_label_reads_the_configured_iteration_budget() -> None:
         in interval_labels.interval_label(row, 1.0 - 0.05 / 3.0, SMOKE)
     )
     results, systems = budget_results(full_system(), names=("lorenz63",))
-    rows = tables_of(uncertainty_budget.budget_lines(results, systems, config))[
-        uncertainty_budget.QOI_TITLES["H3c"]
+    rows = tables_of(budget_lines(results, systems, config))[
+        wording.QOI_TITLES["H3c"]
     ]
     assert "'Included in the reported interval?' column" in rows[0][2]
     assert "is in the next column" not in rows[0][2]
     system = full_system()
     system["handling"] = {"cells": {"c": {"lm": LM_BLOCK}}}
     results, systems = budget_results(system, names=("lorenz63",))
-    lm = tables_of(uncertainty_budget.budget_lines(results, systems, config))[
-        uncertainty_budget.QOI_TITLES["H3c"]
+    lm = tables_of(budget_lines(results, systems, config))[
+        wording.QOI_TITLES["H3c"]
     ][4][3]
     assert "needs a 30 → 60 iteration refinement of the QoI" in lm
 

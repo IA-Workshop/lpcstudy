@@ -35,6 +35,118 @@ H3A_EXPOSURE_NO_COUNTS = (
 )
 
 
+def _has_counts(system: str, block: dict) -> bool:
+    """Return True if an H3a block has the events and censored counts.
+
+    Raises
+    ------
+    ValueError
+        If only one of the two lists is present: a corrupt block, not an
+        older file.
+    """
+    present = [
+        name in block
+        for name in ("n_events_per_regime", "n_censored_per_regime")
+    ]
+    if any(present) and not all(present):
+        raise ValueError(
+            f"{system}: H3a block has only one of n_events_per_regime and "
+            "n_censored_per_regime (a corrupt block, not an older "
+            "results file)"
+        )
+    return all(present)
+
+
+def _regime_rows(system: str, block: dict) -> list[str]:
+    """Return one row for each regime: states, events, censored states.
+
+    Raises
+    ------
+    ValueError
+        If the lists differ in length, or if events plus censored states
+        differ from the states of a regime.
+    """
+    states = block["n_per_regime"]
+    events = block["n_events_per_regime"]
+    censored = block["n_censored_per_regime"]
+    if not len(states) == len(events) == len(censored) or any(
+        e + c != n for n, e, c in zip(states, events, censored)
+    ):
+        raise ValueError(
+            f"{system}: H3a counts are inconsistent: n_per_regime {states}, "
+            f"n_events_per_regime {events}, "
+            f"n_censored_per_regime {censored}"
+        )
+    return [
+        f"| {system} | {k} | {n} | {e} | {c} |"
+        for k, (n, e, c) in enumerate(zip(states, events, censored))
+    ]
+
+
+def _pair_rows(system: str, block: dict) -> list[str]:
+    """Return one row for each tested pair of regimes, in test order.
+
+    A row gives the events and censored states of both regimes, next to the
+    stored raw and Holm-adjusted p-values.
+
+    Raises
+    ------
+    ValueError
+        If the pair lists differ in length, or name a regime with no count.
+    """
+    pairs = block["pairs"]
+    raw, holm = block["logrank_p_raw"], block["logrank_p_holm"]
+    n_regimes = len(block["n_per_regime"])
+    if not len(pairs) == len(raw) == len(holm) or any(
+        not 0 <= k < n_regimes for pair in pairs for k in pair
+    ):
+        raise ValueError(
+            f"{system}: H3a pairs are inconsistent: pairs {pairs}, "
+            f"logrank_p_raw {raw}, logrank_p_holm {holm}"
+        )
+    counts = [
+        f"{events}/{censored}"
+        for events, censored in zip(
+            block["n_events_per_regime"], block["n_censored_per_regime"]
+        )
+    ]
+    rows = []
+    for (a, b), p_raw, p_holm in zip(pairs, raw, holm):
+        raw_text = "not computed" if p_raw is None else format_number(p_raw, 3)
+        rows.append(
+            f"| {system} | {a}, {b} | {counts[a]} | {counts[b]} | "
+            f"{raw_text} | {format_number(p_holm, 3)} |"
+        )
+    return rows
+
+
+def _count_tables(blocks: dict[str, dict]) -> list[str]:
+    """Return the regime table and the pair table of the listed systems.
+
+    ``blocks`` gives the H3a block of each system that has the counts.
+    """
+    regimes, pairs = [], []
+    for system, block in blocks.items():
+        regimes += _regime_rows(system, block)
+        pairs += _pair_rows(system, block)
+    if not regimes:
+        return []
+    return [
+        "",
+        "| System | Regime | States | Events | Censored |",
+        "|---|---|---|---|---|",
+        *regimes,
+        "",
+        "Tested pairs, in test order (regime indices as above; "
+        "events/censored of each regime of the pair):",
+        "",
+        "| System | Pair (a, b) | Events/censored a | "
+        "Events/censored b | Raw p | Holm p |",
+        "|---|---|---|---|---|---|",
+        *pairs,
+    ]
+
+
 def h3a_regime_lines(results: dict, systems: list[str]) -> list[str]:
     """Return the ``H3a: events/censored per regime`` section, or ``[]``.
 
@@ -44,130 +156,29 @@ def h3a_regime_lines(results: dict, systems: list[str]) -> list[str]:
     at the cutoff. A regime with few events can give an extreme p-value,
     so the section shows the counts next to each p-value.
 
-    The section has two tables and the exposure note (``H3A_EXPOSURE``).
-    The first table has one row for each (system, regime), with the regime
-    index of ``H3a.pairs``. A row gives the states, events and censored
-    states of the first evaluation draw, from ``n_per_regime``,
-    ``n_events_per_regime`` and ``n_censored_per_regime``. The second table
-    has one row for each tested pair, in test order. A row gives the events
-    and censored states of its two regimes, next to its raw and
-    Holm-adjusted p-values (``logrank_p_raw`` and ``logrank_p_holm`` as
-    stored). It reads "not computed" where the raw p-value is None. The
-    function computes nothing again.
-
-    A system whose H3a block has neither new list (older results) gets a
-    line that says so, never a silent gap. The section only reads stored
-    numbers, and changes no verdict.
-
-    Parameters
-    ----------
-    results : dict
-        Study results.
-    systems : list[str]
-        The systems to show.
-
-    Returns
-    -------
-    list[str]
-        Markdown lines, from the ``##`` heading to the exposure note, with
-        no blank line before or after. ``[]`` if no listed system has an
-        H3a result.
-
-    Raises
-    ------
-    ValueError
-        If only one of the two new lists is present (a corrupt block, not
-        an older file). Also if the lists differ in length, or if events
-        plus censored states differ from the states of a regime. Also if
-        the pair lists differ in length, or name a regime with no count.
+    The section only reads stored numbers of the first evaluation draw, and
+    changes no verdict. A system without the counts (older results) gets a
+    line that says so, never a silent gap. The section has no blank line
+    before or after it. It is ``[]`` if no system has an H3a result.
     """
-    shown = [s for s in systems if "H3a" in results["systems"][s]]
-    if not shown:
+    blocks = {
+        s: results["systems"][s]["H3a"]
+        for s in systems
+        if "H3a" in results["systems"][s]
+    }
+    if not blocks:
         return []
-    rows: list[str] = []
-    pair_rows: list[str] = []
-    missing: list[str] = []
-    for s in shown:
-        block = results["systems"][s]["H3a"]
-        has = (
-            "n_events_per_regime" in block,
-            "n_censored_per_regime" in block,
-        )
-        if has == (False, False):
-            missing.append(s)
-            continue
-        if has != (True, True):
-            raise ValueError(
-                f"{s}: H3a block has only one of n_events_per_regime and "
-                "n_censored_per_regime (a corrupt block, not an older "
-                "results file)"
-            )
-        states = block["n_per_regime"]
-        events = block["n_events_per_regime"]
-        censored = block["n_censored_per_regime"]
-        if not len(states) == len(events) == len(censored) or any(
-            e + c != n for n, e, c in zip(states, events, censored)
-        ):
-            raise ValueError(
-                f"{s}: H3a counts are inconsistent: n_per_regime {states}, "
-                f"n_events_per_regime {events}, "
-                f"n_censored_per_regime {censored}"
-            )
-        rows += [
-            f"| {s} | {k} | {n} | {e} | {c} |"
-            for k, (n, e, c) in enumerate(zip(states, events, censored))
-        ]
-        pairs = block["pairs"]
-        raw, holm = block["logrank_p_raw"], block["logrank_p_holm"]
-        if not len(pairs) == len(raw) == len(holm) or any(
-            not 0 <= k < len(states) for pair in pairs for k in pair
-        ):
-            raise ValueError(
-                f"{s}: H3a pairs are inconsistent: pairs {pairs}, "
-                f"logrank_p_raw {raw}, logrank_p_holm {holm}"
-            )
-        for (a, b), p_raw, p_holm in zip(pairs, raw, holm):
-            raw_text = (
-                "not computed" if p_raw is None else format_number(p_raw, 3)
-            )
-            pair_rows.append(
-                f"| {s} | {a}, {b} | {events[a]}/{censored[a]} | "
-                f"{events[b]}/{censored[b]} | {raw_text} | "
-                f"{format_number(p_holm, 3)} |"
-            )
-    # A blank line comes before each paragraph.
-    blocks: list[list[str]] = []
-    if rows:
-        blocks.append(
-            [
-                "| System | Regime | States | Events | Censored |",
-                "|---|---|---|---|---|",
-                *rows,
-            ]
-        )
-        blocks.append(
-            [
-                "Tested pairs, in test order (regime indices as above; "
-                "events/censored of each regime of the pair):",
+    counted = {s: block for s, block in blocks.items() if _has_counts(s, block)}
+    tables = _count_tables(counted)
+    lines = ["## H3a: events/censored per regime (DEF-0018)", *tables]
+    for s in blocks:
+        if s not in counted:
+            lines += [
                 "",
-                "| System | Pair (a, b) | Events/censored a | "
-                "Events/censored b | Raw p | Holm p |",
-                "|---|---|---|---|---|---|",
-                *pair_rows,
+                f"{s}: events/censored per regime not recorded "
+                "(results written before WU-0004d).",
             ]
-        )
-    blocks += [
-        [
-            f"{s}: events/censored per regime not recorded "
-            "(results written before WU-0004d)."
-        ]
-        for s in missing
-    ]
-    lines = ["## H3a: events/censored per regime (DEF-0018)"]
-    exposure = H3A_EXPOSURE if rows else H3A_EXPOSURE_NO_COUNTS
-    for paragraph in [*blocks, [exposure]]:
-        lines += ["", *paragraph]
-    return lines
+    return [*lines, "", H3A_EXPOSURE if tables else H3A_EXPOSURE_NO_COUNTS]
 
 
 def allocation_lines(results: dict, systems: list[str]) -> list[str]:

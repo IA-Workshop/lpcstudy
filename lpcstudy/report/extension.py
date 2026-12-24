@@ -73,19 +73,7 @@ def extension_text(lines: list[str], systems: list[str]) -> list[str]:
 
     The function applies ``EXTENSION_REPLACEMENTS``. If Chua is not in the
     run, it also drops the Chua paragraph and the Chua memo row of the
-    Lyapunov section.
-
-    Parameters
-    ----------
-    lines : list[str]
-        The report lines.
-    systems : list[str]
-        The systems of the run.
-
-    Returns
-    -------
-    list[str]
-        A new list of the fixed lines.
+    Lyapunov section. The result is a new list.
 
     Raises
     ------
