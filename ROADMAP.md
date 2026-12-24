@@ -14,6 +14,7 @@ The full plan up to 2026-12-22 (phases A to J, with task tables, registers and g
 | RQ5 Central Fair campaign | Development readings, `docs/agent/notes/rq5/report.md`; reproduced from tag `rq5-freeze-2` |
 | Split of `pipeline.py` and `analysis.py` into smaller modules | Pull requests 2 and 7 to 9; stored numbers unchanged |
 | Fixes M1 to M4 (code against Methods v2) | Pull request 10; amendment rows 26 to 34 |
+| Long-window method, separate from the study method: long fit, misfit test, parameter correction | Development comparison, exploratory: C1 and C2 pass, C3 fails in 1 of 9 cells ([note](docs/agent/notes/2026-12-24-long-window-method.md)) |
 
 ## Next
 

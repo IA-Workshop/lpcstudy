@@ -8,6 +8,7 @@
 | `run_tests.sh` | Run tests: one file, one tier, or the merge gate |
 | `run_preset.sh`, `gpu_hours.py` | Start a study run; add up the weekly GPU hours |
 | `screen.py` | Fast exploratory screen of the predictability conditions; `--repeat` checks that runs repeat bit for bit |
+| `long_window.py` | Compare the long-window method (fit, misfit test, parameter correction) with the study method on development seeds; exploratory |
 | `leafdiff.py`, `compare_runs.py` | Compare the numbers of two runs |
 | `ledger.py` | Append to and verify the ledger |
 | `seal_confirmatory_seed.py`, `owner_freeze_run.sh` | Seal and freeze (owner only) |
