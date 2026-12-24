@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from lpcstudy import screening
+from lpcstudy.data import make_rng
 from lpcstudy.screening import (
     ScreenSettings,
     alignment_rule,
@@ -214,3 +215,67 @@ def test_check_device_reports_a_broken_factorization(monkeypatch) -> None:
     with pytest.raises(RuntimeError, match="least-squares"):
         screening.check_device()
     screening.check_device.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "rate, analog_rate, share, useful",
+    [
+        (0.3, 0.3, 0.05, True),
+        (0.5, 0.3, 0.05, False),
+        (0.3, 0.5, 0.05, False),
+        (0.3, 0.3, 0.04, False),
+    ],
+)
+def test_gain_rule(rate, analog_rate, share, useful) -> None:
+    """The gain must beat the mean rate for both forecasters, by the bar."""
+    cell = {
+        "physics": {
+            "without": 0.5,
+            "with_rate": rate,
+            "shares": {"gain": share},
+        },
+        "analog": {"without": 0.5, "with_rate": analog_rate},
+    }
+    assert screening.gain_rule(cell) is useful
+
+
+@pytest.mark.parametrize(
+    "curved, share, useful",
+    [(0.9, 0.05, True), (0.8, 0.05, False), (0.9, 0.04, False)],
+)
+def test_curvature_rule(curved, share, useful) -> None:
+    """The curvature must raise the R^2 and reach the share bar."""
+    physics = {
+        "with_alignment": 0.8,
+        "with_curvature": curved,
+        "shares": {"curvature": share},
+    }
+    assert screening.curvature_rule({"physics": physics}) is useful
+
+
+def test_rate_equals_gain_for_exponential_growth() -> None:
+    """With ``g_H = exp(L H)`` exactly, rate and gain predict the same.
+
+    Reference: the definition of the growth rate. The two R^2 values then
+    agree to the round-off of a slope fit, far below 1e-10.
+    """
+    rng = make_rng(20261224, "screen-rate-test")
+    count, horizon = 200, 30
+    growth = rng.uniform(0.01, 0.1, count)
+    column = np.ones((count, 1))
+    arrays = {
+        "growth": growth,
+        "gain": np.exp(growth * horizon)[:, None],
+        "observability": rng.uniform(1, 3, count),
+        "mismatch": rng.uniform(0.01, 0.1, count),
+        "physics_directional_guess": column,
+        "curvature": rng.uniform(0.1, 1, (count, 1)),
+        "physics_error": rng.uniform(0.1, 1, (count, 1)),
+        "analog_error": rng.uniform(0.1, 1, (count, 1)),
+        "physics_directional": rng.uniform(0.1, 1, (count, 1)),
+        "analog_directional": rng.uniform(0.1, 1, (count, 1)),
+    }
+    cell = screening._score(arrays, 0, horizon, 0.01)
+    for name in ("physics", "analog"):
+        gap = cell[name]["with_rate"] - cell[name]["without"]
+        assert abs(gap) < 1e-10

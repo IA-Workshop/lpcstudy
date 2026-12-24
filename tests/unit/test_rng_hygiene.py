@@ -82,6 +82,14 @@ PAIRINGS = {
         ("contribution.py", "qn_cross_check"),
     },  # the profile ablation draws the Q-N resamples (its drop-N row is
     # Q-N), and a dump test recomputes those rows with the same draws
+    ("misspec",): {
+        ("pipeline.py", "setup"),
+        ("error_budget.py", "screen_budget"),
+    },
+    ("screen-noise",): {
+        ("screening.py", "screen_system"),
+        ("error_budget.py", "screen_budget"),
+    },
 }
 """Literal label tuples that two or more ``make_rng`` sites share on purpose.
 
@@ -96,7 +104,11 @@ The pairings are:
 * H2b(i) and H2b(ii) with their clip recomputations;
 * Q-N with the profile ablation. The drop-N row of the ablation must
   reproduce Q-N bitwise, and its other rows share the Q-N resamples
-  (pre-registration draft, section 7.1).
+  (pre-registration draft, section 7.1);
+* the parameter signs of ``Study.setup`` with those of the error budget, so
+  that both use the same wrong equations;
+* the reading noise of the two exploratory screens, so that their start
+  errors can be compared state by state.
 
 Every other pairing (H1c, Q-N, the directions across scales, the oracle
 pool, the estimator and allocator streams) calls ONE site more than once.

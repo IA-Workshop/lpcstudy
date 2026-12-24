@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -147,13 +147,17 @@ def pick_alpha(rows: Sequence[Mapping[str, float]]) -> Mapping[str, float]:
 
 
 def _score(
-    config: NgrcConfig, data: tuning.TuneData, alphas: Sequence[float]
+    config: NgrcConfig,
+    data: tuning.TuneData,
+    alphas: Sequence[float],
+    forward: Callable[..., np.ndarray] = rollout,
 ) -> list[dict[str, float]]:
     """Score each penalty of ``alphas`` for one structure.
 
     Each row has the penalty, the loss at step 30, the count of non-finite
     errors at step 30, the fraction of divergent rollouts, and the flag
-    ``excluded``.
+    ``excluded``. ``forward`` is ``ngrc.rollout`` or a function with the same
+    arguments, such as ``ngrc_rollout.rollout_device``.
 
     Raises
     ------
@@ -165,7 +169,7 @@ def _score(
     rows = []
     truth = data.future[:, tuning.H_LOSS - 1][:, None]
     for model in fit_ridge(config, data.series, alphas, center=center):
-        pred = rollout(model, data.windows, tuning.H_ROLL)
+        pred = forward(model, data.windows, tuning.H_ROLL)
         loss, nonfinite = tuning.clipped_loss(pred[..., tuning.H_LOSS - 1], truth)
         share = float(tuning.diverged(pred).mean())
         rows.append({
@@ -179,13 +183,16 @@ def _score(
 
 
 def choose_penalty(
-    config: NgrcConfig, data: tuning.TuneData
+    config: NgrcConfig,
+    data: tuning.TuneData,
+    forward: Callable[..., np.ndarray] = rollout,
 ) -> tuple[Mapping[str, float], list[dict[str, float]], str]:
     """Choose the penalty of one seed by the loss, with one grid extension.
 
     If the choice is the smallest or the largest value of
     ``tuning.ALPHA_GRID``, the value of ``EDGE_EXTENSION`` at that edge is
-    also scored, and the choice is made again over all rows.
+    also scored, and the choice is made again over all rows. ``forward`` is
+    the rollout function (see ``_score``).
 
     Returns
     -------
@@ -202,7 +209,7 @@ def choose_penalty(
     ValueError
         If no row is admissible.
     """
-    rows = _score(config, data, tuning.ALPHA_GRID)
+    rows = _score(config, data, tuning.ALPHA_GRID, forward)
     chosen = pick_alpha(rows)
     extension = ""
     if chosen["alpha"] == min(tuning.ALPHA_GRID):
@@ -210,7 +217,7 @@ def choose_penalty(
     elif chosen["alpha"] == max(tuning.ALPHA_GRID):
         extension = "high"
     if extension:
-        rows += _score(config, data, (EDGE_EXTENSION[extension],))
+        rows += _score(config, data, (EDGE_EXTENSION[extension],), forward)
         chosen = pick_alpha(rows)
     return chosen, rows, extension
 
