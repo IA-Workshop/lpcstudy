@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select the tests that a change can affect (DEVELOPMENT_WORKFLOW.md 4.2).
+"""Select the tests that a change can affect (DEVELOPMENT_WORKFLOW.md, "Tests").
 
 After a change, the project runs only the tests that the change can affect,
 never the whole suite. This set is the *blast radius*. The tool reads two
@@ -10,7 +10,7 @@ inputs:
 * the *import graph* of ``lpcstudy/``: for each module, the modules of the
   package that it imports.
 
-It applies the mapping table of DEVELOPMENT_WORKFLOW.md, section 4.2. It
+It applies the mapping table of DEVELOPMENT_WORKFLOW.md, "Tests". It
 prints the selected tests and the exact command. With ``--run``, it runs
 them one time for each CPU tier.
 
@@ -21,12 +21,8 @@ Safety rules:
 * It never runs the ``gpu`` tier.
 * It never builds a command that can run the whole suite.
 
-The hook ``.claude/hooks/test_gate.py`` cannot see the subprocess of this
-tool, so the tool is its own guard (``pytest_commands`` raises
-``ValueError``). The ``/test-impact`` skill calls the tool. No module in
-``lpcstudy/`` imports it. The tests are in
-``tests/unit/test_tools_test_impact.py``. The tool uses the standard library
-only.
+No module in ``lpcstudy/`` imports the tool. Its tests are in
+``tests/unit/test_tools_test_impact.py``. It uses the standard library only.
 
 Exit codes:
 
@@ -73,7 +69,7 @@ CPU_TIERS = ("unit", "integration", "slow")
 ALL_TIERS = (*CPU_TIERS, "gpu")
 # Files that no test reads.
 NO_TEST_FILES = frozenset(
-    {"README.md", "ROADMAP.md", "DEVELOPMENT_WORKFLOW.md", "seeds/README.md"}
+    {"README.md", "ROADMAP.md", "DEVELOPMENT_WORKFLOW.md", "seeds/README.md", "tools/README.md"}
 )
 # Directories that no test reads.
 NO_TEST_DIRS = ("docs/", ".claude/")
@@ -92,10 +88,9 @@ SEEDS_TESTS = (
     "tests/integration/test_cli_seeds.py",
 )
 # Scan-the-source rule: a test whose text holds one of these markers reads
-# the package source or the hand-written import graph fixture. A change to
-# any ``lpcstudy/*.py`` file can change what it reads, so the change selects
+# the package source. A change to any ``lpcstudy/*.py`` file can change what it reads, so the change selects
 # it.
-SCAN_MARKERS = ('glob("*.py")', "glob('*.py')", "lpcstudy_graph.json")
+SCAN_MARKERS = ('glob("*.py")', "glob('*.py')")
 
 
 class ToolError(Exception):
@@ -506,28 +501,26 @@ def _map_file(
 ) -> tuple[str, list[str]]:
     """Map one changed file to ``(rule text, test paths)``.
 
-    The rules are those of DEVELOPMENT_WORKFLOW.md, section 4.2. A file that
+    The rules are those of DEVELOPMENT_WORKFLOW.md, "Tests". A file that
     no rule covers gets the default rule and a warning.
     """
     parts = Path(path).parts
+    if path.startswith(".claude/hooks/") and path.endswith(".py"):
+        test = f"tests/unit/test_{Path(path).stem}.py"
+        return "agent hook: its test file", _exists(root, test)
     if path in NO_TEST_FILES or path.startswith(NO_TEST_DIRS):
         return "no tests (docs, .claude, readme)", []
     if path in {"pytest.ini", "tests/conftest.py"}:
-        warnings.append(
-            f"{path} changed: gate-sized run (whole unit tier); "
-            "record it in the log"
-        )
+        warnings.append(f"{path} changed: whole unit tier")
         return "test configuration: whole unit tier", ["tests/unit"]
     if path == "requirements.txt":
-        warnings.append(
-            "requirements.txt changed: gate-sized run (whole unit tier plus "
-            "integration); run once by the main session; recorded decision "
-            "(LPC.PC.17)"
-        )
+        warnings.append("requirements.txt changed: unit and integration tiers")
         return "requirements: unit tier + integration", [
             "tests/unit",
             "tests/integration",
         ]
+    if path == "tests/integration/conftest.py":
+        return "shared fixtures: whole integration tier", ["tests/integration"]
     if path == "seeds/development_seeds.json":
         missing = [name for name in SEEDS_TESTS if not (root / name).is_file()]
         warnings += [f"{name} does not exist ({path})" for name in missing]
@@ -589,12 +582,11 @@ def select(
 ) -> Selection:
     """Select the tests that a change set can affect.
 
-    The base rules are the table of DEVELOPMENT_WORKFLOW.md, section 4.2.
+    The base rules are the table of DEVELOPMENT_WORKFLOW.md, "Tests".
     For a changed ``lpcstudy/<m>.py``, two more rules apply (``scan_tests``):
 
     * a test file that imports ``<m>`` directly, whatever its name;
-    * a test that reads the package source or the graph fixture
-      (``SCAN_MARKERS``), for any change to a ``lpcstudy/*.py`` file.
+    * a test that reads the package source (``SCAN_MARKERS``), for any change to a ``lpcstudy/*.py`` file.
 
     The flags decide if the slow and gpu files that the rules reach are
     selected.
