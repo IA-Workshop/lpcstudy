@@ -67,6 +67,9 @@ class ParameterFit:
     error : dict[str, float]
         Standard error of each relative change for the given noise. It has a
         meaning only if the corrected equations are adequate.
+    covariance : tuple[tuple[float, ...], ...]
+        Covariance matrix of the relative changes, in the order of
+        ``params``. ``error`` holds the roots of its diagonal.
     segments, used : int
         Number of library segments, and the number that the final fit used.
         A segment with a cost far above the others is left out, because its
@@ -81,6 +84,7 @@ class ParameterFit:
     params: dict[str, float]
     change: dict[str, float]
     error: dict[str, float]
+    covariance: tuple[tuple[float, ...], ...]
     segments: int
     used: int
     iterations: int
@@ -101,12 +105,16 @@ class Diagnosis:
         The same with the corrected parameters. None if no correction ran.
     correction : ParameterFit or None
         The parameter fit. None if no correction ran.
+    windows : WindowFit or None
+        The fit of the calibration windows with the final parameters. None if
+        the corrected equations have no bounded orbit.
     """
 
     verdict: str
     ratio_before: float
     ratio_after: float | None = None
     correction: ParameterFit | None = None
+    windows: WindowFit | None = None
 
 
 def library_segments(series: np.ndarray, first: int, size: int) -> np.ndarray:
@@ -246,13 +254,15 @@ def correct_parameters(
             converged = damping > 1e8
     used = cost < limit
     matrix, _, _ = reduced(resid, design, used, 0.0, change)
-    error = noise * np.sqrt(np.diag(np.linalg.inv(matrix)))
+    covariance = noise**2 * np.linalg.inv(matrix)
+    error = np.sqrt(np.diag(covariance))
     names = tuple(ctx.spec.params)
     fitted = np.asarray(believed) * (1.0 + change)
     return ParameterFit(
         params=dict(zip(names, map(float, fitted), strict=True)),
         change=dict(zip(names, map(float, change), strict=True)),
         error=dict(zip(names, map(float, error), strict=True)),
+        covariance=tuple(tuple(map(float, row)) for row in covariance),
         segments=len(segments),
         used=int(np.sum(used)),
         iterations=iteration,
@@ -288,20 +298,22 @@ def diagnose(
     """
     fit = make_window_fit(ctx, windows.shape[1])
 
-    def ratio(values: dict[str, float], orbit: np.ndarray) -> float:
-        """Return the misfit ratio of the windows for given parameters."""
-        found: WindowFit = fit_windows(ctx, values, windows, orbit, fit=fit)
-        return misfit_ratio(found, noise)
+    def refit(values: dict[str, float], orbit: np.ndarray) -> WindowFit:
+        """Fit the windows with the given parameters."""
+        return fit_windows(ctx, values, windows, orbit, fit=fit)
 
     orbit = model_orbit(ctx, params)
-    before = ratio(params, orbit)
+    found = refit(params, orbit)
+    before = misfit_ratio(found, noise)
     if before <= limit:
-        return Diagnosis(ADEQUATE, before)
+        return Diagnosis(ADEQUATE, before, windows=found)
     correction = correct_parameters(ctx, params, segments, noise, orbit)
     try:
-        after = ratio(correction.params, model_orbit(ctx, correction.params))
+        orbit = model_orbit(ctx, correction.params)
     except ValueError:
         # Equations without a bounded orbit cannot explain a bounded signal.
-        after = float("inf")
+        return Diagnosis(CANNOT_TELL, before, float("inf"), correction)
+    found = refit(correction.params, orbit)
+    after = misfit_ratio(found, noise)
     verdict = CORRECTED if after <= limit else CANNOT_TELL
-    return Diagnosis(verdict, before, after, correction)
+    return Diagnosis(verdict, before, after, correction, found)

@@ -19,7 +19,7 @@ Version 1 calls equations "adequate" if they explain the last 4 LT of the signal
 
 None of these steps uses the true states or the true equations. If the verdict is "cannot tell", there is no trust horizon, because the covariance describes only errors of the named parameters.
 
-A check on the version 1 data (DEV-0 to DEV-2, each library cut into thirds, 26 fits) showed that the parameter errors are about as large as their standard errors, so the covariance is usable. On Chua, DEV-1 a third of the segments was left out, and there the errors all had the same sign. That is a warning, not a calibration.
+A check on the version 1 data (DEV-0 to DEV-2, each library cut into thirds, 27 fits) showed that the parameter errors are about as large as their standard errors, so the covariance is usable. On Chua, DEV-1 a third of the segments was left out, and there the errors all had the same sign. That is a warning, not a calibration.
 
 ## Test
 
