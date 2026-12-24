@@ -79,7 +79,14 @@ CPU_TIERS = ("unit", "integration", "slow")
 ALL_TIERS = (*CPU_TIERS, "gpu")
 # Files that no test reads.
 NO_TEST_FILES = frozenset(
-    {"README.md", "ROADMAP.md", "DEVELOPMENT_WORKFLOW.md", "seeds/README.md", "tools/README.md"}
+    {
+        "README.md",
+        "REPRODUCE.md",
+        "ROADMAP.md",
+        "DEVELOPMENT_WORKFLOW.md",
+        "seeds/README.md",
+        "tools/README.md",
+    }
 )
 # Directories that no test reads.
 NO_TEST_DIRS = ("docs/", ".claude/")

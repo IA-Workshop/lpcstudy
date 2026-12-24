@@ -31,6 +31,18 @@ The owner adopted this order on 2026-12-24. The theme is geometry-based local pr
 
 A screen is exploratory. It uses development seeds, may use single precision, and its numbers are never study results. Study runs stay in float64.
 
+## Code structure
+
+The owner approved this plan on 2026-12-24. The goal is a repository that others can understand, repeat and use on their own problems. The stored numbers do not change.
+
+| Step | Work | Starts when |
+|---|---|---|
+| 1 | Front door: README, [method page](docs/method.md), [reproduction guide](REPRODUCE.md), first example, installable package | Done |
+| 2 | Remove the finished tools and their tests from `main`. Each one stays in a tag (list in `tools/README.md`) | The open pull requests are merged |
+| 3 | Move the method into its own package, `lpc`, which `lpcstudy` then uses | The new method version is frozen (step 4 above) |
+| 4 | Sort the rest of `lpcstudy/` into folders: design, run, hypotheses, checks, report | Step 3 of this table is done |
+| 5 | Use `lpc` on a problem outside the study | Step 3 of this table is done |
+
 ## Open decisions (owner)
 
 | Decision | Options |
@@ -38,3 +50,5 @@ A screen is exploratory. It uses development seeds, may use single precision, an
 | Phase I, the confirmatory study of the extension systems (paused) | Resume stages P3 to P6, or retire it |
 | T5c library-direction result of RQ5 | Plan a pre-registered confirmatory round on new sealed seeds, or none |
 | WU-0019, close-out of the first study | Retention of the records and a review of the governance |
+| License of the public repository | BSD 3-Clause (recommended), or another one. Without a license, others have no clear permission to use the code |
+| Sealed seeds that are already used (CONF-1, CONF-5 to CONF-9) | Publish them, so that others can make an exact repeat, or keep them private. Publishing cannot be undone |

@@ -1,5 +1,27 @@
+# Package settings, so that `import lpcstudy` works from any folder:
+#   uv pip install -e .
+# Use the editable install (-e). The seed registry and the ledger are files of
+# the repository, and a normal install does not copy them.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lpcstudy"
+version = "3.0.0"
+description = "When should a forecaster of a chaotic system trust the past, and when the physics?"
+readme = "README.md"
+requires-python = ">=3.13"
+dynamic = ["dependencies"]
+
+[tool.setuptools.packages.find]
+include = ["lpcstudy*"]
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
 # Formatting only. Tests are configured in pytest.ini. Run black as a tool, not as an installed dependency:
-#   uvx black==26.10.1 lpcstudy tools tests
+#   uvx black==26.10.1 lpcstudy tools tests examples
 [tool.black]
 line-length = 80
 target-version = ["py313"]

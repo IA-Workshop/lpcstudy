@@ -402,6 +402,16 @@ The two results ask related questions with different instruments. The table maps
 | `docs/archive/notes/2026-10-29-phase-j-interpretation-guide.md` | The longer phase J reading guide, with its values script and output |
 | `docs/agent/governance/ledger.jsonl` | The hash-chained record of every decision (`python3 tools/ledger.py verify`) |
 
+## Development work that is not part of the results
+
+After the pre-registered run, the team ran six more chaotic systems and a development ensemble on other seeds, as an exploration. These runs are on **development seeds only, exploratory, never confirmatory**. They have readings for each system only and no overall verdict. Five of the six extension systems failed a validity check, so their results have the label PROVISIONAL. The notes `docs/archive/notes/2026-10-23-appendix-a-standalone.md` and `docs/archive/notes/2026-10-23-extension-ensemble-summary.md` describe them. They never appear beside the result above.
+
+The phase J claims were found on development seeds: DEV-1, DEV-3 and DEV-4, then DEV-5 to DEV-9 as a held-out set. The development report is `docs/archive/notes/2026-10-26-phase-j-report.md`. Those numbers are for development only, and they never appear beside the phase J result.
+
+A later development campaign, RQ5 (the Central Fair campaign), is also development work only, on development seeds, with provisional thresholds and no verdict. Its report is `docs/agent/notes/rq5/report.md`, and its release is `docs/release/rq5-central-fair/`. It is kept apart from the sealed results.
+
+The extension code is in `lpcstudy/systems.py` and `lpcstudy/report.py`, as entries that add to the code and change nothing in it. The three studied systems are unchanged from the frozen pipeline.
+
 ## Glossary of terms
 
 | Term | Definition | First use |
