@@ -3684,8 +3684,6 @@ def title_band_end(image) -> int:
     ink (a non-white pixel), the two lines of the title. Measured on the
     committed figures: F1 rows 16 to 47, F2 34 to 65, F3 21 to 52.
     """
-    import numpy as np
-
     ink = ~(image[..., :3] == 1.0).all(axis=-1).all(axis=-1)
     runs = 0
     for i in range(len(ink)):

@@ -80,7 +80,7 @@ The full-size official run took about 4.3 hours on a CPU. The sealed seed itself
 
 | Path | Contents |
 |---|---|
-| `lpcstudy/` | the study code |
+| `lpcstudy/` | the study code (module table under [Layout](#layout)) |
 | `docs/study/` | the frozen design (v3), methods, pilot results |
 | `docs/results_guide.md` | how to read both results |
 | `promoted/CONF-1/` | the promoted v3 result |
@@ -94,25 +94,32 @@ The full-size official run took about 4.3 hours on a CPU. The sealed seed itself
 
 ```bash
 pip install -r requirements.txt                    # pinned (LPC.PC.17)
-pytest -q tests                                   # unit tests (about 5 s)
+tools/run_tests.sh unit tests/unit/test_oracle.py # tests of one module; see the note below
 python -m lpcstudy --preset smoke --out results   # end-to-end plumbing check (about 1 min)
 python -m lpcstudy --preset pilot --out results   # pilot sample sizes (about 70 min, 2 CPU cores)
 python -m lpcstudy --preset full  --out results   # study sample sizes (hours on CPU; use a GPU)
 python -m lpcstudy --preset pilot --out results --report-only   # rebuild report from results.json
 ```
 
-Useful options:
+Run tests through `tools/run_tests.sh`, which sets the device, the thread count and the time limit of each tier. `python3 tools/test_impact.py --explain` lists the tests that a change affects. The whole suite runs only at a gate (`.claude/rules/test-discipline.md`).
+
+Useful options of `python -m lpcstudy`:
 
 - `--systems lorenz63 rossler` restricts the core systems.
 - `--skip-robustness` skips stage (v).
 
-On a CUDA machine, `pip install "jax[cuda12]"`; the code runs unchanged. All computations use float64.
+On a CUDA machine, `pip install "jax[cuda12]==0.11.2"`; the code runs unchanged. All computations use float64.
 
 ## Layout
+
+The modules of the v3 study:
 
 | Module | Contents |
 |---|---|
 | `config.py` | `StudyConfig`; presets `full`, `pilot`, `smoke` |
+| `seeds.py` | seed registry; guard of the confirmatory seed |
+| `provenance.py` | what a result came from: commit, platform, seed, versions |
+| `identifiers.py` | names, roles and pass rules of the hypotheses |
 | `systems.py` | Lorenz-63, Rössler, Chua; RK4 flow maps; Benettin λ_max |
 | `embedding.py` | delay vectors; AMI delay selection; autocorrelation time |
 | `data.py` | trajectories, normalization, whitening, library/construction/calibration/test splits |
@@ -123,11 +130,24 @@ On a CUDA machine, `pip install "jax[cuda12]"`; the code runs unchanged. All com
 | `oracle.py` | oracle state quantities; w*, curvature; characteristic and realized horizons |
 | `allocation.py` | rules A0–A5, A4o, A*; seed proxies; regime trees |
 | `pipeline.py` | `Study` (caches, cells), rule fitting, scoring |
-| `analysis.py` | statistics behind every hypothesis |
-| `experiments.py` | stage orchestration; robustness |
-| `validation.py` | validation gate V1–V6 |
+| `analysis.py` | statistics behind every hypothesis; estimator check V7 |
+| `ablation.py` | ablation estimates of the follow-on study (no verdicts) |
+| `clip_sensitivity.py` | sensitivity of the verdicts to the error clip |
+| `experiments.py` | stage orchestration; convergence check V4; robustness |
+| `validation.py` | validation checks V1–V3, V5 and V6; the gate over V1, V2 and V4–V7 (V3 is reported only) |
 | `statistics.py` | Kaplan–Meier, log-rank, Holm, block bootstrap, partial correlation |
+| `budget.py` | fixed report texts: interval labels, captions, uncertainty budget |
 | `report.py` | verdicts, `RESULTS.md`, figures |
+| `dump.py` | optional archive of per-state arrays (`--states-dump`) |
+
+The modules of the later studies, which build on the v3 modules:
+
+| Module | Contents |
+|---|---|
+| `contribution.py` | phase J experiments A, B and D |
+| `joint_decisions.py` | phase J experiment C: one profile, two decisions |
+| `mechanisms.py` | phase J experiment E: mechanisms |
+| `rq5/` | the RQ5 "Central Fair" experiments (development seeds only); report in `docs/agent/notes/rq5/report.md` |
 
 ## Outputs
 
