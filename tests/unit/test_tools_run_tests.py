@@ -1,25 +1,18 @@
 """Tests of ``tools/run_tests.sh``, the shell script that runs pytest.
 
-Every test run in this project goes through this wrapper. It sets the safe
-environment (CPU only, four threads, no GPU memory grab), picks a time limit
-for each tier, takes the GPU lock for the ``gpu`` tier, and refuses unsafe
-requests such as a run of the whole suite (DEVELOPMENT_WORKFLOW.md, section
-4.5). These tests check each of those promises.
+The wrapper sets the safe environment (CPU only outside the ``gpu`` tier, no
+GPU memory grab), splits its CPUs between parallel test processes, stops a
+run that hangs, and takes the GPU lock for the ``gpu`` tier.
 
-Reference for every test: the contract of DEVELOPMENT_WORKFLOW.md, sections 4.5
-and 4.6, and the acceptance criterion of the wrapper, applied by hand. The
-wrapper is run in a throwaway root folder in ``tmp_path``
+Reference for every test: the usage text at the top of the script, applied by
+hand. The wrapper runs in a throwaway root folder in ``tmp_path``
 (``wrapper_helpers.FakeRoot``) with a fake Python interpreter and a fake
 ``timeout`` that record what they were called with, so there is no real pytest
-run and no real GPU lock. The expected values (``cpu``, ``4``, ``-q --tb=short
--rfE``, the time limits 300/900/3600/1800 s, the exit codes 64/75/124) are
-written literally from the document, not taken from the wrapper.
+run and no real GPU lock. The expected values are written literally.
 
-Tolerance: none. Every outcome is a string, a set of arguments or an exit code,
-compared for exact equality. The one timing check is the 30 s bound of section
-4.5 for the lock wait. The expected elapsed time is about 1 s
-(``LPC_GPU_WAIT=1``) plus process start-up, far under the bound, which is the
-one in the criterion.
+Tolerance: none. Every outcome is a string, a set of arguments or an exit
+code, compared for exact equality. The one timing check bounds the lock wait:
+about 1 s is expected (``LPC_GPU_WAIT=1``), and the bound is 30 s.
 """
 
 from __future__ import annotations
@@ -33,7 +26,7 @@ from pathlib import Path
 import pytest
 from wrapper_helpers import REPO, TIERS, FakeRoot, write_script
 
-TIMEOUTS = {"unit": "300", "integration": "900", "slow": "3600", "gpu": "1800"}
+TIMEOUTS = {"unit": "1800", "integration": "3600", "slow": "14400", "gpu": "7200"}
 FIXED_FLAGS = ["-q", "--tb=short", "-rfE"]
 
 
@@ -271,10 +264,7 @@ def test_cpu_tiers_take_no_lock(fake: FakeRoot) -> None:
 
 @pytest.mark.parametrize("tier", TIERS)
 def test_timeout_per_tier(fake: FakeRoot, tier: str) -> None:
-    """``timeout`` gets 300, 900, 3600 or 1800 s and a 30 s kill delay.
-
-    Reference: DEVELOPMENT_WORKFLOW.md section 4.5, "Timeouts".
-    """
+    """``timeout`` gets the hang limit of the tier and a 30 s kill delay."""
     done = fake.run("run_tests.sh", tier, f"tests/{tier}/test_x.py")
     assert done.returncode == 0, done.stderr
     calls = fake.timeout_calls()
@@ -294,8 +284,7 @@ def test_timeout_exit_124_is_reported(fake: FakeRoot) -> None:
         env=fake.environment(FAKE_EXIT="124"),
     )
     assert done.returncode == 124
-    assert "TIMEOUT after 300 s" in done.stderr
-    assert "do not raise" in done.stderr
+    assert "TIMEOUT" in done.stderr and "1800 s" in done.stderr
 
 
 def test_timeout_kill_exit_137_is_reported(fake: FakeRoot) -> None:
@@ -304,7 +293,7 @@ def test_timeout_kill_exit_137_is_reported(fake: FakeRoot) -> None:
     Reference: the ``timeout`` command, which exits 137 when it had to send
     SIGKILL after ``--kill-after``. The fake interpreter exits 137. The
     wrapper returns 137 and prints a TIMEOUT line that names the limit of the
-    tier (300 s) and the code.
+    tier (1800 s) and the code.
     """
     done = fake.run(
         "run_tests.sh",
@@ -316,7 +305,7 @@ def test_timeout_kill_exit_137_is_reported(fake: FakeRoot) -> None:
     assert (
         "TIMEOUT" in done.stderr
         and "137" in done.stderr
-        and "300 s" in done.stderr
+        and "1800 s" in done.stderr
     )
 
 
@@ -335,32 +324,83 @@ def test_pytest_exit_code_is_returned(fake: FakeRoot) -> None:
     assert "TIMEOUT" not in done.stderr
 
 
-def test_allowed_extras_node_ids_and_directories(fake: FakeRoot) -> None:
-    """Accept ``--lf``, ``--tb=long``, ``--durations=N``, a test id and a tier.
-
-    A test id contains ``::``. A tier is given as its folder.
-
-    The extras follow the fixed flags and come before the paths, in the order
-    given. The test id keeps its suffix. The tier folder is allowed because a
-    gate runs one call per tier.
-    """
+def test_pytest_options_and_test_ids_reach_pytest(fake: FakeRoot) -> None:
+    """Options follow the fixed flags, then the paths. A test id is kept."""
     done = fake.run(
         "run_tests.sh",
         "unit",
         "--lf",
         "--tb=long",
-        "--durations=5",
+        "-x",
         "tests/unit/test_x.py::test_a[1 2]",
-        "tests/unit",
     )
     assert done.returncode == 0, done.stderr
     assert only_call(fake)["argv"][2:] == FIXED_FLAGS + [
         "--lf",
         "--tb=long",
-        "--durations=5",
+        "-x",
         "tests/unit/test_x.py::test_a[1 2]",
+    ]
+
+
+@pytest.mark.parametrize("args", [[], ["tests/unit"]])
+def test_whole_tier_runs_in_parallel_on_the_same_cpus(
+    fake: FakeRoot, args: list[str]
+) -> None:
+    """A whole tier uses LPC_THREADS processes with one thread each.
+
+    Without a path the whole tier runs. The CPU use stays 3, as for one
+    process with three threads.
+    """
+    env = fake.environment(LPC_THREADS="3", FAKE_XDIST="1")
+    done = fake.run("run_tests.sh", "unit", *args, env=env)
+    assert done.returncode == 0, done.stderr
+    call = only_call(fake)
+    assert call["argv"][2:] == FIXED_FLAGS + [
+        "-n",
+        "3",
+        "--dist",
+        "loadfile",
         "tests/unit",
     ]
+    for name in ("LPC_THREADS", "OMP_NUM_THREADS", "PJRT_NPROC", "NPROC"):
+        assert call["env"][name] == "1", name
+    (pool,) = fake.jobpool_calls()
+    assert pool[:3] == ["run", "--cpus", "3"]
+
+
+def test_one_file_and_a_missing_xdist_run_in_one_process(
+    fake: FakeRoot,
+) -> None:
+    """One file never starts workers. Without pytest-xdist, no tier does."""
+    env = fake.environment(FAKE_XDIST="1")
+    fake.run("run_tests.sh", "unit", "tests/unit/test_x.py", env=env)
+    without = fake.run("run_tests.sh", "unit")
+    assert "pytest-xdist is not installed" in without.stderr
+    for call in fake.calls():
+        assert "-n" not in call["argv"]
+        assert call["env"]["OMP_NUM_THREADS"] == "4"
+
+
+def test_gate_runs_unit_and_integration_and_keeps_a_failure(
+    fake: FakeRoot,
+) -> None:
+    """``gate`` runs both tiers, also after a failure, and returns the code."""
+    done = fake.run(
+        "run_tests.sh", "gate", env=fake.environment(FAKE_EXIT="1")
+    )
+    assert done.returncode == 1
+    assert [call["argv"][-1] for call in fake.calls()] == [
+        "tests/unit",
+        "tests/integration",
+    ]
+
+
+def test_time_limit_can_be_set(fake: FakeRoot) -> None:
+    """``LPC_TEST_TIMEOUT`` replaces the limit of the tier."""
+    env = fake.environment(LPC_TEST_TIMEOUT="77")
+    fake.run("run_tests.sh", "slow", "tests/slow/test_x.py", env=env)
+    assert fake.timeout_calls()[0][:2] == ["--kill-after=30", "77"]
 
 
 def test_relative_path_from_another_directory(fake: FakeRoot) -> None:
@@ -384,28 +424,20 @@ def test_relative_path_from_another_directory(fake: FakeRoot) -> None:
         (["unit", "tests"], {}),
         (["unit", "tests/"], {}),
         (["unit", "."], {}),
-        (["unit"], {}),
         (["unit", "tests/integration/test_x.py"], {}),
         (["unit", "tests/unit/../integration/test_x.py"], {}),
         (["unit", "tests/unit/test_missing.py"], {}),
-        (["unit", "-n", "2", "tests/unit/test_x.py"], {}),
-        (["unit", "-s", "tests/unit/test_x.py"], {}),
-        (["unit", "-v", "tests/unit/test_x.py"], {}),
-        (["unit", "--durations=abc", "tests/unit/test_x.py"], {}),
-        (["unit", "--durations", "tests/unit/test_x.py"], {}),
         (["unit", "", "tests/unit/test_x.py"], {}),
         (["integration", "tests/unit/test_x.py"], {}),
         (["nosuchtier", "tests/unit/test_x.py"], {}),
         ([], {}),
+        (["gate", "tests/unit"], {}),
+        (["unit"], {"LPC_TEST_TIMEOUT": "0"}),
         (["unit", "tests/unit/test_x.py"], {"LPC_THREADS": "0"}),
         (["unit", "tests/unit/test_x.py"], {"LPC_THREADS": "100"}),
         (["unit", "tests/unit/test_x.py"], {"LPC_THREADS": "four"}),
-        (["gpu", "tests/gpu/test_x.py"], {"LPC_GPU_WAIT": "31"}),
         (["gpu", "tests/gpu/test_x.py"], {"LPC_GPU_WAIT": "-1"}),
         (["gpu", "tests/gpu/test_x.py"], {"LPC_GPU_WAIT": "abc"}),
-        (["unit", "tests/unit/test_x.py"], {"PYTEST_ADDOPTS": "-n 2"}),
-        (["unit", "tests/unit/test_x.py"], {"PYTEST_ADDOPTS": "-s"}),
-        (["unit", "tests/unit/test_x.py"], {"PYTEST_PLUGINS": "xdist.plugin"}),
     ],
 )
 def test_refusals_exit_64_with_one_line(
@@ -413,8 +445,7 @@ def test_refusals_exit_64_with_one_line(
 ) -> None:
     """Refuse bad requests with exit 64.
 
-    Bad requests are whole-suite, wrong-tier, missing and flagged requests,
-    and bad limits.
+    Bad requests are paths outside the tier, missing paths and bad limits.
 
     Each refusal prints exactly one line on stderr and starts nothing (no fake
     call).
@@ -454,7 +485,7 @@ def test_background_logs_and_records_the_exit_code(fake: FakeRoot) -> None:
     call = only_call(fake)
     assert call["argv"][2:5] == FIXED_FLAGS
     assert "--background" not in call["argv"]
-    assert fake.timeout_calls()[0][:2] == ["--kill-after=30", "3600"]
+    assert fake.timeout_calls()[0][:2] == ["--kill-after=30", "14400"]
 
 
 def test_unopenable_lock_file_is_refused(fake: FakeRoot) -> None:

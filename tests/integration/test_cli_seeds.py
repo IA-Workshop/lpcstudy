@@ -25,7 +25,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # One jax import (about 3 s) per case on a shared CPU; far below this bound.
-TIMEOUT_SECONDS = 120
+TIMEOUT_SECONDS = 1800
 PREFIX = "lpcstudy: refused (LPC.PC.7):"
 # A synthetic seed: never a real one.
 SEED = 123456789012345

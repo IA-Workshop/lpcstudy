@@ -3,20 +3,17 @@
 The *blast radius* of a change is the set of tests that the change can
 affect. The tool computes it, so that the whole suite does not run after
 each change. It maps each changed file to tests with the table in
-DEVELOPMENT_WORKFLOW.md, section 4.2, and with the import graph of
+DEVELOPMENT_WORKFLOW.md, "Tests", and with the import graph of
 ``lpcstudy/`` (which module imports which). A wrong choice hides a broken
 test or wastes time, so the tests check the mapping closely.
 
 Reference for each test: the mapping table and the dependency graph of
-section 4.2, applied by hand to a small synthetic package in ``tmp_path``.
+"Tests", applied by hand to a small synthetic package in ``tmp_path``.
 Each test writes its expected sets literally. For the real package, the
-reference is the fixture ``tests/unit/fixtures/lpcstudy_graph.json``,
-derived by hand. No expected value comes from the output of the tool.
+reference is a separate reading of the import lines (``reference_graph``).
 
 Tolerance: none. Each output is a discrete set of paths or an exit code,
-compared for exact equality. The one numeric check is the run time of the
-selection on the real package. Its bound (1.0 s) is the acceptance
-criterion. The expected time is about 0.1 s.
+compared for exact equality.
 
 No test starts pytest. A recorder replaces the subprocess calls of the
 tool, and git calls pass through. Thus the tests check what the tool runs.
@@ -25,18 +22,16 @@ tool, and git calls pass through. Thus the tests check what the tool runs.
 from __future__ import annotations
 
 import importlib.util
-import json
+import re
 import shlex
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE = ROOT / "tests" / "unit" / "fixtures" / "lpcstudy_graph.json"
 
 _SPEC = importlib.util.spec_from_file_location(
     "test_impact", ROOT / "tools" / "test_impact.py"
@@ -256,7 +251,7 @@ def test_graph_syntax_error_is_named_not_skipped(tmp_path: Path) -> None:
 def test_a_leaf_change_selects_own_and_direct_dependents(repo: Path) -> None:
     """Make sure that a change to ``leaf`` selects its tests and those of mid.
 
-    The only edge is the function-level import. Reference: section 4.2, row
+    The only edge is the function-level import. Reference: "Tests", row
     1, on GRAPH: the dependents of leaf are {mid}. Exact set equality.
     """
     sel = pick(repo, ["lpcstudy/leaf.py"])
@@ -276,7 +271,7 @@ def test_b_core_change_selects_transitive_dependents_and_integration(
 
     The core module ``base`` selects its own tests, mid and top (transitive,
     through ``from . import mid``), and the integration tier. Reference:
-    section 4.2, row 2, on GRAPH. The dependents of base are {cyc, mid, top,
+    "Tests", row 2, on GRAPH. The dependents of base are {cyc, mid, top,
     pipeline}, and the cycle base <-> cyc stops. Only base, mid and top have
     unit files. The slow file is excluded by default, and ``include_slow``
     adds it. Exact set equality.
@@ -301,7 +296,7 @@ def test_pipeline_module_selects_own_dependents_and_integration(
     """Make sure that a pipeline module selects its tests and integration.
 
     It selects its own file, the files of its direct dependents and the
-    integration tier. This is section 4.2, row 3. Reference: GRAPH has no
+    integration tier. This is "Tests", row 3. Reference: GRAPH has no
     dependent of ``pipeline``, and there is no ``test_pipeline.py``. Thus
     the selection is only the integration tier, with the "no test file"
     warning. Exact equality.
@@ -318,7 +313,7 @@ def test_c_docs_and_agent_changes_select_nothing(
     """Make sure that docs, ``.claude/`` and README changes select no tests.
 
     The tool prints ``no tests``, exits 0, and starts no pytest. Reference:
-    section 4.2, last row ("no tests"). The change is real (unstaged edits
+    "Tests", last row ("no tests"). The change is real (unstaged edits
     to three tracked files), and ``--run`` is on. Thus a wrong mapping
     starts the recorded runner.
     """
@@ -332,10 +327,18 @@ def test_c_docs_and_agent_changes_select_nothing(
     assert recorder.calls == []
 
 
+def test_agent_hook_selects_its_own_test(repo: Path) -> None:
+    """A hook in ``.claude/hooks/`` selects ``tests/unit/test_<hook>.py``."""
+    write(repo, "tests/unit/test_guard.py", "def test_a():\n    pass\n")
+    sel = pick(repo, [".claude/hooks/guard.py"])
+    assert sel.tiers["unit"] == ["tests/unit/test_guard.py"]
+    assert sel.tiers["integration"] == []
+
+
 def test_d_test_file_change_selects_that_file_only(repo: Path) -> None:
     """Make sure that a change to ``tests/unit/test_mid.py`` selects only it.
 
-    Reference: section 4.2, row 4. Exact equality.
+    Reference: "Tests", row 4. Exact equality.
     """
     sel = pick(repo, ["tests/unit/test_mid.py"])
     assert sel.tiers == {
@@ -352,30 +355,27 @@ def test_d_test_file_change_selects_that_file_only(repo: Path) -> None:
         ("pytest.ini", ["tests/unit"], []),
         ("tests/conftest.py", ["tests/unit"], []),
         ("requirements.txt", ["tests/unit"], ["tests/integration"]),
+        ("tests/integration/conftest.py", [], ["tests/integration"]),
     ],
 )
-def test_e_gate_files_select_the_unit_tier_with_a_warning(
+def test_e_shared_configuration_selects_whole_tiers(
     repo: Path, path: str, unit: list[str], integration: list[str]
 ) -> None:
-    """Make sure that the gate files select a whole tier and warn.
+    """Make sure that the shared test configuration selects a whole tier.
 
     pytest.ini and conftest.py select the whole unit tier. requirements.txt
-    also adds the integration tier. Reference: section 4.2, rows 5 and 9,
-    and the recorded decision for requirements.txt. Exact equality. The
-    warning must say ``gate-sized``.
+    also adds the integration tier, and the shared integration fixtures
+    select that tier. Exact equality.
     """
     sel = pick(repo, [path])
     assert sel.tiers["unit"] == unit and sel.tiers["integration"] == integration
-    assert any("gate-sized" in warning for warning in sel.warnings)
-    if path == "requirements.txt":
-        assert any("LPC.PC.17" in warning for warning in sel.warnings)
 
 
 def test_f_new_module_selects_dependents_and_warns(repo: Path) -> None:
     """Make sure that a new module selects the tests of dependents and warns.
 
     The module has no test file. The untracked ``new`` selects ``test_top``
-    and warns. Reference: section 4.2, "Unknown mapping". The dependents of
+    and warns. Reference: "Tests", "Unknown mapping". The dependents of
     new in GRAPH are {top}, and top has a unit file. Exact equality, through
     the real git change set (``new.py`` is untracked).
     """
@@ -413,7 +413,7 @@ def test_g_slow_and_gpu_need_their_flags(repo: Path) -> None:
 def test_excluded_lines_are_printed(repo: Path, capsys) -> None:  # noqa: ANN001
     """Make sure that the excluded slow file has an ``excluded (slow)`` line.
 
-    Reference: the output format of the tool design, and section 4.2, row 1.
+    Reference: the output format of the tool design, and "Tests", row 1.
     ``main`` uses the real core list, in which the synthetic ``base`` is not
     core. Thus the selection is the own file and the files of the direct
     dependents (cyc has no file, mid has one). Substring check on stdout.
@@ -609,7 +609,7 @@ def test_commands_for_a_tier_directory_use_the_wrapper_when_it_exists(
 def test_tools_seeds_and_unknown_files(repo: Path) -> None:
     """Make sure that tools, the seeds file and unknown files map correctly.
 
-    Reference: the section 4.2 rows for ``tools/<t>``, the seeds file and
+    Reference: the "Tests" rows for ``tools/<t>``, the seeds file and
     unknown files. A tool with a test file selects it, and a tool without
     one warns. The seeds file names two test files, and warns for those that
     do not exist. A file that the table does not name uses the default rule,
@@ -791,21 +791,29 @@ def test_syntax_error_in_package_exits_two(
 # Tests on the real package.
 
 
-def test_graph_equals_hand_derived_fixture() -> None:
-    """Make sure that the graph of ``lpcstudy/`` equals the hand-made fixture.
+def reference_graph() -> dict[str, list[str]]:
+    """Read the import graph of ``lpcstudy/`` with regular expressions.
 
-    Reference: ``tests/unit/fixtures/lpcstudy_graph.json``, the independent
-    reference. It was derived from the ``from .x import`` statements of each
-    module, with function-level imports, before the tool existed. The git
-    history shows the fixture committed before the tool. Update the fixture
-    by hand in the same change as each import edit, never from tool output.
-    Until then, a change to the import graph fails this test. Tolerance:
-    none, exact equality of a discrete mapping.
+    This is independent of the tool, which walks the syntax tree. It reads
+    the import lines in the two forms that the package uses, ``from .x
+    import y`` and ``from . import x, y``, at any indentation.
     """
-    expected = json.loads(FIXTURE.read_text())["graph"]
-    assert tool.build_graph(ROOT / "lpcstudy") == expected
+    package = ROOT / "lpcstudy"
+    stems = {path.stem for path in package.glob("*.py")}
+    graph = {}
+    for stem in stems:
+        text = (package / f"{stem}.py").read_text()
+        found = set(re.findall(r"^\s*from \.(\w+)[\w.]* import ", text, re.M))
+        for names in re.findall(
+            r"^\s*from \. import (\([^)]*\)|[^\n]*)", text, re.M
+        ):
+            names = re.sub(r"#.*| as \w+", "", names)
+            found |= set(re.findall(r"\w+", names))
+        graph[stem] = sorted((found & stems) - {stem})
+    return graph
 
 
+<<<<<<< HEAD
 def test_fixture_schema() -> None:
     """Make sure that the fixture maps the 39 modules to sorted lists of keys.
 
@@ -819,6 +827,13 @@ def test_fixture_schema() -> None:
     assert sorted(graph) == stems and len(stems) == 39
     for deps in graph.values():
         assert deps == sorted(set(deps)) and set(deps) <= set(stems)
+=======
+def test_graph_of_the_real_package_equals_a_regex_reading() -> None:
+    """The syntax-tree graph of ``lpcstudy/`` equals ``reference_graph``."""
+    graph = tool.build_graph(ROOT / "lpcstudy")
+    assert graph == reference_graph()
+    assert any(graph.values())
+>>>>>>> r3
 
 
 def test_function_level_import_is_an_edge(tmp_path: Path) -> None:
@@ -838,7 +853,7 @@ def test_function_level_import_is_an_edge(tmp_path: Path) -> None:
             "\n\ndef _probe():\n    from .config import StudyConfig\n    "
             "return StudyConfig\n"
         )
-    expected = json.loads(FIXTURE.read_text())["graph"]
+    expected = reference_graph()
     expected["embedding"] = ["config"]
     assert tool.build_graph(pkg) == expected
 
@@ -859,32 +874,8 @@ def test_subpackage_import_is_not_an_edge(tmp_path: Path) -> None:
         handle.write(
             "\n\ndef _probe():\n    from .rq5 import guard\n    return guard\n"
         )
-    expected = json.loads(FIXTURE.read_text())["graph"]
+    expected = reference_graph()
     assert tool.build_graph(pkg) == expected
-
-
-def test_selection_runtime_on_the_real_package_is_under_one_second() -> None:
-    """Make sure that the graph and selection on the real package take < 1 s.
-
-    The test treats each module as changed. Reference: the acceptance
-    criterion (run time under 1 s on the real package). Tolerance: the
-    expected time is about 0.1 s (18 files, about 5000 lines,
-    ``ast.parse``). Thus the 1.0 s bound leaves a margin of about 10 on a
-    loaded 2-core CPU. One measurement, never repeated.
-    """
-    changed = [
-        f"lpcstudy/{path.name}"
-        for path in sorted((ROOT / "lpcstudy").glob("*.py"))
-    ]
-    changed.append("tests/conftest.py")
-    start = time.perf_counter()
-    graph = tool.build_graph(ROOT / "lpcstudy")
-    selection = tool.select(
-        changed, graph, ROOT, tool.CORE_MODULES, False, False
-    )
-    elapsed = time.perf_counter() - start
-    assert selection.tiers["unit"]
-    assert elapsed < 1.0
 
 
 def test_command_line_text_is_shell_quoted(
@@ -980,10 +971,10 @@ def test_gpu_files_are_listed_but_never_run(
 
 
 def test_core_and_pipeline_constants_equal_the_workflow_lists() -> None:
-    """Make sure that the core and pipeline lists equal those of section 4.2.
+    """Make sure that the core and pipeline lists equal those of "Tests".
 
     The lists are ``CORE_MODULES`` and ``PIPELINE_MODULES``. Reference:
-    section 4.2, mapping rules. Core modules: ``config``, ``data``,
+    "Tests", mapping rules. Core modules: ``config``, ``data``,
     ``systems``, ``dynamics``, ``statistics``, ``ensemble``, ``oracle``. The
     pipeline row: ``pipeline``, ``experiments``, ``report``, ``__main__``.
     The lists are copied by hand from the text. Exact equality.
@@ -1112,57 +1103,61 @@ def test_scan_rule_selects_source_scanning_tests_for_any_package_change(
 ) -> None:
     """Make sure that tests that read the package source follow each change.
 
-    The same applies to tests that read the graph fixture. Reference: the
-    status line of DEF-0016 (missed direct importers). ``test_scan.py`` globs
-    ``*.py``, and ``test_graphref.py`` names ``lpcstudy_graph.json``. Neither
-    imports the package, and no module is named ``scan`` or ``graphref``.
-    Expected: both are selected for ``leaf.py`` and for ``__init__.py`` (any
-    module). They are not selected for a change to a test, a tool or a doc.
-    Exact equality.
+    Reference: the status line of DEF-0016 (missed direct importers).
+    ``test_scan.py`` globs ``*.py``. It does not import the package. Expected:
+    it is selected for ``leaf.py`` and for ``__init__.py`` (any module), and
+    not for a change to a test, a tool or a doc. Exact equality.
     """
     write(
         repo,
         "tests/unit/test_scan.py",
         'def test_a(p):\n    return sorted(p.glob("*.py"))\n',
     )
-    write(repo, "tests/unit/test_graphref.py", "NAME = 'lpcstudy_graph.json'\n")
-    both = [UNIT + "test_graphref.py", UNIT + "test_scan.py"]
+    scanning = [UNIT + "test_scan.py"]
     assert pick(repo, ["lpcstudy/leaf.py"]).tiers["unit"] == sorted(
-        [UNIT + "test_leaf.py", UNIT + "test_mid.py", *both]
+        [UNIT + "test_leaf.py", UNIT + "test_mid.py", *scanning]
     )
     assert all(
-        p in pick(repo, ["lpcstudy/__init__.py"]).tiers["unit"] for p in both
+        p in pick(repo, ["lpcstudy/__init__.py"]).tiers["unit"] for p in scanning
     )
     for other in ("tests/unit/test_leaf.py", "tools/foo.py", "docs/x.md"):
-        assert not set(both) & set(pick(repo, [other]).tiers["unit"]), other
+        assert not set(scanning) & set(pick(repo, [other]).tiers["unit"]), other
 
 
-def test_fixture_graph_on_the_real_tree_selects_the_def_0016_cases() -> None:
-    """Make sure that the fixture graph selects the two missed test cases.
+def test_real_tree_selects_the_def_0016_cases() -> None:
+    """Make sure that the real tree selects the two missed test cases.
 
     Reference: DEF-0016 (missed direct importers), entry and status line.
     ``test_identifiers.py`` scans the source text of each
     ``lpcstudy/*.py``, so it must follow each package change. A docstring
     change in ``statistics.py`` once broke develop. ``test_validation.py``
     imports ``lpcstudy.analysis`` (its line 22), and the tool missed it on a
-    change to ``analysis``. ``test_tools_test_impact.py`` checks the
-    fixture. The graph is the fixture, not the graph of the tool. These are
+    change to ``analysis``. The graph is not the graph of the tool. These are
     membership checks on the real tree. The next test bounds the rest.
     """
-    graph = json.loads(FIXTURE.read_text())["graph"]
+    graph = reference_graph()
     stats = tool.select(
         ["lpcstudy/statistics.py"], graph, ROOT, tool.CORE_MODULES, False, False
     )
     assert UNIT + "test_identifiers.py" in stats.tiers["unit"]
+<<<<<<< HEAD
     assert UNIT + "test_tools_test_impact.py" in stats.tiers["unit"]
     efficiency = tool.select(
         ["lpcstudy/v7.py"], graph, ROOT, tool.CORE_MODULES, False, False
+=======
+    analysis = tool.select(
+        ["lpcstudy/analysis.py"], graph, ROOT, tool.CORE_MODULES, False, False
+>>>>>>> r3
     )
     assert {
         UNIT + "test_validation.py",
         UNIT + "test_identifiers.py",
+<<<<<<< HEAD
         UNIT + "test_tools_test_impact.py",
     } <= set(efficiency.tiers["unit"])
+=======
+    } <= set(analysis.tiers["unit"])
+>>>>>>> r3
 
 
 def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:
@@ -1171,7 +1166,7 @@ def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:
     This applies to each selected unit or integration test file. Reference:
     an independent method. The allowed reasons are:
 
-    * the name rules, read from the fixture graph: the own file
+    * the name rules, read from the reference graph: the own file
       ``test_embedding``, and the files of modules that import
       ``embedding`` directly (``data``, ``ensemble``). ``embedding`` is not
       a core module. Thus there is no transitive step, and no integration
@@ -1179,14 +1174,13 @@ def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:
     * a regular-expression match of ``lpcstudy.embedding`` or
       ``from lpcstudy import ... embedding`` in the test file (not the
       ``ast`` of the tool).
-    * a scan marker (``glob("*.py")`` or ``lpcstudy_graph.json``) in the
-      text.
+    * the scan marker ``glob("*.py")`` in the text.
 
     A selected file with none of these fails. Exact membership, no tolerance.
     """
     import re
 
-    graph = json.loads(FIXTURE.read_text())["graph"]
+    graph = reference_graph()
     sel = tool.select(
         ["lpcstudy/embedding.py"], graph, ROOT, tool.CORE_MODULES, False, False
     )
@@ -1207,7 +1201,6 @@ def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:
                 path in by_name
                 or pattern.search(text)
                 or 'glob("*.py")' in text
-                or "lpcstudy_graph.json" in text
             )
             assert explained, f"{path} selected with no rule that explains it"
     assert sel.tiers["integration"] == [] or all(

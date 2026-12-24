@@ -288,3 +288,7 @@ Phase I P3 to P6 (WU-0040 to WU-0043) are paused behind phase J (DV-1). Plan and
   - `ROADMAP.md` is no longer hash-tracked by the ledger (owner, 2026-12-22: "if git can track it, that's sufficient").
   - Runs and tests go through `jobpool` when it is installed.
 - Still open: phase I P3 to P6 paused (resume or retire is the owner's call); WU-0019 owner-held.
+
+## 2026-12-24: queue closed
+
+- 2026-12-24, claude-opus-5-6: this queue is closed and stays as a record. The status and the open decisions are in `ROADMAP.md`.

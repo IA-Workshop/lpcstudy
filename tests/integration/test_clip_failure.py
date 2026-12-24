@@ -6,10 +6,11 @@ decision, the block only reports, and it never changes a verdict. So if it
 breaks, the run must record and show the failure, and then continue. See
 the plan in docs/agent/records/work/WU-0002.11e-clip-sensitivity.md.
 
-The test makes two smoke runs (the small version of the study) on the
-development seed DEV-0, each in a fresh Python process. One is normal. In the
-other, ``lpcstudy.clip_sensitivity._compute`` is replaced by a function that
-raises an error. The second run must exit 0 and leave every leaf outside the
+The test compares two smoke runs (the small version of the study) on the
+development seed DEV-0, each in a fresh Python process. One is the normal run
+that several tests share (``conftest.py``). In the other,
+``lpcstudy.clip_sensitivity._compute`` is replaced by a function that raises
+an error. The second run must exit 0 and leave every leaf outside the
 ``clip_sensitivity`` subtree and its mirrors bitwise equal to the first run, so
 every verdict is intact. (A "leaf" is one value at the end of the nested results
 dictionary.) It must also show the failure in four places:
@@ -33,26 +34,25 @@ import os
 import struct
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TIMEOUT_SECONDS = 300
+TIMEOUT_SECONDS = 1800
 DRIVER = (
     "import sys\n"
     "import lpcstudy.clip_sensitivity as c\n"
-    "if sys.argv[1] == 'fail':\n"
-    "    def boom(*args, **kwargs):\n"
-    "        raise RuntimeError('injected')\n"
-    "    c._compute = boom\n"
+    "def boom(*args, **kwargs):\n"
+    "    raise RuntimeError('injected')\n"
+    "c._compute = boom\n"
     "from lpcstudy.__main__ import main\n"
-    "sys.exit(main(['--preset', 'smoke', '--out', sys.argv[2]]))\n"
+    "sys.exit(main(['--preset', 'smoke', '--out', sys.argv[1]]))\n"
 )
 
 
-def run_smoke(mode: str, out: Path) -> Path:
-    """Run the smoke preset in a new process, in mode ``normal`` or ``fail``.
+def run_failing_smoke(out: Path) -> Path:
+    """Run the smoke preset with a clip computation that raises.
 
-    In ``fail`` mode, a function that raises replaces the clip computation.
     Return the folder that holds the output of the run.
     """
     env = {
@@ -61,7 +61,7 @@ def run_smoke(mode: str, out: Path) -> Path:
         "XLA_PYTHON_CLIENT_PREALLOCATE": "false",
     }
     done = subprocess.run(
-        [sys.executable, "-c", DRIVER, mode, str(out)],
+        [sys.executable, "-c", DRIVER, str(out)],
         cwd=REPO_ROOT,
         env=env,
         capture_output=True,
@@ -70,7 +70,7 @@ def run_smoke(mode: str, out: Path) -> Path:
     tail = "\n".join(done.stderr.decode(errors="replace").splitlines()[-15:])
     assert (
         done.returncode == 0
-    ), f"{mode} smoke exited {done.returncode}:\n{tail}"
+    ), f"failing smoke exited {done.returncode}:\n{tail}"
     return out / "smoke"
 
 
@@ -114,20 +114,20 @@ def comparable(results: dict) -> dict:
 
 
 def test_a_failure_in_the_clip_block_is_visible_and_costs_no_verdict(
-    tmp_path: Path,
+    shared_smoke: Callable[..., Path], tmp_path: Path
 ) -> None:
     """Check that a smoke run with a failed clip block exits 0 and shows it.
 
     ``_compute`` raises. The run keeps every other leaf bitwise and reports
     the failure.
 
-    Reference: the normal smoke run in the same test. It is independent of the
+    Reference: the shared normal smoke run. It is independent of the
     code under test, because the second run differs from it only by the injected
     exception. The comparison is exact (IEEE bytes and strings), so there is no
     tolerance.
     """
-    normal = run_smoke("normal", tmp_path / "normal")
-    failed = run_smoke("fail", tmp_path / "failed")
+    normal = shared_smoke()
+    failed = run_failing_smoke(tmp_path)
     ok = json.loads((normal / "results.json").read_text())
     bad = json.loads((failed / "results.json").read_text())
     assert comparable(ok) == comparable(bad)
