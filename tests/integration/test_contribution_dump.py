@@ -3,7 +3,7 @@
 Phase J measures what the four local predictability conditions (LPC) add to
 two decisions: the CP weight of a state and the forecast horizon. It has the
 experiments A to E. See section 4 of
-docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md. One smoke
+docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md. One smoke
 preset with ``--states-dump`` runs on the development seed DEV-0 on the CPU,
 in a fresh process (as in ``test_states_dump.py``). The test names carry the
 check codes f1 and g of the plan. The tests then check:

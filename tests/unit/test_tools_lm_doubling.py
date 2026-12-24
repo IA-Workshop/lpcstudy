@@ -15,7 +15,7 @@ point and both interval ends, and ``d2`` is the same for 30 to 60. The bound
 is ``S = d1 + 2 d2``, and ``r_A`` is the tail ratio from the probe. A
 *structural switch* is a part that is present at some arms only, a change of
 the chosen regime count K, or an infinite bound. It gives class U. See
-"Decision rule R" in docs/agent/records/work/WU-0005.6-lm-doubling.md.
+"Decision rule R" in docs/archive/records/work/WU-0005.6-lm-doubling.md.
 
 The tests need no preset run and no GPU. Each expected value comes from a
 reference that is independent of the output of the tool:

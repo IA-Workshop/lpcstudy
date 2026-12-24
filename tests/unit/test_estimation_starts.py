@@ -8,7 +8,7 @@ start* fix refines from a second start, the nearest of the training pairs of
 the estimator, and keeps the lower final cost. The *continuation start* fix
 adds a third start, from a continuation over the delay window. The switch is
 ``SystemSpec.estimator_starts``. See sections 5 and 6 of
-docs/agent/notes/2026-10-25-v7-diagnosis.md.
+docs/archive/notes/2026-10-25-v7-diagnosis.md.
 
 What is checked, with the independent reference of each check:
 

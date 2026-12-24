@@ -9,7 +9,7 @@ state) and the *horizon*. The conditions are recurrence (R), observability
 one condition), B (pairwise interactions), C (one profile for both
 decisions, parts C1 to C3), D (a ladder of simpler predictors) and E
 (mechanisms). See section 4 of
-docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
+docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
 
 For each of N seeds, the tool reads two records of one analysis commit: the
 A/B/D record ``contrib.json`` (``tools/lpc_contrib.py``) and the C/E record
@@ -17,7 +17,7 @@ A/B/D record ``contrib.json`` (``tools/lpc_contrib.py``) and the C/E record
 word of one quantity. Its key is (system, family, decision, profile,
 horizon, item). The tool lines up each row across the seeds and classifies
 it. See rule M-6 (replication over 5 held-out seeds) and its addendum S1 to
-S4 (tool semantics) in docs/agent/notes/2026-10-26-phase-j-math-spec.md.
+S4 (tool semantics) in docs/archive/notes/2026-10-26-phase-j-math-spec.md.
 
 * **contradicted**: some pair of seeds has interval claims that cannot both
   hold (the plan calls this "seed-dependent").
@@ -137,7 +137,7 @@ HELD_OUT = tuple(f"DEV-{k}" for k in range(5, 10))
 """The held-out replication seeds of phase J.
 
 See DV-4 (five new development seeds) in section 1.1 of
-docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
+docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
 """
 # Number of seeds that the rule needs.
 RULE_SEEDS = 5

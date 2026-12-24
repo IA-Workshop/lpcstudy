@@ -13,10 +13,10 @@ typed by hand from docs/study/proposal_and_methods_v3.md (v3), section 7
 parsed as independent sources. These are the coverage logs of the
 simulation study and the decisions file. Matplotlib text extents are the
 reference for the caption layout. The simulation cases C1 to C8 (and C4h)
-are those of docs/agent/records/work/WU-0006-simstudies.md. The budget
+are those of docs/archive/records/work/WU-0006-simstudies.md. The budget
 design items M1 to M9 are in DEC-0024 (budget design) in
 docs/agent/records/decisions.md, with their derivations in
-docs/agent/records/work/WU-0008-report-budget.md. Each check is exact
+docs/archive/records/work/WU-0008-report-budget.md. Each check is exact
 (strings, counts, an inequality of two bounding boxes), except the formula
 checks, which state their tolerance.
 """
@@ -45,7 +45,7 @@ DECISIONS = ROOT / "docs" / "agent" / "records" / "decisions.md"
 M2_COVERAGE_LOG = (
     ROOT
     / "docs"
-    / "agent"
+    / "archive"
     / "notes"
     / "2026-10-11-math-wu0006-scripts"
     / "m2_coverage.log"
@@ -553,17 +553,19 @@ def test_declaration_texts_state_the_statistics_of_the_decision_log() -> None:
 
 # Tests of the budget tables.
 
-NOTE_WU0006 = ROOT / "docs" / "agent" / "notes" / "2026-10-11-math-wu0006.md"
+NOTE_WU0006 = (
+    ROOT / "docs" / "archive" / "notes" / "2026-10-11-math-wu0006.md"
+)
 NOTE_WU0008_M7B = (
     ROOT
     / "docs"
-    / "agent"
+    / "archive"
     / "notes"
     / "2026-10-11-math-wu0008-scripts"
     / "m7b.log"
 )
 WU0006_UNIT = (
-    ROOT / "docs" / "agent" / "records" / "work" / "WU-0006-simstudies.md"
+    ROOT / "docs" / "archive" / "records" / "work" / "WU-0006-simstudies.md"
 )
 SOURCES = [name for name, _ in budget.ROW_NAMES]
 PART_LABEL = re.compile(r"(?:^|; )(zero|interior|one|all): ")

@@ -2,7 +2,7 @@
 
 This page holds the current status and the open decisions of the study. It is the only status page: update it in the same change as the work.
 
-The full plan up to 2026-12-22 (phases A to J, with task tables, registers and glossaries) is in [docs/agent/archive/ROADMAP-2026-12-22.md](docs/agent/archive/ROADMAP-2026-12-22.md). Identifiers such as `WU-0002.15` or `DEC-0039` in the code and the notes refer to that file.
+The full plan up to 2026-12-22 (phases A to J, with task tables, registers and glossaries) is in [docs/archive/workflow/ROADMAP-2026-12-22.md](docs/archive/workflow/ROADMAP-2026-12-22.md). Identifiers such as `WU-0002.15` or `DEC-0039` in the code and the notes refer to that file.
 
 ## Done
 

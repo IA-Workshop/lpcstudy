@@ -8,8 +8,8 @@ re-orthonormalizes it by QR at fixed intervals. The log growth gives the
 exponents. The extension systems are S1 ``rossler_hyper``, S2
 ``lorenz63_r166``, S3 ``rossler_z``, S4 ``hindmarsh_rose``, S5
 ``hyper_jha`` and S6 ``lorenz96_4``. The specification notes are
-docs/agent/notes/2026-10-20-math-extension-specs.md (S1 to S3) and
-docs/agent/notes/2026-10-20-math-extension-specs-2.md (note 2, S4 to S6).
+docs/archive/notes/2026-10-20-math-extension-specs.md (S1 to S3) and
+docs/archive/notes/2026-10-20-math-extension-specs-2.md (note 2, S4 to S6).
 For each system, the tests check three things.
 
 1. Regression guard, bound to one host and build. It is not correctness

@@ -11,7 +11,7 @@ was computed independently. The simulation tools are in
 ``tests/slow/wu0006_harness.py``, and the reference tables in
 ``tests/slow/wu0006_reference.py``. The rows N1 to N3 and Options C and K
 are as that harness defines them. The *review note* is
-docs/agent/notes/2026-10-11-math-wu0006.md.
+docs/archive/notes/2026-10-11-math-wu0006.md.
 
 Slow tier: R = 500 replications for each phi at the full sizes (3000
 training, 1000 test states), 2000 resamples of blocks of 5, about 3 s for

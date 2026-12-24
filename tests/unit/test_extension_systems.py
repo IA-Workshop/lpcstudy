@@ -8,7 +8,7 @@ exploratory program: S1 (``rossler_hyper``, the hyperchaotic Rossler), S2
 (``lorenz96_4``, Lorenz-96 at N = 4). They are outside
 ``statistics.V3_SYSTEMS`` and every preset. See DEC-0037 (owner authorizes
 the extension program) in docs/agent/records/decisions.md. The values come
-from the specification notes docs/agent/notes/2026-10-20-math-extension-
+from the specification notes docs/archive/notes/2026-10-20-math-extension-
 specs.md (S1 to S3, "the specification note") and
 2026-10-20-math-extension-specs-2.md (S4 to S6, "specification note 2").
 
@@ -193,7 +193,7 @@ def test_extension_specs_equal_the_specification_values() -> None:
     (not read from the code), field by field. ``estimator_starts`` is the
     two-start fix of the V7 diagnosis on S2, S4, S5 and S6 only, typed here.
     The fix keeps the lower final cost of the network start and a
-    nearest-neighbor pair start (docs/agent/notes/2026-10-25-v7-diagnosis.md,
+    nearest-neighbor pair start (docs/archive/notes/2026-10-25-v7-diagnosis.md,
     section 6). V7 is the efficiency check of the estimator (v3 section 6).
     Tolerance: none. The comparison is exact.
     """

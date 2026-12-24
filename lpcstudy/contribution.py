@@ -5,9 +5,9 @@ study. Experiment A drops one condition at a time and gives Shapley shares.
 Experiment B tests the interaction of each pair of conditions. Experiment D
 compares the profile with simpler and richer predictors. The study design is
 docs/study/proposal_and_methods_v3.md (v3). The plan is
-docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md (the phase J
+docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md (the phase J
 plan). The mathematics specification
-docs/agent/notes/2026-10-26-phase-j-math-spec.md (the math spec) governs
+docs/archive/notes/2026-10-26-phase-j-math-spec.md (the math spec) governs
 where the two differ. Its sections M-1 to M-8 and its addenda R1 to R3 give
 the rules below. Section 5 of the phase J plan lists the acceptance tests
 (a) to (g). Section 9 adds the choices made after a first look at the data:

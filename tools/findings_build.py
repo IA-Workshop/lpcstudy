@@ -3865,7 +3865,7 @@ def run_check(directory: Path, stem: str, override: dict) -> int:
 
 # Promoted copy. The constants below are the exact list of pre-promotion
 # labels and pointers. The plans are WU-0033-promoted-copy.md and
-# WU-0034-promoted-figures.md in docs/agent/records/work/. This mode only
+# WU-0034-promoted-figures.md in docs/archive/records/work/. This mode only
 # writes a copy for the owner to place after the promotion entry. It
 # removes nothing automatically.
 # Line 1 of the preliminary document of the sealed run.

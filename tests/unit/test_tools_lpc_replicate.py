@@ -2,7 +2,7 @@
 
 The tool classifies each reading row as replicated across held-out seeds or
 not. The rule is M-6 (replication over 5 held-out seeds) and its addendum S1
-to S4 (tool semantics) in docs/agent/notes/2026-10-26-phase-j-math-spec.md.
+to S4 (tool semantics) in docs/archive/notes/2026-10-26-phase-j-math-spec.md.
 A *reading* is the fixed words for an interval. It is not a pass or fail
 verdict. The tests check:
 

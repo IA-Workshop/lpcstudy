@@ -17,7 +17,7 @@ that a unit test can carry are here:
 
 The *boundary rule* and the reading table come from points M-2 (the 1.05
 margin of the MSE-ratio reading table) and M-5 (R^2 on the horizon target
-censored at 8 LT) in docs/agent/notes/2026-10-25-preregistration-math-
+censored at 8 LT) in docs/archive/notes/2026-10-25-preregistration-math-
 points.md. LT is a Lyapunov time (30 steps).
 
 The null rate of irrelevant conditions is a simulation, in

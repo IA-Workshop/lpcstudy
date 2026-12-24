@@ -7,7 +7,7 @@ Bitwise equality across devices is not possible, because a different device
 can add the terms of a floating-point sum in a different order. Thus the plan
 defines five *reproducibility tiers*, from the strictest to the loosest: T0,
 T1, T2, T3 and TD. See section A6 (reproducibility tiers) in
-docs/agent/records/work/WU-0003-dev-rehearsal.md. Items 1 to 5 of plan
+docs/archive/records/work/WU-0003-dev-rehearsal.md. Items 1 to 5 of plan
 amendment 2 in the same file refine section A6. The owner's statement of the
 rules is DEC-0028 (reproducibility tolerance declaration) in
 docs/agent/records/decisions.md.
@@ -175,7 +175,7 @@ scale ``s``:
   float leaf that no rule names goes to class (g) and counts as "default".
 
 Here ``n`` is the number of states or estimates of the leaf. The scale floors
-are from section M2 of docs/agent/notes/2026-10-14-math-wu0003.md.
+are from section M2 of docs/archive/notes/2026-10-14-math-wu0003.md.
 
 These leaves have their own rules and do not enter the maximum: integer
 leaves, digests and strings, V1, V2, the fitted proxy coefficients (chain
@@ -226,7 +226,7 @@ The looser owner readings are marked.
   ``ci_inverse_dim``. ``floor_rms`` is class (g): the (b) to (g) tolerance
   ``--tol-other``, default ``1e-4 |ref|``, and an exceedance is a FINDING.
   The basis is sections Q1.3 and Q1.4 of
-  ``docs/agent/notes/2026-10-14-math-wu0003-9-q1.md``. The a-priori bound is
+  ``docs/archive/notes/2026-10-14-math-wu0003-9-q1.md``. The a-priori bound is
   4.0e-5 s, so the QoI tolerance has a safety factor of 2.5. A tolerance of
   1e-5 s does not follow from it. The table is ``RETAGS``. It changes only
   the tolerance rule. The dependence chain of these leaves stays ``cp`` (the
@@ -1824,7 +1824,7 @@ def _build_retags() -> list[Retag]:
     The table holds exactly the four H1a leaves that the ruling names:
     ``fitted_inverse_dim`` and ``ci_inverse_dim/[0|1]`` in class (a), and
     ``floor_rms`` in class (g), as section Q1.4 of
-    docs/agent/notes/2026-10-14-math-wu0003-9-q1.md says. A row never tags a
+    docs/archive/notes/2026-10-14-math-wu0003-9-q1.md says. A row never tags a
     leaf, because ``chain_source`` does not read this table. It only selects
     the tolerance rule of a leaf that already has its chain. The H1a
     ``ratio`` and ``ratio_ci`` are not in the table on purpose, because the
