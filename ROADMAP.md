@@ -12,13 +12,22 @@ The full plan up to 2026-12-22 (phases A to J, with task tables, registers and g
 | Phase H: extension systems | Development runs, exploratory |
 | Phase J: which conditions carry information | CONF-5 to CONF-9, promoted 2026-10-28 (`promoted/phase-J/`, ledger entry 69) |
 | RQ5 Central Fair campaign | Development readings, `docs/agent/notes/rq5/report.md`; reproduced from tag `rq5-freeze-2` |
+| Split of `pipeline.py` and `analysis.py` into smaller modules | Pull requests 2 and 7 to 9; stored numbers unchanged |
+| Fixes M1 to M4 (code against Methods v2) | Pull request 10; amendment rows 26 to 34 |
 
-## In progress
+## Next
 
-| Work | State |
-|---|---|
-| Split `pipeline.py` and `analysis.py` into smaller modules | One pull request per stage; stored numbers stay equal |
-| Fixes M1 to M4 (code against Methods v2) | After the split |
+The owner adopted this order on 2026-12-24. The theme is geometry-based local predictability: insight and grounded interpretation come before accuracy.
+
+| Step | Work | Done when |
+|---|---|---|
+| 1 | Fast, repeatable screening on the GPU: `tools/screen.py`, then NGRC on JAX | `tools/screen.py --device gpu --repeat 5` reports 0 different values on the owner's PC |
+| 2 | Screen the conditions: alignment (does the error point where it grows?), gain at the horizon, curvature. Core systems first, then the extension systems | The fixed rule in `lpcstudy/screening.py` is read on each system |
+| 3 | Separate errors of the start state from errors of the model, also when an equation term is missing | The screen names the cause, or answers "cannot tell" |
+| 4 | New method version, frozen and confirmed on new sealed seeds | The owner promotes the result |
+| 5 | Show the method on a chaotic circuit | |
+
+A screen is exploratory. It uses development seeds, may use single precision, and its numbers are never study results. Study runs stay in float64.
 
 ## Open decisions (owner)
 

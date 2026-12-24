@@ -198,6 +198,7 @@ The modules of the later studies, which build on the v3 modules:
 | `contribution.py` | phase J experiments A, B and D |
 | `joint_decisions.py` | phase J experiment C: one profile, two decisions |
 | `mechanisms.py` | phase J experiment E: mechanisms |
+| `screening.py` | fast exploratory screens (alignment, gain at the horizon); arithmetic modes; used by `tools/screen.py` |
 | `rq5/` | the RQ5 "Central Fair" experiments (development seeds only); report in `docs/agent/notes/rq5/report.md` |
 
 ## Outputs
