@@ -60,6 +60,7 @@ LAYERS = (
         "joint_decisions",
         "mechanisms",
         "screening",
+        "error_budget",
     ),
     ("__main__",),
 )

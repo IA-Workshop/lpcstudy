@@ -12,6 +12,10 @@ Usage::
 The first form scores each system and seed, and writes ``screen.json`` and the
 arrays for each state (``<system>_<seed>.npz``).
 
+``--study budget`` runs the test of ``lpcstudy/error_budget.py`` instead. It
+splits the error of the physics forecaster between its start state and its
+equations, for exact and for wrong equations, in double precision.
+
 The second form is the *repeatability check*. It runs the same screen, and the
 training of one state-estimator network, in N new processes without a
 compilation cache. Thus XLA compiles, and tunes, each run again. Then it
@@ -65,8 +69,9 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--seeds", nargs="+", default=["DEV-0"])
     parser.add_argument(
-        "--precision", choices=("double", "single", "paired"), default="paired"
+        "--study", choices=("conditions", "budget"), default="conditions"
     )
+    parser.add_argument("--precision", choices=("double", "single", "paired"))
     parser.add_argument("--noise", type=float, default=0.01)
     parser.add_argument("--states", type=int, default=600)
     parser.add_argument("--draws", type=int, default=16)
@@ -81,6 +86,10 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.repeat == 1 or args.repeat < 0:
         parser.error("--repeat needs at least 2 runs")
+    if args.precision is None:
+        args.precision = "double" if args.study == "budget" else "paired"
+    if args.study == "budget" and args.precision != "double":
+        parser.error("--study budget needs --precision double")
     if args.states < 10:
         parser.error("--states must be at least 10")
     return args
@@ -140,6 +149,7 @@ def run_screen(args: argparse.Namespace) -> dict:
 
     from lpcstudy.config import FULL
     from lpcstudy.data import build_context, make_rng
+    from lpcstudy.error_budget import screen_budget
     from lpcstudy.networks import train_mlp
     from lpcstudy.screening import ScreenSettings, screen_system
     from lpcstudy.seeds import with_seed
@@ -169,7 +179,8 @@ def run_screen(args: argparse.Namespace) -> dict:
             with jax.default_device(jax.devices("cpu")[0]):
                 ctx = build_context(system, config, args.out)
             start = time.perf_counter()
-            scores, arrays = screen_system(ctx, seed, settings)
+            study = screen_budget if args.study == "budget" else screen_system
+            scores, arrays = study(ctx, seed, settings)
             if args.network:
                 width = max(FULL.estimator_widths)
                 net = train_mlp(
@@ -190,7 +201,10 @@ def run_screen(args: argparse.Namespace) -> dict:
             }
             np.savez(args.out / f"{system}_{seed_id}.npz", **arrays)
             results.append(scores)
-            print_scores(scores)
+            if args.study == "budget":
+                print_budget(scores)
+            else:
+                print_scores(scores)
     report = {
         "kind": "exploratory screen, not a study result",
         "device": str(jax.devices()[0].device_kind),
@@ -222,6 +236,35 @@ def print_scores(scores: dict) -> None:
             f"useful: alignment {cell['alignment_useful']}, "
             f"gain {cell['gain_useful']}, "
             f"curvature {cell['curvature_useful']}",
+            flush=True,
+        )
+
+
+def print_budget(scores: dict) -> None:
+    """Print one line for each horizon and wrong case."""
+    print(
+        f"{scores['system']} {scores['seed_id']}: {scores['states']} states, "
+        f"{scores['seconds']:.1f} s, fits without a step "
+        f"{scores['fits_without_step']} of {scores['fits']} each"
+    )
+    for horizon, cell in scores["horizons"].items():
+        for case in ("parameters", "term"):
+            part = cell[case]
+            shares, blame = part["shares"], part["blame"]
+            print(
+                f"  H={horizon:>3} {case:>10}  R^2 start {shares['start']:.3f}"
+                f", model {shares['model']:.3f}, both {shares['both']:.3f}; "
+                f"blame right: start {blame['start']['right']:.2f} of "
+                f"{blame['start']['clear']}, model "
+                f"{blame['model']['right']:.2f} of {blame['model']['clear']}; "
+                f"visible {part['visible_median']:.2f}; dropped "
+                f"{part['dropped']}; passed: size {part['size_passed']}, "
+                f"blame {part['blame_passed']}"
+            )
+        print(
+            f"  H={horizon:>3} {'exact':>10}  R^2 start "
+            f"{cell['exact']['shares']['start']:.3f}; mimic share of the term "
+            f"{cell['term']['mimic_share']:.2f}",
             flush=True,
         )
 
@@ -275,7 +318,15 @@ def run_repeats(args: argparse.Namespace) -> int:
         command = [sys.executable, str(Path(__file__).resolve()), "--network"]
         command += ["--out", str(folder), "--device", args.device]
         command += ["--systems", *args.systems, "--seeds", *args.seeds]
-        for name in ("precision", "noise", "states", "draws", "library", "xla"):
+        for name in (
+            "study",
+            "precision",
+            "noise",
+            "states",
+            "draws",
+            "library",
+            "xla",
+        ):
             command += [f"--{name}", str(getattr(args, name))]
         start = time.perf_counter()
         # The parent holds the GPU lock for all its children.
