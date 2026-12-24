@@ -1,24 +1,30 @@
-"""WU-0048 test (c): the B pair statistic on synthetic targets (slow tier).
+"""Slow tests of the pair statistic of experiment B on synthetic targets.
 
-The B procedure of lpcstudy.contribution (pair_jobs, run_job with
-the production learner, state_loss, pair_rows) is run on a synthetic
+Experiment B of ``lpcstudy.contribution`` asks if a pair of conditions adds
+an interaction gain. Its procedure (``pair_jobs``, ``run_job`` with the
+production learner, ``state_loss``, ``pair_rows``) is run on a synthetic
 regression target with four inputs, once additive and once with a planted
-R x I term. Criterion (math spec, WU-0048 (c), as restated by addendum
-R1 of WU-0045b): under the additive truth every pair has Holm-adjusted p >
-0.05 (one-sided: no pair detected); with the planted term that pair is
-detected (Holm p <= 0.05) and no other pair is.
+R x I term. R and I are the recurrence and instability conditions.
 
-The null criterion was restated by its owner, the applied-mathematician,
-because the original was self-contradictory: it also asked for every upper
-bound of Delta to be >= 0, while stating that under an additive truth the
-fixed-model gain is <= 0 in expectation (the pair model can only overfit).
-With 1000 fixed-model test states the overfitting penalty can be resolved,
-and for R x O it was (Delta -0.0110 [-0.0212, -0.0016]); that clause controls
-no error rate. Such a row reads "no interaction gain; the pair model fits
-worse", which this test also checks.
-Sizes and seeds are fixed below. Slow because every one of the 14 models is
-selected by five-fold CV over three settings (about 200 fits). Each test is a
-single fixed-seed check, not a rate: no Monte Carlo error applies.
+Criterion (from the mathematics specification,
+``docs/agent/notes/2026-10-26-phase-j-math-spec.md``, as restated by its
+addendum R1): under the additive truth every pair has Holm-adjusted p > 0.05
+(one-sided: no pair detected). With the planted term, that pair is detected
+(Holm p <= 0.05) and no other pair is.
+
+The null criterion was restated because the original contradicted itself.
+It also asked for every upper bound of Delta to be >= 0. But under an
+additive truth the fixed-model gain is <= 0 in expectation, because the pair
+model can only overfit. With 1000 fixed-model test states the overfit
+penalty can be resolved, and for R x O it was (Delta -0.0110
+[-0.0212, -0.0016]). That clause controls no error rate. Such a row reads
+"no interaction gain; the pair model fits worse", which this test also
+checks.
+
+Sizes and seeds are fixed below. The tests are slow because each of the 14
+models is selected by five-fold cross-validation (CV) over three settings
+(about 200 fits). Each test is a single fixed-seed check, not a rate, so no
+Monte Carlo error applies.
 """
 
 from __future__ import annotations
@@ -32,13 +38,13 @@ pytestmark = pytest.mark.slow
 
 
 def _pair_experiment(planted: float) -> dict:
-    """Fit the B variants on a synthetic target; return ``pair_rows``.
+    """Fit the B variants on a synthetic target and return ``pair_rows``.
 
     Sizes and seeds are fixed: 2000 training and 1000 test states, four
     standard normal inputs, additive part ``sin(x0) + x1^2 / 2 + 0.5 x2 +
-    0.3 x3``, noise SD 0.5, plus ``planted x0 x2`` (an R x I term); 500
-    moving-block resamples (block 5). The production learner: inner blocked
-    CV over GRID for every model, as B uses it.
+    0.3 x3``, noise SD 0.5, plus ``planted x0 x2`` (an R x I term). There
+    are 500 moving-block resamples (block 5). The production learner uses
+    inner blocked CV over GRID for every model, as B uses it.
     """
     rng = np.random.default_rng(48005)
     n_train, n_test = 2000, 1000
@@ -75,11 +81,11 @@ def _pair_experiment(planted: float) -> dict:
 
 
 def test_c_additive_target_has_no_detected_pair() -> None:
-    """(c), null: every pair has Holm-adjusted p > 0.05 (addendum R1).
+    """Null case: every pair has Holm-adjusted p > 0.05.
 
     Reference: the data are additive by construction. Tolerance: Holm at 5%
-    on one-sided bootstrap p-values (family-wise false detection <= 0.05,
-    approximately; conservative when E[Delta] < 0), so this fixed-seed check
+    on one-sided bootstrap p-values. The family-wise false detection is
+    about <= 0.05, and conservative when E[Delta] < 0. So this fixed-seed check
     fails spuriously with probability <= 0.05. A row whose upper bound is
     below 0 must read "no interaction gain; the pair model fits worse".
     """
@@ -92,8 +98,9 @@ def test_c_additive_target_has_no_detected_pair() -> None:
 
 
 def test_c_planted_r_by_i_term_is_detected_and_no_other_pair() -> None:
-    """(c), planted: ``R x I`` (``x0 x2``, coefficient 1) is detected (Holm p
-    <= 0.05) and no other pair is.
+    """Planted case: only the pair ``R x I`` is detected (Holm p <= 0.05).
+
+    The planted term is ``x0 x2`` with coefficient 1.
 
     Reference: the planted term. Tolerance: Holm at 5%.
     """

@@ -1,11 +1,18 @@
-"""Tests for ``lpcstudy.experiments``: the orchestration of the study.
+"""Test ``lpcstudy.experiments``, the orchestration of the study.
 
-The module under test runs the stages for one system and builds the
-``handling`` block (the record of every clipped, replaced or skipped case).
+The module under test runs the stages for one system. It also builds the
+*handling* block, the record of every clipped, replaced or skipped case.
+The study design is docs/study/proposal_and_methods_v3.md (v3). The checks
+V3, V4 and V7 are the validation checks of v3, section 6: V3 reports the
+valid prediction time of CP, V4 checks that the best weight w* converges in
+the number of noise draws M, and V7 checks that the estimator is efficient.
+
 The tests use small hand-built worlds: stub cells, stub studies and planned
-numbers whose answers can be read off by eye. Each test names the independent
-reference (a hand sum, a formula written out, or a generator rebuilt from
-NumPy directly) and explains why its tolerance is what it is.
+numbers whose answers can be read off by eye. Each test names the
+independent reference (a hand sum, a formula written out, or a generator
+built again from NumPy directly) and gives the reason for its tolerance.
+Levenberg-Marquardt (LM) is the iterative least-squares fit of the PLP
+estimator.
 """
 
 from __future__ import annotations
@@ -46,10 +53,9 @@ def test_sweep_subset_slices_the_correlation_fields_to_the_evaluation_horizons()
     ``full[:n_sweep][:, eval_horizons - 1]``. The evaluation horizons of
     ``SMOKE`` are (8, 15, 30, 60, 120) steps, and H_ref = 30 is the third
     column. After slicing, the column of H_ref equals the original column 29
-    of the first ``n_test_sweep`` rows (the plan's E2 check). The mean fields
-    must change the same way. A cell without the fields stays without them
-    (``None``). The result is exact (it is only indexing), so there is no
-    tolerance.
+    of the first ``n_test_sweep`` rows. The mean fields must change the same
+    way. A cell without the fields stays without them (None). The result is
+    exact, because the operation is only indexing.
     """
     config = dataclasses.replace(SMOKE, n_test_sweep=4)
     n_states, n_draws, n_hor = 6, 3, 120
@@ -126,9 +132,9 @@ def test_sweep_subset_slices_the_correlation_fields_to_the_evaluation_horizons()
     )
 
 
-# ------------------------------------------- WU-0002.11a: counters (DEF-0001)
+# Counters of silent handling: each clip, replacement or skip is counted.
 def test_collect_result_counts_walks_nested_dicts_and_lists_a13() -> None:
-    """A13: the walker copies every integer below a counted key only.
+    """Check that the walker copies only the integers below a counted key.
 
     What is checked: ``collect_result_counts`` returns a map from ``/``-joined
     paths to integer counts, copies no other leaf, and does not change its
@@ -144,11 +150,10 @@ def test_collect_result_counts_walks_nested_dicts_and_lists_a13() -> None:
     * a dict whose leaves are ints and ``None`` (``degenerate_fits``).
 
     Uncounted keys are not copied. This includes ``n_states``, also when it
-    sits below a counted key such as ``zero_variance_corr``, because it is a
-    size (fix R1 of WU-0002.11b). In contrast ``n_zero_difference`` is
-    counted since WU-0002.11b. A key holding the dotted rho ``0.01`` keeps its
-    dot in the path (``/`` separates the parts). The paths and values are
-    exact.
+    is below a counted key such as ``zero_variance_corr``, because it is a
+    size. In contrast, ``n_zero_difference`` is counted. A key that holds the
+    dotted rho ``0.01`` keeps its dot in the path (``/`` separates the
+    parts). The paths and values are exact.
     """
     import copy
 
@@ -225,9 +230,9 @@ def test_collect_result_counts_walks_nested_dicts_and_lists_a13() -> None:
     }
     assert all(type(v) is int for v in got.values())
     assert tree["H1b"] == before["H1b"] and tree["H2e"] == before["H2e"]
-    # n_zero_difference joined the counted keys in WU-0002.11b (review R3 of
-    # lane .11a: it is a product of the zero-variance convention); n_states and
-    # n_noncontiguous_states stay out.
+    # n_zero_difference is a counted key, because it is a product of the
+    # zero-variance convention. n_states and n_noncontiguous_states are sizes,
+    # so they are not counted.
     assert {
         "n_zero_difference",
         "n_floored",
@@ -280,7 +285,7 @@ def _handled_cell(handled: np.ndarray) -> Cell:
 
 
 def test_v7_replacements_a14_hand_sum_and_view_invariance() -> None:
-    """A14 and D1: the replacement counts of V7 are the hand sums.
+    """Check that the replacement counts of V7 are the hand sums.
 
     What is checked: ``V7.invariant_mean_replacements[rho]`` equals the hand
     sum of the planned column, also on a sweep view of a bigger cell.
@@ -293,9 +298,10 @@ def test_v7_replacements_a14_hand_sum_and_view_invariance() -> None:
     Cell 1 is the view that ``_sweep_subset`` makes of a full-horizon core
     cell with 6 states, keeping the first 4 rows (``n_test_sweep = 4``). So
     the sum on the view is 2 + 0 + 1 + 3 = 6, and EVERY ``handled`` column of
-    the view equals the column sum of the first four planned rows (the columns
-    are horizon-free or taken at H_ref: D1, option (b)). A cell without
-    ``handled`` raises (PRIME.4). All results are exact.
+    the view equals the column sum of the first four planned rows, because the
+    columns do not depend on the horizon or are taken at H_ref. A cell
+    without ``handled`` raises an error, so no count is lost silently. All
+    results are exact.
     """
     from lpcstudy.ensemble import DRAW_COUNTERS
     from lpcstudy.experiments import v7_replacements
@@ -333,7 +339,7 @@ def test_v7_replacements_a14_hand_sum_and_view_invariance() -> None:
 def test_run_robustness_counts_a_failed_variant_a10(
     monkeypatch, tmp_path
 ) -> None:
-    """A10: a failing robustness variant is counted once and keeps its error.
+    """Check that a failed robustness variant is counted once with its error.
 
     What is checked: a variant that fails does not stop the run. It is counted
     in ``failed_variants`` and its result entry holds the error text.
@@ -388,7 +394,7 @@ def test_run_robustness_counts_a_failed_variant_a10(
 def test_log_handling_writes_one_warning_per_nonzero_counter_a12(
     caplog,
 ) -> None:
-    """A12: each nonzero counter gives one WARNING line, plus one INFO summary.
+    """Check one WARNING line for each nonzero counter, and one INFO summary.
 
     What is checked: ``log_handling`` writes exactly one WARNING per nonzero
     counter, nothing for a zero counter, and one INFO summary.
@@ -400,9 +406,9 @@ def test_log_handling_writes_one_warning_per_nonzero_counter_a12(
     names the system, the block, the counter, the count and the denominator
     (``handling lorenz63 base|rho=0.01|n_lib=10000|core: error_clips_cp = 4 of
     1200 error_entries``), and one INFO record with the number of lines and
-    blocks. A V3 block marks its PLP counters, and the two LM counters, as
-    inert (R3: V3 computes PLP but does not use it). The strings are compared
-    exactly.
+    blocks. A V3 block marks its PLP counters and the two LM counters as
+    inert, because V3 computes PLP but does not use it. The strings are
+    compared exactly.
     """
     import logging
 
@@ -414,7 +420,7 @@ def test_log_handling_writes_one_warning_per_nonzero_counter_a12(
     dens = dict.fromkeys(CELL_DENOMINATORS, 0)
     dens.update(error_entries=1200, eval_draws=10)
     v3 = dict.fromkeys(CELL_COUNTERS, 0)
-    # WU-0005.4 (R3).
+    # A V3 block with nonzero PLP and LM counts, which V3 marks inert.
     v3.update(error_clips_plp=1, lm_nonfinite_cost=2, lm_nonfinite_jacobian=3)
     dens["estimates"] = 7
     handling = {
@@ -456,7 +462,7 @@ def test_log_handling_writes_one_warning_per_nonzero_counter_a12(
     assert set(ALL_COUNTERS) >= {"error_clips_cp", "gain_floor"}
 
 
-# ------------------------------------------------- WU-0005.5: P2(c) wiring
+# The check of Theorem P2(c), proposal_and_methods_v3.md, on the core draws.
 def _p2c_fixture():
     """Build a fake study, core cell and library for ``p2c_verification``.
 
@@ -542,7 +548,7 @@ def test_p2c_verification_uses_the_core_draws_and_logs_a_mismatch(
     description, and must ask ``unit_noise`` for the ``"oracle"`` draws of each
     split. With one ``noise_sens`` entry moved by one ulp (the smallest step
     between floating-point numbers), it must report ``False`` and write one
-    WARNING naming the defect (PRIME.4). The toy library is far from the
+    WARNING that names the defect. The toy library is far from the
     exact-arithmetic limits, so any violation would be a defect. Using k = 2 is
     refused. All comparisons are exact.
     """
@@ -591,8 +597,7 @@ def test_p2c_verification_uses_the_core_draws_and_logs_a_mismatch(
 def test_context_record_adds_the_four_digests_and_leaves_meta_alone() -> None:
     """``context_record`` is ``ctx.meta`` plus four digests of the arrays.
 
-    (A2, WU-0001.6.) A digest is a short fingerprint of the exact bytes of an
-    array.
+    A digest is a short fingerprint of the exact bytes of an array.
 
     Reference: ``hashlib.sha256(struct.pack("<...d", ...))`` over the
     row-major values, written in the test (not numpy ``tobytes``). The fake
@@ -640,7 +645,7 @@ def test_context_record_adds_the_four_digests_and_leaves_meta_alone() -> None:
 
 
 def test_sweep_subset_slices_lm_arrays_by_rows_only() -> None:
-    """WU-0005.4 (L6): ``_sweep_subset`` slices the LM arrays by rows only.
+    """Check that ``_sweep_subset`` slices the LM arrays by rows only.
 
     What is checked: the Levenberg-Marquardt (LM) arrays keep the first
     ``n_test_sweep`` rows and nothing else changes.
@@ -673,7 +678,7 @@ def test_sweep_subset_slices_lm_arrays_by_rows_only() -> None:
 def test_convergence_check_records_the_lm_block_of_its_forecasts(
     monkeypatch, tmp_path
 ) -> None:
-    """WU-0005.4 (L6): V4 summarizes the LM arrays of its own forecasts.
+    """Check that V4 summarizes the LM arrays of its own forecasts.
 
     What is checked: the summary of the Levenberg-Marquardt (LM) diagnostics is
     stored under ``V4-convergence``, and equals the hand values.
@@ -772,7 +777,7 @@ def test_convergence_check_records_the_lm_block_of_its_forecasts(
     assert lm["by_kind"]["oracle"]["n_estimates"] == 0 and lm["noise"] == 0.01
     assert (
         lm["gof_dof"] == 7
-    )  # D - m = 10 - 3 (R2): a robustness-sized embedding
+    )  # D - m = 10 - 3: an embedding of robustness size
     assert record["counts"]["lm_nonfinite_cost"] == n_states
     assert record["denominators"]["estimates"] == lm["n_estimates"]
     assert json.loads(json.dumps(record)) == record
@@ -781,7 +786,7 @@ def test_convergence_check_records_the_lm_block_of_its_forecasts(
 def test_cp_horizon_check_records_the_lm_block_of_v3(
     monkeypatch, tmp_path
 ) -> None:
-    """WU-0005.4 (L6): V3 records its LM summary and removes ``handling``.
+    """Check that V3 records its LM summary and removes ``handling``.
 
     What is checked: the summary of the Levenberg-Marquardt (LM) diagnostics is
     stored under ``V3-cp-horizon``, and the returned dict keeps the V3 value
@@ -843,7 +848,8 @@ def test_cp_horizon_check_records_the_lm_block_of_v3(
     )
 
 
-# ------------------------------------ DEF-0025: the robustness dimension filter
+# The robustness filter on the embedding dimension D. The chi-square
+# reference of the fit has D - dim degrees of freedom, so it must be positive.
 def _robustness_study(monkeypatch, tmp_path, **changes):
     """Build a real ``Study`` with stubs.
 
@@ -885,14 +891,14 @@ def _robustness_study(monkeypatch, tmp_path, **changes):
 def test_robustness_skips_and_reports_a_dimension_equal_to_the_state_dimension_def_0025(
     monkeypatch, tmp_path, caplog
 ) -> None:
-    """D1: the dimension ``D=3`` is skipped, counted and reported.
+    """Check that the dimension ``D=3`` is skipped, counted and reported.
 
     The dimension 3 equals ``spec.dim``, which leaves zero chi-square degrees
     of freedom, so that variant cannot be tested.
 
     Reference: a hand-written config with ``robustness_dims = (3, 5, 7)``, the
     smoke base ``embedding_dim = 7`` and a system of dimension 3. By the
-    DEF-0025 rule (``d > spec.dim`` and ``d != embedding_dim``): 7 is the base
+    filter rule (``d > spec.dim`` and ``d != embedding_dim``), 7 is the base
     cell (neither a variant nor a skip), 5 is run, and 3 is skipped. Expected:
     the variants run are ``["D=5"]``; ``skipped_variants`` is
     ``{"lorenz63": ["D=3"]}``; exactly one WARNING from the ``lpcstudy``
@@ -920,12 +926,13 @@ def test_robustness_skips_and_reports_a_dimension_equal_to_the_state_dimension_d
 def test_robustness_counts_every_dimension_at_or_below_the_state_dimension_def_0025(
     monkeypatch, tmp_path, caplog
 ) -> None:
-    """D2: every too-small dimension is skipped; a clean config skips nothing.
+    """Check that each dimension that is too small is skipped, and only those.
 
     The config ``(2, 3, 5)`` skips ``D=2`` and ``D=3``. The config ``(5,)``
     skips nothing and warns of nothing.
 
-    Reference: the same hand rule as D1. Expected: skipped ``["D=2", "D=3"]``
+    Reference: the same hand rule as the test above. Expected: skipped
+    ``["D=2", "D=3"]``
     in configured order, ``["D=5"]`` run in both configs, and no skip record
     and no WARNING for ``(5,)``. All results are exact.
     """
@@ -953,7 +960,7 @@ def test_robustness_counts_every_dimension_at_or_below_the_state_dimension_def_0
 def test_no_configured_preset_changes_its_robustness_dimensions_def_0025() -> (
     None
 ):
-    """D3: no preset changes its robustness dimensions (DEF-0025).
+    """Check that the filter changes the robustness dimensions of no preset.
 
     What is checked: for the smoke, pilot and full presets and every system in
     the registry, the kept list equals the hand list and nothing is skipped.
@@ -972,11 +979,9 @@ def test_no_configured_preset_changes_its_robustness_dimensions_def_0025() -> (
     from lpcstudy.systems import SYSTEMS
 
     expected = {"smoke": [], "pilot": [5, 10], "full": [5, 10]}
-    # Changed by design in WU-0021 (DEC-0037): this asserted
-    # ``set(SYSTEMS) == {"lorenz63", "rossler", "chua"}`` and ``spec.dim == 3``
-    # for every spec. The frozen three keep dim 3; the extension entries are
-    # listed separately (the hyperchaotic Rossler has dim 4, and 5 > 4 keeps
-    # the same lists).
+    # The registry also holds extension systems. The three frozen systems
+    # keep dim 3. The extension entries are listed separately: the
+    # hyperchaotic Rossler has dim 4, and 5 > 4 keeps the same lists.
     frozen = {"lorenz63", "rossler", "chua"}
     dims = {
         "rossler_hyper": 4,
@@ -999,12 +1004,13 @@ def test_no_configured_preset_changes_its_robustness_dimensions_def_0025() -> (
 
 
 def test_robustness_dimensions_boundaries_def_0025() -> None:
-    """D3b: the filter keeps ``d > dim``, skips ``d <= dim``, ignores the base.
+    """Check that the filter keeps ``d > dim`` and skips ``d <= dim``.
 
-    Reference: DEF-0025 (the chi-square degrees of freedom ``d - dim`` must be
-    positive), applied to a hand-written grid. With ``dim = 3`` and base 7, the
-    list ``(1, 2, 3, 4, 5, 7, 10)`` keeps ``[4, 5, 10]`` and skips
-    ``[1, 2, 3]``; the base 7 is neither. The results are exact.
+    The filter ignores the base dimension. Reference: the rule that the
+    chi-square degrees of freedom ``d - dim`` must be positive, applied to a
+    hand-written grid. With ``dim = 3`` and base 7, the list
+    ``(1, 2, 3, 4, 5, 7, 10)`` keeps ``[4, 5, 10]`` and skips ``[1, 2, 3]``.
+    The base 7 is in neither list. The results are exact.
     """
     from lpcstudy.experiments import robustness_dimensions
 
@@ -1016,16 +1022,14 @@ def test_robustness_dimensions_boundaries_def_0025() -> None:
 def test_run_handling_warns_of_skipped_variants_and_keeps_its_keys_def_0025(
     tmp_path, caplog
 ) -> None:
-    """D4: skipped variants give one summary WARNING; the block keeps its keys.
+    """Check that skipped variants give one WARNING and keep the block keys.
 
-    Reference: the precedent of ``failed_variants`` in ``run_handling`` (one
-    WARNING, the count in the block). Expected: exactly one WARNING naming the
-    count and the label, and the returned keys exactly ``schema, totals,
-    by_system, robustness, failed_variants, skipped_variants``. WU-0004f
-    appended ``skipped_variants`` (the count, as for ``failed_variants``) to
-    the block. The key list below used to end with ``failed_variants`` (D4 of
-    WU-0011.5, "no schema change"), and the new list is equally exact, so no
-    assertion was loosened. The results are exact.
+    Reference: the model of ``failed_variants`` in ``run_handling`` (one
+    WARNING, the count in the block). Expected: exactly one WARNING that
+    names the count and the label, and the returned keys exactly ``schema,
+    totals, by_system, robustness, failed_variants, skipped_variants``. The
+    last key is the count of skipped variants, as ``failed_variants`` is for
+    failed ones. The results are exact.
     """
     import logging
 
@@ -1055,7 +1059,7 @@ def test_run_handling_warns_of_skipped_variants_and_keeps_its_keys_def_0025(
 def test_convergence_check_resamples_come_from_the_v4_generator(
     monkeypatch, tmp_path
 ) -> None:
-    """WU-0002.14 (b): V4 draws its bootstrap from one named random stream.
+    """Check that V4 draws its bootstrap from one named random stream.
 
     The stream is ``make_rng(seed, system, "V4-convergence")``.
 
@@ -1067,9 +1071,9 @@ def test_convergence_check_resamples_come_from_the_v4_generator(
     (``w = clip(mean(p (p - c)) / mean((c - p)^2), 0, 1)``), the half-width is
     ``0.5 (P97.5 - P2.5)`` over the 200 rows, and the result is its median.
     The comparison is exact (``==``) because the operations are the same, in
-    the same order, on the same arrays. The deviation of the largest M from the
-    reference is exactly 0.0 (the reference is the largest-M weight itself;
-    plan R-f), and ``used_M`` is ``n_oracle_draws``.
+    the same order, on the same arrays. The deviation of the largest M from
+    the reference is exactly 0.0, because the reference is the weight at the
+    largest M itself. ``used_M`` is ``n_oracle_draws``.
     """
     import zlib
 
@@ -1208,24 +1212,25 @@ def _variant_cell(rng: np.random.Generator, n: int = 80):
 def test_lambda_fin_variant_shares_the_h2a_two_part_generator_and_the_directions_across_scales(
     monkeypatch,
 ) -> None:
-    """P9: the Lambda_fin variant matches H2a(ii) when set to Lambda_tilde.
+    """Check that the Lambda_fin variant equals H2a(ii) at Lambda_tilde.
 
+    H2a is "separation" (v3, section 2). Lambda_fin is the finite-time growth
+    rate of a window, and Lambda_tilde is the growth rate stored in the cell.
     The match is bit for bit, at any perturbation scale.
 
-    Reference (M4 of the mathematics check).
+    (a) The finite-growth function is a stub that returns the
+    ``Lambda_tilde`` of the cell for each window step. Then the statistic of
+    the variant is the same two-part statistic on the same index sets, so its
+    partial correlations and both intervals equal the ones that
+    ``analysis.h2a_separation`` reports, bit for bit (``==``). There is no
+    tolerance, because the operations are identical, on identical arrays,
+    from identical generators.
 
-    (a) The finite-growth function is stubbed to return the cell's own
-    ``Lambda_tilde`` per window step. Then the variant's statistic is the same
-    two-part statistic on the same index sets, so its partial correlations and
-    both intervals equal the ones that ``analysis.h2a_separation`` reports,
-    bit for bit (``==``; there is no tolerance, because the operations are
-    identical, on identical arrays, from identical generators).
-
-    (b) The generator handed to ``make_finite_growth`` has the state of a fresh
-    ``make_rng(seed, system, "finite-growth")`` at both scales 1 and 3 (a fresh
-    one per call, with no scale in the label, so the same directions are used
-    at every scale). That state differs from a generator on another system's
-    label.
+    (b) The generator given to ``make_finite_growth`` has the state of a new
+    ``make_rng(seed, system, "finite-growth")`` at both scales 1 and 3. Each
+    call gets a new one, with no scale in the label, so every scale uses the
+    same directions. That state differs from a generator with the label of a
+    different system.
     """
     from lpcstudy import analysis as an
     from lpcstudy import experiments
@@ -1273,7 +1278,7 @@ def test_lambda_fin_variant_shares_the_h2a_two_part_generator_and_the_directions
 def test_fitted_record_keeps_the_existing_leaves_and_adds_the_integer_and_digest_leaves() -> (
     None
 ):
-    """WU-0003.7a (a2, a3, a4): ``fitted_record`` adds leaves to the old ones.
+    """Check that ``fitted_record`` adds leaves and keeps the old ones.
 
     The record is the old ``fitted`` block plus ``nfev`` and ``status`` of both
     proxies, ``a5_leaf_digest`` and ``allocator_digest``, in that order.
@@ -1344,9 +1349,9 @@ def test_fitted_record_keeps_the_existing_leaves_and_adds_the_integer_and_digest
         weights=np.full((2, 30), 0.25),
         horizons_km=np.array([60.0, 90.0]),
     )
-    # R2 of the review: a decoy map under another K, split at 0.1 instead of
-    # 0.5 (fitted on 0 and 0.2), so that hashing any other K than
-    # ``chosen_regimes`` gives a different digest.
+    # A decoy map under a different K, split at 0.1 instead of 0.5 (fitted
+    # on 0 and 0.2), so that a hash of any K other than ``chosen_regimes``
+    # gives a different digest.
     fit_decoy = np.zeros((2, 4))
     fit_decoy[:, 2] = [0.0, 0.2]
     decoy_tree = DecisionTreeRegressor(max_leaf_nodes=2, random_state=0).fit(
@@ -1458,7 +1463,7 @@ def test_fitted_record_keeps_the_existing_leaves_and_adds_the_integer_and_digest
     )
 
 
-# ------------------------------- V4 arrays for the state dump (WU-0003.7b)
+# The V4 arrays for the state dump.
 def _v4_world(
     monkeypatch,
     tmp_path,
@@ -1472,10 +1477,10 @@ def _v4_world(
     Both studies use the same stubbed ``forecast_draws``. The planned errors at
     horizon ``h`` for global row i and draw j are ``cp0[i, j] (1 + h / 100)``
     (CP) and ``plp0[i, j] + 0.1 h / 30`` (PLP), so a column's value does not
-    depend on which other horizons were requested. The option ``perturb`` (a
-    number) may be added to the PLP error of the first column when three
-    horizons are requested (a broken second call), and ``clips`` may set the
-    entry counts of that call.
+    depend on which other horizons were requested. When three horizons are
+    requested (a broken second call), the stub adds the number ``perturb``
+    to the PLP error of the first column, if it is given. The option
+    ``clips`` sets the entry counts of that call, if it is given.
     """
     from lpcstudy import experiments
     from lpcstudy.dump import StateDump
@@ -1600,9 +1605,10 @@ def test_convergence_check_with_the_dump_gives_the_same_leaves_and_the_v4_arrays
       ``rtol = 1e-13`` (each is a mean of at most 30 products, with
       gamma_30 = 3.3e-15, or a percentile of such values: a factor of 30 of
       margin);
-    * the b5 pair (the median of the ``H_ref`` half-widths and the mean
-      absolute deviation, against the leaves) is compared bit for bit, since
-      the leaves are computed from the same arrays.
+    * the pair of summaries (output keys "b5_*"): the median of the
+      ``H_ref`` half-widths and the mean absolute deviation. They are
+      compared with the leaves bit for bit, because the leaves are computed
+      from the same arrays.
 
     Also: the production call asked for ``H_ref`` only, and the dump's second
     call for 30, 60 and 120 (only with the dump on). The flag
@@ -1674,7 +1680,7 @@ def test_convergence_check_with_the_dump_gives_the_same_leaves_and_the_v4_arrays
 def test_convergence_check_dump_flags_a_second_call_whose_href_column_differs(
     monkeypatch, tmp_path, caplog
 ) -> None:
-    """A broken second forecast is not silent.
+    """Make sure that a broken second forecast is not silent.
 
     What is checked: ``extra_href_equal`` is False, one WARNING is written, and
     the production leaves are unchanged.
@@ -1683,8 +1689,7 @@ def test_convergence_check_dump_flags_a_second_call_whose_href_column_differs(
     three-horizon call only. The bitwise comparison with the production column
     must then be False (a defect of the dump would show as a difference, never
     as a pass). The V4 leaves still equal the dump-off ones, and one WARNING
-    line names the number of differing entries: all 10 x 30 PLP entries (R5 of
-    the review).
+    line names the number of differing entries: all 10 x 30 PLP entries.
     """
     import logging
 
@@ -1710,14 +1715,12 @@ def test_convergence_check_dump_flags_a_second_call_whose_href_column_differs(
 def test_convergence_check_dump_treats_an_identical_nan_as_unequal(
     monkeypatch, tmp_path, caplog
 ) -> None:
-    """Strict comparison (amendment 4, D3): a NaN differs from another NaN.
+    """Check that the strict comparison counts a NaN as unequal to a NaN.
 
-    Reference: the plan text of D3 ("a NaN counts as unequal"). The stub puts
-    the same NaN PLP entry in the production and the second forecast. Then
-    ``extra_href_equal`` is False, ``extra_href_diff`` is 1 (one entry of the
-    600) and one WARNING says so. (Round 1 had adopted the looser reading, NaN
-    equal to NaN; round 2 withdrew it, R9 of the re-review.) The results are
-    exact.
+    Reference: the rule of the dump plan, "a NaN counts as unequal". The stub
+    puts the same NaN PLP entry in the production and the second forecast.
+    Then ``extra_href_equal`` is False, ``extra_href_diff`` is 1 (one entry
+    of the 600) and one WARNING says so. The results are exact.
     """
     import logging
 
@@ -1743,9 +1746,9 @@ def test_convergence_check_dump_treats_an_identical_nan_as_unequal(
 def test_convergence_check_dump_compares_bit_patterns_so_signed_zeros_differ(
     monkeypatch, tmp_path, caplog
 ) -> None:
-    """The values +0.0 and -0.0 count as a mismatch (the comparison is bitwise).
+    """Check that +0.0 and -0.0 count as a mismatch (a bitwise comparison).
 
-    Reference: the plan text of D3 ("bitwise") and IEEE 754: the two zeros are
+    Reference: the rule of the dump plan ("bitwise") and IEEE 754: the zeros are
     ``==`` but have different bit patterns. The stub gives one PLP entry the
     value 0 with the sign + in the production call and the sign - in the
     three-horizon call. Expected: one differing entry and one WARNING. The
@@ -1774,7 +1777,7 @@ def test_convergence_check_dump_compares_bit_patterns_so_signed_zeros_differ(
 def test_convergence_check_dump_counts_and_logs_the_clips_of_its_second_forecast(
     monkeypatch, tmp_path, caplog
 ) -> None:
-    """The dump-only forecasts count their clips in the dump and log them once.
+    """Check that the dump-only forecasts count their clips and log them once.
 
     The ``handling`` record is unchanged, because the run does not use these
     forecasts.
@@ -1804,17 +1807,17 @@ def test_convergence_check_dump_counts_and_logs_the_clips_of_its_second_forecast
         if "V4 dump forecasts" in r.getMessage()
     ]
     assert len(lines) == 1 and "states/lorenz63.npz" in lines[0]
-    # R4: the line says what it counts: all three horizons (H_ref, 2 and 4 LT)
-    # of 10 x 30 draws.
+    # The line says what it counts: all three horizons (H_ref, 2 and 4 LT) of
+    # 10 x 30 draws.
     assert "H_ref, 2 and 4 LT" in lines[0] and " of 900;" in lines[0]
     assert off._records == on._records
 
 
-# ------------------------------------ WU-0004f: skipped_variants in results
+# The count of skipped variants in the results.
 def test_run_handling_writes_the_skipped_variants_count_a6(
     tmp_path, caplog
 ) -> None:
-    """A6 (WU-0004f): ``handling.skipped_variants`` counts labels, all systems.
+    """Check that ``handling.skipped_variants`` counts labels of all systems.
 
     Reference: hand counts. Two systems with 1 and 2 skipped labels give 3. No
     skipped label gives 0 (the key is present, it is an ``int``, and no WARNING
@@ -1847,14 +1850,14 @@ def test_run_handling_writes_the_skipped_variants_count_a6(
 
 
 def test_result_count_keys_include_the_clip_sensitivity_counters_a8() -> None:
-    """A8 (WU-0004f): the walker mirrors the new clip-sensitivity counters.
+    """Check that the walker copies the clip-sensitivity counters.
 
     Reference: a hand ``clip_sensitivity`` block and the expected path map,
     written out. The mirrored ints are ``n_caught_exceptions`` (block level)
     and ``n_floored`` and ``n_floored_2L`` of the H1b part. The count
     ``n_clipped_inputs`` and the other ints (sizes of the clipped sets) are not
-    copied. The test also keeps the guard of WU-0002.11 A13 for these names:
-    each name is in the set of counted keys.
+    copied. The test also checks that each copied name is in the set of
+    counted keys, as the walker test above does.
     """
     from lpcstudy.experiments import RESULT_COUNT_KEYS, collect_result_counts
 

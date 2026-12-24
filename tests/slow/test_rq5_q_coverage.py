@@ -1,9 +1,15 @@
-"""S-3: coverage of the one-sided 95 % bound of ``q_bootstrap``.
+"""Check the coverage of the one-sided 95 % bound of ``q_bootstrap``.
+
+``Q = NMSE(A) / NMSE(NGRC)`` is the ratio of the normalized mean squared
+errors of the deployable hybrid (method A) and of the next-generation
+reservoir computer, pooled over the seeds. See test T5a in
+docs/agent/notes/rq5/plan-t5a.md, section 2.4.
 
 Reference: the true Q of the generating process, the ratio of capped means
-computed by a 2e6-draw Monte Carlo (AM-14). Losses are lognormal with
-per-origin CV 2.5, an AR(1) latent (coefficient 0.3, block-correlated), a
-cross-method correlation of 0.5, and a cap at 100 as the clipped errors have.
+computed by a 2e6-draw Monte Carlo. Losses are lognormal with
+a coefficient of variation (CV) of 2.5 per origin, an AR(1) latent
+(coefficient 0.3, block-correlated), a cross-method correlation of 0.5, and
+a cap at 100 as the clipped errors have.
 The scale of method A is set so that the true Q is 1.15.
 
 Setup: 5 strata of 1000 origins, 1000 replications, B = 2000. Acceptance:
@@ -65,7 +71,7 @@ def _solve_shift() -> tuple[float, float]:
 
 
 def test_q_bound_coverage() -> None:
-    """S-3: U95 covers the true Q in at least 93 % of 1000 replications."""
+    """The bound U95 covers the true Q in at least 93 % of 1000 replications."""
     shift, true_q = _solve_shift()
     assert abs(true_q - TRUE_Q) < 0.003
     hits = 0

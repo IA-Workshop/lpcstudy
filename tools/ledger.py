@@ -1,29 +1,33 @@
-"""Append-only, hash-chained governance ledger (GOV.36).
+"""Manage the append-only, hash-chained governance ledger.
 
-The study keeps a written record of every rule change and every decision the
-owner makes. This tool manages that record, which lives in
-``docs/agent/governance/ledger.jsonl``: one JSON object per line. Each entry
-stores the SHA-256 hash of the previous line (a hash is a short fingerprint of
-a piece of text; changing even one character changes the fingerprint). Editing,
-reordering or removing an earlier entry therefore breaks the chain, and
-``verify`` reports it. Entries are only ever appended (PRIME.5).
+The study keeps a written record of every rule change and every decision of
+the owner. See GOV.36 (ledger) in docs/agent/governance/LVL0-constitution.md.
+The record is ``docs/agent/governance/ledger.jsonl``, with one JSON object
+for each line. Each *entry* stores the SHA-256 hash of the previous line. A
+*hash* is a short fingerprint of a text. A change of one character changes
+the fingerprint. Thus an edit, a new order or a removal of an earlier entry
+breaks the *chain*, and ``verify`` reports it. The tool only appends entries.
 
-Nothing in ``lpcstudy/`` imports this module. It is run by hand, or by the
-session start-up check, from the command line. The output format must stay
-exactly as it is, because people and scripts read it.
+Nothing in ``lpcstudy/`` imports this module. A person or the session
+start-up check runs it from the command line. People and scripts read its
+output, so the output format shall stay exactly as it is.
 
-Commands
---------
-append   add a transaction (adoption, authorization, waiver, ruling,
-         promotion, classification, commitment, amendment, proposal, note)
-verify   check the hash chain
-status   compare the current SHA-256 of each governed file with the hash
-         recorded at its latest adoption, and list pending proposals
+Commands:
 
-This tool holds no authority of its own (GOV.38). Who may append which
-transaction type is set by the project constitution, not by this code:
-adoption, authorization, waiver, ruling, promotion, classification and
-commitment entries are the human owner's acts (PRIME.1, GOV.50).
+* ``append``: add a *transaction*, that is, an entry of one type in
+  ``TYPES``.
+* ``verify``: check the hash chain.
+* ``status``: compare the current SHA-256 of each governed file with the
+  hash at its latest adoption or amendment, and list the pending proposals.
+
+Exit codes: 0 on success. ``verify`` gives 1 if the chain is broken.
+``append`` gives 1 with a message if the chain is broken or a file is
+missing.
+
+The tool has no authority of its own. The project constitution, not this
+code, sets who can append each transaction type. Adoption, authorization,
+waiver, ruling, promotion, classification and commitment entries are acts
+of the human owner.
 """
 
 from __future__ import annotations
@@ -35,8 +39,11 @@ import json
 import sys
 from pathlib import Path
 
+# Root folder of the repository.
 ROOT = Path(__file__).resolve().parents[1]
+# The ledger file.
 LEDGER = ROOT / "docs" / "agent" / "governance" / "ledger.jsonl"
+# Transaction types that ``append`` accepts.
 TYPES = (
     "adoption",
     "authorization",
@@ -50,27 +57,28 @@ TYPES = (
     "revocation",
     "note",
 )
+# Previous-line hash of entry 1: sixty-four zeros.
 GENESIS = "0" * 64
 
 
 def sha256_text(text: str) -> str:
     """Return the SHA-256 fingerprint of a string, as hexadecimal text.
 
-    The string is first encoded as UTF-8 (the standard way to turn text into
-    bytes), because a hash function works on bytes.
+    A hash function works on bytes, so the function first encodes the string
+    as UTF-8.
     """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def sha256_file(path: Path) -> str:
-    """Return the SHA-256 fingerprint of a file's bytes, as hexadecimal text."""
+    """Return the SHA-256 fingerprint of the bytes of a file, as hex text."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def read_lines() -> list[str]:
-    """Return the ledger's non-empty lines, oldest first.
+    """Return the lines of the ledger that are not empty, oldest first.
 
-    A missing ledger file counts as an empty ledger.
+    If the ledger file is missing, the result is an empty list.
     """
     if not LEDGER.exists():
         return []
@@ -84,10 +92,10 @@ def read_lines() -> list[str]:
 def verify_chain(lines: list[str]) -> list[str]:
     """Check that every entry points at the hash of the line before it.
 
-    Entry 1 must point at ``GENESIS`` (sixty-four zeros). Every later entry
-    must store the hash of the previous line, and its ``seq`` field must equal
-    its position in the file. A line that is not valid JSON is reported, and
-    the check carries on with the next line.
+    Entry 1 shall point at ``GENESIS``. Each later entry shall store the
+    hash of the previous line. The ``seq`` field of each entry shall equal
+    its position in the file. The check reports a line that is not valid
+    JSON, and then continues with the next line.
 
     Parameters
     ----------
@@ -97,7 +105,7 @@ def verify_chain(lines: list[str]) -> list[str]:
     Returns
     -------
     list[str]
-        One message per broken link or malformed entry.
+        One message for each broken link or malformed entry.
     """
     errors, previous = [], GENESIS
     for number, line in enumerate(lines, start=1):
@@ -122,15 +130,22 @@ def verify_chain(lines: list[str]) -> list[str]:
 def append_entry(args: argparse.Namespace) -> None:
     """Append one transaction, but only if the existing chain is intact.
 
-    The new entry stores the hash of the last line, the UTC time, who acted
-    and under what authority, and the hash of each governed file named on the
-    command line. Appending to a broken chain would hide the damage, so the
-    function stops with an error message instead.
+    The new entry stores the hash of the last line, the UTC time, the actor
+    and the authority, and the hash of each governed file on the command
+    line. An entry after a broken chain would hide the damage. Thus the
+    function stops with an error message.
 
     Parameters
     ----------
     args : argparse.Namespace
         Parsed command-line options of the ``append`` command.
+
+    Raises
+    ------
+    SystemExit
+        If the chain is broken, or if a file in ``--files`` is missing.
+    json.JSONDecodeError
+        If ``--data`` is not valid JSON.
     """
     lines = read_lines()
     errors = verify_chain(lines)
@@ -165,12 +180,19 @@ def append_entry(args: argparse.Namespace) -> None:
 
 
 def show_status() -> None:
-    """Print one line per governed file: unchanged, changed or not adopted.
+    """Print one line for each governed file: unchanged, changed or proposed.
 
-    "Governed file" means a file named in an ``adoption``, ``amendment`` or
-    ``proposal`` entry. For an adopted file, the current SHA-256 is compared
-    with the hash stored in its latest adoption or amendment. A mismatch means
-    the file changed after the owner last approved it.
+    A *governed file* is a file in an ``adoption``, ``amendment`` or
+    ``proposal`` entry. For an adopted file, the function compares the
+    current SHA-256 with the hash in its latest adoption or amendment. A
+    difference means that the file changed after the last approval of the
+    owner. A ``revocation`` entry that names a file stops its tracking.
+    After that, the git history records its changes.
+
+    Raises
+    ------
+    json.JSONDecodeError
+        If a ledger line is not valid JSON.
     """
     latest: dict[str, tuple[int, str]] = {}
     proposed: dict[str, int] = {}
@@ -181,6 +203,9 @@ def show_status() -> None:
                 latest[name] = (entry["seq"], digest)
             elif entry["type"] == "proposal":
                 proposed[name] = entry["seq"]
+            elif entry["type"] == "revocation":
+                latest.pop(name, None)
+                proposed.pop(name, None)
     for name in sorted(set(latest) | set(proposed)):
         path = ROOT / name
         current = sha256_file(path) if path.is_file() else "missing"
@@ -199,7 +224,7 @@ def show_status() -> None:
 def main() -> None:
     """Parse the command line and run ``append``, ``verify`` or ``status``.
 
-    ``verify`` exits with status 1 when the chain is broken, so scripts can
+    ``verify`` exits with status 1 if the chain is broken, so a script can
     test the result.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])

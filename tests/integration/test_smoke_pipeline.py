@@ -7,10 +7,12 @@ write the report. This module runs it once with ``python -m lpcstudy`` and
 checks that the output files exist and that the structure of ``results.json``
 has the promised pieces: the validation gate flag, the P2(c) bound check (a
 numerical bound that must hold), the Levenberg-Marquardt (LM) state-estimator
-summaries, the clip-sensitivity block, the new digests of WU-0003.7a, and the
-``handling`` block that counts everything the code clipped, replaced or dropped
-(PRIME.4). It checks the plumbing and the schema, not the scientific answer
-(WU-0010.3). The helper functions ``assert_*`` hold the checks of each part.
+summaries, the clip-sensitivity block, the digests of the fitted parts, and
+the ``handling`` block that counts everything the code clipped, replaced or
+dropped, so that nothing is silent. It checks the plumbing and the schema, not
+the scientific answer. The helper functions ``assert_*`` hold the checks of
+each part. The checks V3 and V4 and the rules A4 and A5 are those of
+docs/study/proposal_and_methods_v3.md (v3), sections 5 and 6.
 """
 
 from __future__ import annotations
@@ -31,8 +33,9 @@ TIMEOUT_SECONDS = 300
 
 
 def test_smoke_preset_writes_outputs_and_gate_flag(tmp_path: Path) -> None:
-    """``python -m lpcstudy --preset smoke`` writes its outputs and a
-    true-or-false gate flag.
+    """``python -m lpcstudy --preset smoke`` writes its outputs and a gate flag.
+
+    The gate flag is True or False.
 
     Reference: the output rules of ``lpcstudy/__main__.py``
     (``<out>/smoke/results.json``, ``RESULTS.md``, ``run.log`` and
@@ -40,9 +43,9 @@ def test_smoke_preset_writes_outputs_and_gate_flag(tmp_path: Path) -> None:
     ``runs/baseline/smoke/results.json``
     (``systems.<s>.validation.gate.gate_pass``). This is a plumbing check, not
     correctness evidence: it does not assert that the gate passes. Its only
-    bound is the 300 s timeout of the DEVELOPMENT_WORKFLOW.md section 4.1 budget
-    (the baseline took 49 s). No seed argument is passed, so the run uses the
-    default 20261005 (DEV-0).
+    bound is the 300 s timeout of the budget in DEVELOPMENT_WORKFLOW.md, section
+    4.1 (the baseline took 49 s). No seed argument is passed, so the run uses
+    the default 20261005 (DEV-0).
     """
     env = {
         **os.environ,
@@ -83,8 +86,8 @@ def test_smoke_preset_writes_outputs_and_gate_flag(tmp_path: Path) -> None:
     assert systems
     for name, result in systems.items():
         assert isinstance(result["validation"]["gate"]["gate_pass"], bool), name
-        # WU-0005.5 (P1): the P2(c) check runs on the core cell's own draws and
-        # finds no violation.
+        # The P2(c) check runs on the own draws of the core cell and finds no
+        # violation.
         p2c = result["verification"]["P2c"]
         assert (
             p2c["n_violations"] == 0 and p2c["same_draws_identical"] is True
@@ -100,15 +103,18 @@ def test_smoke_preset_writes_outputs_and_gate_flag(tmp_path: Path) -> None:
 
 
 def assert_ablation(results: dict, report_lines: list[str]) -> None:
-    """Check the ``ablation`` block of each system (WU-0039b, ROADMAP WU-0039).
+    """Check the ``ablation`` block of each system.
 
-    On the real pipeline: the unchanged A4 proxies, rescored, reproduce the
-    stored A4 per-state MSE bitwise (``reproduces_A4``); the four-column A5
-    refit reproduces A5 (``reproduces_A5``); the drop-N leave-one-out row
-    equals the stored Q-N leaves bitwise for both profiles and all three
-    targets (float hex); the Shapley shares sum to
-    ``R^2(F) - R^2(empty)`` within 1e-12 (round-off of eight weighted
-    differences of O(1) values); and the report has the section heading.
+    On the real pipeline, the checks are:
+
+    - The unchanged A4 proxies, rescored, reproduce the stored A4 per-state
+      MSE bitwise (``reproduces_A4``).
+    - The four-column A5 refit reproduces A5 (``reproduces_A5``).
+    - The drop-N leave-one-out row equals the stored Q-N leaves bitwise for
+      both profiles and all three targets (float hex).
+    - The Shapley shares sum to ``R^2(F) - R^2(empty)`` within 1e-12
+      (round-off of eight weighted differences of O(1) values).
+    - The report has the section heading.
     """
     for name, system in results["systems"].items():
         block = system["ablation"]
@@ -133,11 +139,10 @@ def assert_ablation(results: dict, report_lines: list[str]) -> None:
 
 
 def assert_wu0003_7a_leaves(results: dict) -> None:
-    """WU-0003.7a on the smoke run: the new leaves are present, typed and
-    JSON-clean.
+    """Check that the digest leaves are present, typed and JSON-clean.
 
-    These leaves are "bitwise neutral": adding them changed no other number.
-    Reference: the plan (B2 row .7a). Per system: ``context.main_digest`` and
+    These leaves are "bitwise neutral": their addition changed no other number.
+    Reference: the specified leaves. Per system: ``context.main_digest`` and
     ``estimator_digest``; ``fitted.<proxy>.nfev`` and ``status`` of both proxy
     fits; ``fitted.a5_leaf_digest`` and ``fitted.allocator_digest``. Also
     ``weights_digest`` in every entry of ``estimators`` (top level and
@@ -154,7 +159,7 @@ def assert_wu0003_7a_leaves(results: dict) -> None:
     after the core cell and before the noise sweep, so an estimator trained
     later (the 0.02 noise level at smoke) is only in the top-level
     ``estimators``. Where a key is in both, the entries are the same object, so
-    the digests agree (WU-0003.7a review R1).
+    the digests agree.
     """
     digest = re.compile(r"[0-9a-f]{64}")
     for name, system in results["systems"].items():
@@ -180,8 +185,7 @@ def assert_wu0003_7a_leaves(results: dict) -> None:
 
 
 def assert_clip_sensitivity(results: dict, report_lines: list[str]) -> None:
-    """WU-0002.11e (T6 on the smoke run): the clip-sensitivity block is computed
-    and well formed.
+    """Check that the clip-sensitivity block is computed and well formed.
 
     Where no clipped entry feeds a part, that part must have a change (delta) of
     exactly 0.0, no flag and the same verdict.
@@ -228,18 +232,17 @@ LM_KEYS = (
     "median_iterations",
     "fraction_no_decrease",
 )
-"""The four keys the ROADMAP row of WU-0005.4 names."""
+"""The four keys that the specification of the ``lm`` block names."""
 
 
 def assert_lm_rows(results: dict, report_lines: list[str]) -> None:
-    """WU-0005.4 (V2 and V3): every handling cell has an ``lm`` block, and
-    RESULTS.md shows it.
+    """Check that every handling cell has an ``lm`` block, shown in RESULTS.md.
 
-    Every cell of every system has ``lm`` with the four ROADMAP keys. The count
-    of estimates per kind equals the ``estimates`` denominator of the same kind.
-    The report has exactly one row per (system, cell, kind) with at least one
-    estimate. The core cell has the oracle and eval kinds; the two checks (V3,
-    V4) have the check kind only.
+    Every cell of every system has ``lm`` with the four specified keys. The
+    count of estimates per kind equals the ``estimates`` denominator of the same
+    kind. The report has exactly one row per (system, cell, kind) with at least
+    one estimate. The core cell has the oracle and eval kinds. The two checks
+    (V3, V4) have the check kind only.
     """
     row = re.compile(
         r"^\| \w+ \| `.+` \| (oracle|eval|check) \| \d+ \|"
@@ -277,14 +280,16 @@ COUNT_KEY_PATTERN = re.compile(
 
 
 def expected_cell_ids(config=SMOKE) -> set[str]:
-    """Return the cell ids ``run_system`` should record, derived from the
-    configuration (WU-0002.11 V2).
+    """Return the cell ids that ``run_system`` should record.
 
-    A "cell" is one setting of the study (noise level and library size). The ids
-    are: the core cell; every noise level of the sweep other than the core's;
-    every (noise, size) of the library sweep other than the core cell and the
-    noise-sweep cells (they are the same cells, recorded once); and the two
-    checks that draw their own forecasts.
+    The ids come from the configuration. A *cell* is one setting of the study
+    (noise level and library size). The ids are:
+
+    - the core cell;
+    - every noise level of the sweep other than that of the core cell;
+    - every (noise, size) of the library sweep other than the core cell and
+      the noise-sweep cells (they are the same cells, recorded once);
+    - the two checks that draw their own forecasts.
     """
     ids = {
         cell_id("base", config.core_noise, config.core_library, True),
@@ -306,19 +311,19 @@ def expected_cell_ids(config=SMOKE) -> set[str]:
 
 
 def assert_handling(results: dict) -> None:
-    """Check the ``handling`` block of a smoke run (WU-0002.11 V2 and A13).
+    """Check the ``handling`` block of a smoke run.
 
-    The block is where the study counts every value it clipped, replaced or
-    dropped, so nothing is handled silently (PRIME.4). Every system has the full
-    block with the planned cell ids and every counter as an ``int``. The system
+    The block is where the study counts every value that it clipped, replaced or
+    dropped, so nothing is handled silently. Every system has the full block
+    with the expected cell ids and every counter as an ``int``. The system
     totals are the sum over its cells, their sub-blocks, the oracle blocks and
     the fit. The run totals are the sum over systems. Every key of the results
-    that looks like a count (the pattern of A13) is in ``RESULT_COUNT_KEYS`` or
-    is named here as not a handling count.
+    that looks like a count (the count-key pattern) is in ``RESULT_COUNT_KEYS``
+    or is named here as not a handling count.
     """
     assert (
         results["handling"]["schema"] == "lpcstudy.handling/2"
-    )  # WU-0005.4 (O1)
+    )  # schema 2 holds the LM counters
     run_total = dict.fromkeys(ALL_COUNTERS, 0)
     for name, system in results["systems"].items():
         block = system["handling"]
@@ -359,12 +364,13 @@ def assert_handling(results: dict) -> None:
     assert results["handling"]["totals"] == run_total
     assert results["handling"]["failed_variants"] == 0
 
-    # A13 guard: every count-like key of the results is copied by the walker.
+    # Count-key guard: the walker copies every count-like key of the results.
     not_handling = {
         "n_noncontiguous_states"
     }  # a property of a statistic (does not match anyway)
 
     def keys(node: object):
+        """Yield every key of a nested dict and list tree."""
         if isinstance(node, dict):
             for key, value in node.items():
                 yield str(key)

@@ -1,19 +1,28 @@
-"""Tests of the ablation estimate rows (WU-0039b, ``lpcstudy/ablation.py``).
+"""Test the ablation estimate rows of ``lpcstudy/ablation.py``.
 
-The rows are (a) the A4 coefficient variants and (b) the profile conditions
-R, O, I, N by the Q-N procedure. The ROADMAP criteria of WU-0039 that a unit
-test can carry are here:
+The rows are (a) the coefficient variants of rule A4, the closed-form
+weight of docs/study/proposal_and_methods_v3.md (v3), section 5, and (b)
+the profile conditions R, O, I, N by the procedure of the estimate Q-N,
+"how much does N add to the other three?" (v3, section 2). The criteria
+that a unit test can carry are here:
 
-* zero-term weights equal the hand formula within 1e-12 relative;
+* zero-term weights equal the hand formula within 1e-12 relative.
 * a refit on synthetic data generated without the term recovers the other
-  coefficients within a stated tolerance (and the boundary case of WU-0036);
-* the full variant reproduces A4 bitwise (and the full refit reproduces A5);
-* the drop-N row reproduces Q-N bitwise;
+  coefficients within a stated tolerance (and the boundary case, with a
+  coefficient fitted at its bound 0).
+* the full variant gives A4 bitwise, and the full refit gives A5 (the
+  regime lookup).
+* the drop-N row gives Q-N bitwise.
 * Shapley shares sum to ``R^2(F) - R^2(empty)`` within 1e-12.
 
+The *boundary rule* and the reading table come from points M-2 (the 1.05
+margin of the MSE-ratio reading table) and M-5 (R^2 on the horizon target
+censored at 8 LT) in docs/agent/notes/2026-10-25-preregistration-math-
+points.md. LT is a Lyapunov time (30 steps).
+
 The null rate of irrelevant conditions is a simulation, in
-``tests/slow/test_ablation_null_rate.py``. Every random input comes from a fixed
-``np.random.default_rng(<int>)`` or a test-only ``make_rng`` label.
+``tests/slow/test_ablation_null_rate.py``. Every random input comes from a
+fixed ``np.random.default_rng(<int>)`` or a test-only ``make_rng`` label.
 """
 
 from __future__ import annotations
@@ -52,17 +61,20 @@ from lpcstudy.pipeline import (
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "slow"))
-import wu0006_harness as wu  # noqa: E402  (the WU-0006.3 null design)
+import wu0006_harness as wu  # noqa: E402  (the null design of Q-N)
 
 NOISE = 0.01
 COEFS_TRUE = {"a": 0.3, "b": 1.0, "a_prime": 1.0, "b_prime": 0.05}
 
 
-# ------------------------------------------------------------ synthetic data
+# Synthetic data.
 def _old_seed_proxy_fit(
     feature_sq: np.ndarray, floor_sq: np.ndarray, seed_sq: np.ndarray
 ) -> tuple[float, float, int, int]:
-    """The body of ``SeedProxy.fit`` before WU-0039b, copied verbatim."""
+    """Run the earlier body of ``SeedProxy.fit``, copied verbatim.
+
+    It is the body before ``log_scale_fit`` existed.
+    """
     scale = np.median(seed_sq)
     design = np.column_stack([feature_sq, floor_sq]) / scale
     coef, _ = nnls(design, seed_sq / scale)
@@ -70,6 +82,7 @@ def _old_seed_proxy_fit(
     log_seed = np.log(seed_sq / scale)
 
     def residual(log_coef: np.ndarray) -> np.ndarray:
+        """Return the log residuals of the two-term fit."""
         return np.log(design @ np.exp(log_coef) + 1e-300) - log_seed
 
     sol = least_squares(residual, start, loss="soft_l1")
@@ -78,20 +91,20 @@ def _old_seed_proxy_fit(
 
 
 def _log_uniform(rng: np.random.Generator, low: float, high: float, n: int):
-    """Log-uniform draws on ``[low, high]``."""
+    """Return ``n`` log-uniform draws on ``[low, high]``."""
     return np.exp(rng.uniform(np.log(low), np.log(high), n))
 
 
 def _split(
     rng: np.random.Generator, n: int, n_draws: int, n_hor: int
 ) -> SplitData:
-    """A split whose seeds follow the A4 proxy model, with growing errors.
+    """Build a split whose seeds follow the A4 proxy model, with growing errors.
 
     Recurrence distances are log-uniform on [0.005, 0.05] and ``nu_hat`` on
-    [0.5, 3]; the oracle seeds follow ``eps^2 = a (R nu)^2 + b (rho nu)^2`` and
-    ``delta^2 = a' (rho nu)^2 + b' rho^2`` (``COEFS_TRUE``) with lognormal
+    [0.5, 3]. The oracle seeds follow ``eps^2 = a (R nu)^2 + b (rho nu)^2``
+    and ``delta^2 = a' (rho nu)^2 + b' rho^2`` (``COEFS_TRUE``) with lognormal
     scatter 0.2. CP and PLP errors are Gaussian with state scales tied to the
-    seeds, growing as ``exp(h / 30)``.
+    seeds, and they grow as ``exp(h / 30)`` for the horizon ``h`` (steps).
     """
     distance = _log_uniform(rng, 0.005, 0.05, n)[:, None] * _log_uniform(
         rng, 0.9, 1.1, n * n_draws
@@ -113,6 +126,7 @@ def _split(
     m_draws = 20
 
     def errors(scale: np.ndarray, draws: int) -> np.ndarray:
+        """Return Gaussian errors with state scales and growth."""
         return (
             scale[:, None, None]
             * growth[None, None, :]
@@ -151,12 +165,13 @@ def _split(
 
 @pytest.fixture(scope="module")
 def world():
-    """A synthetic core cell, its fitted rules and the production A4/A5 scores.
+    """Return a synthetic core cell, its fitted rules and the A4 and A5 scores.
 
-    The rules are fitted as ``pipeline.fit_rules`` fits them (``ProfileProxies``
-    on construction, A2, ``fit_regime_maps`` on the deployable profiles), with
-    a stub error predictor (A3 plays no part here). The scores are
-    ``score_rules`` of ``rule_weights``: the production path of A4 and A5.
+    The rules are fitted as ``pipeline.fit_rules`` fits them
+    (``ProfileProxies`` on construction, A2, ``fit_regime_maps`` on the
+    deployable profiles), with a stub error predictor (A3 plays no part here).
+    The scores are ``score_rules`` of ``rule_weights``: the production path of
+    A4 and A5.
     """
     rng = np.random.default_rng(39002)
     config = replace(SMOKE, regime_counts=(2, 3, 4), bootstrap_resamples=60)
@@ -226,13 +241,14 @@ def world():
     )
 
 
-# ---------------------------------------------------------------- (a) A4 rows
+# Rows (a): the A4 coefficient variants.
 def test_log_scale_fit_is_the_long_standing_proxy_fit_bitwise() -> None:
-    """``SeedProxy.fit`` through ``log_scale_fit`` equals the old fit bitwise.
+    """Make sure that ``SeedProxy.fit`` equals the old fit bitwise.
 
-    Regression guard (not correctness evidence): the reference is a verbatim
-    copy of the pre-WU-0039b body of ``SeedProxy.fit``. Same operations, so the
-    two coefficients, ``nfev`` and ``status`` must be identical (``==``).
+    The fit now goes through ``log_scale_fit``. This is a regression guard,
+    not correctness evidence: the reference is a verbatim copy of the earlier
+    body of ``SeedProxy.fit``. The operations are the same, so the two
+    coefficients, ``nfev`` and ``status`` must be identical (``==``).
     """
     rng = np.random.default_rng(39001)
     f, g = _log_uniform(rng, 1e-2, 1e2, 500), _log_uniform(rng, 1e-2, 1e2, 500)
@@ -245,7 +261,9 @@ def test_log_scale_fit_is_the_long_standing_proxy_fit_bitwise() -> None:
 
 @pytest.mark.parametrize("name", list(ablation.COEFFICIENTS))
 def test_zero_variant_weight_equals_the_hand_formula(world, name: str) -> None:
-    """Each zero variant's weight equals the hand formula within 1e-12 relative.
+    """Make sure that each zero variant weight equals the hand formula.
+
+    The tolerance is 1e-12 relative.
 
     Reference: ``w = (a' rho^2 nu^2 + b' rho^2) / (a R^2 nu^2 + b rho^2 nu^2 +
     a' rho^2 nu^2 + b' rho^2)`` with ``nu = min(nu_hat, nu_cap)`` and the named
@@ -282,12 +300,14 @@ def test_zero_variant_weight_equals_the_hand_formula(world, name: str) -> None:
 
 
 def test_undefined_weights_are_counted_and_set_to_plp() -> None:
-    """A zero denominator is counted per entry and per state; its weight is 0.
+    """Make sure that a zero denominator is counted and gives weight 0 (PLP).
+
+    The count is per entry and per state.
 
     Reference: hand construction. With ``a = b = 0`` and ``a' = b' = 0`` both
     seeds are 0, so ``eps^2 + delta^2 = 0`` in every (state, draw): 3 states x
-    2 draws = 6 entries, 3 states, and ``closed_form_weight`` returns 0 there
-    (its ``1e-300`` floor), never NaN. With only ``a = 0`` and ``b = 0`` on the
+    2 draws = 6 entries, 3 states. ``closed_form_weight`` returns 0 there (its
+    ``1e-300`` floor), never NaN. With only ``a = 0`` and ``b = 0`` on the
     analog side, ``delta^2 > 0`` everywhere, so nothing is counted and the
     weight is 1 (CP). Exact.
     """
@@ -310,12 +330,12 @@ def test_undefined_weights_are_counted_and_set_to_plp() -> None:
 def _design(
     rng: np.random.Generator, n: int, sigma: float, dropped: str
 ) -> tuple[dict, dict]:
-    """A construction design whose seeds are generated without ``dropped``.
+    """Build a construction design with seeds generated without ``dropped``.
 
-    The four columns are log-uniform on [1e-2, 1e2]; the proxy that owns
-    ``dropped`` is generated from its other term alone, the other proxy from
-    both terms, each with lognormal scatter ``sigma``. Returns the design and
-    the true coefficients (the dropped one 0).
+    The four columns are log-uniform on [1e-2, 1e2]. The proxy that owns
+    ``dropped`` is generated from its other term alone, and the other proxy
+    from both terms, each with lognormal scatter ``sigma``. The function
+    returns the design and the true coefficients (the dropped one 0).
     """
     truth = dict(COEFS_TRUE, b=1.0, b_prime=1.0)
     truth[dropped] = 0.0
@@ -324,6 +344,7 @@ def _design(
     }
 
     def seed(slope: float, floor: float, f: np.ndarray, g: np.ndarray):
+        """Return seeds from two terms with lognormal scatter."""
         return (slope * f + floor * g) * np.exp(sigma * rng.standard_normal(n))
 
     design = {
@@ -340,12 +361,13 @@ def _design(
 
 
 def _log_se(columns: list[np.ndarray], coef: np.ndarray, sigma: float):
-    """Asymptotic standard errors of ``ln c`` of the log-scale fit.
+    """Return the asymptotic standard errors of ``ln c`` of the log-scale fit.
 
-    Linearization at the truth: ``J_ij = c_j X_ij / sum_k c_k X_ik`` (the
-    derivative of the log model in ``ln c_j``), covariance ``sigma^2 (J^T
-    J)^-1``. ``soft_l1`` with residuals of size 0.1 (``f_scale`` 1) is
-    quadratic to within 0.25 %, so the least-squares covariance applies.
+    The linearization is at the truth: ``J_ij = c_j X_ij / sum_k c_k X_ik``
+    (the derivative of the log model in ``ln c_j``), with covariance
+    ``sigma^2 (J^T J)^-1``. ``soft_l1`` with residuals of size 0.1
+    (``f_scale`` 1) is quadratic to within 0.25 %, so the least-squares
+    covariance applies.
     """
     x = np.column_stack(columns)
     jac = x * coef / (x @ coef)[:, None]
@@ -354,15 +376,17 @@ def _log_se(columns: list[np.ndarray], coef: np.ndarray, sigma: float):
 
 @pytest.mark.parametrize("dropped", list(ablation.COEFFICIENTS))
 def test_refit_recovers_the_other_coefficients(dropped: str) -> None:
-    """On data generated without a term, the refit recovers the other three.
+    """Make sure that the refit recovers the other three coefficients.
+
+    The data are generated without one term.
 
     Reference: the true coefficients of the synthetic design (``_design``,
-    n = 2000 construction states, lognormal scatter 0.1). The variant's
-    partner is refitted alone by ``log_scale_fit``; the other proxy keeps its
+    n = 2000 construction states, lognormal scatter 0.1). The partner of the
+    variant is refitted alone by ``log_scale_fit``. The other proxy keeps its
     two-term fit (``ProfileProxies`` fitted here as production does, from the
     same design). Tolerance: ``|ln c_hat - ln c| <= 5 SE`` per coefficient,
     with SE from the linearized covariance (``_log_se``: ``0.1 / sqrt(2000) =
-    0.0022`` for the one-term refit, 0.003 to 0.005 for two terms; checked
+    0.0022`` for the one-term refit, 0.003 to 0.005 for two terms, checked
     against 200 replications, SD within 4 %). Under normality a 5 SE miss has
     probability 6e-7 per coefficient, so 12 checks fail by chance at about
     7e-6. The least-squares stopping error (``xtol = 1e-8`` relative) is far
@@ -403,20 +427,20 @@ def test_refit_recovers_the_other_coefficients(dropped: str) -> None:
 def test_boundary_term_is_flagged_and_refit_reproduces_the_fit(
     dropped: str,
 ) -> None:
-    """Noise-free data without a term: the fit puts it at its bound.
+    """Make sure that noise-free data without a term put it at its bound.
 
-    This is the boundary case of WU-0036 (``b`` fitted at about 0 in every
-    cell). Reference: exact analog seeds ``seed^2 = c x`` from one of the two
-    A4 columns, ``x = (R nu)^2`` or ``(rho nu)^2``, on 2000 states that also
-    serve as the evaluation states. The two-term fit cannot return an exact 0
-    (``exp``), so the check is the boundary rule of M-2: zeroing the absent
-    coefficient changes no weight by more than 1e-6 (``at_bound``), while
-    zeroing the kept one does. Tolerances: the kept coefficient of the
+    This is the boundary case: in the earlier coefficient ablation, ``b`` was
+    fitted at about 0 in every cell. Reference: exact analog seeds ``seed^2 =
+    c x`` from one of the two A4 columns, ``x = (R nu)^2`` or ``(rho nu)^2``,
+    on 2000 states that are also the evaluation states. The two-term fit cannot
+    return an exact 0 (``exp``), so the check is the boundary rule: a zero
+    absent coefficient changes no weight by more than 1e-6 (``at_bound``),
+    and a zero kept coefficient does. Tolerances: the kept coefficient of the
     two-term fit is within 1e-6 relative (its relative error is at most the
-    absent term's largest share of the seed, asserted below 1e-6 as well); the
-    one-term refit is a zero-residual problem solved to the ``xtol = 1e-8``
-    relative step of ``least_squares`` (Gauss-Newton converges quadratically
-    there), so 1e-8.
+    largest share of the absent term in the seed, asserted below 1e-6 as
+    well). The one-term refit is a zero-residual problem solved to the ``xtol
+    = 1e-8`` relative step of ``least_squares`` (Gauss-Newton converges
+    quadratically there), so 1e-8.
     """
     rng = np.random.default_rng(39010)
     n = 2000
@@ -467,15 +491,17 @@ def test_boundary_term_is_flagged_and_refit_reproduces_the_fit(
 
 
 def test_full_variant_reproduces_a4_and_full_refit_reproduces_a5(world) -> None:
-    """The unchanged proxies give A4 bitwise; the four-column refit gives A5.
+    """Make sure that the full variant gives A4 and the full refit gives A5.
+
+    The full variant keeps the proxies. The full refit uses all four columns.
 
     Reference: the production path, ``rule_weights`` then ``score_rules``, of
     the fixture (independent of ``lpcstudy.ablation``). Exact (``==`` on the
     weight arrays and on the per-state MSE). Also: every zero and refit row
-    exists with a finite ratio and no failed resample; each coefficient's
-    ``max_abs_weight_change`` is the largest ``|w(zero) - w(A4)|`` recomputed
-    here; and a coefficient flagged at its bound reads "not identifiable" in
-    both rows (M-2).
+    exists with a finite ratio and no failed resample. The
+    ``max_abs_weight_change`` of each coefficient is the largest ``|w(zero) -
+    w(A4)|`` computed again here. A coefficient flagged at its bound reads "not
+    identifiable" in both rows (the boundary rule).
     """
     core, rules, config = world.core, world.rules, world.config
     test = core.splits["test"]
@@ -533,20 +559,23 @@ def test_full_variant_reproduces_a4_and_full_refit_reproduces_a5(world) -> None:
 def test_ratio_reading_follows_the_m2_table(
     lower: float, upper: float, reading: str
 ) -> None:
-    """The MSE-ratio reading follows the table of M-2 at its edges.
+    """Make sure that the MSE-ratio reading follows the M-2 table at its edges.
 
-    Reference: the table as quoted in the applied-mathematician's note
-    (WU-0041b, M-2), first match from the top: upper < 1; lower <= 1 and upper
-    <= 1.05; lower > 1 and upper <= 1.05; lower > 1.05; lower > 1 and upper >
-    1.05; otherwise undetermined. Exact strings.
+    Reference: the table as quoted in point M-2 of the mathematics points
+    note, first match from the top: upper < 1. Lower <= 1 and upper <= 1.05.
+    Lower > 1 and upper <= 1.05. Lower > 1.05. Lower > 1 and upper > 1.05.
+    Otherwise undetermined. Exact strings.
     """
     assert ablation.ratio_reading(lower, upper) == reading
 
 
 def test_ratio_guards_come_before_the_table_in_the_m2_order() -> None:
-    """Fewer than 50 states, then NaN or infinite bounds, then the boundary.
+    """Make sure that the ratio guards come before the table, in order.
 
-    Reference: the order written in M-2. A row at its bound reads "not
+    The order is: fewer than 50 states, then NaN or infinite bounds, then the
+    boundary rule.
+
+    Reference: the order written in point M-2. A row at its bound reads "not
     identifiable" whatever its interval, but an infinite bound still reads
     "undetermined" first. Exact.
     """
@@ -563,17 +592,18 @@ def test_ratio_guards_come_before_the_table_in_the_m2_order() -> None:
     assert reason(1.2, 1.3, 80) == ("substantial", None)
 
 
-# ------------------------------------------------------- (b1), (b2) Q-N rows
+# Rows (b1) and (b2): the profile conditions by the Q-N procedure.
 @pytest.fixture(scope="module")
 def profile_rows():
-    """Q-N and the profile ablation on the WU-0006.3 null design, small size.
+    """Return Q-N and the profile ablation on the null design, at small size.
 
-    300 training and 200 test states (``wu0006_harness.delta_states``, phi 0),
-    100 resamples of blocks of 5, the same integer model seed and a fresh
-    test-only generator per call with the same labels (so the same
-    resamples, as production shares Q-N's). The horizon cap is the 20%
-    quantile of the test horizons, so 160 of 200 test states count as
-    censored and 40 as uncensored (below the 50-state rule of M-5).
+    There are 300 training and 200 test states
+    (``wu0006_harness.delta_states``, phi 0), 100 resamples of blocks of 5,
+    the same integer model seed, and a fresh test-only generator per call with
+    the same labels. So the resamples are the same, as production shares those
+    of Q-N. The horizon cap is the 20% quantile of the test horizons, so 160 of
+    200 test states count as censored and 40 as uncensored (below the
+    50-state rule of point M-5).
     """
     rng = np.random.default_rng(39020)
     x_train, w_train, t_train = wu.delta_states(rng, 300, 0.0)
@@ -593,7 +623,7 @@ def profile_rows():
 
 
 def _bits(value: object) -> object:
-    """Float leaves as their IEEE bytes (hex), so ``==`` is bitwise."""
+    """Return float leaves as their IEEE bytes (hex), so ``==`` is bitwise."""
     if isinstance(value, float):
         return value.hex()
     if isinstance(value, list):
@@ -602,7 +632,7 @@ def _bits(value: object) -> object:
 
 
 def test_drop_n_row_reproduces_qn_bitwise(profile_rows) -> None:
-    """The leave-one-out row of N carries Q-N's leaves, bit for bit.
+    """Make sure that the leave-one-out row of N has the Q-N leaves, bitwise.
 
     Reference: ``analysis.qn_profile_block`` on the same inputs, model seed and
     resample labels. Compared per target: ``delta_r2``, ``ci``,
@@ -635,15 +665,15 @@ def test_drop_n_row_reproduces_qn_bitwise(profile_rows) -> None:
 def test_shapley_shares_sum_to_the_full_gain_and_match_permutations(
     profile_rows,
 ) -> None:
-    """Shapley shares sum to the full gain and equal the permutation form.
+    """Make sure that Shapley shares sum to the full gain and match the orders.
 
-    References: (1) the efficiency identity of the Shapley value; (2) an
-    independent algorithm, the average over the 24 orderings of the four
-    conditions of each condition's marginal gain in ``R^2``, from the stored
-    ``r2_by_subset``. Tolerance 1e-12 absolute for both: R^2 values are O(1)
-    and each share is a sum of 8 (or 24) weighted differences, round-off
-    about 1e-15. Also the leave-one-out point equals ``R^2(F) - R^2(F
-    without X)`` of the stored values (exact: the same subtraction).
+    References: (1) the efficiency identity of the Shapley value. (2) An
+    independent algorithm: the average over the 24 orderings of the four
+    conditions of the marginal gain in ``R^2`` of each condition, from the
+    stored ``r2_by_subset``. Tolerance 1e-12 absolute for both: R^2 values are
+    O(1) and each share is a sum of 8 (or 24) weighted differences, round-off
+    about 1e-15. Also, the leave-one-out point equals ``R^2(F) - R^2(F without
+    X)`` of the stored values (exact: the same subtraction).
     """
     _, rows, _ = profile_rows
     letters = ablation.CONDITIONS
@@ -655,6 +685,7 @@ def test_shapley_shares_sum_to_the_full_gain_and_match_permutations(
         assert abs(entry["shapley_sum"] - entry["r2_full_minus_empty"]) <= 1e-12
 
         def key(members: set[str]) -> str:
+            """Return the key of a subset in ``r2_by_subset``."""
             return "".join(x for x in letters if x in members) or "none"
 
         for x in letters:
@@ -670,13 +701,13 @@ def test_shapley_shares_sum_to_the_full_gain_and_match_permutations(
 def test_horizon_rows_carry_censored_counts_and_the_uncensored_rule(
     profile_rows,
 ) -> None:
-    """Every horizon row stores its censored and uncensored counts (M-5).
+    """Make sure that each horizon row stores its censored and other counts.
 
-    Reference: the counts recomputed here, ``sum(t_test >= cap)`` with the
-    fixture's cap (the 20% quantile of 200 test values, so 160 censored and
-    40 uncensored), and the M-5 rule: fewer than 50 uncensored test states
-    read "undetermined" with reason ``n_uncensored < 50``. The weight targets
-    carry no count. Exact.
+    Reference: the counts computed again here, ``sum(t_test >= cap)`` with the
+    cap of the fixture (the 20% quantile of 200 test values, so 160 censored
+    and 40 uncensored), and the rule of point M-5: fewer than 50 uncensored
+    test states read "undetermined" with reason ``n_uncensored < 50``. The
+    weight targets have no count. Exact.
     """
     _, rows, t_test = profile_rows
     cap = float(np.quantile(t_test, 0.2))

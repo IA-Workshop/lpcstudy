@@ -1,230 +1,284 @@
 #!/usr/bin/env python3
-"""Compare two ``results.json`` files under the reproducibility tiers of WU-0003
-A6 (WU-0003.9).
+"""Compare two ``results.json`` files under the reproducibility tiers.
 
-The study has to be repeatable: running the same experiment again, possibly on
-another computer or on a GPU instead of a CPU, should give the same answer.
-Bit-for-bit equality is too much to ask across devices, because floating-point
-sums can be added in a different order. Plan section A6 therefore defines
-"reproducibility tiers" (T0, T1, T2, T3 and TD, from strictest to loosest). This
-tool looks at a pair of finished runs, picks the tier from digests and platform
-facts that the runs recorded, and then judges every number of the two files with
-the tolerance that tier allows. It reads statistics and computes none of the
-study's own; it only compares. The report is labeled DEVELOPMENT.
+The study must be repeatable. A second run of the same experiment, on a
+different computer or on a GPU instead of a CPU, must give the same answer.
+Bitwise equality across devices is not possible, because a different device
+can add the terms of a floating-point sum in a different order. Thus the plan
+defines five *reproducibility tiers*, from the strictest to the loosest: T0,
+T1, T2, T3 and TD. See section A6 (reproducibility tiers) in
+docs/agent/records/work/WU-0003-dev-rehearsal.md. Items 1 to 5 of plan
+amendment 2 in the same file refine section A6. The owner's statement of the
+rules is DEC-0028 (reproducibility tolerance declaration) in
+docs/agent/records/decisions.md.
 
-How it fits in. ``tools/compare_pilot.py`` supplies the flattening of a results
-tree into leaves and the table that says which computation chain each leaf
-belongs to (this module imports it). Nothing from ``lpcstudy`` is imported. The
-GPU reproducibility test ``tests/gpu/test_reproducibility.py`` calls
-``compare_trees`` and ``render``. Before reading the code, know three words. A
-*leaf* is one value at the bottom of the results tree, named by a path of keys.
-A *chain* is the family of computations that a leaf depends on (``cp``,
-``oracle``, ``dynamics`` and ``fixture`` do not use a trained network;
-``network`` does). A *digest* is a SHA-256 fingerprint of an array.
+For a pair of finished runs, the tool selects the tier from the digests and
+the platform facts that the runs recorded. Then it compares each number of
+the two files with the tolerance of that tier. It computes no statistic of the
+study. The report has the label DEVELOPMENT.
 
-Needs owner review before freeze (tolerance and verdict-comparison code, CSQ2
-use in WU-0016; plan A10, B2 row .9). Every tolerance below is quoted from the
-plan and never chosen here. Where the plan is silent, the strict reading is
-applied where possible, and the looser owner readings are marked (see "Readings
-that the plan leaves open").
+Terms and symbols:
+
+* A *leaf* is one value at the bottom of the results tree. A path of keys
+  names it.
+* A *chain* is the family of computations that a leaf depends on. The chains
+  ``cp``, ``oracle``, ``dynamics`` and ``fixture`` use no trained network.
+  The chain ``network`` uses one.
+* A *digest* is a SHA-256 fingerprint of an array.
+* REF is the reference run and NEW is the new run. ``d`` is the difference
+  of a leaf between the two runs. ``ref`` is the value of the leaf in REF.
+* ``hw`` is the half-width of the reference interval of a leaf.
+* LM is the Levenberg-Marquardt refinement of the state estimates.
+* A quantity of interest (QoI) is a reported statistic.
+* W and U are the whitening and unwhitening matrices of the latent states.
+* K is the number of regimes of the fitted allocation rule.
+
+``tools/compare_pilot.py`` supplies the flattening of a results tree into
+leaves, and the rule table that gives the chain of each leaf. This module
+imports it, and it imports nothing from ``lpcstudy``. The GPU
+reproducibility test ``tests/gpu/test_reproducibility.py`` calls
+``compare_trees`` and ``render``.
+
+The tolerance and verdict-comparison code has a confirmatory use (CSQ2). The
+owner ratified its rules: see DEC-0030 (owner rulings on the rehearsal and the
+comparison tools) and DEC-0032 item B9 in docs/agent/records/decisions.md.
+Each tolerance below is quoted from the plan, and the tool sets none. Where
+the plan is silent, the tool uses the strict reading where possible. The
+section "Readings that the plan leaves open" marks the looser owner readings.
 
 Usage::
 
     python3 -I tools/compare_runs.py REF NEW [--tol-other X] [--show N]
         [--all] [--allow-not-computed] [--td-only] [--tags]
 
-``REF`` and ``NEW`` are ``results.json`` files, or run directories that contain
-one. The tool is read-only on both and writes nothing but its report to standard
-output.
+``REF`` and ``NEW`` are ``results.json`` files, or run directories that
+contain one. The tool does not change either input. It writes only its report,
+to standard output.
 
-Tier selection (A6, amended by B1 item 1; mechanical, from the digests)
------------------------------------------------------------------------
-Per system, from the ``context`` leaves, with ``provenance`` for the device:
-
-* **TD** (the data differ, so the runs are different realizations) if any of
-  ``state_mean_digest``, ``lambda_max``, ``interval``, ``start_state`` (main or
-  estimator), ``main_digest`` or ``estimator_digest`` differs.
-* Else **T2** if a ``whiten_digest`` or ``unwhiten_digest`` (W or U) differs (a
-  ``cov_digest`` difference alongside counts too). A ``cov_digest`` difference
-  alone, with W and U equal, matches no tier of A6 and is left undetermined
-  (exit 2; owner reading, since the LM bands of T2 are looser than those of T1).
-  Else **T3** if a weight digest differs (``estimators/*/weights_digest``,
-  ``validation/estimators/*/weights_digest``, ``fitted/allocator_digest``).
-* Else **T0** if the host (platform and CPU model), the device (backend, kind,
-  count) and ``LPC_THREADS`` are all equal, else **T1** (the device differs).
-* The pair gets the highest tier of any system (TD over T2 over T3 over T1 over
-  T0).
-* A selecting leaf that either run lacks, or whose leaf set differs, gives "tier
-  undetermined": no tolerance is applied and the exit code is 2. This is checked
-  per leaf group on both runs: each of the six triggers with both
-  ``start_state`` parts, the three W/U digests, ``allocator_digest``, at least
-  one validation estimator digest, and the top-level estimator digests.
-
-Tolerances applied to a pair (A6 and B1 items 2 to 5)
------------------------------------------------------
-* **T0, CPU:** every leaf is bitwise equal (IEEE bytes), except timing (keys
-  ``seconds``) and the top-level ``provenance``. On a non-CPU device of one type
-  (GPU against GPU, the R1 against R2 measurement) a float difference is the
-  measurement of the 10x rule below, and every other leaf stays exact.
-* **T1:** chain tags ``cp``, ``oracle``, ``dynamics`` and ``fixture`` (tags of
-  ``compare_pilot``'s rule table) allow ``|d| <= 1e-12 |ref|``. V1
-  (``delay_jacobian_rel_err``, ``gain_rel_err``) allows ``|d| <= 1e-12``
-  absolute. V2 (``crlb_ratio_*``) allows ``|d| <= 1e-10 |ref|``. LM summaries:
-  ``fraction_no_decrease`` must be exact, ``median_iterations`` may move by 1,
-  and the other LM summaries by ``1e-8 |ref|``. The per-estimate LM check of B1
-  item 2 (``lm_estimate_check``) also applies. QoIs and interval endpoints
-  (class a) allow ``|d| <= 1e-4 s`` with ``s = max(|lo|, |hi|)`` of the
-  reference interval. ("LM" is the Levenberg-Marquardt refinement of the state
-  estimates; a "QoI" is a quantity of interest, a reported statistic.)
-* **T2, T3:** as T1, except the LM summaries use the "T2 rules":
-  ``fraction_no_decrease`` within ``3 sqrt(2 pbar (1 - pbar) / n) + 1/n``
-  (WU-0005.4 M7(ii)), ``median_iterations`` within 1, and the order-statistic
-  bands for ``median_residual`` and ``p95_residual`` (``order_statistic_band``).
-  T2 applies the T2 rules to every LM summary. T3 ("network chain as T2; other
-  chains as T1") applies them to the ``eval`` kind only; the ``oracle`` and
-  ``check`` kinds and the pooled summary keep the T1 rules (strict default; the
-  map from kind to chain is a question for the mathematician).
-* **In T1 to T3:** a leaf with an interval, in a result block where a discrete
-  count of A6's list differs, is allowed ``|d| <= 0.1 hw`` instead of its
-  tolerance (hw is the half-width of the reference interval). The list is A6's,
-  matched by name (``licensing_kind``; B1 item 3 leaves it unchanged): K
-  (``chosen_K``, ``realized_K``), ``best_single``, ``n_states`` and the state
-  denominators, and clip, nu-cap and replacement counts (``error_clips*``,
-  ``nu_cap_clips``, ``*_replacements``). Other clip counts and state counts,
-  named by meaning (``*_clipped_*``, ``n_clipped_inputs``, the ``n_*_states``
-  family, ``evaluation/denominators/test_states``), are not matched and fail
-  exactly: an owner question (Q7).
-* The scope of a count is per system. An ``n_states`` or ``best_single`` reaches
-  its own block. K reaches ``fitted``, ``H3a``, ``H3c`` and ``regime_curve``,
-  and a K under ``robustness/<s>/<variant>`` reaches that variant only. A clip,
-  nu-cap or replacement count under ``systems/<s>/handling`` reaches the whole
-  of system ``s`` (owner reading 9: looser than "result block", and not causal),
-  except the leaves of the network-independent chains (``cp``, ``oracle``,
-  ``dynamics``, ``fixture``), which it does not reach (round 3: a differing clip
-  count must not replace the cp 1e-12 rule, the OF-7 working default, of that
-  system's leaves). The top-level ``handling`` block (``totals``, ``by_system``,
-  ``robustness``), a per-system ``totals`` mirror and a state denominator open
-  no scope (the per-system source of a sum carries it).
-* Any other differing integer is exact (a failure), including the other
-  ``handling`` counters, LM ``n_estimates``, and non-finite, warning, fallback
-  and failed-resample counts. Only integers inside a K-shaped block of a system
-  whose K differs are listed as following K. A difference of the new integers
-  (``nfev``, ``status``, ``a5_leaf_digest``) is printed beside the differences
-  it may explain and licenses nothing (OF-1, working default). A leaf on one
-  side only is a failure, except where a K or a count of its own block differs
-  (the length follows the count).
-* **Every verdict must be identical** (T0 to T3): a flag or verdict string that
-  differs prints a ``DEF`` line. In TD the verdicts are only reported.
-* **TD:** no per-leaf tolerance. For each primary part (6 parts per system, 18
-  over three systems) a z statistic is computed twice, once with the symmetric
-  standard error se = hw / z_level and once with the interval arms that face
-  away from the other estimate (DEC-0027). **The failing rule is ``z_away >
-  3.4`` alone (owner ruling OF-5 of 2026-10-18, WU-0003.9c; before it a part
-  failed on ``max(z_sym, z_away)``).** ``z_sym`` is still computed and printed,
-  as information only: it fails no part, ``n_fail`` counts ``z_away`` only, and
-  ``td["governing"]`` says ``"z_away"``. A TD pair between two devices triggers
-  O4 (printed).
-
-Scale classes and the 10x rule (B1 item 4, note M2)
+Tier selection (section A6 and amendment 2, item 1)
 ---------------------------------------------------
-``rel = |d| / s``, with the scale ``s`` set by the class of the leaf:
+The selection is mechanical. It uses the ``context`` leaves of each system,
+and the ``provenance`` block for the device:
 
-* (a) interval statistics (point estimate and endpoints): ``max(|lo|, |hi|)`` of
-  the reference interval;
-* (b) weight-scale leaves: ``max(|ref|, 0.01)``;
-* (c) fractions and probabilities: ``max(|ref|, 1/n)``;
-* (d) correlations without an interval: ``max(|ref|, 1/sqrt n)``;
-* (e) p-values: ``max(|ref|, 1e-3)``;
-* (f) R2-type leaves: ``max(|ref|, 0.01)``;
-* (g) positive scales: ``|ref|`` (an exact zero requires d = 0). Every float
-  leaf that no rule names lands here and is counted as "default".
+* **TD** if one of these leaves differs: ``state_mean_digest``,
+  ``lambda_max``, ``interval``, ``start_state`` (main or estimator),
+  ``main_digest`` or ``estimator_digest``. Then the data differ, so the two
+  runs are different realizations.
+* Else **T2** if ``whiten_digest`` or ``unwhiten_digest`` (W or U) differs.
+  A ``cov_digest`` difference together with one of them also counts. A
+  ``cov_digest`` difference alone, with W and U equal, matches no tier of
+  section A6. Then the tier is undetermined (exit 2). This is an owner
+  reading, because the LM bands of T2 are looser than those of T1.
+* Else **T3** if a weight digest differs (``estimators/*/weights_digest``,
+  ``validation/estimators/*/weights_digest``, ``fitted/allocator_digest``).
+* Else **T0** if the host (platform and CPU model), the device (backend,
+  kind, count) and ``LPC_THREADS`` are all equal. Else **T1**: one of these
+  facts differs. If a run does not record one of these facts, the tier is
+  undetermined.
+* The pair gets the highest tier of all systems: TD over T2 over T3 over T1
+  over T0.
+* If a run does not have a selecting leaf, or the two leaf sets differ, the
+  tier is undetermined. Then the tool applies no tolerance, and the exit code
+  is 2. The tool checks each group of leaves on both runs: each of the six
+  triggers (``start_state`` with both parts), the three W and U digests,
+  ``allocator_digest``, at least one validation estimator digest, and the
+  top-level estimator digests.
 
-Excluded from the maximum, each under its own rule: integer leaves, digests and
-strings, V1, V2, the fitted proxy coefficients (chain heads, reported),
-``median_iterations``, leaves in a block with a differing discrete count, timing
-and provenance. The declared tolerance is ``10^ceil(log10(10 max rel))`` per
-class group, (a) and (b) to (g); it is "bitwise on the same device type" if
-nothing differs. A declaration above 1e-4 is the O3 finding (exit 1) for a T0
-pair, the R1 against R2 calibration. On a T1 to T3 pair the same number is
-printed as information (a pair that passes at half its tolerance would otherwise
-always fail). In T1 to T3 the class tolerance of (b) to (g) is ``--tol-other``
-(default 1e-4, the O3 ceiling) until R1 and R2 declare one, never above 1e-4: a
-larger value is refused (exit 2), because A6 makes it an O3 finding that is not
-adopted silently. An exceedance is a listed finding.
+Tolerances of a pair (section A6 and amendment 2, items 2 to 5)
+---------------------------------------------------------------
+* **T0, CPU:** every leaf is bitwise equal (IEEE bytes). Timing (keys
+  ``seconds``) and the top-level ``provenance`` are not compared. On a
+  non-CPU device of one type (GPU against GPU), a float difference is the
+  measurement of the 10x rule below, and every other leaf stays exact. The
+  measurement of the plan is the pair R1 against R2: two DEV-1 pilot runs on
+  the same GPU.
+* **T1:** leaves of the chains ``cp``, ``oracle``, ``dynamics`` and
+  ``fixture`` (the chains of the ``compare_pilot`` rule table) allow
+  ``|d| <= 1e-12 |ref|``. The validation check V1 (keys
+  ``delay_jacobian_rel_err`` and ``gain_rel_err``) allows ``|d| <= 1e-12``
+  absolute. The validation check V2 (keys ``crlb_ratio_*``) allows
+  ``|d| <= 1e-10 |ref|``. For the LM summaries, ``fraction_no_decrease``
+  must be exact, ``median_iterations`` can move by 1, and the other LM
+  summaries by ``1e-8 |ref|``. The per-estimate LM check of amendment 2,
+  item 2 (``lm_estimate_check``) also applies. QoIs and interval endpoints
+  (class (a)) allow ``|d| <= 1e-4 s``, with ``s = max(|lo|, |hi|)`` of the
+  reference interval.
+* **T2, T3:** as T1, but the LM summaries use the *T2 rules*:
+  ``fraction_no_decrease`` within ``3 sqrt(2 pbar (1 - pbar) / n) + 1/n``,
+  ``median_iterations`` within 1, and the order-statistic bands for
+  ``median_residual`` and ``p95_residual`` (``order_statistic_band``). T2
+  applies the T2 rules to every LM summary. T3 ("network chain as T2, other
+  chains as T1") applies them to the ``eval`` kind only. The ``oracle`` and
+  ``check`` kinds and the pooled summary keep the T1 rules. This is the
+  strict default, until the mathematician gives the map from kind to chain.
+* **Discrete-count exception, T1 to T3:** a leaf with an interval, in a
+  result block where a discrete count of the section A6 list differs, is
+  allowed ``|d| <= 0.1 hw`` instead of its tolerance. The tool matches the
+  list by name (``licensing_kind``). Amendment 2, item 3 does not change the
+  list: K (``chosen_K``, ``realized_K``), ``best_single``, ``n_states`` and
+  the state denominators, and the clip, nu-cap and replacement counts
+  (``error_clips*``, ``nu_cap_clips``, ``*_replacements``). The tool does not
+  match other clip counts and state counts that only their meaning
+  identifies (``*_clipped_*``, ``n_clipped_inputs``, the ``n_*_states``
+  family, ``evaluation/denominators/test_states``). Their differences fail
+  exactly. Which of them belong to the list is an open owner question.
+* **Scope of a count:** a count reaches leaves of its own system only. An
+  ``n_states`` or ``best_single`` reaches its own block. K reaches
+  ``fitted``, ``H3a``, ``H3c`` and ``regime_curve``. A K under
+  ``robustness/<s>/<variant>`` reaches that variant only. A clip, nu-cap or
+  replacement count under ``systems/<s>/handling`` reaches all of system
+  ``s``. This is an owner reading: it is looser than "result block", and it
+  is not causal. It does not reach the leaves of the network-independent
+  chains (``cp``, ``oracle``, ``dynamics``, ``fixture``). Thus a differing
+  clip count never replaces the 1e-12 rule of the ``cp`` chain. These counts
+  open no scope: the top-level ``handling`` block (``totals``,
+  ``by_system``, ``robustness``), a per-system ``totals`` mirror, and a state
+  denominator. The per-system source of a sum carries the scope.
+* **Other integers:** each other differing integer is exact (a failure).
+  This includes the other ``handling`` counters, the LM ``n_estimates``, and
+  the counts of non-finite values, warnings, fallbacks and failed resamples.
+  The tool lists as "follows K" only the integers in a K-shaped block of a
+  system whose K differs. The *chain-head integers* (``nfev``, ``status``,
+  ``a5_leaf_digest``) are printed beside the differences that they can
+  explain. They give no license (report label "OF-1", DEC-0030 item 10). A
+  leaf on one side only is a failure, except where a K or a count of its own
+  block differs (then the length follows the count).
+* **Verdicts, T0 to T3:** every verdict must be identical. A flag or verdict
+  string that differs prints a ``DEF`` (defect) line. In TD the tool only
+  reports the verdicts.
+* **TD:** there is no tolerance for each leaf. For each *primary part* (6
+  parts per system, 18 over three systems) the tool computes a z statistic
+  two times. ``z_sym`` uses the symmetric standard error
+  ``se = hw / z_level``. ``z_away`` uses the interval arms that face away
+  from the other estimate (DEC-0027, both arms facing away). **A part fails
+  if and only if** ``z_away > 3.4``. The owner ruled this on 2026-10-18
+  (report label "OF-5", DEC-0030 item 14). Before the ruling, a part failed
+  on ``max(z_sym, z_away)``. The tool still computes and prints ``z_sym``,
+  as information only. It fails no part, ``n_fail`` counts ``z_away`` only,
+  and ``td["governing"]`` is ``"z_away"``. A TD pair between two devices
+  prints a pointer to the owner choice of the device (report label "O4",
+  DEC-0031 in docs/agent/records/decisions.md).
+
+Scale classes and the 10x rule (amendment 2, item 4)
+----------------------------------------------------
+The relative difference is ``rel = |d| / s``. The class of the leaf sets the
+scale ``s``:
+
+* (a) interval statistics (point estimate and endpoints):
+  ``max(|lo|, |hi|)`` of the reference interval.
+* (b) weight-scale leaves: ``max(|ref|, 0.01)``.
+* (c) fractions and probabilities: ``max(|ref|, 1/n)``.
+* (d) correlations without an interval: ``max(|ref|, 1/sqrt n)``.
+* (e) p-values: ``max(|ref|, 1e-3)``.
+* (f) R2-type leaves: ``max(|ref|, 0.01)``.
+* (g) positive scales: ``|ref|``. An exact zero requires ``d = 0``. Each
+  float leaf that no rule names goes to class (g) and counts as "default".
+
+Here ``n`` is the number of states or estimates of the leaf. The scale floors
+are from section M2 of docs/agent/notes/2026-10-14-math-wu0003.md.
+
+These leaves have their own rules and do not enter the maximum: integer
+leaves, digests and strings, V1, V2, the fitted proxy coefficients (chain
+heads, reported), ``median_iterations``, leaves in a block with a differing
+discrete count, timing and provenance. The *10x rule* declares the tolerance
+``10^ceil(log10(10 max rel))`` for each class group, (a) and (b) to (g). If
+no leaf differs, the declaration is "bitwise on the same device type".
+
+A declaration above 1e-4 is a finding (report label "O3"). On a T0 pair it
+gives exit 1: this is the calibration of R1 against R2. On a T1 to T3 pair
+the tool prints the same number as information. Otherwise a pair that passes
+at half of its tolerance would always fail. In T1 to T3 the tolerance of
+classes (b) to (g) is ``--tol-other``. The default is 1e-4, the ceiling of
+the O3 finding, until R1 and R2 declare one. A value above 1e-4 is refused
+(exit 2), because section A6 makes it an O3 finding that the tool must not
+adopt silently. Each exceedance is a listed finding.
 
 Readings that the plan leaves open (strict where possible)
 ----------------------------------------------------------
 The looser owner readings are marked.
 
-* The leaf-to-chain map is ``compare_pilot``'s rule table, completed by the
-  override table ``TAGS`` of this tool (WU-0003.9b, plan amendment 3 C4; needs
-  owner review before freeze). **Every float leaf of the pilot schema has a
-  chain tag, and an untagged float leaf is NOT COMPUTABLE** (exit 2 in every
-  tier, also when it is equal in both runs or on one side only, and
-  ``--allow-not-computed`` does not waive it; a failure elsewhere still gives
-  exit 1). The old default, "untagged = network chain, class rules, 1e-4", never
-  decides a tolerance. The tag is the most-downstream module a leaf depends on,
-  derived from the production code, with a one-line reason that cites the
-  producing function. ``fixture`` (a constant or a configuration echo) and
-  ``cp`` are network-independent. ``network`` is every leaf that reads a trained
-  estimator or the PLP forecast or something built from them, and any leaf whose
-  independence cannot be shown from the code (the looser class). The report
-  prints, per run, the number of float leaves tagged by the table, tightened, by
-  an override and untagged, and the reason of every override that tagged a
-  differing leaf. ``--tags`` prints the whole override table. The pin is the
-  test on the committed path shapes of P1, P0 and the smoke preset
-  (``tests/unit/fixtures/pilot_schema``).
-* **OF-7 (owner ruling of 2026-10-18, WU-0003.9c).** Four H1a outputs of the
+* **Chain tags.** The map from leaf to chain is the ``compare_pilot`` rule
+  table, completed by the override table ``TAGS`` of this tool (plan
+  amendment 3, item C4). **Each float leaf of the pilot schema has a chain
+  tag, and an untagged float leaf is NOT COMPUTABLE.** This gives exit 2 in
+  every tier, also when the leaf is equal in both runs or is on one side
+  only. ``--allow-not-computed`` does not waive it. A failure elsewhere still
+  gives exit 1. The old default, "untagged = network chain, class rules,
+  1e-4", never decides a tolerance. The tag is the most-downstream module
+  that a leaf depends on, from the production code. Each tag has a one-line
+  reason that cites the producing function. ``fixture`` (a constant or an
+  echo of the configuration) and ``cp`` are network-independent. ``network``
+  is each leaf that reads a trained estimator, the PLP forecast, or a value
+  built from them. It is also each leaf whose independence the code cannot
+  show (the looser class). For each run, the report prints the number of
+  float leaves that the table tags, that a tightening tags, that an override
+  tags, and that have no tag. It also prints the reason of each override that
+  tagged a differing leaf. ``--tags`` prints the whole override table. A test
+  pins the committed path shapes of the pilot presets P1 and P0 and of the
+  smoke preset (``tests/unit/fixtures/pilot_schema``).
+* **Re-tag of the H1a fit outputs (report label "OF-7", owner ruling of
+  2026-10-18, DEC-0030 item 9).** H1a has four outputs of the
   tolerance-stopped ``curve_fit`` (TRF, ftol = xtol = gtol = 1e-8, 2-point
-  Jacobian) are governed by the A6 rules for QoIs, not by the cp 1e-12 of N1
-  (which assumes forward-stable direct arithmetic). They are
-  ``fitted_inverse_dim`` and ``ci_inverse_dim/[0|1]`` as class (a) (``|d| <=
-  1e-4 s``, ``s = max(|lo|, |hi|)`` of the reference ``ci_inverse_dim``), and
-  ``floor_rms`` as class (g) (the (b) to (g) tolerance ``--tol-other``, default
-  ``1e-4 |ref|``; an exceedance is a FINDING). Basis: note
-  ``docs/agent/notes/2026-10-14-math-wu0003-9-q1.md`` sections Q1.3 and Q1.4
-  (a-priori bound 4.0e-5 s, so the QoI tolerance has a safety factor of 2.5;
-  1e-5 s is not derivable). The table is ``RETAGS``. It changes the tolerance
-  rule only: the dependence chain of these leaves stays ``cp``
-  (``compare_pilot``'s tag is not edited), so a whole-system clip count still
-  does not reach them. If the reference has no interval for a class-(a) leaf,
-  the class cannot be established and the strict cp 1e-12 rule stays, said in
-  the note of the row. The 1e-12 rule stays for every other leaf. In particular
-  the H1a ``ratio`` and ``ratio_ci`` (the same fit, cp by dependence, not named
-  in the ruling) still meet cp 1e-12 and carry a pointer to the note when they
-  fail: 3 pointer leaves per (system, rho), 18 per pilot, where the first report
-  counted 42. Extending the ruling to them is one row each in ``RETAGS``; the
-  owner has not so ruled. The cp 1e-12 rule also applies to ``H1a``
-  ``inverse_dim_reference`` and ``median_seed_by_n_lib/*`` (direct arithmetic;
-  the adopted tightening of Q1.4).
-* ``TIGHTENINGS`` may replace a ``network`` chain of ``compare_pilot``'s table
-  by a network-independent one where the code shows no estimator dependence,
-  never the reverse (``H1d/rows/nhat/spearman``, review R2). ``compare_pilot``
-  is not edited. The scope of a clip, nu-cap or replacement count follows the
-  chain, so it never reaches a network-independent leaf.
-* A ``cov_digest`` difference alone is undetermined (see above); a ``None``
-  system never opens a scope.
+  Jacobian). The section A6 rules for QoIs govern them, not the 1e-12 rule
+  of the ``cp`` chain. That rule assumes forward-stable direct arithmetic.
+  ``fitted_inverse_dim`` and ``ci_inverse_dim/[0|1]`` are class (a):
+  ``|d| <= 1e-4 s``, with ``s = max(|lo|, |hi|)`` of the reference
+  ``ci_inverse_dim``. ``floor_rms`` is class (g): the (b) to (g) tolerance
+  ``--tol-other``, default ``1e-4 |ref|``, and an exceedance is a FINDING.
+  The basis is sections Q1.3 and Q1.4 of
+  ``docs/agent/notes/2026-10-14-math-wu0003-9-q1.md``. The a-priori bound is
+  4.0e-5 s, so the QoI tolerance has a safety factor of 2.5. A tolerance of
+  1e-5 s does not follow from it. The table is ``RETAGS``. It changes only
+  the tolerance rule. The dependence chain of these leaves stays ``cp`` (the
+  ``compare_pilot`` tag is not changed), so a whole-system clip count still
+  does not reach them. If the reference has no interval for a class (a)
+  leaf, the class is not known, and the strict 1e-12 rule of ``cp`` stays.
+  The note of the row says so. The 1e-12 rule stays for every other leaf. In
+  particular, the H1a ``ratio`` and ``ratio_ci`` come from the same fit and
+  are ``cp`` by dependence, but the ruling does not name them. They still
+  meet the 1e-12 rule of ``cp``, and they carry a pointer to the note when
+  they fail. That is 3 pointer leaves for each (system, rho), 18 in each
+  pilot. The first report counted 42. One row each in ``RETAGS`` extends the
+  ruling to them, and the owner has not ruled so. The 1e-12 rule of ``cp``
+  also applies to the H1a ``inverse_dim_reference`` and
+  ``median_seed_by_n_lib/*``. These use direct arithmetic, and this is the
+  adopted tightening of section Q1.4.
+* **Tightenings.** ``TIGHTENINGS`` can replace a ``network`` chain of the
+  ``compare_pilot`` table by a network-independent chain where the code
+  shows no dependence on an estimator. It never does the reverse
+  (``H1d/rows/nhat/spearman``). The ``compare_pilot`` table is not changed.
+  The scope of a clip, nu-cap or replacement count follows the chain, so it
+  never reaches a network-independent leaf.
+* A ``cov_digest`` difference alone is undetermined (see above). A system of
+  None never opens a scope.
 * **Looser owner readings:** the whole-system scope of a clip, nu-cap or
-  replacement count (reading 9, above); the ``network`` tag of every leaf whose
-  independence of the estimator cannot be shown (above); and the listing of the
-  integers of a K-shaped block when K differs (``follows_k``: listed, no
-  license), which is the "list with no license" option of OF-1.
-* ``fraction_above_chi2`` and ``fraction_late_progress`` have no T2/T3 tolerance
-  in A6: class (c) applies (T1: ``1e-8 |ref|``), and the two-proportion band is
-  printed beside them.
+  replacement count (above). The ``network`` tag of each leaf whose
+  independence of the estimator the code cannot show (above). The listing of
+  the integers of a K-shaped block when K differs (``follows_k``: listed, no
+  license). This is the "list with no license" option of the owner decision
+  labeled "OF-1".
+* ``fraction_above_chi2`` and ``fraction_late_progress`` have no T2 or T3
+  tolerance in section A6. Class (c) applies (in T1: ``1e-8 |ref|``), and
+  the report prints the two-proportion band beside them.
 * The per-estimate LM check and the order-statistic bands need arrays of the
-  per-state dump (WU-0003.7b), whose schema is not final. They are implemented
-  as pure functions (``lm_estimate_check``, ``order_statistic_band``) and
-  reported as NOT COMPUTED here; that is exit 2 unless ``--allow-not-computed``.
-* A pair is "T0" only if host, device and threads are all equal; any other
-  equal-digest pair is T1.
+  per-state dump, whose schema is not final. They are pure functions
+  (``lm_estimate_check``, ``order_statistic_band``), and the report gives
+  them as NOT COMPUTED. That is exit 2 unless ``--allow-not-computed``.
+* A pair is T0 only if the host, the device and the thread count are all
+  equal. Each other pair with equal digests is T1.
 
-Exit codes: 0 pass; 1 a tolerance, verdict or TD failure (a ``DEF`` line for a
-verdict); 2 tier undetermined, an unreadable input, a usage error, a TD part
-that cannot be computed, a float leaf with no chain tag (never waived), or a
-required check that is NOT COMPUTED (unless ``--allow-not-computed``).
-``--td-only`` computes the TD statistic of the two files without tier selection
-or leaf comparison (for runs that predate the selecting leaves).
+Exit codes:
+
+* 0: pass.
+* 1: a tolerance, verdict or TD failure. A verdict failure prints a ``DEF``
+  line.
+* 2: the tier is undetermined, an input cannot be read, a usage error, a TD
+  part cannot be computed, a float leaf has no chain tag (never waived), or
+  a necessary check is NOT COMPUTED (unless ``--allow-not-computed``).
+
+``--td-only`` computes the TD statistic of the two files, with no tier
+selection and no leaf comparison. It is for runs older than the selecting
+leaves.
 """
 
 from __future__ import annotations
@@ -241,6 +295,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import NormalDist
 
+# Load tools/compare_pilot.py by its path, because tools/ is not a package.
+# If a caller already loaded it (it has TABLE), use that module.
 cp = sys.modules.get("compare_pilot")
 if cp is None or not hasattr(cp, "TABLE"):
     _SPEC = importlib.util.spec_from_file_location(
@@ -251,6 +307,8 @@ if cp is None or not hasattr(cp, "TABLE"):
     sys.modules["compare_pilot"] = cp
     _SPEC.loader.exec_module(cp)
 
+# Note on a failing H1a ratio or ratio_ci: the re-tag of the H1a fit outputs
+# does not include them.
 OF7_POINTER = (
     "OF-7 (ruled 2026-10-18 for fitted_inverse_dim, ci_inverse_dim and "
     "floor_rms only): ratio and ratio_ci come "
@@ -258,38 +316,59 @@ OF7_POINTER = (
     "cp 1e-12 is kept; see "
     "docs/agent/notes/2026-10-14-math-wu0003-9-q1.md"
 )
+# First line of each report.
 LABEL = "DEVELOPMENT: comparison of two runs, not a hypothesis test"
+# Status note of the comparison rules, printed below the label.
 REVIEW = (
     "tolerance and verdict-comparison code, rules ratified by the owner "
     "(DEC-0030 OF-5 and OF-7, DEC-0032 B9); CSQ2 use in WU-0016"
 )
+# Exit codes: pass, failure, undetermined.
 EXIT_OK, EXIT_FAIL, EXIT_UNDETERMINED = 0, 1, 2
 
-# --- tolerances quoted from the plan (A6 and B1); none is chosen here ---------
-# A6 T1: cp and oracle chains, relative (and fixture, dynamics, by N1)
+# Tolerances quoted from section A6 and plan amendment 2. The tool sets none.
+# Relative tolerance of the chains cp, oracle, fixture and dynamics in T1
+# (dimensionless).
 TOL_CHAIN = 1e-12
-TOL_V1 = 1e-12  # A6 T1: V1 |de| absolute
-TOL_V2 = 1e-10  # A6 T1: V2 relative
-# A6 T1: QoIs and interval endpoints, relative to max(|lo|, |hi|)
+# Absolute tolerance of the validation check V1 in T1 (dimensionless).
+TOL_V1 = 1e-12
+# Relative tolerance of the validation check V2 in T1 (dimensionless).
+TOL_V2 = 1e-10
+# Tolerance of QoIs and interval endpoints in T1, relative to
+# max(|lo|, |hi|) of the reference interval (dimensionless).
 TOL_QOI = 1e-4
-TOL_LM_SUMMARY = 1e-8  # WU-0005.4 M7(i): LM summaries relative (T1)
-TOL_LM_ITERATIONS = 1.0  # WU-0005.4 M7: median_iterations within 1
-TOL_O3 = 1e-4  # ROADMAP rule: a declared tolerance above this is a finding (O3)
-HW_FRACTION = 0.1  # A6: discrete-count exception |d| <= 0.1 hw
-# A6, B1 item 5: |z| bound per primary part (applied to z_away: OF-5,
-# 2026-10-18)
+# Relative tolerance of the LM summaries in T1 (dimensionless).
+TOL_LM_SUMMARY = 1e-8
+# Largest change of median_iterations, in iterations.
+TOL_LM_ITERATIONS = 1.0
+# Ceiling of a declared tolerance: a declaration above it is the finding
+# labeled O3 (dimensionless).
+TOL_O3 = 1e-4
+# Discrete-count exception: |d| <= HW_FRACTION hw (dimensionless).
+HW_FRACTION = 0.1
+# Bound on z_away of each primary part in TD (dimensionless).
 TD_BOUND = 3.4
-# The TD form that fails a part; z_sym is information only.
+# The TD form that fails a part. z_sym is information only.
 TD_GOVERNING = "z_away"
+# Confidence level of the primary intervals, 1 - 0.05/3 (dimensionless).
 PRIMARY_LEVEL = cp.PRIMARY_LEVEL
-# chi2_4 quantile 0.999 (WU-0005.4 D3): converged iff c / rho^2 <= this
+# The 0.999 quantile of the chi-square distribution with 4 degrees of
+# freedom. An LM estimate with c / rho^2 <= this value has converged. Here c
+# is the LM cost and rho the noise level (dimensionless).
 CHI2_4_999 = 18.47
-ETA_ABS = 1e-12  # WU-0005.4 M2: eta = 1e-12 max(1, ||X||_inf)
-LM_ESTIMATE_REL = 1e-8  # A6 T1: LM per estimate, relative
-BAND_Z = 2.58  # WU-0005.4 M7(ii): 99% order-statistic band
-FLOOR_WEIGHT = 0.01  # M2 (b), (f)
-FLOOR_PVALUE = 1e-3  # M2 (e)
+# Absolute round-off scale of the LM cost: eta = ETA_ABS max(1, x_inf), with
+# x_inf the infinity norm given to lm_estimate_check (dimensionless).
+ETA_ABS = 1e-12
+# Relative tolerance of the LM cost of each estimate in T1 (dimensionless).
+LM_ESTIMATE_REL = 1e-8
+# Normal quantile of the 99 % order-statistic band (dimensionless).
+BAND_Z = 2.58
+# Scale floor of classes (b) and (f) (dimensionless).
+FLOOR_WEIGHT = 0.01
+# Scale floor of class (e), p-values (dimensionless).
+FLOOR_PVALUE = 1e-3
 
+# Context leaves whose difference selects TD.
 TD_TRIGGERS = (
     "state_mean_digest",
     "lambda_max",
@@ -299,8 +378,11 @@ TD_TRIGGERS = (
     "main_digest",
     "estimator_digest",
 )
+# Context leaves whose difference selects T2 (the W and U digests).
 WU_TRIGGERS = ("cov_digest", "whiten_digest", "unwhiten_digest")
+# Selecting groups of weight digests, whose difference selects T3.
 WEIGHT_GROUPS = ("allocator_digest", "validation_weights")
+# Provenance facts that tell T0 from T1: device, host and thread count.
 FACTS = (
     ("device", "backend"),
     ("device", "kind"),
@@ -309,6 +391,7 @@ FACTS = (
     ("cpu", "model"),
     ("env", "LPC_THREADS"),
 )
+# Keys of the LM summaries under handling/**/lm.
 LM_SUMMARY = frozenset(
     {
         "fraction_above_chi2",
@@ -319,6 +402,7 @@ LM_SUMMARY = frozenset(
         "p95_residual",
     }
 )
+# Digest keys that select the tier. The report lists them as evidence.
 EVIDENCE_DIGESTS = frozenset(
     {
         "state_mean_digest",
@@ -331,9 +415,13 @@ EVIDENCE_DIGESTS = frozenset(
         "allocator_digest",
     }
 )
+# Chain-head integers: listed beside the differences that they can explain.
 CHAIN_HEAD_INTEGERS = frozenset({"nfev", "status", "a5_leaf_digest"})
+# Blocks of a system that a differing K reaches.
 K_BLOCKS = ("fitted", "H3a", "H3c", "regime_curve")
+# Names of the clip, nu-cap and replacement counts of the section A6 list.
 CLIP_NAME = re.compile(r"error_clips.*|nu_cap_clips|.*_replacements")
+# Keys of a two-element interval [lo, hi].
 INTERVAL_KEYS = frozenset(
     {
         "ci",
@@ -345,6 +433,8 @@ INTERVAL_KEYS = frozenset(
         "ci_inverse_dim",
     }
 )
+# Blocks whose float leaves are positive scales by design. A class (g) leaf
+# in one of them does not count as "default".
 KNOWN_POSITIVE = frozenset(
     {
         "scores",
@@ -370,7 +460,9 @@ KNOWN_POSITIVE = frozenset(
         "Q-N",
     }
 )
+# Keys of a block whose children are intervals.
 INTERVAL_PARENTS = frozenset({"efficiency_ci_by_noise"})
+# For each point-estimate key, the keys of its interval in the same block.
 POINT_INTERVALS = {
     "slope": ("ci",),
     "median_ratio": ("ci",),
@@ -391,6 +483,8 @@ POINT_INTERVALS = {
     "median": ("median_ci",),
     "median_range": ("range_ci",),
 }
+# Primary parts of the TD statistic: name, path of the estimate and path of
+# its interval, inside one system.
 TD_PARTS = (
     ("H2a(i)", ("H2a", "median_range"), ("H2a", "range_ci")),
     (
@@ -412,21 +506,25 @@ TD_PARTS = (
     ("H3c", ("H3c", "A5_over_A4_mse"), ("H3c", "ci")),
 )
 
+# Path of a leaf: the keys from the root of the results tree.
 Path_ = tuple[str, ...]
 
 
 class ToolError(Exception):
-    """An unreadable input or a usage error (``main`` exits with code 2)."""
+    """Report an input that cannot be read, or a usage error.
+
+    ``main`` exits with code 2 for this error.
+    """
 
 
-# --- basic helpers ------------------------------------------------------------
+# Basic helpers.
 def is_float(value: object) -> bool:
-    """Return True for a float (not a bool, not an int)."""
+    """Return True for a float, and False for a bool or an int."""
     return type(value) is float
 
 
 def is_number(value: object) -> bool:
-    """Return True for an int or a float (not a bool)."""
+    """Return True for an int or a float, and False for a bool."""
     return type(value) in (int, float)
 
 
@@ -445,12 +543,11 @@ def is_verdict_str(name: str) -> bool:
 
 
 def leaf_key(value: object) -> tuple:
-    """Return the identity of a leaf: its type and, for a float, its bytes.
+    """Return the identity of a leaf: its type, and its value or bytes.
 
-    A float is identified by its 8 IEEE-754 bytes.
-
-    This matches ``tools/leafdiff.py``: ``0.0`` and ``-0.0`` differ, a NaN
-    equals a NaN with the same bytes, and ``1`` differs from ``1.0``.
+    The identity of a float is its 8 IEEE-754 bytes. The rule is that of
+    ``tools/leafdiff.py``: ``0.0`` and ``-0.0`` differ, a NaN equals a NaN
+    with the same bytes, and ``1`` differs from ``1.0``.
     """
     if type(value) is float:
         return ("float", struct.pack("<d", value))
@@ -460,8 +557,9 @@ def leaf_key(value: object) -> tuple:
 def flatten(tree: object) -> dict[Path_, object]:
     """Return the leaves of a results tree as ``{path: value}``.
 
-    The top-level ``provenance`` block and every key named ``seconds`` are left
-    out, because they record the host and the wall-clock time, not results.
+    The result has no leaf of the top-level ``provenance`` block and no leaf
+    under a key ``seconds``. These record the host and the wall-clock time,
+    not results.
     """
     out = {}
     for path, value in cp.flatten(tree).items():
@@ -472,7 +570,7 @@ def flatten(tree: object) -> dict[Path_, object]:
 
 
 def excluded_counts(tree: object) -> dict[str, int]:
-    """Count the leaves left out of the comparison (provenance, timing)."""
+    """Count the leaves that the comparison omits: provenance and timing."""
     flat = cp.flatten(tree)
     return {
         "provenance": sum(1 for p in flat if p[0] == "provenance"),
@@ -485,9 +583,10 @@ def excluded_counts(tree: object) -> dict[str, int]:
 def loc(path: Path_) -> tuple[str | None, str]:
     """Return ``(system, block)`` for a leaf path.
 
-    ``system`` is None for a leaf that belongs to no one system. Paths under
-    ``systems/<s>/<block>``, ``robustness/<s>`` and ``handling/by_system/<s>``
-    give their system; the block is the part of the results the leaf lives in.
+    ``system`` is None for a leaf that belongs to no single system. Paths
+    under ``systems/<s>/<block>``, ``robustness/<s>`` and
+    ``handling/by_system/<s>`` give their system. ``block`` is the part of the
+    results that holds the leaf.
     """
     if path[0] == "systems" and len(path) >= 3:
         return path[1], path[2]
@@ -510,16 +609,16 @@ def systems_of(flat: dict[Path_, object]) -> set[str]:
 
 
 def declared_tolerance(max_rel: float) -> float | None:
-    """Apply the ROADMAP 10x rule: return ``10^ceil(log10(10 max_rel))``.
+    """Apply the 10x rule: return ``10^ceil(log10(10 max_rel))``.
 
-    The idea of the rule: measure the largest relative difference between two
-    runs on the same kind of device, then declare a tolerance one decade above
-    ten times it. Returns None if ``max_rel`` is 0, and infinity if it is not
-    finite.
+    The rule takes the largest relative difference ``max_rel`` between two
+    runs on the same type of device. It declares ten times that value,
+    rounded up to a power of ten. The result is None if ``max_rel`` is 0,
+    and infinity if ``max_rel`` is not finite.
 
-    The ceiling is taken with a slack of 1e-12 in ``log10``, so that ``max_rel =
-    1e-5`` gives 1e-4 exactly (10 x 1e-5 is a power of ten) and is not pushed to
-    1e-3 by round-off.
+    The ceiling has a slack of 1e-12 in ``log10``. Thus ``max_rel = 1e-5``
+    gives exactly 1e-4 (10 x 1e-5 is a power of ten), and round-off does not
+    move it to 1e-3.
     """
     if max_rel == 0:
         return None
@@ -535,22 +634,22 @@ def fmt_num(value: object) -> str:
     return str(value)
 
 
-# --- tier selection -----------------------------------------------------------
+# Tier selection.
 @dataclass
 class Tier:
-    """The outcome of the tier selection.
+    """Hold the outcome of the tier selection.
 
     Attributes
     ----------
     name : str
         ``T0``, ``T1``, ``T2``, ``T3``, ``TD`` or ``undetermined``.
     reasons : list of str
-        Why this tier was chosen.
+        The reasons for this tier.
     missing : list of str
         Selecting leaves that a run lacks (the reason for ``undetermined``).
     evidence : list of tuple
-        ``(system, group, status)`` for every selecting group, where the status
-        is ``equal``, ``differs`` or ``missing``.
+        ``(system, group, status)`` for each selecting group. The status is
+        ``equal``, ``differs`` or ``missing``.
     only_trajectory_digest : bool
         True if TD was selected only by ``main_digest`` or ``estimator_digest``.
     cpu_device : bool
@@ -578,12 +677,17 @@ def group_leaves(
     flat : dict
         A flattened run.
     system : str or None
-        The system; None selects the top-level estimator weight digests.
+        The system. None selects the top-level estimator weight digests.
     group : str
         A ``context`` leaf name, ``start_state/main`` or
         ``start_state/estimator``, ``allocator_digest``, or
         ``validation_weights`` (the weight digests of
         ``validation/estimators``).
+
+    Returns
+    -------
+    dict
+        The leaves of the group, as ``{path: value}``.
     """
     out = {}
     for path, value in flat.items():
@@ -618,8 +722,8 @@ def group_leaves(
 def group_status(ref: dict[Path_, object], new: dict[Path_, object]) -> str:
     """Compare one selecting group across two runs.
 
-    Returns ``missing`` if a side is empty or the two leaf sets differ,
-    otherwise ``equal`` or ``differs``.
+    The result is ``missing`` if a side is empty or the two leaf sets differ.
+    Otherwise it is ``equal`` or ``differs``.
     """
     if not ref or not new or set(ref) != set(new):
         return "missing"
@@ -633,7 +737,7 @@ def group_status(ref: dict[Path_, object], new: dict[Path_, object]) -> str:
 def provenance_facts(tree: object) -> dict[str, object]:
     """Return the host and device facts of a ``provenance`` block.
 
-    A fact that is absent is None.
+    The value of an absent fact is None.
     """
     block = tree.get("provenance") if isinstance(tree, dict) else None
     facts: dict[str, object] = {}
@@ -646,7 +750,9 @@ def provenance_facts(tree: object) -> dict[str, object]:
 
 
 def select_tier(ref_tree: dict, new_tree: dict) -> Tier:
-    """Select the reproducibility tier of a pair (A6, B1 item 1).
+    """Select the reproducibility tier of a pair of runs.
+
+    The rules are those of section A6 and amendment 2, item 1.
 
     Parameters
     ----------
@@ -656,10 +762,11 @@ def select_tier(ref_tree: dict, new_tree: dict) -> Tier:
     Returns
     -------
     Tier
-        ``name`` is ``undetermined`` when a selecting leaf is missing on either
-        run (or the leaf sets differ), when no system is common to both, or when
-        the host or device facts needed to tell T0 from T1 are not recorded.
-        ``missing`` lists what is absent.
+        ``name`` is ``undetermined`` in these cases: a run does not have a
+        selecting leaf, or the leaf sets differ. No system has a context block
+        in both runs. A ``cov_digest`` differs alone. The runs do not record
+        the host or device facts that tell T0 from T1. ``missing`` lists the
+        cause.
     """
     ref, new = flatten(ref_tree), flatten(new_tree)
     common = sorted(systems_of(ref) & systems_of(new))
@@ -712,9 +819,9 @@ def select_tier(ref_tree: dict, new_tree: dict) -> Tier:
     elif any(not h.endswith("/cov_digest") for h in wu_hits):
         tier.name, tier.reasons = "T2", [f"{h} differs" for h in wu_hits]
     elif wu_hits:
-        # R8: cov_digest alone (W and U equal) matches no tier of A6; T2 would
-        # apply the looser LM bands, so the pair is left undetermined (owner
-        # reading).
+        # A cov_digest difference alone, with W and U equal, matches no tier
+        # of section A6. T2 has looser LM bands, so the tier stays
+        # undetermined (owner reading).
         tier.missing += [
             f"{h}: differs with whiten_digest and unwhiten_digest equal "
             "(matches no A6 tier)"
@@ -746,15 +853,15 @@ def select_tier(ref_tree: dict, new_tree: dict) -> Tier:
     return tier
 
 
-# --- interval pairing and class -----------------------------------------------
+# Interval of a leaf and scale class.
 def interval_of(
     flat: dict[Path_, object], path: Path_
 ) -> tuple[float, float] | None:
     """Return the reference interval ``(lo, hi)`` that a leaf belongs to.
 
-    The leaf may be an endpoint of the interval or the point estimate it
-    brackets. Returns None if there is no interval, or if its endpoints are not
-    both floats.
+    The leaf can be an endpoint of the interval or the point estimate in it.
+    The result is None if there is no interval, or if one of its endpoints is
+    not a float.
     """
     if (
         path[-1] in ("[0]", "[1]")
@@ -776,10 +883,11 @@ def interval_of(
 
 
 def find_n(flat: dict[Path_, object], path: Path_) -> int | None:
-    """Return the state (or estimate) count that a leaf is based on.
+    """Return the number of states or estimates of a leaf.
 
-    The nearest ``n_states``-type key up the path is used, else
-    ``config/n_test``. Returns None if there is none.
+    The function uses the nearest positive ``n_states``, ``n_estimates`` or
+    ``n_eligible_states`` up the path, else ``config/n_test``. The result is
+    None if there is none.
     """
     for depth in range(len(path) - 1, 0, -1):
         for key in ("n_states", "n_estimates", "n_eligible_states"):
@@ -805,11 +913,12 @@ def classify_float(
     Returns
     -------
     tuple
-        ``(class letter, scale, defaulted)``. For classes whose scale is
-        ``max(|ref|, floor)`` the returned scale is the floor, to be combined
-        with ``|ref|`` by ``scale_of``; for class (a) it is the interval's
-        ``max(|lo|, |hi|)``; it is None if the scale is ``|ref|``. ``defaulted``
-        is True if the leaf fell into class (g) only because no rule names it.
+        ``(class letter, scale, defaulted)``. For a class with the scale
+        ``max(|ref|, floor)``, the returned scale is the floor, and
+        ``scale_of`` combines it with ``|ref|``. For class (a) it is
+        ``max(|lo|, |hi|)`` of the interval. It is None if the scale is
+        ``|ref|``. ``defaulted`` is True if the leaf is in class (g) only
+        because no rule names it.
     """
     interval = interval_of(flat, path)
     if interval is not None:
@@ -841,8 +950,9 @@ def classify_float(
 def scale_of(cls: str, ref: float, floor_or_s: float | None) -> float:
     """Return the scale ``s`` of a leaf.
 
-    Class (a) uses the interval scale, classes (b) to (f) use ``max(|ref|,
-    floor)``, and class (g) uses ``|ref|``.
+    Class (a) uses the interval scale. Classes (b) to (f) use
+    ``max(|ref|, floor)``. Class (g) uses ``|ref|``. A class (a) leaf with no
+    interval scale gets 0.
     """
     if cls == "a":
         return floor_or_s if floor_or_s is not None else 0.0
@@ -852,15 +962,16 @@ def scale_of(cls: str, ref: float, floor_or_s: float | None) -> float:
 
 
 def licensing_kind(path: Path_, kind: str) -> str | None:
-    """Return which entry of A6's exception list a differing leaf is, or None.
+    """Return the entry of the section A6 exception list for a leaf, or None.
 
-    A6 (unchanged by B1 item 3) lists: K (``chosen_K``, ``realized_K``),
-    ``best_single`` (also ``best_single_2L``), ``n_states`` and the state
-    denominators, and clip, nu-cap and replacement counts (``error_clips*``,
-    ``nu_cap_clips``, ``*_replacements``). Nothing else licenses a looser
-    tolerance: not the other ``handling`` counters, the LM ``n_estimates``, or
-    non-finite, warning, fallback or failed-resample counts. When this returns
-    None, a differing integer is simply exact.
+    The list is: K (``chosen_K``, ``realized_K``), ``best_single`` (also
+    ``best_single_2L``), ``n_states`` and the state denominators, and the
+    clip, nu-cap and replacement counts (``error_clips*``, ``nu_cap_clips``,
+    ``*_replacements``). Amendment 2, item 3 does not change it. No other
+    leaf allows a looser tolerance: not the other ``handling`` counters, the
+    LM ``n_estimates``, or the counts of non-finite values, warnings,
+    fallbacks or failed resamples. If the result is None, a differing
+    integer is exact.
     """
     name = path[-1]
     if kind == "str":
@@ -881,15 +992,16 @@ def licensing_kind(path: Path_, kind: str) -> str | None:
 def count_scope(path: Path_, kind: str) -> tuple[str, str] | None:
     """Return the scope ``(system, block)`` opened by a differing count.
 
-    Returns None if the leaf is not a licensing count or opens no scope.
+    The result is None if the leaf is not a count of the exception list, or
+    if it opens no scope.
 
-    ``block`` is the block the count lives in. ``"*"`` means the whole system (a
+    ``block`` is the block of the count. ``"*"`` is the whole system (a
     per-system clip, nu-cap or replacement count under
-    ``systems/<s>/handling``), and ``"K"`` means the blocks of ``K_BLOCKS``. A
-    leaf of the top-level ``handling`` block (``totals``, ``by_system``,
-    ``robustness``), a per-system ``totals`` mirror and a state denominator open
-    no scope, because the per-system source of a sum carries it. A None system
-    never matches every system (OF-1, per-system scope only).
+    ``systems/<s>/handling``). ``"K"`` is the blocks of ``K_BLOCKS``. These
+    leaves open no scope, because the per-system source of a sum carries it:
+    the top-level ``handling`` block (``totals``, ``by_system``,
+    ``robustness``), a per-system ``totals`` mirror, and a state denominator.
+    A leaf of no system opens no scope, because each scope is in one system.
     """
     lk = licensing_kind(path, kind)
     if lk is None or path[0] == "handling" or lk == "denominator":
@@ -904,8 +1016,8 @@ def count_scope(path: Path_, kind: str) -> tuple[str, str] | None:
     if lk == "clip":
         return None
     if lk == "K":
-        # R14: a K of a robustness variant reaches that variant only, never the
-        # K blocks of the main system
+        # A K of a robustness variant reaches that variant only, never the K
+        # blocks of the main system.
         return (
             (system, "K")
             if path[0] == "systems"
@@ -917,9 +1029,9 @@ def count_scope(path: Path_, kind: str) -> tuple[str, str] | None:
 def scope_block(path: Path_) -> str:
     """Return the block that a scope refers to.
 
-    This is the block of ``loc``, except that each robustness variant is its own
-    block (``robustness/<variant>``), so a count in one variant does not reach
-    another variant or the main system.
+    This is the block of ``loc``, but each robustness variant is a block of
+    its own (``robustness/<variant>``). Thus a count in one variant does not
+    reach a different variant or the main system.
     """
     if path[0] == "robustness" and len(path) > 2:
         return f"robustness/{path[2]}"
@@ -929,13 +1041,12 @@ def scope_block(path: Path_) -> str:
 def in_scope(
     scopes: list[tuple[str, str]], path: Path_, star: bool = True
 ) -> bool:
-    """Return whether a path is in the scope of a differing count.
+    """Return True if a path is in the scope of a differing count.
 
-    Only counts of the path's own system are considered.
-
-    With ``star=False`` the whole-system scope of clip counts is left out. That
-    is used for leaves present on one side only: only a shape that follows a
-    count of its own block, or K, is excused.
+    Only the counts of the system of the path apply. With ``star=False``, the
+    whole-system scope of the clip counts does not apply. The callers use
+    this for a leaf on one side only: only a shape that follows a count of
+    its own block, or K, is excused.
     """
     system, _ = loc(path)
     block = scope_block(path)
@@ -954,23 +1065,23 @@ def in_scope(
 
 
 def follows_k(scopes: list[tuple[str, str]], path: Path_) -> bool:
-    """Return whether a path is in a K-shaped block of a system with new K."""
+    """Return True if a path is in a K-shaped block of a system with a new K."""
     system, block = loc(path)
     return system is not None and block in K_BLOCKS and (system, "K") in scopes
 
 
-# --- LM functions -------------------------------------------------------------
+# Checks of the LM refinement.
 def order_statistic_band(n: int, q: float) -> tuple[int, int]:
-    """Return the ranks ``(lo, hi)`` of the 99% band for a quantile.
+    """Return the ranks ``(lo, hi)`` of the 99 % band for a quantile.
 
     The band is distribution-free: it needs no assumption about the shape of
-    the data.
-
-    WU-0005.4 M7(ii): the quantile q of the new run must lie between the
-    reference's order statistics at ranks ``n q -/+ 2.58 sqrt(n q (1 - q))``.
-    This assumes independent estimates, so it is conservative under the positive
-    correlation of the draws of one state. Ranks are 1-based, rounded outward
-    (floor for the lower, ceiling for the upper) and clipped to ``1..n``.
+    the data. The quantile ``q`` of the new run must be between the order
+    statistics of the reference at the ranks
+    ``n q -/+ 2.58 sqrt(n q (1 - q))``, for ``n`` estimates. The band assumes
+    independent estimates. Thus it is conservative under the positive
+    correlation of the draws of one state. The ranks start at 1. They are
+    rounded outward (floor for the lower, ceiling for the upper) and clipped
+    to ``1..n``.
 
     Raises
     ------
@@ -986,10 +1097,11 @@ def order_statistic_band(n: int, q: float) -> tuple[int, int]:
 
 
 def two_proportion_bound(p_ref: float, p_new: float, n: int) -> float:
-    """Return ``3 sqrt(2 pbar (1 - pbar) / n) + 1/n`` (WU-0005.4 M7(ii)).
+    """Return the two-proportion bound ``3 sqrt(2 pbar (1 - pbar) / n) + 1/n``.
 
-    Here ``pbar`` is the mean of the two fractions. This is how far two
-    fractions measured on ``n`` estimates each may differ by chance.
+    Here ``pbar`` is the mean of the two fractions. The bound is the largest
+    difference by chance of two fractions, each from ``n`` estimates
+    (dimensionless).
     """
     pbar = 0.5 * (p_ref + p_new)
     return 3.0 * math.sqrt(2.0 * pbar * (1.0 - pbar) / n) + 1.0 / n
@@ -1003,15 +1115,26 @@ def lm_estimate_check(
     rho: float,
     x_inf: float,
 ) -> dict[str, object]:
-    """Run the per-estimate LM check of B1 item 2.
+    """Run the per-estimate LM check of amendment 2, item 2.
 
-    The check is made on the cost ``c`` of the core test split.
+    The check uses the LM cost ``c`` of each estimate of the core test split.
+    For an estimate with ``lm_late_progress`` equal to 0 in both runs,
+    ``|dc| <= 1e-8 |c_ref|`` must be true. If also ``c / rho^2 <= 18.47`` in
+    both runs, the tighter bound
+    ``|dc| <= min(1e-8 |c_ref|, eta (2 sqrt(c_ref) + eta))`` applies, with
+    ``eta = 1e-12 max(1, x_inf)``. The check counts and lists the estimates
+    with a late flag in either run, with no tolerance.
 
-    For an estimate with ``lm_late_progress`` equal to 0 in both runs, ``|dc| <=
-    1e-8 |c_ref|`` must hold. If also ``c / rho^2 <= 18.47`` in both runs, the
-    tighter ``|dc| <= min(1e-8 |c_ref|, eta (2 sqrt(c_ref) + eta))`` applies,
-    with ``eta = 1e-12 max(1, x_inf)`` (WU-0005.4 M2). Estimates flagged late in
-    either run are counted and listed with no tolerance.
+    Parameters
+    ----------
+    c_ref, c_new : list of float
+        LM costs of the two runs.
+    late_ref, late_new : list of int
+        ``lm_late_progress`` flags of the two runs.
+    rho : float
+        Noise level, as a fraction of sigma_x (dimensionless).
+    x_inf : float
+        Infinity norm of the state scale in ``eta``.
 
     Returns
     -------
@@ -1061,23 +1184,23 @@ def lm_estimate_check(
     return out
 
 
-# --- per-leaf comparison ------------------------------------------------------
+# Comparison of each leaf.
 @dataclass
 class Row:
-    """One differing (or one-sided) leaf and what was decided about it.
+    """Hold one differing or one-sided leaf and the decision about it.
 
     Attributes
     ----------
-    path, kind, ref, new
+    path, kind, ref, new : Path_, str, object, object
         The leaf path, the comparison kind (float, int, str, bool, none, type,
-        only_ref or only_new) and the two values.
+        other, only_ref or only_new) and the two values.
     cls : str
         The scale class (a to g) or the name of a rule family.
     rel : float or None
-        ``|d| / s`` for the scale class: what the 10x rule maximizes.
+        ``|d| / s`` for the scale class. The 10x rule uses its maximum.
     metric : float or None
-        The number compared with ``tol`` (``rel`` unless the rule says
-        otherwise).
+        The number that the rule compares with ``tol``. It is ``rel``,
+        unless the rule sets a different number.
     tol : float or None
         The tolerance applied.
     rule : str
@@ -1087,9 +1210,9 @@ class Row:
     note : str
         Extra text for the report.
     for_10x : bool
-        Whether the leaf enters the 10x declaration.
+        True if the leaf enters the declaration of the 10x rule.
     defaulted : bool
-        Whether the leaf fell into class (g) by default.
+        True if the leaf is in class (g) by default.
     """
 
     path: Path_
@@ -1121,13 +1244,19 @@ def kind_of(a: object, b: object) -> str:
 
 
 def _pass_or(row: Row, failure: str) -> None:
-    """Set the outcome: "pass" if the metric is within the tolerance."""
+    """Set the outcome to "pass" if the metric is within the tolerance.
+
+    Otherwise set it to ``failure``.
+    """
     row.outcome = "pass" if row.metric <= row.tol else failure
 
 
-# --- chain tags (C4) ----------------------------------------------------------
+# Chain tags.
 def _tags(chain: str, patterns: str, reason: str) -> list[cp.Rule]:
-    """Expand braces in a group of patterns; build one override row each."""
+    """Expand the braces in a group of patterns, and make one override row each.
+
+    ``patterns`` is a text of patterns, separated by white space.
+    """
     return [
         cp.Rule(pattern, "unchanged", reason=reason, chain=chain)
         for text in patterns.split()
@@ -1135,11 +1264,15 @@ def _tags(chain: str, patterns: str, reason: str) -> list[cp.Rule]:
     ]
 
 
+# Names of the LM summaries, for a brace group in a pattern.
 LM_NAMES = (
     "fraction_above_chi2,fraction_late_progress,fraction_no_decrease,"
     "median_iterations,median_residual,p95_residual"
 )
+# Start of the reason of a constant leaf.
 CONSTANT = "constant, not computed from data: "
+# Reason of a leaf that depends on w*: the PLP moments need the trained
+# estimator.
 NETWORK_W = (
     "w* = oracle.py:oracle_weight reads the PLP moments sq_plp and cross "
     "(ensemble.py:ensemble_moments: the PLP "
@@ -1149,20 +1282,19 @@ NETWORK_W = (
 
 
 def _build_tags() -> list[cp.Rule]:
-    """Build the override table of chain tags (WU-0003.9b, plan amendment 3 C4).
+    """Build the override table of chain tags (plan amendment 3, item C4).
 
-    Every float leaf of the pilot schema that ``compare_pilot``'s table leaves
-    without a chain gets a row here, with the producing function as its reason.
-    The chain is the most-downstream module the leaf depends on, derived from
-    the production code. ``cp`` and ``fixture`` (a constant echoed from the
-    configuration or a module constant) are network-independent. ``network`` is
-    every leaf that reads a trained estimator, the PLP forecast or a quantity
-    built from them (w*, the fitted proxies and regimes, the LM refinement), and
-    the leaves whose independence of them cannot be shown from the code. Two
-    patterns must not match one leaf: ``tag_of`` raises at lookup (a test checks
-    every leaf of the fixtures), and a leaf that is tagged in
-    ``compare_pilot``'s table never reaches this one. Needs owner review before
-    freeze.
+    Each float leaf of the pilot schema without a chain in the
+    ``compare_pilot`` table gets a row here. The reason of the row is the
+    producing function. The chain is the most-downstream module that the leaf
+    depends on, from the production code. ``cp`` and ``fixture`` (a constant
+    from the configuration or a module) are network-independent. ``network``
+    is each leaf that reads a trained estimator, the PLP forecast or a value
+    built from them (w*, the fitted proxies and regimes, the LM refinement).
+    It is also each leaf whose independence of them the code cannot show.
+    Two patterns must not match one leaf: ``tag_of`` raises at lookup, and a
+    test checks each leaf of the fixtures. A leaf with a tag in the
+    ``compare_pilot`` table never gets to this table.
     """
     S = "systems/*"
     out: list[cp.Rule] = []
@@ -1176,7 +1308,7 @@ def _build_tags() -> list[cp.Rule]:
             "it for identity and any difference fails",
         )
     )
-    # ---- constants -----------------------------------------------------------
+    # Constants of the study, not computed from data.
     add(
         _tags(
             "fixture",
@@ -1323,7 +1455,7 @@ def _build_tags() -> list[cp.Rule]:
             "the parts write A4_LEVEL, PROFILE_LEVEL and A5_LEVEL",
         )
     )
-    # ---- cp chain ------------------------------------------------------------
+    # Leaves of the cp chain.
     add(
         _tags(
             "cp",
@@ -1389,12 +1521,12 @@ def _build_tags() -> list[cp.Rule]:
             "estimator and no PLP",
         )
     )
-    # ---- network chain -------------------------------------------------------
+    # Leaves of the network chain.
     add(
         _tags(
             "network",
-            # The v3 systems are tagged in compare_pilot's table; this row
-            # covers every other system (the extension systems, WU-0021).
+            # The compare_pilot table tags the three v3 systems. This row tags
+            # each other system (the extension attractors).
             "estimators/re:\\('(?!(?:lorenz63|rossler|chua)')[a-z0-9_]+',"
             "\\s\\d+,\\s\\d+,\\s[\\d.]+\\)/val_loss_by_width/*",
             "networks.py:train_estimator: validation loss of the trained psi "
@@ -1594,14 +1726,21 @@ def _build_tags() -> list[cp.Rule]:
     return out
 
 
+# Override table of chain tags.
 TAGS = cp.Table(_build_tags())
+# Rule name of a float leaf with no chain tag.
 UNTAGGED_RULE = "untagged: NOT COMPUTABLE"
 
 
 def _one_row(table: cp.Table, path: Path_, what: str) -> cp.Rule | None:
-    """The one row of ``table`` that matches ``path``, or ``None``.
+    """Return the one row of ``table`` that matches ``path``, or None.
 
-    An overlap of two rows is a defect of the table, so it raises.
+    ``what`` names the table in the error message.
+
+    Raises
+    ------
+    ToolError
+        If more than one row matches. That is a defect of the table.
     """
     found = table.matches(path)
     if len(found) > 1:
@@ -1615,21 +1754,24 @@ def _one_row(table: cp.Table, path: Path_, what: str) -> cp.Rule | None:
 def tag_of(path: Path_) -> cp.Rule | None:
     """Return the override row of a leaf, or None.
 
-    Two matching rows are a defect of the table and raise ``ToolError``.
+    Raises
+    ------
+    ToolError
+        If two rows match. That is a defect of the table.
     """
     return _one_row(TAGS, path, "override")
 
 
 def _build_tightenings() -> list[cp.Rule]:
-    """Build the tightening-only overrides (fix round 1, review R2).
+    """Build the overrides that only make a chain tag stricter.
 
-    A row here replaces a ``network`` chain of ``compare_pilot``'s table by a
-    network-independent one, for leaves where the code shows no estimator
-    dependence. It never replaces a network-independent chain and never gives a
-    looser one (``chain_source`` applies it only to a table chain ``network``,
-    and a test checks that every row names a network-independent chain).
-    ``compare_pilot`` is not edited: its table carries the rules of the v1
-    regression. Needs owner review before freeze.
+    A row replaces a ``network`` chain of the ``compare_pilot`` table by a
+    network-independent chain, for leaves where the code shows no dependence
+    on an estimator. It never replaces a network-independent chain, and it
+    never gives a looser chain. ``chain_source`` applies it only to a table
+    chain ``network``, and a test checks that each row names a
+    network-independent chain. The ``compare_pilot`` table is not changed,
+    because it holds the rules of the v1 regression.
     """
     return _tags(
         "cp",
@@ -1644,15 +1786,18 @@ def _build_tightenings() -> list[cp.Rule]:
     )
 
 
+# Table of the tightened chain tags.
 TIGHTENINGS = cp.Table(_build_tightenings())
 
 
 @dataclass(frozen=True)
 class Retag(cp.Rule):
-    """One tolerance re-tag (OF-7, owner ruling of 2026-10-18).
+    """Hold one tolerance re-tag of an H1a fit output.
 
-    A re-tagged leaf keeps its dependence chain but is governed by the A6 rules
-    for QoIs instead of the cp 1e-12 of N1.
+    A re-tagged leaf keeps its dependence chain. The section A6 rules for
+    QoIs govern it, not the 1e-12 rule of the ``cp`` chain for direct
+    arithmetic. See DEC-0030 (owner rulings on the rehearsal and the
+    comparison tools) in docs/agent/records/decisions.md, item 9.
 
     Attributes
     ----------
@@ -1666,15 +1811,16 @@ class Retag(cp.Rule):
 
 
 def _build_retags() -> list[Retag]:
-    """Build the OF-7 re-tag table (owner ruling of 2026-10-18, note 33).
+    """Build the re-tag table of the H1a fit outputs (owner ruling 2026-10-18).
 
-    It holds exactly the four H1a leaves that the ruling names:
-    ``fitted_inverse_dim`` and ``ci_inverse_dim/[0|1]`` (class (a)) and
-    ``floor_rms`` (class (g), as note 2026-10-14-math-wu0003-9-q1 section Q1.4
-    says). A row never tags a leaf (``chain_source`` does not read this table);
-    it only selects the tolerance rule of a leaf that already has its chain. The
-    H1a ``ratio`` and ``ratio_ci`` are deliberately absent, because the ruling
-    does not name them. Needs owner review before freeze.
+    The table holds exactly the four H1a leaves that the ruling names:
+    ``fitted_inverse_dim`` and ``ci_inverse_dim/[0|1]`` in class (a), and
+    ``floor_rms`` in class (g), as section Q1.4 of
+    docs/agent/notes/2026-10-14-math-wu0003-9-q1.md says. A row never tags a
+    leaf, because ``chain_source`` does not read this table. It only selects
+    the tolerance rule of a leaf that already has its chain. The H1a
+    ``ratio`` and ``ratio_ci`` are not in the table on purpose, because the
+    ruling does not name them.
     """
     common = (
         "OF-7 ruled 2026-10-18: output of the tolerance-stopped curve_fit in "
@@ -1707,13 +1853,17 @@ def _build_retags() -> list[Retag]:
     ]
 
 
+# Re-tag table of the H1a fit outputs.
 RETAGS = cp.Table(_build_retags())
 
 
 def retag_of(path: Path_) -> Retag | None:
-    """Return the OF-7 re-tag row of a leaf, or None.
+    """Return the re-tag row of an H1a fit output, or None.
 
-    Two matching rows are a defect of the table and raise ``ToolError``.
+    Raises
+    ------
+    ToolError
+        If two rows match. That is a defect of the table.
     """
     return _one_row(RETAGS, path, "re-tag")  # type: ignore[return-value]
 
@@ -1721,15 +1871,21 @@ def retag_of(path: Path_) -> Retag | None:
 def chain_source(path: Path_) -> tuple[str, str, str]:
     """Return ``(chain, source, reason)`` for a leaf.
 
-    ``compare_pilot``'s table is consulted first, then the override table.
-    ``source`` is ``"table"``, ``"tightening"`` (a table chain ``network``
-    replaced by a network-independent one), ``"override"``, or ``""`` for an
-    untagged leaf (then the chain and the reason are empty too).
+    The function reads the ``compare_pilot`` table first, then the override
+    table. ``source`` is ``"table"``, ``"tightening"`` (a table chain
+    ``network`` replaced by a network-independent chain), ``"override"``, or
+    ``""`` for an untagged leaf. For an untagged leaf the chain and the reason
+    are also empty.
+
+    Raises
+    ------
+    ToolError
+        If two rows of one table match the leaf.
     """
     found = cp.TABLE.matches(path)
     if (
         len(found) > 1
-    ):  # two table rules for one leaf is a defect of the table, never a tag
+    ):  # Two table rules for one leaf are a defect of the table, not a tag.
         raise ToolError(cp.Table.explain(path, found))
     if found and found[0].chain:
         tight = TIGHTENINGS.matches(path)
@@ -1748,7 +1904,7 @@ def chain_of(path: Path_) -> str:
 def untagged_leaves(flat: dict[Path_, object]) -> list[Path_]:
     """Return the float leaves of a run that no table tags, sorted.
 
-    Such a leaf is NOT COMPUTABLE (C4): no tolerance is guessed for it.
+    Such a leaf is NOT COMPUTABLE: the tool does not guess a tolerance.
     """
     return sorted(
         path
@@ -1760,7 +1916,8 @@ def untagged_leaves(flat: dict[Path_, object]) -> list[Path_]:
 def untagged_census(flat: dict[Path_, object]) -> dict[str, int]:
     """Count the untagged float leaves of a run by block.
 
-    The result is empty when the schema is complete, as C4 requires.
+    The result is empty if the schema is complete, as plan amendment 3, item
+    C4 requires.
     """
     out: dict[str, int] = defaultdict(int)
     for path in untagged_leaves(flat):
@@ -1783,9 +1940,9 @@ def source_counts(flat: dict[Path_, object]) -> dict[str, int]:
 def tag_lines(flats: dict[str, dict[Path_, object]]) -> list[str]:
     """Return the report lines for ``--tags``.
 
-    They list the whole override table, the re-tags and the tightenings, with
-    the number of float leaves each row tags in each run, and the reason of each
-    row.
+    The lines give the whole override table, the re-tags and the
+    tightenings. For each row they give the number of float leaves that it
+    tags in each run, and its reason.
     """
     counts: dict[str, dict[str, int]] = {}
     for name, flat in flats.items():
@@ -1836,7 +1993,10 @@ def tag_lines(flats: dict[str, dict[Path_, object]]) -> list[str]:
 
 
 def lm_name(path: Path_) -> str | None:
-    """Return the LM summary name of a leaf under ``handling/**/lm``."""
+    """Return the LM summary name of a leaf under ``handling/**/lm``, or None.
+
+    The result is None for a leaf that is not an LM summary.
+    """
     return (
         path[-1]
         if "lm" in path
@@ -1848,7 +2008,14 @@ def lm_name(path: Path_) -> str | None:
 
 @dataclass
 class Comparison:
-    """Everything the report prints."""
+    """Hold the outcome of a comparison: all that the report prints.
+
+    The fields are the tier, the leaf counts, the decided rows, the counts of
+    the omitted leaves, the scopes of the differing counts, the 10x
+    declarations, the TD table (None outside TD), the checks that are NOT
+    COMPUTED, the exit code and its reasons, the untagged leaves, and the
+    two flattened runs.
+    """
 
     tier: Tier
     n_ref: int
@@ -1882,7 +2049,7 @@ def compare_leaves(
     tier : Tier
         The selected tier.
     tol_other : float
-        The class (b) to (g) tolerance.
+        The tolerance of classes (b) to (g) (dimensionless).
 
     Returns
     -------
@@ -1927,8 +2094,9 @@ def compare_leaves(
 def decide_one_sided(row: Row, scopes: list, tier: Tier) -> None:
     """Decide a leaf that is present on one side only.
 
-    It is a failure, unless the tier is TD (only reported) or the length of a
-    list follows a differing count of its own block.
+    Such a leaf is a failure, unless the tier is TD (then it is only
+    reported) or the length of a list follows a differing count of its own
+    block.
     """
     row.cls, row.rule = "structure", "present on both runs"
     if tier.name == "TD":
@@ -1947,14 +2115,17 @@ def decide(
 ) -> int:
     """Fill in the rule, tolerance and outcome of one differing leaf.
 
-    Sets ``row.cls``, ``rel``, ``tol``, ``rule`` and ``outcome``.
+    The function sets ``row.cls``, ``rel``, ``tol``, ``rule`` and
+    ``outcome``. ``ref`` is the flattened reference run, ``scopes`` the scopes
+    of the differing counts, and ``tol_other`` the tolerance of classes (b) to
+    (g).
 
     Returns
     -------
     int
-        1 if the leaf has no chain tag in ``compare_pilot``'s rule table or the
-        override table. It is then NOT COMPUTED and nothing is decided for it
-        (counted, not hidden). Otherwise 0.
+        1 if the leaf has no chain tag in the ``compare_pilot`` rule table or
+        the override table. Then the leaf is NOT COMPUTED, and the function
+        decides nothing for it. The caller counts it. Otherwise 0.
     """
     path, a, b, kind = row.path, row.ref, row.new, row.kind
     name = path[-1]
@@ -2003,8 +2174,7 @@ def decide(
         row.rule = "T0: bitwise"
         row.outcome = "DEF" if verdictlike else "FAIL"
         return 0
-    # T1, T2, T3
-    # --------------------------------------------------------------------------
+    # Tiers T1, T2 and T3.
     if kind in ("bool", "str", "none", "type", "other"):
         if kind == "str" and name in EVIDENCE_DIGESTS:
             row.cls, row.rule, row.outcome = "digest", "tier evidence", "listed"
@@ -2056,12 +2226,11 @@ def decide(
         else:
             row.cls, row.rule, row.outcome = "integer", "exact", "FAIL"
         return 0
-    # float leaves
-    # --------------------------------------------------------------------------
+    # Float leaves.
     interval = interval_of(ref, path)
     if not chain_of(
         path
-    ):  # C4: no tag, so no tolerance is decided (the default is retired)
+    ):  # No chain tag, so no tolerance is decided (no default chain).
         row.rule, row.outcome = UNTAGGED_RULE, "NOT COMPUTED"
         row.note = (
             "float leaf with no chain tag in compare_pilot's table or the "
@@ -2132,8 +2301,8 @@ def decide(
     elif (retag := retag_of(path)) is not None and (
         retag.scale == "g" or row.cls == "a"
     ):
-        # OF-7 (WU-0003.9c): a tolerance-stopped fit output meets the A6 rule of
-        # its class, not the cp 1e-12
+        # An output of the tolerance-stopped H1a fit meets the section A6
+        # rule of its class, not the 1e-12 rule of cp (owner ruling OF-7).
         if retag.scale == "a":
             row.rule, row.tol = "QoI / interval endpoint (OF-7 re-tag)", TOL_QOI
             _pass_or(row, "FAIL")
@@ -2156,7 +2325,7 @@ def decide(
         _pass_or(row, "FINDING")
     if (
         row.rule == "cp chain relative" and retag_of(path) is not None
-    ):  # class (a) needs the reference interval
+    ):  # Class (a) needs the reference interval.
         row.note = (row.note + "; " if row.note else "") + (
             "OF-7 re-tag not applied: no reference interval, so the class (a) "
             "scale is undefined; cp 1e-12 kept"
@@ -2176,13 +2345,14 @@ def decide(
 
 
 def lm_rules(tier: Tier, path: Path_) -> str:
-    """Return ``"T1"`` or ``"T2"``: which LM rules apply to an LM summary leaf.
+    """Return ``"T1"`` or ``"T2"``: the LM rules of an LM summary leaf.
 
-    A6: T2 applies the LM bands (T2 rules) to every LM summary. T3 says "network
-    chain as T2; other chains as T1": the ``eval`` kind (the estimates of the
-    evaluation draws, which run the trained network) gets the T2 rules, while
-    the ``oracle`` and ``check`` kinds and the pooled summary keep the T1 rules
-    (strict default until the mathematician gives the map from kind to chain).
+    In section A6, T2 applies the LM bands (the T2 rules) to every LM
+    summary. T3 is "network chain as T2, other chains as T1". Thus the
+    ``eval`` kind (the estimates of the evaluation draws, which run the
+    trained network) gets the T2 rules. The ``oracle`` and ``check`` kinds and
+    the pooled summary keep the T1 rules. This is the strict default, until
+    the mathematician gives the map from kind to chain.
     """
     if tier.name == "T2":
         return "T2"
@@ -2199,8 +2369,9 @@ def lm_rules(tier: Tier, path: Path_) -> str:
 def lmrow(row: Row, ref: dict, tier: Tier, tol_other: float) -> None:
     """Decide the rule of an LM summary leaf.
 
-    The T1 rules are WU-0005.4 M7(i), the T2 rules M7(ii); ``lm_rules`` says
-    which applies.
+    ``lm_rules`` selects the T1 rules or the T2 rules of section A6.
+    ``ref`` is the flattened reference run, and ``tol_other`` the tolerance
+    of classes (b) to (g).
     """
     a, b, path = row.ref, row.new, row.path
     rules = lm_rules(tier, path)
@@ -2258,28 +2429,34 @@ def lmrow(row: Row, ref: dict, tier: Tier, tol_other: float) -> None:
         _pass_or(row, "FINDING")
 
 
-# --- TD statistic -------------------------------------------------------------
+# TD statistic.
 def z_level() -> float:
     """Return the two-sided normal quantile of the primary level ``1 - 0.05/3``.
 
-    This is the factor that turns the half-width of an interval into a standard
-    error.
+    The half-width of an interval divided by this factor is a standard error.
     """
     return NormalDist().inv_cdf(1.0 - (1.0 - PRIMARY_LEVEL) / 2.0)
 
 
 def td_part(est0: float, ci0: list, est1: float, ci1: list) -> dict:
-    """Compute the TD statistic of one primary part (A6 TD, DEC-0027).
+    """Compute the TD statistic of one primary part.
 
-    The idea: two runs with different data can still be statistically
-    consistent. We turn each estimate's interval into a standard error and ask
-    how many standard errors apart the two estimates are. ``z_sym = |d| /
-    sqrt(se0^2 + se1^2)`` uses ``se = hw / z_level`` for both runs. ``z_away``
-    uses the arms of the intervals that face away from the other estimate (if
-    run 1 is above run 0, run 0's lower arm and run 1's upper arm). A division
-    of zero by zero is 0, and a nonzero difference over a zero standard error is
-    infinite. Since the OF-5 ruling of 2026-10-18 the failing rule is ``z_away``
-    alone; ``z_sym`` is information.
+    Two runs with different data can still agree statistically. The function
+    changes the interval of each estimate into a standard error. Then it
+    gives the distance of the two estimates in standard errors.
+    ``z_sym = |d| / sqrt(se0^2 + se1^2)`` uses ``se = hw / z_level`` for both
+    runs. ``z_away`` uses the interval arms that face away from the other
+    estimate (DEC-0027). If run 1 is above run 0, these are the lower arm of
+    run 0 and the upper arm of run 1. Zero divided by zero is 0. A nonzero
+    difference over a zero standard error is infinite. Only ``z_away`` fails
+    a part (owner ruling OF-5). ``z_sym`` is information.
+
+    Parameters
+    ----------
+    est0, est1 : float
+        Estimates of the reference run and the new run.
+    ci0, ci1 : list
+        Their intervals ``[lo, hi]``.
 
     Returns
     -------
@@ -2331,7 +2508,10 @@ def td_part(est0: float, ci0: list, est1: float, ci1: list) -> dict:
 
 
 def lookup(tree: object, keys: tuple[str, ...]) -> object:
-    """Return ``tree[k1][k2]...``, or None if a key is absent."""
+    """Return ``tree[k1][k2]...`` for ``keys = (k1, k2, ...)``, or None.
+
+    The result is None if a key is absent.
+    """
     for key in keys:
         if not isinstance(tree, dict) or key not in tree:
             return None
@@ -2342,21 +2522,22 @@ def lookup(tree: object, keys: tuple[str, ...]) -> object:
 def td_statistic(ref_tree: dict, new_tree: dict) -> dict:
     """Compute the TD table over the primary parts of every system.
 
-    There are 6 parts per system, 18 over three systems. A system missing on one
-    run gives 6 parts that cannot be computed; they are never dropped silently
-    (B1 item 5 fixes the number of parts). A part fails if and only if ``z_away
-    > TD_BOUND`` (OF-5, owner ruling of 2026-10-18, WU-0003.9c); ``z_sym`` is
-    computed and kept for information.
+    There are 6 parts per system, 18 over three systems. If one run does not
+    have a system, its 6 parts cannot be computed. They stay in the table,
+    because amendment 2, item 5 fixes the number of parts. A part fails if and
+    only if ``z_away > TD_BOUND`` (owner ruling OF-5). ``z_sym`` is computed
+    and kept as information.
 
     Returns
     -------
     dict
-        ``parts`` (rows with ``system``, ``part`` and the keys of ``td_part``,
-        or ``error``; ``fail`` is the away-arm rule), ``governing``
+        ``parts`` (rows with ``system``, ``part`` and the keys of ``td_part``
+        or ``error``. ``fail`` is the away-arm rule), ``governing``
         (``"z_away"``: the form the bound applies to), ``expected`` (6 x
         systems), ``sum_sym`` (information), ``sum_away``, ``max_z`` (the
         largest governing ``z_away``), ``max_sym`` (information), ``max_away``,
-        ``k`` (parts computed), ``n_error`` and ``n_fail`` (``z_away`` only).
+        ``k`` (parts computed), ``n_error``, ``n_fail`` (``z_away`` only) and
+        ``no_systems`` (True if neither run has a system).
     """
     ref_systems, new_systems = ref_tree.get("systems", {}), new_tree.get(
         "systems", {}
@@ -2401,15 +2582,18 @@ def td_statistic(ref_tree: dict, new_tree: dict) -> dict:
     }
 
 
-# --- driver -------------------------------------------------------------------
+# Comparison of two runs.
 def declarations(rows: list[Row]) -> dict[str, dict]:
-    """Apply the 10x rule per class group, (a) and (b) to (g).
+    """Apply the 10x rule to each class group, (a) and (b) to (g).
 
-    Only the eligible float leaves are used.
+    The rule uses only the float rows with ``for_10x`` set.
 
-    Returns, for each group, the number of leaves, the largest relative
-    difference and where it occurs, the declared tolerance, whether it exceeds
-    the O3 ceiling, and how many leaves were in class (g) by default.
+    Returns
+    -------
+    dict
+        For each group: the number of leaves, the largest relative
+        difference and its leaf, the declared tolerance, True if it is above
+        the O3 ceiling, and the number of leaves in class (g) by default.
     """
     out = {}
     for label, classes in (
@@ -2446,19 +2630,26 @@ def compare_trees(
 ) -> Comparison:
     """Compare two parsed results trees.
 
-    This is the main entry point for other code (the GPU reproducibility test
-    calls it). It selects the tier, decides every leaf, applies the 10x rule,
-    computes the TD statistic if needed, and sets the exit code.
+    This is the entry point for other code, such as the GPU reproducibility
+    test. The function selects the tier and decides each leaf. Then it
+    applies the 10x rule, computes the TD statistic for a TD pair, and sets
+    the exit code.
 
     Parameters
     ----------
     ref_tree, new_tree : dict
         The reference and the new results.
     tol_other : float
-        The class (b) to (g) tolerance, in ``(0, TOL_O3]``.
+        The tolerance of classes (b) to (g), in ``(0, TOL_O3]``
+        (dimensionless).
     allow_not_computed : bool
-        If True, required checks that are NOT COMPUTED do not change the exit
-        code (an untagged float leaf is never waived).
+        If True, necessary checks that are NOT COMPUTED do not change the exit
+        code. An untagged float leaf is never waived.
+
+    Returns
+    -------
+    Comparison
+        The outcome, with the exit code.
 
     Raises
     ------
@@ -2479,7 +2670,7 @@ def compare_trees(
         "new": excluded_counts(new_tree),
     }
     reasons: list[str] = []
-    # C4: a float leaf with no chain tag is NOT COMPUTABLE.
+    # A float leaf with no chain tag is NOT COMPUTABLE.
     unc = sorted(
         set(untagged_leaves(flat_ref)) | set(untagged_leaves(flat_new))
     )
@@ -2571,7 +2762,7 @@ def compare_trees(
             + ", ".join(f"{b} {n}" for b, n in sorted(by_block.items()))
             + f"; first {show_path(unc[0])})"
         )
-        # Never waived by --allow-not-computed.
+        # --allow-not-computed never waives this.
         code = code if code == EXIT_FAIL else EXIT_UNDETERMINED
     if code == EXIT_OK and not_computed and not allow_not_computed:
         code = EXIT_UNDETERMINED
@@ -2599,7 +2790,9 @@ def compare_trees(
 
 
 def load(path: Path) -> dict:
-    """Read a ``results.json`` from a file or a run directory (read-only).
+    """Read a ``results.json`` from a file or a run directory.
+
+    The function does not change the file.
 
     Raises
     ------
@@ -2617,17 +2810,17 @@ def load(path: Path) -> dict:
     return tree
 
 
-# --- report -------------------------------------------------------------------
+# Report.
 def show_path(path: Path_) -> str:
     """Return the ``/``-joined text of a path."""
     return "/".join(path)
 
 
 def tag_summary(cmp: Comparison) -> list[str]:
-    """Return the report lines on the chain tags (C4).
+    """Return the report lines on the chain tags.
 
-    They give the count per source and run, the untagged leaves by block, and
-    the reason of every override that tagged a differing leaf.
+    The lines give the count for each source and run, the untagged leaves by
+    block, and the reason of each override or re-tag of a differing leaf.
     """
     parts = []
     for name, flat in cmp.flats.items():
@@ -2653,8 +2846,8 @@ def tag_summary(cmp: Comparison) -> list[str]:
         if (
             r.kind
             != "float"
-            # only a float leaf needs a chain (a non-float ambiguity must not
-            # abort)
+            # Only a float leaf needs a chain. An ambiguous tag of a leaf that
+            # is not a float must not stop the report.
         ):
             continue
         chain, source, reason = chain_source(r.path)
@@ -2702,11 +2895,11 @@ def render(
     ref_path, new_path : str
         The names printed at the top.
     show : int
-        How many leaves to list in a group that passed.
+        The number of leaves to list in a group that passed.
     every : bool
-        List every difference and every evidence row.
+        If True, list each difference and each evidence row.
     tags : bool
-        Also print the whole override table with its reasons.
+        If True, also print the whole override table with its reasons.
     """
     out = [LABEL, f"NOTE: {REVIEW}", f"REF: {ref_path}", f"NEW: {new_path}"]
     tier = cmp.tier
@@ -2906,9 +3099,10 @@ def render_td(td: dict) -> list[str]:
 def run_td_only(
     ref_tree: dict, new_tree: dict, ref_path: str, new_path: str
 ) -> tuple[list[str], int]:
-    """Run ``--td-only``: the TD table, with no tier or leaf comparison.
+    """Run ``--td-only``: the TD table, with no tier and no leaf comparison.
 
-    Returns the report lines and the exit code.
+    ``ref_path`` and ``new_path`` are the names printed at the top. The
+    result is the report lines and the exit code.
     """
     td = td_statistic(ref_tree, new_tree)
     code = (

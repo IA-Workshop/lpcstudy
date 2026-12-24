@@ -1,23 +1,22 @@
-"""Tests of ``tools/rehearsal_common.py`` (WU-0003.10; plan amendment 7, G4,
-acceptance h1 and h3).
+"""Tests of ``tools/rehearsal_common.py``, the code shared by two tools.
 
-DEVELOPMENT code; needs owner review before freeze (statistics code). The module
-holds what ``tools/rehearsal_report.py`` and ``tools/rehearsal_diagnostics.py``
-had in common, moved without a change of behavior. Two kinds of test check it:
+The module holds the code that ``tools/rehearsal_report.py`` and
+``tools/rehearsal_diagnostics.py`` had in common, moved with no change of
+behavior. Two kinds of test check it:
 
-* h1: the ``test_regression_*`` tests compare the complete outputs of both tools
-  (text, ``--json``, exit code, stderr) with golden files recorded before the
-  move (``fixtures/golden_rehearsal/``, see its README). This is a **regression
-  guard** (the tool against its own earlier output), not evidence of
-  correctness.
-* h3: the other tests are specifications of the shared functions, with
-  references written here by hand (truth tables, literal strings, a raw
-  traceback walk) that do not depend on the code under test.
+* The ``test_regression_*`` tests compare the complete outputs of both
+  tools (text, ``--json``, exit code, stderr) with golden files recorded
+  before the move (``fixtures/golden_rehearsal/``, see its README). This is
+  a **regression guard** (the tool against its own earlier output), not
+  evidence of correctness.
+* The other tests are specifications of the shared functions. Their
+  references are written here by hand (truth tables, literal strings, a
+  raw traceback walk) and do not depend on the code under test.
 
-Not moved, so not tested here: ``block_variance`` and the influence-series
-builders, which differ in substance between the two tools (unit Log,
-WU-0003.10). Their tests stay in the two tool test files. All tests run on the
-CPU in under 5 s and draw no random numbers.
+``block_variance`` and the influence-series builders were not moved, so
+they are not tested here: they differ in substance between the two tools.
+Their tests stay in the two tool test files. All tests run on the CPU in
+under 5 s and draw no random numbers.
 """
 
 from __future__ import annotations
@@ -38,7 +37,7 @@ common = rr.common
 ROOT = Path(__file__).resolve().parents[2]
 
 
-# --- h1 -----------------------------------------------------------------------
+# Regression guards against the golden files.
 @pytest.fixture(scope="module")
 def produced() -> dict[str, str]:
     """Run every golden case once on the code under test."""
@@ -48,9 +47,9 @@ def produced() -> dict[str, str]:
 def test_regression_the_golden_folder_and_the_cases_name_the_same_files(
     produced,
 ) -> None:
-    """Regression guard: no case is missing or left over.
+    """Regression guard: make sure that no case is missing or left over.
 
-    This makes sure no golden file goes unchecked.
+    So each golden file is checked.
     """
     on_disk = sorted(
         p.name for p in golden.GOLDEN.iterdir() if p.name != "README.md"
@@ -63,12 +62,12 @@ def test_regression_the_golden_folder_and_the_cases_name_the_same_files(
 
 
 def test_regression_golden_outputs_are_byte_identical(produced) -> None:
-    """Regression guard (h1): every report, JSON file, exit code and stderr is
-    byte-identical to its golden file.
+    """Regression guard: make sure that each output equals its golden file.
 
-    This is not evidence of correctness. A failure names the first differing
-    file and line. The golden files are never rewritten to make a test pass (see
-    their README).
+    The outputs are each report, JSON file, exit code and stderr, compared
+    byte by byte. This is not evidence of correctness. A failure names the
+    first differing file and line. The golden files are never rewritten to
+    make a test pass (see their README).
     """
     for name, text in sorted(produced.items()):
         want = (golden.GOLDEN / name).read_text()
@@ -91,13 +90,14 @@ def test_regression_golden_outputs_are_byte_identical(produced) -> None:
             )
 
 
-# --- sharing ------------------------------------------------------------------
+# The shared names.
 def test_both_tools_use_one_definition_of_each_shared_name() -> None:
-    """Each shared class and function exists once, and both tools use that one.
+    """Make sure that each shared name has one definition, used by both tools.
 
-    The names in the two tools must be the very objects of the shared module.
-    The diagnostics tool's ``Report`` may extend the shared one with its three
-    own records and nothing else. Reference: the names listed here by hand.
+    The names in the two tools must be the same objects as in the shared
+    module. The ``Report`` of the diagnostics tool can extend the shared one
+    with its three own records and nothing else. Reference: the names listed
+    here by hand.
     """
     assert rr.common is rd.common and common.__name__ == "rehearsal_common"
     for name in (
@@ -148,17 +148,19 @@ def test_both_tools_use_one_definition_of_each_shared_name() -> None:
     )  # the v3 level 1 - alpha/3
 
 
-# --- Report -------------------------------------------------------------------
+# The Report record.
 def raiser(exc: Exception) -> None:
-    """Raise ``exc`` from a named function, so the report can name this file and
-    function.
+    """Raise ``exc`` from a named function.
+
+    Then the report can name this file and function.
     """
     raise exc
 
 
 def innermost_line(exc: BaseException) -> int:
-    """Return the line of the innermost frame of a traceback, found by walking
-    the traceback objects directly.
+    """Return the line of the innermost frame of a traceback.
+
+    The function walks the traceback objects directly.
     """
     tb = exc.__traceback__
     assert tb is not None
@@ -168,7 +170,9 @@ def innermost_line(exc: BaseException) -> int:
 
 
 def test_report_collects_lines_and_the_exit_code_precedence() -> None:
-    """Exit 1 beats exit 2, which beats 0; every record also prints a line.
+    """Make sure that exit 1 comes before exit 2, and exit 2 before exit 0.
+
+    Each record also prints a line.
 
     Nothing recorded gives 0. Reference: the truth table of the exit codes (0,
     1, 2) in the module docstring.
@@ -195,12 +199,11 @@ def test_report_collects_lines_and_the_exit_code_precedence() -> None:
 def test_report_internal_error_names_type_message_file_line_and_function() -> (
     None
 ):
-    """An unexpected exception is printed with its type, message and innermost
-    frame.
+    """Make sure that an unexpected exception prints its type, message, frame.
 
-    It counts as incomplete (exit 2), never as a MISMATCH. Reference: the raw
-    traceback for the line number, and literal strings for the file and function
-    names.
+    The frame is the innermost frame. It counts as incomplete (exit 2), never
+    as a MISMATCH. Reference: the raw traceback for the line number, and
+    literal strings for the file and function names.
     """
     try:
         raiser(ValueError("boom"))
@@ -217,7 +220,7 @@ def test_report_internal_error_names_type_message_file_line_and_function() -> (
 
 
 def test_attempt_records_failures_and_lets_refused_pass() -> None:
-    """``attempt`` handles each kind of outcome as documented.
+    """Make sure that ``attempt`` handles each kind of outcome as documented.
 
     A value passes through (arguments and keywords too). A ``NotComputable`` or
     ``Missing`` is recorded as "not computable" with the exception text. Any
@@ -251,16 +254,16 @@ def test_attempt_records_failures_and_lets_refused_pass() -> None:
     )  # a refusal is not recorded: it stops the run
 
 
-# --- Dump, dig, fmt -----------------------------------------------------------
+# Dump, dig and fmt.
 def test_dump_over_a_dict_and_over_an_npz_without_pickles(
     tmp_path: Path,
 ) -> None:
-    """``Dump`` works on a dict and on an ``.npz`` file, and refuses pickles.
+    """Make sure that ``Dump`` reads a dict and an ``.npz`` file, not pickles.
 
-    Checks ``has``, item access, ``scalar`` and the named ``Missing`` error. An
-    archive is opened with ``allow_pickle=False``, so numpy must refuse an
-    object array in it. Reference: arrays written here with ``np.savez`` and
-    read back by hand.
+    The test checks ``has``, item access, ``scalar`` and the named ``Missing``
+    error. An archive is opened with ``allow_pickle=False``, so numpy must
+    refuse an object array in it. Reference: arrays written here with
+    ``np.savez`` and read back by hand.
     """
     arrays = {
         "a": np.arange(6.0).reshape(2, 3),
@@ -294,11 +297,11 @@ def test_dump_over_a_dict_and_over_an_npz_without_pickles(
 
 
 def test_dig_walks_the_tree_and_names_the_absent_or_null_leaf() -> None:
-    """``dig`` returns the leaf, and raises ``Missing`` for an absent or null
-    leaf.
+    """Make sure that ``dig`` returns the leaf, or raises ``Missing``.
 
+    It raises ``Missing`` for an absent or null leaf.
     An absent key, a non-dictionary in the middle of the path and a null leaf
-    are all ``Missing``, while a falsy value such as 0 is a real value.
+    are all ``Missing``. A falsy value such as 0 is a real value.
     Reference: the literal tree in the test and the literal messages.
     """
     tree = {"a": {"b": {"c": 3.5, "n": None, "zero": 0}}, "s": "text"}
@@ -315,11 +318,10 @@ def test_dig_walks_the_tree_and_names_the_absent_or_null_leaf() -> None:
 
 
 def test_fmt_prints_general_format_and_none_as_na() -> None:
-    """``fmt`` uses four significant digits by default and prints None as
-    ``n/a``.
+    """Make sure that ``fmt`` uses four significant digits and None as n/a.
 
-    Reference: Python's ``g`` format applied to literals by hand (0.123456 gives
-    0.1235, 12345.6 gives 1.235e+04, 1e-7 gives 1e-07, 0 gives 0).
+    Reference: Python's ``g`` format applied to literals by hand (0.123456
+    gives 0.1235, 12345.6 gives 1.235e+04, 1e-7 gives 1e-07, 0 gives 0).
     """
     assert common.fmt(None) == "n/a" and common.fmt(None, 9) == "n/a"
     assert common.fmt(0.123456) == "0.1235"
@@ -330,11 +332,12 @@ def test_fmt_prints_general_format_and_none_as_na() -> None:
     assert common.fmt(float("nan")) == "nan"
 
 
-# --- seeds and files ----------------------------------------------------------
+# Seed identifiers and result files.
 def test_is_dev_id_truth_table() -> None:
-    """Only a string ``DEV-`` followed by digits is a development id.
+    """Make sure that only ``DEV-`` and digits is a development seed id.
 
-    Reference: the identifier form ``DEV-n`` of LPC.PC.7. A confirmatory or
+    Reference: the identifier form ``DEV-n`` of the project rule that only
+    development seeds are used. A confirmatory or
     malformed id, a lower-case prefix, an empty or non-numeric suffix, and a
     non-string must all be refused.
     """
@@ -373,11 +376,11 @@ def run_tree(
 
 
 def test_run_seed_id_accepts_only_agreeing_development_ids() -> None:
-    """A run is accepted only if both recorded ids agree, are ``DEV-n``, and the
-    kind is ``development``.
+    """Make sure that only a run with two agreeing ``DEV-n`` ids is accepted.
 
-    Every other case must raise ``Refused`` with its own message. Reference: the
-    rule of LPC.PC.7 in the module docstring, one probe per clause.
+    The kind must also be ``development``. Every other case must raise
+    ``Refused`` with its own message. Reference: the development-seed rule
+    in the module docstring of the tool, one probe for each clause.
     """
     assert common.run_seed_id(run_tree()) == "DEV-3"
     with pytest.raises(
@@ -421,13 +424,14 @@ def test_make_label_is_the_literal_development_label() -> None:
 def test_find_results_and_load_results_read_a_file_or_its_directory(
     tmp_path: Path,
 ) -> None:
-    """``find_results`` accepts a file or its directory, and ``load_results``
-    reports bad input.
+    """Make sure that ``find_results`` and ``load_results`` work as documented.
 
-    ``load_results`` returns the file, the tree and the seed id. A missing file,
-    bad JSON and a JSON value that is not an object are ``NotComputable``. A
-    refused seed id is ``Refused``, a subclass that ``attempt`` never catches.
-    Reference: files written here with ``json.dumps`` and the literal messages.
+    ``find_results`` accepts a file or its directory, and ``load_results``
+    reports bad input. ``load_results`` returns the file, the tree and the seed
+    id. A missing file, bad JSON and a JSON value that is not an object are
+    ``NotComputable``. A refused seed id is ``Refused``, a subclass that
+    ``attempt`` never catches. Reference: files written here with
+    ``json.dumps`` and the literal messages.
     """
     tree = run_tree()
     (tmp_path / "results.json").write_text(json.dumps(tree))
@@ -473,9 +477,11 @@ def test_find_results_and_load_results_read_a_file_or_its_directory(
         common.load_results(refused)
 
 
-# --- json_ready ---------------------------------------------------------------
+# Conversion to JSON.
 def test_json_ready_makes_numpy_and_nonfinite_values_json_safe() -> None:
-    """Numpy values, tuples and non-string keys become plain JSON types.
+    """Make sure that numpy values, tuples and other keys become JSON types.
+
+    The other keys are keys that are not strings.
 
     NaN and the infinities become null, and the result survives
     ``json.dumps(..., allow_nan=False)``. Reference: the expected structure

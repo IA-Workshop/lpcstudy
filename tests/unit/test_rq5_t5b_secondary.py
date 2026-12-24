@@ -1,4 +1,8 @@
-"""Tests for ``lpcstudy.rq5.t5b_secondary`` (RQ5-15b): relabeling and shapes."""
+"""Tests of ``lpcstudy.rq5.t5b_secondary``: the relabeling and the shapes.
+
+The module holds secondary analyses of the failure-diagnosis test. See test
+T5b in docs/agent/notes/rq5/plan-t5bde.md, section 2.3.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +13,7 @@ from lpcstudy.rq5.t5b_train import OriginTable
 
 
 def _table() -> OriginTable:
+    """Return a one-origin table with each category code and a ramp."""
     codes = np.array([[0, 1, 2, 3, -1]])
     return OriginTable(
         codes=codes, status={}, profile=np.zeros((1, 5, 4)),
@@ -18,10 +23,12 @@ def _table() -> OriginTable:
 
 
 def test_binary_relabel_matches_the_category_table() -> None:
-    """CP-responsive is A or C, PLP-responsive is B or C; others stay out.
+    """Make sure that the two binary labels follow the category table.
 
-    Reference: the PDF category table written out by hand (A analog, B
-    reconstruction, C both, D neither). Exact integer comparison.
+    CP-responsive is A or C, and PLP-responsive is B or C. Other categories
+    stay out. Reference: the category table of the protocol PDF, written
+    out by hand (A analog, B reconstruction, C both, D neither). Exact
+    integer comparison.
     """
     table = _table()
     assert binary_table(table, "cp").codes.tolist() == [[0, 3, 0, 3, -1]]
@@ -29,9 +36,10 @@ def test_binary_relabel_matches_the_category_table() -> None:
 
 
 def test_without_residual_keeps_only_the_condition_columns() -> None:
-    """Dropping the residual block leaves the last two shared columns.
+    """Make sure that without the residual block the two shared columns stay.
 
-    Reference: slicing of a manufactured ramp; exact.
+    The two columns are the last two shared columns. Reference: slices of a
+    manufactured ramp. Exact.
     """
     table = _table()
     assert without_residual(table).shared.shape == (1, 5, 2)

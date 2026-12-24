@@ -1,72 +1,99 @@
 #!/usr/bin/env python3
-"""Levenberg-Marquardt iteration-doubling study of the PLP estimator.
+"""Measure how the PLP results change when the LM iteration count doubles.
 
-PLP is the physics-based forecaster of the study. To forecast, it first
-estimates the current state of the chaotic system from noisy measurements, using
-the Levenberg-Marquardt (LM) method, which improves a guess step by step (each
-step is one "iteration"). The question here is whether the number of LM
-iterations matters: if doubling the iterations from 15 to 30 to 60 changes the
-study's results by less than 10% of the interval half-width, the default of 15
-is good enough. This tool answers that question for one development run (DEV-0
-only, never the sealed seed), so the answer is conditional on one realization of
-the data and is not a hypothesis test.
+The study compares two forecasters. *CP*, the analog forecaster (context
+parroting), copies the future of the nearest past delay vector. *PLP*, the
+physics-based forecaster (latent-state propagation), estimates the hidden
+state, then integrates the known equations. PLP estimates the state with
+the Levenberg-Marquardt (LM) method, which improves a guess in steps. One
+step is one *iteration*, and the default is 15 iterations.
 
-This is work unit WU-0005.6. The package ``lpcstudy`` does not import this tool.
-The tool imports ``lpcstudy.budget`` (which knows the five quantities of
-interest, QoIs) and the presets, and, for ``probe`` only, the estimator and
-pipeline code. It is the offline check behind the iteration-doubling report in
-``docs/study``. Read ``docs/agent/records/work/WU-0005.6-lm-doubling.md`` first:
-the names M3, M5, M7, C0, P0, P1 and K3 below refer to its plan. The tool has
-three subcommands::
+The tool checks if 15 iterations are enough. An *arm* is one study run at
+one iteration count: 15, 30 or 60. If each doubling changes the results by
+less than 10% of the interval half-width, 15 iterations are enough. The
+tool uses one development run only (DEV-0, never the sealed seed). Thus
+the answer is conditional on one realization of the data, and it is not a
+hypothesis test. The study design is docs/study/proposal_and_methods_v3.md
+(v3). The plan and the decision rule are in
+docs/agent/records/work/WU-0005.6-lm-doubling.md (iteration-doubling plan).
+
+The package ``lpcstudy`` does not import this tool. At module level, the
+tool imports only ``lpcstudy.budget`` and the presets. Only ``probe``
+imports the estimator and the pipeline code. A *quantity of interest*
+(QoI) is one of the five budget quantities of ``lpcstudy.budget``: H2a(i),
+H2a(ii), H2b(i), H2b(ii) and H3c (v3, section 2). H2a is "Separation:
+once the seeds are fixed, w* does not depend on horizon or instability".
+H2b is "w* rises with noise level, and with library size below
+saturation". H3c is "A few regimes cost almost nothing against the closed
+form". Here ``w*`` is the best weight on CP (Theorem P1 in
+docs/study/proposal_and_methods_v3.md). A QoI has one or more *parts*,
+each with an interval and a verdict.
+H2a(ii) has a zero part and an interior part. The tool has three
+subcommands::
 
     python3 tools/lm_doubling.py compare RUN15 RUN30 [RUN60]
         [--probe PROBE_JSON] [--json OUT]
     python3 tools/lm_doubling.py probe --preset smoke|pilot --seed-id DEV-n
-        --out DIR [--steps 15 30 60 120] [--systems S...] [--results K=PATH ...]
-        [--per-estimate]
+        --out DIR [--steps 15 30 60 120] [--systems S...]
+        [--results K=PATH ...] [--per-estimate]
     python3 tools/lm_doubling.py identical RESULTS_A RESULTS_B
 
-``compare`` (Part B, at the level of the QoIs) reads the ``results.json`` of
-runs made with ``--estimator-refine-steps`` 15, 30 and 60 (a run directory or
-the file). For each system and each part of the five budget QoIs (H2a(i),
-H2a(ii) zero and interior, H2b(i), H2b(ii), H3c) it reports the point estimate,
-the interval, the number of states n, the failed resamples and the verdict at
-each arm (one arm is one iteration count). It then reports:
+``compare`` is the comparison at the level of the QoIs (printed as "Part
+B"). It reads the ``results.json`` of the runs made with
+``--estimator-refine-steps`` 15, 30 and 60 (a run directory or the file).
+For each system and QoI part, it reports at each arm the point estimate,
+the interval, the number of states n, the failed resamples and the
+verdict. Then it reports these items:
 
-* the signed changes relative to the half-width of the 15-iteration arm;
-* ``d1``, the largest change from 15 to 30 over the point and both interval ends
-  (the component that sets it is named), and ``d2`` for 30 to 60;
-* the bound ``S = d1 + 2 d2``;
-* the class of decision rule R: N (negligible), X (not negligible) or U (not
-  certified), with the label "endpoint-limited" where the point estimate alone
-  would give another class;
-* every verdict-bearing hypothesis, the LM summaries of
-  ``handling.cells[*].lm``, and the membership counts of M7;
-* the pairing check C0 (leaves that cannot read a PLP output must be bitwise
-  equal between arms; a difference halts the study);
-* the exact monotonicity check P1 of the ``lm`` summaries across arms;
+* the signed changes relative to *hw*, the half-width of the interval of
+  the 15 arm.
+* *d1*, the largest absolute change from 15 to 30 over the point and both
+  interval ends, relative to hw, with the component that sets it.
+* *d2*, the same quantity from 30 to 60, and the bound ``S = d1 + 2 d2``.
+* the class of the decision rule (printed as "Rule R"): N (negligible), X
+  (not negligible) or U (not certified). The label "endpoint-limited"
+  marks a part where the point estimate alone gives a different class.
+* the verdict of each verdict-bearing hypothesis, the LM summaries of
+  ``handling.cells[*].lm``, and the membership counts.
+* the *pairing check* (printed as "C0"): a leaf of the results that cannot
+  read a PLP output is bitwise equal at all arms. A difference halts the
+  study.
+* the *prefix check* (printed as "P1"): the ``lm`` summaries move
+  monotonically across the arms, exactly.
 * the transfer scaling to the full study size (reported, never applied).
 
-With ``--probe`` it also reads the Part A tail ratio ``r_A`` of the same run.
+With ``--probe``, ``compare`` also reads the *tail ratio* ``r_A`` of the
+same run (see ``tail_ratio``).
 
-``probe`` (Part A, per estimate) rebuilds the study's networks on the
-development seed. For each level of ``--steps`` it re-estimates every PLP input
-of the five QoIs, using the estimator rebuilt by ``derive_estimator``, through
-``forecast_draws`` in the pipeline's chunks. It writes ``probe_<preset>.json``
-(and an ``.npz`` file of per-state totals; per-estimate arrays only with
-``--per-estimate``). With ``--results`` it checks P0 (the pooled ``lm_summary``
-equals the stored one exactly), and it always checks P1 per estimate. It refuses
-a non-development seed id, any argument naming the sealed run, and the ``full``
-preset. It also refuses to start if a preset run is active, takes ``flock -n``
-on the GPU lock (exit 75 if held; it never waits) and runs on the CPU with the
-thread variables of ``tools/run_preset.sh``.
+``probe`` is the study for each estimate (printed as "Part A"). It
+rebuilds the networks of the study on the development seed. For each
+level of ``--steps``, it estimates again every PLP input of the five QoIs.
+It uses the estimator that ``derive_estimator`` rebuilds, and it calls
+``forecast_draws`` in the chunks of the pipeline. It writes
+``probe_<preset>.json`` and an ``.npz`` file of the totals of each state.
+The ``.npz`` file has the arrays of each estimate only with
+``--per-estimate``. With ``--results``, it does the *reproduction check*
+(printed as "P0"): the pooled ``lm_summary`` is exactly equal to the
+stored one. It always does the prefix check for each estimate. It refuses
+a seed id that is not a development id, any argument that names the
+sealed run, and the ``full`` preset. It also refuses to start if a preset
+run is active. It takes ``flock -n`` on the GPU lock (exit 75 if the lock
+is held, and it never waits). It runs on the CPU with the thread variables
+of ``tools/run_preset.sh``.
 
-``identical`` compares two ``results.json`` files leaf by leaf (bit pattern of
-floats), leaving out the ``provenance`` block and every leaf named ``seconds``
-(K3).
+``identical`` compares two ``results.json`` files leaf by leaf (floats by
+bit pattern). It leaves out the ``provenance`` block and every leaf named
+``seconds``. It is the *neutrality check*: a run with
+``--estimator-refine-steps 15`` is identical to a run without the flag.
 
-Exit codes: 0 no failure; 1 a halting finding (C0, P0 or P1 violated, or no leaf
-differs between arms); 2 unreadable input or usage; 64 refusal; 75 lock held.
+Exit codes:
+
+* 0: no finding.
+* 1: a halting finding. The pairing, reproduction or prefix check fails,
+  no leaf differs between two arms, or ``identical`` finds a difference.
+* 2: unreadable input, or a usage error.
+* 64: refusal.
+* 75: the GPU lock is held.
 """
 
 from __future__ import annotations
@@ -91,7 +118,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from lpcstudy import budget  # noqa: E402  (after the path line; no jax import)
+from lpcstudy import budget  # noqa: E402  (after sys.path, and no jax)
 from lpcstudy.config import PRESETS  # noqa: E402
 
 
@@ -99,8 +126,9 @@ def make_label(seed_id: str | None) -> str:
     """Return the label printed above every output.
 
     The label uses the seed id that the runs recorded, never a fixed one. A
-    development seed id (``DEV-n``) is labeled DEVELOPMENT; anything else is
-    labeled UNVERIFIED so that nobody mistakes it for a confirmatory result.
+    development seed id (``DEV-n``) gets the label DEVELOPMENT. Any other
+    value gets the label UNVERIFIED, so that nobody reads it as a
+    confirmatory result.
     """
     kind = (
         "DEVELOPMENT"
@@ -114,31 +142,50 @@ def make_label(seed_id: str | None) -> str:
     )
 
 
+# Exit code of a refused request.
 EXIT_REFUSED = 64
+# Exit code when the GPU lock is held.
 EXIT_BUSY = 75
+# Iteration counts of the arms that ``compare`` reads.
 ARMS = (15, 30, 60)
+# Iteration counts (levels) that ``probe`` runs by default.
 LEVELS = (15, 30, 60, 120)
+# Level whose ``nu`` scales the change of each estimate, in iterations.
 REFERENCE_LEVEL = 30
 TOLERANCE = 0.1
-"""Per-estimate tolerance, as a fraction of ``rho * nu`` (M3)."""
+"""Tolerance for one estimate, as a fraction of ``rho * nu`` (1).
+
+The decision rule uses the same value as its limit on ``d1``."""
 HALF = 0.5
-"""Ratio bound of rule R: later changes at most halve, so the tail <= d2."""
+"""Ratio bound of the decision rule (dimensionless).
+
+If each later change is at most half of the one before, the sum of the
+later changes is at most ``d2``, by the geometric series."""
 BLOCK = 5
-"""Block length of the batch-means standard error (dependence model, M3)."""
+"""Block length of the batch-means standard error, in consecutive states.
+
+It is the dependence model of the study."""
+# Components of a part: the point estimate and the two interval ends.
 COMPONENTS = ("pt", "lo", "hi")
 KINDS = ("oracle", "eval", "check")
-"""Same as ``pipeline.KINDS``; a test pins the equality, so the package
-is not imported here."""
+"""Kinds of noise draws, as ``pipeline.KINDS``.
+
+A test makes sure that the two are equal, so this tool does not import the
+pipeline here."""
 CHUNK_TRAJ = 6000
-"""Chunk size (trajectories) that ``ensemble_moments`` and
-``evaluation_draws`` both use by default."""
+"""Chunk size of ``ensemble_moments`` and ``evaluation_draws``.
+
+The value is the default of both, in trajectories."""
 LM_COUNTS = (
     "lm_nonfinite_cost",
     "lm_nonfinite_jacobian",
     "invariant_mean_replacements",
     "nu_replacements",
 )
-"""The counters of ``handling.cells[*].by_kind[*].counts`` that P0 compares."""
+"""Counters of ``handling.cells[*].by_kind[*].counts``.
+
+The reproduction check compares them."""
+# Thread variables that ``tools/run_preset.sh`` sets from LPC_THREADS.
 THREAD_VARIABLES = (
     "OMP_NUM_THREADS",
     "MKL_NUM_THREADS",
@@ -154,7 +201,7 @@ QOI_GROUP = {
     "H2b(ii)": "H2b(ii)",
     "H3c": "H3c",
 }
-"""The Part A cell group whose PLP inputs feed each QoI (M4)."""
+"""Group of probe segments whose PLP inputs feed each QoI."""
 SIZE_KEY = {
     "H2a(i)": "n_test",
     "H2a(ii)": "n_test",
@@ -162,12 +209,12 @@ SIZE_KEY = {
     "H2b(ii)": "n_test_sweep",
     "H3c": "n_test",
 }
-"""The sample size of each QoI in the transfer projection (500 to 1000,
-300 to 1000)."""
+"""Configuration key of the sample size of each QoI.
 
-# -----------------------------------------------------------------------------
-# Part B: reading one QoI part from a results dict
-# -----------------------------------------------------------------------------
+The transfer projection uses it: 500 to 1000 states for ``n_test``, and
+300 to 1000 for ``n_test_sweep``."""
+
+# Read one QoI part from a results dictionary (``compare``).
 POINT_PATH: dict[str, tuple[str, ...]] = {
     "H2a(i)": ("median_range",),
     "H2b(i)": ("noise", "mean_state_spearman"),
@@ -180,9 +227,11 @@ VERDICT_PATH: dict[str, tuple[str, ...]] = {
     "H2b(ii)": ("library_change", "verdict"),
     "H3c": ("verdict",),
 }
-"""Where the point estimate and the verdict sit, beside the interval that
-``budget._parts_of`` reads. H2a(ii) has one point (``partial_corr``) and one
-verdict per part under ``part_ii``."""
+"""Paths of the point estimate and the verdict in the results of a QoI.
+
+They are beside the interval that ``budget._parts_of`` reads. H2a(ii) has
+one point (``partial_corr``) and one verdict for each part, under
+``part_ii``, so it is not in these tables."""
 
 SINGLE_STATISTICS: dict[str, tuple[tuple[str, ...], ...]] = {
     "H1b": (("PLP", "slope"),),
@@ -191,27 +240,36 @@ SINGLE_STATISTICS: dict[str, tuple[tuple[str, ...], ...]] = {
     "H2d": (("in_distribution_excess",),),
     "H3b": (("weight_lambda", "importance"), ("D", "value")),
 }
-"""Verdict-bearing hypotheses that carry one natural-unit statistic per
-decision (paths in the system's results). The others have several statistics
-and show the verdict only."""
+"""Verdict-bearing hypotheses with one statistic in natural units.
+
+Each value is the paths of the statistic in the results of a system, one
+for each decision. The other hypotheses have more statistics, and the
+report gives their verdict only. The v3 titles (section 2) are:
+
+* H1b, "PLP error = seed x amplifier".
+* H1c, "Horizon law: horizon grows with log tolerance at rate 1/Lambda".
+* H2c, "The closed-form allocator beats a global weight and the better
+  single forecaster".
+* H2d, "The closed form is within 10% of a learned allocator".
+* H3b, "Instability sets the horizon, not the weight"."""
 
 
 @dataclass(frozen=True)
 class Est:
-    """One part of one QoI in one system at one arm, as stored.
+    """Hold one part of one QoI in one system at one arm, as stored.
 
     Attributes
     ----------
     pt, lo, hi : float or None
-        Point estimate and the two interval ends (``None`` if not stored;
-        infinities are kept).
+        Point estimate and the two interval ends, in the units of the QoI.
+        None if not stored. Infinite values stay.
     n, failed : int or None
         Number of states and number of failed resamples.
     verdict : str or None
-        The verdict of this part.
+        Verdict of this part.
     mc_se : tuple or None
-        ``ci_mc_se`` (lower, upper): the Monte Carlo standard errors of the two
-        interval ends, if stored.
+        ``ci_mc_se`` (lower, upper): the Monte Carlo standard errors of the
+        two interval ends, if stored (units of the QoI).
     """
 
     pt: float | None = None
@@ -227,14 +285,14 @@ class Est:
         return getattr(self, component)
 
     def complete(self, components: Sequence[str] = COMPONENTS) -> bool:
-        """Return True if every named component is stored (not ``None``)."""
+        """Return True if every named component is stored (not None)."""
         return all(self.value(c) is not None for c in components)
 
 
 def _number(value: object) -> float | None:
-    """Return ``float(value)`` for a real number, else ``None``.
+    """Return ``float(value)`` for a real number, or None for other values.
 
-    A ``bool`` is not treated as a number.
+    A ``bool`` is not a number here.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -242,7 +300,7 @@ def _number(value: object) -> float | None:
 
 
 def _walk(node: object, path: Sequence[str]) -> object:
-    """Follow a path of dictionary keys; return ``None`` if one is missing."""
+    """Return the node at a path of keys, or None if a key is absent."""
     for key in path:
         if not isinstance(node, Mapping) or key not in node:
             return None
@@ -251,13 +309,13 @@ def _walk(node: object, path: Sequence[str]) -> object:
 
 
 def extract_parts(system: Mapping, qoi: str) -> dict[str, Est] | None:
-    """Return the parts of one QoI in one system's results, by label.
+    """Return the parts of one QoI in the results of one system, by label.
 
-    The result is ``None`` if the QoI is absent. The intervals, ``n`` and the
-    failed resamples come from ``budget._parts_of`` (the budget's own reader, so
-    that this tool and the budget read the file the same way). The point
-    estimate and the verdict come from ``POINT_PATH`` and ``VERDICT_PATH``: one
-    named key per part, stored beside the interval.
+    The result is None if the QoI is absent. The intervals, ``n`` and the
+    failed resamples come from ``budget._parts_of``, the reader of the
+    budget. Thus this tool and the budget read the file in the same way. The
+    point estimate and the verdict come from ``POINT_PATH`` and
+    ``VERDICT_PATH``: one named key for each part, beside the interval.
     """
     parts = budget._parts_of(qoi, system)
     if parts is None:
@@ -291,43 +349,43 @@ def extract_parts(system: Mapping, qoi: str) -> dict[str, Est] | None:
     return out
 
 
-# -----------------------------------------------------------------------------
-# Rule R (documented correction of the Mathematics check; replaces D1 to D3)
-# -----------------------------------------------------------------------------
+# The decision rule for one part.
 @dataclass(frozen=True)
 class Classification:
-    """The outcome of rule R for one part (see ``classify``).
+    """Hold the outcome of the decision rule for one part (see ``classify``).
+
+    *H-geo* is the geometric-tail hypothesis: at every doubling after 60
+    iterations, the change of the QoI is at most half of the change before.
+    Three arms cannot verify it.
 
     Attributes
     ----------
     cls : str
         ``"N"`` negligible, ``"X"`` not negligible, ``"U"`` not certified.
     flag : str
-        ``"yes"`` if and only if the class is N (the strict 10% flag of
-        ``budget.below_tenth``), else ``"no"``.
+        ``"yes"`` if and only if the class is N, or else ``"no"``. It is the
+        strict 10% flag of ``budget.below_tenth``.
     hw : float or None
-        Half-width of the interval of the design arm (15 iterations).
+        Half-width of the interval of the 15 arm (units of the QoI).
     d1, d2, s : float or None
         Largest relative change from 15 to 30 and from 30 to 60, and
-        ``s = d1 + 2 * d2``.
+        ``s = d1 + 2 * d2`` (dimensionless).
     r1, r2 : dict
-        Signed relative changes ``(x30 - x15) / hw`` and ``(x60 - x30) / hw``,
-        by component.
+        Signed relative changes ``(x30 - x15) / hw`` and
+        ``(x60 - x30) / hw``, by component (dimensionless).
     sets_d1, sets_d2 : str or None
-        The component that sets ``d1`` and ``d2`` (the first of ``pt, lo, hi``
-        on a tie).
+        Component that sets ``d1`` and ``d2``. On a tie, it is the first of
+        ``pt, lo, hi``.
     verdict_same, ratio_ok, tail_ok : bool or None
         The three conditions of class N.
     size_kind : str
-        ``"estimate"`` (``size = s * hw`` under the geometric-tail assumption
-        H-geo), ``"lower"`` (at least ``d1 * hw``, by monotone convergence),
-        ``"unsupported"`` (``d1 * hw`` and ``d2 * hw``; the tail is not
-        supported) or ``"none"``.
+        ``"estimate"`` (``size = s * hw`` under H-geo), ``"lower"`` (at least
+        ``d1 * hw``, by monotone convergence), ``"unsupported"`` (``d1 * hw``
+        and ``d2 * hw``, with no support for the tail) or ``"none"``.
     size : float or None
-        The size in the units of the QoI for ``size_kind`` (``s * hw`` or
-        ``d1 * hw``).
+        Size for ``size_kind`` (``s * hw`` or ``d1 * hw``, units of the QoI).
     reasons : tuple[str, ...]
-        Why the class is not N, in words (never empty for X or U).
+        Why the class is not N, in words. Never empty for X or U.
     """
 
     cls: str
@@ -361,49 +419,39 @@ def classify(
     components: Sequence[str] = COMPONENTS,
     structural: Sequence[str] = (),
 ) -> Classification:
-    """Apply decision rule R to one part (Mathematics check of WU-0005.6).
+    """Apply the decision rule to one part.
 
-    For each component ``x`` in ``pt, lo, hi``, let ``D1x = (x30 - x15) / hw``
-    and ``D2x = (x60 - x30) / hw``, where ``hw = (hi15 - lo15) / 2`` is the
-    half-width of the 15-iteration interval. Then ``d1 = max |D1x|``,
-    ``d2 = max |D2x|`` and ``S = d1 + 2 d2``. The Part A tail ratio ``tail``
-    (``r_A``) is given, or ``None`` if there is no Part A.
+    For each component ``x`` in ``pt, lo, hi``, ``D1x = (x30 - x15) / hw``
+    and ``D2x = (x60 - x30) / hw``, with ``hw = (hi15 - lo15) / 2``. Then
+    ``d1 = max |D1x|``, ``d2 = max |D2x|`` and ``S = d1 + 2 d2``. A
+    *structural switch* is a change between arms that the rule cannot
+    measure as a size: an entry of ``structural``, or an infinite interval
+    end at any arm. The rule checks the classes in this order:
 
-    The order follows the plan (DEF-0028, owner ruling of 2026-10-17). Rule R
-    makes U "every other case, including the structural switches of M7", and M7
-    makes a structural switch give class U, so a structural switch is checked
-    **before** every X bullet below.
-
-    * **U first** (flag no): a structural switch of M7. That is a non-empty
-      ``structural`` list, or an infinite lower or upper end at any arm (found
-      whatever ``components`` are classified, with its own reason). It rules out
-      N and every X bullet, whatever the verdicts, ``d1`` or ``S``; the reasons
-      of the bullets that would have fired are kept in ``reasons``. A part that
-      is not estimated at an arm is U as well.
-    * **N** (flag yes): the verdict is the same at 15, 30 and 60,
-      ``d2 <= d1/2``, ``r_A <= 1/2``, ``S < 0.1`` (strict), and there is no
-      structural switch.
-    * **X** (flag no): there is no structural switch, and the verdicts differ
-      among the arms, or ``d1 >= 0.1``, or (``d2 <= d1/2``, ``r_A <= 1/2`` and
-      ``S >= 0.1``).
-    * **U** (flag no): every other case: a tail that is not supported, no 60
-      arm, a half-width that is not positive, a NaN, or an infinite point
-      estimate with finite bounds (none of these is a switch listed in M7, so
-      the class is U, or X if the verdicts differ).
+    * U (flag no) for a structural switch, or a part that is absent at an
+      arm. The reasons of the X conditions that also apply stay in
+      ``reasons``.
+    * N (flag yes): the same verdict at 15, 30 and 60, ``d2 <= d1/2``,
+      ``r_A <= 1/2`` and ``S < 0.1`` (strict).
+    * X (flag no): the verdicts differ, or ``d1 >= 0.1``, or
+      (``d2 <= d1/2``, ``r_A <= 1/2`` and ``S >= 0.1``).
+    * U (flag no) for each other case. Examples are no 60 arm, no support
+      for the tail, a half-width that is not positive, a NaN, or an
+      infinite point with finite ends. If the verdicts differ, it is X.
 
     Parameters
     ----------
     ests : Mapping[int, Est or None]
-        The part at each arm that was run (keys from 15, 30, 60; 15 and 30 are
-        required). ``None`` means the part is absent at that arm.
+        Part at each arm that was run. The keys are from 15, 30 and 60, and
+        15 and 30 are necessary. None means that the part is absent there.
     tail : float or None
-        ``r_A`` (see ``tail_ratio``).
+        Tail ratio ``r_A`` (see ``tail_ratio``), or None without a probe.
     components : Sequence[str], optional
-        Components that enter ``d1`` and ``d2`` (``("pt",)`` for the
-        endpoint-limited test).
+        Components of ``d1`` and ``d2``. ``("pt",)`` gives the class of the
+        point alone, for the label "endpoint-limited". The infinite-end
+        switch uses ``lo`` and ``hi`` for all values of ``components``.
     structural : Sequence[str], optional
-        Structural switches (M7) found for this part. Any one makes the part
-        class U, before the X bullets.
+        Structural switches found for this part, in words.
 
     Returns
     -------
@@ -439,9 +487,9 @@ def classify(
             + " / ".join(f"{k}: {ests[k].verdict}" for k in arms)
         )
     reasons.extend(structural)
-    # M7: an infinite bound (lo or hi) at any arm is a property of the part,
-    # found whatever the components classified (the point-only call must
-    # agree); an infinite point is not a bound.
+    # An infinite end (lo or hi) at any arm is a property of the part. The
+    # call for the point alone finds it too, so the two calls agree. An
+    # infinite point is not an end.
     bounds = [
         f"infinite bound (M7) at the {k} arm: lo = {ests[k].lo}, hi = "
         f"{ests[k].hi}"
@@ -532,8 +580,8 @@ def classify(
         reasons.append(f"d1 = {d1:.4g} is at least 0.1")
     if third:
         reasons.append(f"S = {s:.4g} is not below 0.1")
-    # M7, before every X bullet (DEF-0028): the reasons above stay as
-    # information.
+    # A structural switch gives U before any X condition. The reasons above
+    # stay as information.
     if structural:
         return Classification(
             "U",
@@ -568,19 +616,21 @@ def classify(
 def tail_ratio(
     f_prev: float, f_next: float, t_prev: float, t_next: float
 ) -> float:
-    """Return ``r_A`` of rule R for the doublings 30 to 60 and 60 to 120.
+    """Return the tail ratio ``r_A`` of the doublings 30 to 60 and 60 to 120.
 
-    ``F`` is the count of estimates that move by more than the tolerance, and
-    ``T`` is the sum of their relative changes. As written in the Mathematics
-    check, ``r_A = max(F_next / F_prev, T_next / T_prev)``, where "prev" is the
-    30 to 60 doubling and "next" the 60 to 120 doubling. Special cases:
+    ``F`` is the count of the estimates that move by more than the
+    tolerance. ``T`` is the sum of the relative changes of all used
+    estimates (see ``doubling_stats``).
+    The ratio is ``r_A = max(F_next / F_prev, T_next / T_prev)``. "prev" is
+    the doubling 30 to 60, and "next" is the doubling 60 to 120 (all values
+    dimensionless). The special cases are:
 
-    * ``r_A = 0`` if ``F_next = 0``, whatever ``T`` is (the LM loop keeps
-      accepting round-off-sized steps after convergence, so ``T`` does not
-      vanish);
-    * ``r_A = infinity`` if ``F_prev = 0 < F_next``;
-    * ``T_prev = 0`` with a positive ``T_next`` (impossible when ``F_prev > 0``)
-      reads as infinity.
+    * ``r_A = 0`` if ``F_next = 0``, for all ``T``. After convergence, the
+      LM loop continues to accept steps of round-off size, so ``T`` does not
+      become 0.
+    * ``r_A`` is infinity if ``F_prev = 0 < F_next``.
+    * ``T_prev = 0`` with ``T_next > 0`` gives infinity. This cannot occur
+      when ``F_prev > 0``.
     """
     if f_next == 0:
         return 0.0
@@ -592,14 +642,12 @@ def tail_ratio(
     return max(f_next / f_prev, t_ratio)
 
 
-# -----------------------------------------------------------------------------
-# Leaf comparison: C0 (pairing) and K3 (bitwise neutrality)
-# -----------------------------------------------------------------------------
+# Leaf comparison, for the pairing check and the neutrality check.
 def flatten(node: object, path: tuple = ()) -> dict[tuple, object]:
-    """Map every leaf of a nested dict or list to its path.
+    """Return a map from the path of each leaf of a nested dict or list to it.
 
     A path is a tuple of keys and ``int`` indices. An empty dict or list is
-    itself a leaf, so that a missing container shows up as a difference.
+    a leaf too, so that an absent container shows as a difference.
     """
     if isinstance(node, Mapping) and node:
         out: dict[tuple, object] = {}
@@ -617,8 +665,8 @@ def flatten(node: object, path: tuple = ()) -> dict[tuple, object]:
 def leaf_key(value: object) -> tuple:
     """Return a hashable identity of a leaf.
 
-    The identity is the type plus the value. A float is identified by its IEEE
-    bytes (so a NaN is compared by bit pattern).
+    The identity is the type and the value. The identity of a float is its
+    IEEE bytes, so a NaN is compared by bit pattern.
     """
     if isinstance(value, bool) or value is None or isinstance(value, str):
         return (type(value).__name__, value)
@@ -630,10 +678,10 @@ def leaf_key(value: object) -> tuple:
 
 
 def excluded(path: tuple) -> bool:
-    """Return True for leaves that are never compared.
+    """Return True for a leaf that is never compared.
 
-    ``provenance`` (the host and the commit) and every leaf named ``seconds``
-    (wall clock) change from run to run without meaning anything.
+    ``provenance`` (the host and the commit) and each leaf named ``seconds``
+    (wall-clock time) change from run to run with no meaning.
     """
     return bool(path) and (path[0] == "provenance" or "seconds" in path)
 
@@ -641,9 +689,9 @@ def excluded(path: tuple) -> bool:
 def differing_leaves(a: Mapping, b: Mapping) -> list[tuple]:
     """Return the paths whose leaves differ bitwise between two results.
 
-    A leaf present on one side only counts as different. Leaves under
-    ``provenance`` and any path containing the key ``seconds`` are left out. Key
-    sets and list lengths are compared through the leaves.
+    A leaf on one side only is a difference. The function leaves out the
+    leaves under ``provenance`` and each path with the key ``seconds``. The
+    leaves also compare the key sets and the list lengths.
     """
     left = {p: v for p, v in flatten(a).items() if not excluded(p)}
     right = {p: v for p, v in flatten(b).items() if not excluded(p)}
@@ -657,7 +705,9 @@ def differing_leaves(a: Mapping, b: Mapping) -> list[tuple]:
     ]
 
 
+# Wildcards of a pattern: one key, or one or more trailing keys.
 ANY, REST = "*", "**"
+# Pattern prefixes: one system, its validation block, and one of its cells.
 SYS = ("systems", ANY)
 VAL = (*SYS, "validation")
 CELLS = (*SYS, "handling", "cells", ANY)
@@ -835,23 +885,25 @@ C0_PATTERNS: tuple[tuple[tuple, str], ...] = (
         "run_handling: CP-only counters",
     ),
 )
-"""The C0 list of the Mathematics check M5: leaves that cannot read a PLP
-output, each with the producer that was read to say so (one line per pattern).
-A pattern found to read a PLP array is removed here as a documented
+"""Patterns of the pairing check: leaves that cannot read a PLP output.
+
+Each pattern has the producer that was read to show this, in one line. If
+a pattern is found to read a PLP array, it is removed here as a documented
 correction, never after a difference appears. ``ANY`` matches one key,
-``REST`` one or more trailing keys, and a set matches one of its names. Not
-listed: ``provenance`` and any leaf named ``seconds`` (excluded everywhere,
-see ``excluded``) and the one leaf ``config.estimator_refine_steps``
-(``C0_EXEMPT``)."""
+``REST`` one or more trailing keys, and a set matches one of its names.
+Not in the list: ``provenance`` and each leaf named ``seconds`` (left out
+everywhere, see ``excluded``), and the leaf
+``config.estimator_refine_steps`` (``C0_EXEMPT``)."""
+# The one leaf that the iteration count itself changes.
 C0_EXEMPT = ("config", "estimator_refine_steps")
 
 
 def _match(path: tuple, pattern: tuple) -> bool:
-    """Return True if a leaf path fits a C0 pattern.
+    """Return True if a leaf path fits a pattern of the pairing check.
 
-    In a pattern, ``ANY`` matches one key, ``REST`` matches one or more trailing
-    keys, a set matches any one of its names, and any other element must be
-    equal.
+    In a pattern, ``ANY`` matches one key, ``REST`` matches one or more
+    trailing keys, and a set matches one of its names. Each other element
+    must be equal.
     """
     for i, element in enumerate(pattern):
         if element == REST:
@@ -867,9 +919,10 @@ def _match(path: tuple, pattern: tuple) -> bool:
 
 
 def c0_pattern_of(path: tuple) -> str | None:
-    """Return the producer line of the first C0 pattern matching ``path``.
+    """Return the producer line of the first pattern that matches ``path``.
 
-    ``None`` if no pattern matches (or the path is the knob's own leaf).
+    The result is None if no pattern matches, or if the path is
+    ``C0_EXEMPT``.
     """
     if path == C0_EXEMPT:
         return None
@@ -879,16 +932,14 @@ def c0_pattern_of(path: tuple) -> str | None:
 
 
 def c0_violations(diffs: Iterable[tuple]) -> list[tuple[tuple, str]]:
-    """Return the differing leaves that C0 says cannot differ.
+    """Return the differing leaves that the pairing check says cannot differ.
 
-    Each comes with the reason it should have been equal.
+    Each path comes with the reason why it must be equal.
     """
     return [(p, why) for p in diffs if (why := c0_pattern_of(p)) is not None]
 
 
-# -----------------------------------------------------------------------------
-# P1: the 30-iteration run starts with the 15-iteration run (prefix property)
-# -----------------------------------------------------------------------------
+# Prefix check: the run of 2k iterations starts with the run of k iterations.
 LM_MONOTONE: tuple[tuple[str, int], ...] = (
     ("median_residual", -1),
     ("p95_residual", -1),
@@ -897,16 +948,17 @@ LM_MONOTONE: tuple[tuple[str, int], ...] = (
     ("fraction_no_decrease", -1),
     ("median_iterations", +1),
 )
-"""``lm`` summary keys with their direction as the number of iterations
-grows: -1 non-increasing, +1 non-decreasing. ``None`` reads as infinity for
-the residuals, as ``lm_summary`` stores it."""
+"""Keys of the ``lm`` summary, with their direction as the iterations increase.
+
+-1 is non-increasing and +1 is non-decreasing. For the residuals, None is
+infinity, as ``lm_summary`` stores it."""
 
 
 def _lm_blocks(results: Mapping) -> Iterable[tuple[str, Mapping]]:
-    """Yield ``(label, lm block)`` for every cell of every system.
+    """Yield ``(label, lm block)`` for each cell of each system.
 
     The robustness records are included. The ``lm`` block of a cell holds the
-    summary of the Levenberg-Marquardt fits, pooled and by kind.
+    summary of the LM fits, pooled and by kind.
     """
     for system, body in (results.get("systems") or {}).items():
         cells = _walk(body, ("handling", "cells")) or {}
@@ -919,19 +971,20 @@ def _lm_blocks(results: Mapping) -> Iterable[tuple[str, Mapping]]:
 
 
 def check_p1_partb(arms: Mapping[int, Mapping]) -> tuple[int, list[str]]:
-    """Check that the ``lm`` summaries move monotonically across the arms (P1).
+    """Make sure that the ``lm`` summaries move monotonically across the arms.
 
-    For every cell and kind with estimates, ``n_estimates`` must be equal at all
-    arms, and the keys of ``LM_MONOTONE`` must move in the stated direction from
-    each arm to the next (equality is allowed). The scan of length 2k runs the
-    length-k scan first and the carried cost never rises, so each of these is
-    exact (order statistics are monotone under an elementwise order). A
-    violation is a finding, never a tolerance.
+    This is the prefix check. For each cell and kind with estimates,
+    ``n_estimates`` must be equal at all arms. Each key of ``LM_MONOTONE``
+    must move in its direction from each arm to the next, or stay equal.
+    The scan of length 2k runs the scan of length k first, and the carried
+    cost never increases. Thus each condition is exact, because order
+    statistics are monotone under an elementwise order. A violation is a
+    finding, never a tolerance.
 
     Returns
     -------
     tuple[int, list[str]]
-        The number of (cell, kind, key) comparisons made, and the violations in
+        Number of (cell, kind, key) comparisons, and the violations in
         words.
     """
     ordered = sorted(arms)
@@ -984,19 +1037,17 @@ def check_p1_partb(arms: Mapping[int, Mapping]) -> tuple[int, list[str]]:
     return checked, bad
 
 
-# -----------------------------------------------------------------------------
-# Part B: the comparison
-# -----------------------------------------------------------------------------
+# The comparison of the arms (``compare``).
 def find_results(path: str | Path) -> Path:
     """Return the ``results.json`` of a run.
 
-    ``path`` may be the file itself, a directory holding ``results.json``, or a
+    ``path`` can be the file, a directory with ``results.json`` in it, or a
     directory with exactly one ``*/results.json`` below it.
 
     Raises
     ------
     FileNotFoundError
-        If there is none, or more than one candidate.
+        If there is no candidate, or more than one.
     """
     path = Path(path)
     if path.is_file():
@@ -1019,12 +1070,13 @@ def _structural(
     arms: Mapping[int, Mapping],
     parts: Mapping[int, Mapping[str, Est] | None],
 ) -> list[str]:
-    """Return the structural switches (M7) that apply to one part.
+    """Return the structural switches of one part, in words.
 
-    A structural switch makes the class U, before any X bullet. The two found
-    here are a part that exists at some arms only (H2a(ii)) and a change of the
-    number of regimes K that A5 chose (H3c). The infinite bound of M7 is found
-    inside ``classify``, because it needs only the arms' interval ends.
+    A structural switch gives class U before any X condition. This function
+    finds two: a part that is present at some arms only (H2a(ii)), and a
+    change of the regime count K that rule A5 chose (H3c). Rule A5 is the
+    regime lookup of v3, section 5. ``classify`` finds the infinite interval
+    end, because it needs only the interval ends of the arms.
     """
     out = []
     if qoi == "H2a(ii)":
@@ -1042,10 +1094,10 @@ def _structural(
 
 
 def _projection(qoi: str, config: Mapping) -> float | None:
-    """Return the factor ``sqrt(n_full / n_pilot)`` for the QoI's sample size.
+    """Return the factor ``sqrt(n_full / n_pilot)`` for the size of the QoI.
 
-    The factor is reported next to the class and never applied to it. ``None``
-    if the run did not record a usable sample size.
+    The report gives the factor next to the class and never applies it to
+    the class. The result is None if the run recorded no usable sample size.
     """
     name = SIZE_KEY[qoi]
     n_run, n_full = config.get(name), getattr(PRESETS["full"], name)
@@ -1055,11 +1107,12 @@ def _projection(qoi: str, config: Mapping) -> float | None:
 
 
 def _flip_summary(system: Mapping) -> dict:
-    """Return the membership counts of M7 from one arm's system results.
+    """Return the membership counts from the results of one system at one arm.
 
     Examples are the number of eligible states and the number of states with
-    weight exactly 0 or 1. A count that is absent is ``None``. Comparing these
-    counts between arms shows whether any state moved from one group to another.
+    a weight of exactly 0 or 1. An absent count is None. A comparison of
+    these counts between arms shows if a state moved from one group to
+    another.
     """
     h2a = system.get("H2a") if isinstance(system.get("H2a"), Mapping) else {}
     part_ii = (
@@ -1084,12 +1137,13 @@ def _flip_summary(system: Mapping) -> dict:
 
 
 def _lm_table(results: Mapping) -> dict:
-    """Return the report's subset of the ``lm`` summaries of ``handling.cells``.
+    """Return the subset of the ``lm`` summaries that the report shows.
 
-    Each row is one cell and kind (pooled, or one of oracle, eval and check)
-    with estimates. The residual is also shown divided by the squared noise
-    level (``median_c_over_rho2``), which is about 1 when the fit is as good as
-    the noise allows.
+    Each row is one cell and kind with estimates. The kind is pooled, or one
+    of oracle, eval and check. The report also gives the median residual
+    divided by the squared noise level (``median_c_over_rho2``,
+    dimensionless). It is about 1 when the fit is as good as the noise lets
+    it be.
     """
     rows = {}
     for label, block in _lm_blocks(results):
@@ -1117,8 +1171,9 @@ def _lm_table(results: Mapping) -> dict:
 def _verdict_table(arms: Mapping[int, Mapping]) -> dict:
     """Return the verdicts of every verdict-bearing hypothesis at each arm.
 
-    For hypotheses with one natural-unit statistic per decision (see
-    ``SINGLE_STATISTICS``) the statistic and its changes between arms are added.
+    For a hypothesis with one statistic in natural units for each decision
+    (see ``SINGLE_STATISTICS``), the table also has the statistic and its
+    changes between arms.
     """
     keys = sorted({k for r in arms.values() for k in (r.get("verdicts") or {})})
     out = {}
@@ -1159,13 +1214,13 @@ def _verdict_table(arms: Mapping[int, Mapping]) -> dict:
 
 
 def _deltas(values: Mapping[int, float | None]) -> dict:
-    """Return the changes 15 to 30 and 30 to 60 in natural units.
+    """Return the changes from 15 to 30 and from 30 to 60, in natural units.
 
-    A change is ``None`` if either of its two values is missing.
+    A change is None if one of its two values is absent.
     """
 
     def diff(a: int, b: int) -> float | None:
-        """Return ``values[b] - values[a]``, or ``None`` if one is missing."""
+        """Return ``values[b] - values[a]``, or None if one is absent."""
         return (
             None
             if values.get(a) is None or values.get(b) is None
@@ -1178,8 +1233,8 @@ def _deltas(values: Mapping[int, float | None]) -> dict:
 def _robustness_table(arms: Mapping[int, Mapping]) -> dict:
     """Return the changes of the scalar leaves of the robustness summaries.
 
-    Only leaves that are numbers at every arm are listed. Changes are in natural
-    units.
+    The table has only the leaves that are numbers at every arm. The changes
+    are in natural units.
     """
     flat = {
         k: {
@@ -1206,27 +1261,30 @@ def _robustness_table(arms: Mapping[int, Mapping]) -> dict:
 def build_comparison(
     arms: Mapping[int, Mapping], probe: Mapping | None = None
 ) -> dict:
-    """Build the full Part B comparison of the arms (see the module docstring).
+    """Return the full comparison of the arms (see the module docstring).
 
     Parameters
     ----------
     arms : Mapping[int, Mapping]
-        The ``results.json`` content by iteration count (15 and 30 required, 60
-        optional).
+        Content of ``results.json`` by iteration count. 15 and 30 are
+        necessary, and 60 is optional.
     probe : Mapping, optional
-        The Part A JSON (``probe_<preset>.json``). It gives ``r_A`` per system
-        and QoI group. If it does not belong to these arms, it is ignored and
-        the reasons are reported.
+        Content of a probe file (``probe_<preset>.json``). It gives ``r_A``
+        for each system and QoI group. If it is not from these arms, the
+        function does not use it and reports the reasons.
 
     Returns
     -------
     dict
-        A JSON-serializable report with these entries: ``qoi`` (per system and
-        part: values at each arm, the classification, the endpoint-limited label
-        and the projection), ``verdicts``, ``robustness``, ``lm``,
-        ``membership``, ``c0`` (violations and the differing-leaf count per arm
-        pair), ``p1`` (checks made and violations) and ``halt`` (the reasons to
-        stop; empty if there are none).
+        Report that JSON can serialize, with these entries:
+
+        * ``qoi``: for each system and part, the values at each arm, the
+          classification, the "endpoint-limited" label and the projection.
+        * ``verdicts``, ``robustness``, ``lm`` and ``membership``.
+        * ``c0``: the pairing check, with the violations and the count of
+          differing leaves for each pair of arms.
+        * ``p1``: the prefix check, with the checks made and the violations.
+        * ``halt``: the reasons to stop, empty if there are none.
 
     Raises
     ------
@@ -1250,7 +1308,7 @@ def build_comparison(
     )
     if report["probe_problems"]:
         probe = (
-            None  # not a Part A of these arms: r_A stays unknown, so no class N
+            None  # not a probe of these arms: r_A is unknown, so no class N
         )
     blockers = [f"arms not paired: {m}" for m in report["pairing_problems"]]
     config = arms[15].get("config") or {}
@@ -1340,11 +1398,12 @@ def build_comparison(
 
 
 def _se_over_hw(est: Est | None, design: Est | None) -> float | None:
-    """Return the larger endpoint SE divided by the design half-width.
+    """Return the larger standard error of an end divided by hw.
 
-    This is context for the reader (M2): it shows how large the Monte Carlo
-    noise of an interval end is compared with the interval itself. ``None`` if
-    it cannot be computed.
+    ``design`` is the part at the 15 arm, whose half-width is hw. The value
+    is context for the reader (dimensionless). It shows the size of the
+    Monte Carlo noise of an interval end, compared with the interval. The
+    result is None if the function cannot compute it.
     """
     if (
         est is None
@@ -1362,21 +1421,21 @@ def _se_over_hw(est: Est | None, design: Est | None) -> float | None:
 
 
 def c0_coverage(arm: Mapping) -> dict:
-    """Count the leaves of one arm that each C0 pattern matches.
+    """Count the leaves of one arm that each pairing-check pattern matches.
 
-    A pattern that matches no leaf, while the block it is rooted in is present
-    with content in the arm, is a gap. (An empty block, such as the robustness
-    sweep that the smoke preset skips, does not count. The roots are
-    ``systems``, ``robustness``, ``handling.robustness``, ``config`` and
-    ``estimators``.) A gap means either that the block lacks that leaf or that
-    the pattern has the wrong shape, so C0 is narrower than its list (PRIME.4).
-    Gaps are reported, not hidden; they do not halt.
+    A *gap* is a pattern that matches no leaf while its root block has
+    content in the arm. The roots are ``systems``, ``robustness``,
+    ``handling.robustness``, ``config`` and ``estimators``. An empty block,
+    such as the robustness sweep that the smoke preset skips, is not a gap.
+    A gap means that the block does not have that leaf, or that the pattern
+    has the wrong shape. Then the check covers less than its list. The
+    report gives each gap, and a gap does not halt the study.
 
     Returns
     -------
     dict
-        ``matched`` (leaf count per pattern, by index) and ``gaps`` (the index
-        and producer line of each gap).
+        ``matched`` (leaf count of each pattern, by index) and ``gaps`` (the
+        index and the producer line of each gap).
     """
     paths = list(flatten(arm))
     matched = [
@@ -1394,14 +1453,14 @@ def c0_coverage(arm: Mapping) -> dict:
 
 
 def _c0_report(arms: Mapping[int, Mapping]) -> tuple[dict, list[str]]:
-    """Run C0 over every pair of arms.
+    """Do the pairing check on each pair of arms.
 
     Returns
     -------
     tuple[dict, list[str]]
-        The report (differing leaves, C0 violations and coverage per pair) and
-        the halt reasons. A pair with no effect other than the knob's own leaf
-        halts: the knob (the iteration count) then does nothing (K4).
+        The report (differing leaves, violations and coverage of each pair)
+        and the halt reasons. A pair that differs only in ``C0_EXEMPT``
+        halts, because then the iteration count has no effect.
     """
     pairs, violations, halt = {}, [], []
     ordered = sorted(arms)
@@ -1411,7 +1470,7 @@ def _c0_report(arms: Mapping[int, Mapping]) -> tuple[dict, list[str]]:
             diffs = differing_leaves(arms[lo], arms[hi])
             effect = [
                 p for p in diffs if p != C0_EXEMPT
-            ]  # the knob's own leaf is not an effect
+            ]  # the leaf of the iteration count is not an effect
             bad = c0_violations(diffs)
             pairs[f"{lo}-{hi}"] = {
                 "n_differing": len(diffs),
@@ -1434,11 +1493,9 @@ def _c0_report(arms: Mapping[int, Mapping]) -> tuple[dict, list[str]]:
     }, halt
 
 
-# -----------------------------------------------------------------------------
-# Part B: text
-# -----------------------------------------------------------------------------
+# Text of the report.
 def _fmt(value: object, digits: int = 4) -> str:
-    """Format a value for the report: ``-`` for None, ``digits`` for floats."""
+    """Return a value as text: ``-`` for None, ``digits`` digits for a float."""
     if value is None:
         return "-"
     if isinstance(value, float):
@@ -1449,9 +1506,10 @@ def _fmt(value: object, digits: int = 4) -> str:
 def render(report: Mapping) -> list[str]:
     """Return the comparison as text lines.
 
-    The table of classes comes first, then the values by arm, the verdicts, the
-    pairing and Part A status, C0, P1, the membership counts, the LM summaries
-    and any halt reasons.
+    The order is: the table of classes, the values by arm, the verdicts,
+    the status of the pairing and of the probe file, the pairing check, the
+    prefix check, the membership counts, the LM summaries and the halt
+    reasons.
     """
     lines = [
         report["label"],
@@ -1604,15 +1662,16 @@ def render(report: Mapping) -> list[str]:
 
 
 def render_probe(probe: Mapping) -> list[str]:
-    """Return the Part A summary as text lines.
+    """Return the summary of a probe file as text lines.
 
-    There is one block per system and QoI group, with one line per doubling: the
-    fraction of estimates that move by more than ``0.1 rho nu_30`` with its
-    standard error (the larger of the clustered and the batch-means), the count
-    ``F``, the sum ``T``, quantiles of the ratio, the fraction above
-    ``0.1 ||s_30 - s_true||`` and the replaced estimates that were left out.
-    Then come the chi-square crossings, P1, the tail ratio ``r_A`` and the P0
-    outcome.
+    There is one block for each system and QoI group, with one line for
+    each doubling. The line gives the fraction of the estimates that move by
+    more than ``0.1 rho nu_30``, with its standard error. The standard error
+    is the larger of the clustered and the batch-means value. The line also
+    gives the count ``F``, the sum ``T``, quantiles of the ratio, the
+    fraction above ``0.1 ||s_30 - s_true||``, and the replaced estimates
+    that were left out. Then come the chi-square crossings, the prefix
+    check, the tail ratio ``r_A`` and the result of the reproduction check.
     """
     lines = [
         f"Part A (per estimate), levels {probe.get('levels')}, horizons "
@@ -1668,42 +1727,43 @@ def render_probe(probe: Mapping) -> list[str]:
     return lines
 
 
-# -----------------------------------------------------------------------------
-# Part A: the statistics (pure numpy)
-# -----------------------------------------------------------------------------
+# Statistics of the probe (NumPy only).
 @dataclass
 class Segment:
-    """The PLP estimates of one (cell, kind, split) at every level, whitened.
+    """Hold the whitened PLP estimates of one (cell, kind, split) at each level.
 
-    "Whitened" means rescaled so that the state variables have unit spread. A
-    level is one iteration count (15, 30, 60 or 120).
+    *Whitened* means rescaled so that the state variables have unit spread.
+    A *level* is one iteration count (15, 30, 60 or 120). In the shapes,
+    ``n`` is the state count, ``M`` the draw count, ``m`` the state
+    dimension and ``nH`` the count of probe horizons.
 
     Attributes
     ----------
     name : str
         ``<cell id>/<kind>/<split>``.
     rho : float
-        Noise level.
+        Noise level (fraction of sigma_x).
     dof : int
-        ``D - m`` of the cell (the degrees of freedom of the chi-square
-        reference).
+        ``D - m`` of the cell, the degrees of freedom of the chi-square
+        reference. ``D`` is the delay-embedding dimension.
     s : dict[int, np.ndarray]
         Whitened estimates, shape ``(n, M, m)``, by level.
     nu, c, accepted, late : dict[int, np.ndarray]
-        ``nu``, the final cost, the accepted iterations and the late-progress
-        flag, shape ``(n, M)``, by level.
+        ``nu``, the final cost, the accepted iterations and the
+        late-progress flag, shape ``(n, M)``, by level.
     replaced : dict[int, np.ndarray]
-        Boolean ``(n, M)``: the estimate had a state or ``nu`` replaced at that
-        level.
+        Boolean ``(n, M)``: True if the estimate had a state or ``nu``
+        replaced at that level.
     serr : dict[int, np.ndarray]
-        ``||s_hat - s_true||`` in whitened units, shape ``(n, M)``.
+        ``||s_hat - s_true||`` (whitened units), shape ``(n, M)``, by level.
     cp_sq : np.ndarray
-        Per-state ``E[e_C^2]`` at the probe horizons, shape ``(n, nH)``. It does
-        not depend on the level.
+        ``E[e_C^2]`` of each state at the probe horizons, shape ``(n, nH)``
+        (squared error units). It does not depend on the level.
     sq_plp, cross : dict[int, np.ndarray]
-        Per-state ``E[e_P^2]`` and ``E[e_C e_P]``, shape ``(n, nH)``, by level.
+        ``E[e_P^2]`` and ``E[e_C e_P]`` of each state, shape ``(n, nH)``
+        (squared error units), by level.
     counts : dict[int, dict[str, int]]
-        The ``LM_COUNTS`` sums by level.
+        Sums of the ``LM_COUNTS`` counters, by level.
     """
 
     name: str
@@ -1722,10 +1782,10 @@ class Segment:
     counts: dict
 
     def rows(self, rows: slice) -> "Segment":
-        """Return the segment cut to a slice of states (views, no copy)."""
+        """Return the segment cut to a slice of states, as views (no copy)."""
 
         def cut(d: dict) -> dict:
-            """Cut every array of a by-level dictionary to the chosen rows."""
+            """Return each array of a dictionary by level, cut to the rows."""
             return {k: v[rows] for k, v in d.items()}
 
         return Segment(
@@ -1749,8 +1809,8 @@ class Segment:
 def block_means(values: np.ndarray, size: int = BLOCK) -> np.ndarray:
     """Return the means of consecutive blocks of ``size`` states.
 
-    A remainder shorter than ``size`` is dropped. NaN values are skipped inside
-    a block.
+    The function drops a remainder shorter than ``size``. Inside a block, it
+    ignores NaN values.
     """
     values = np.asarray(values, dtype=np.float64)
     n_blocks = len(values) // size
@@ -1765,8 +1825,8 @@ def block_means(values: np.ndarray, size: int = BLOCK) -> np.ndarray:
 def sd_over_root(values: np.ndarray) -> float:
     """Return ``SD(values, ddof=1) / sqrt(n)`` over the finite values.
 
-    This is the standard error of a mean. NaN if there are fewer than two finite
-    values.
+    This is the standard error of a mean. The result is NaN if there are
+    fewer than two finite values.
     """
     values = np.asarray(values, dtype=np.float64)
     values = values[np.isfinite(values)]
@@ -1778,12 +1838,13 @@ def sd_over_root(values: np.ndarray) -> float:
 def clustered_se(per_state: Sequence[np.ndarray]) -> tuple[float, float, float]:
     """Return the clustered SE, the batch-means SE and the larger of the two.
 
-    The input is one array of per-state fractions for each segment. The first
-    standard error is ``SD(p_i, ddof=1) / sqrt(n_states)``, which is
-    cluster-robust for equal cluster sizes with independent states. The second
-    is the same formula over the means of consecutive blocks of 5 states, which
-    allows for neighboring states being dependent (the study's dependence model;
-    blocks are formed inside each segment). The larger is used (M3).
+    The input is one array of fractions of each state for each segment. The
+    first standard error (SE) is ``SD(p_i, ddof=1) / sqrt(n_states)``. It is
+    cluster-robust for equal cluster sizes and independent states. The
+    second applies the same formula to the means of blocks of 5 consecutive
+    states. It allows a dependence between neighboring states, which is the
+    dependence model of the study. The blocks are inside each segment. The
+    study uses the larger SE.
     """
     pooled = np.concatenate(
         [np.asarray(p, dtype=np.float64) for p in per_state]
@@ -1797,8 +1858,8 @@ def clustered_se(per_state: Sequence[np.ndarray]) -> tuple[float, float, float]:
 def _clean(value: object) -> object:
     """Make a value JSON-ready.
 
-    NumPy scalars and arrays become Python numbers and lists, and NaN becomes
-    ``None``. Infinity is kept.
+    NumPy scalars and arrays become Python numbers and lists. NaN becomes
+    None. Infinity stays.
     """
     if isinstance(value, dict):
         return {k: _clean(v) for k, v in value.items()}
@@ -1816,30 +1877,32 @@ def _clean(value: object) -> object:
 def doubling_stats(
     segments: Sequence[Segment], lo: int, hi: int, ref: int = REFERENCE_LEVEL
 ) -> dict:
-    """Summarize the per-estimate change of the state, ``lo`` to ``hi`` (M3).
+    """Return the statistics of the change of each estimate, ``lo`` to ``hi``.
 
-    Only estimates with no replacement at any probed level are used (their
-    number is reported). The change ``||s_hi - s_lo||`` is divided by
-    ``rho * nu_ref``, where ``nu`` is taken at the ``ref`` (30-iteration)
-    estimate whatever the doubling.
+    The function uses only the estimates with no replacement at any level
+    of the probe, and it reports their count. The change ``||s_hi - s_lo||``
+    is divided by ``rho * nu_ref``. ``nu`` is from the ``ref`` estimate (30
+    iterations) for all doublings. The ratio is dimensionless.
 
     Returns
     -------
     dict
         The entries are:
 
-        * ``n``: the estimates used;
-        * ``n_excluded``: replaced at some level;
-        * ``n_excluded_other``: a non-finite or non-positive ``rho * nu``;
+        * ``n``: the estimates used.
+        * ``n_excluded``: replaced at some level.
+        * ``n_excluded_other``: a ``rho * nu`` that is not finite or not
+          positive, or a ratio that is not finite.
         * ``n_states_no_valid_draw`` and ``n_states_dropped_from_blocks``:
           states left out of the standard errors (no valid draw, or the
-          remainder of the blocks of 5);
-        * ``F``: the count above the tolerance, and ``fraction``;
-        * ``se_cluster``, ``se_block5`` and ``se`` (the larger);
-        * ``T``: the sum of the ratios;
-        * ``q50``, ``q90``, ``q99``, ``max`` and ``mean`` of the ratio;
-        * ``F_true`` and ``fraction_true``: above the tolerance times
-          ``||s_ref - s_true||``, for comparison with WU-0005.4.
+          remainder of the blocks of 5).
+        * ``F``: the count above the tolerance, and ``fraction``.
+        * ``se_cluster``, ``se_block5`` and ``se`` (the larger).
+        * ``T``: the sum of the ratios.
+        * ``q50``, ``q90``, ``q99``, ``max`` and ``mean`` of the ratio.
+        * ``F_true``, ``n_true`` and ``fraction_true``: the change above the
+          tolerance times ``||s_ref - s_true||``, for comparison with the
+          earlier convergence study of the LM estimator.
     """
     ratios, per_state, true_above, true_valid, excluded_n, other_n = (
         [],
@@ -1921,15 +1984,18 @@ def chi2_stats(
     threshold: Callable[[int], float],
     ref: int = REFERENCE_LEVEL,
 ) -> dict:
-    """Count estimates above the chi-square threshold and the crossings (M8).
+    """Count the estimates above the chi-square threshold, and the crossings.
 
-    An estimate is "above" when ``c / rho^2 > chi2_{dof}(0.999)``, that is, when
-    its final cost is larger than the cost that noise alone would give 99.9% of
-    the time. ``threshold(dof)`` is ``gof_threshold``. The function reports the
-    count above at each level; the above-to-below and below-to-above transitions
-    per doubling (the latter is 0 exactly, by P1); the share of ``T`` and of
-    ``F`` (the movers above the tolerance) that the above-to-below estimates
-    carry; and the count still above at the last level.
+    An estimate is "above" when ``c / rho^2 > chi2_{dof}(0.999)``. Then its
+    final cost is larger than the cost that noise alone gives 99.9% of the
+    time. ``threshold(dof)`` is ``gof_threshold``. The function reports:
+
+    * the count above at each level.
+    * the transitions above to below and below to above at each doubling.
+      The prefix check makes the count below to above exactly 0.
+    * the share of ``T`` and of ``F`` (the estimates that move by more than
+      the tolerance) that the estimates from above to below have.
+    * the count still above at the last level.
     """
     out: dict = {
         "above": {str(k): 0 for k in levels},
@@ -1987,12 +2053,12 @@ def chi2_stats(
 
 
 def p1_stats(segments: Sequence[Segment], levels: Sequence[int]) -> dict:
-    """Check P1 per estimate: the cost never rises and the accepted count never
-    falls.
+    """Return the counts of the prefix check for each estimate.
 
-    For each doubling it counts the estimates with ``c_2k > c_k`` and those with
-    ``accepted_2k < accepted_k``. Both counts must be 0. A violation is a
-    finding, not a tolerance.
+    The cost must never increase, and the accepted count must never
+    decrease. For each doubling, the function counts the estimates with
+    ``c_2k > c_k`` and those with ``accepted_2k < accepted_k``. Both counts
+    must be 0. A violation is a finding, not a tolerance.
     """
     out = {}
     for a, b in zip(levels, levels[1:]):
@@ -2011,13 +2077,17 @@ def p1_stats(segments: Sequence[Segment], levels: Sequence[int]) -> dict:
 def weight_star(
     sq_cp: np.ndarray, sq_plp: np.ndarray, cross: np.ndarray
 ) -> np.ndarray:
-    """Return the optimal blend weight ``w*`` of the two forecasters.
+    """Return the best weight ``w*`` on CP.
 
-    The formula is ``w* = clip((E_P - C) / max(E_C + E_P - 2C, 1e-300), 0, 1)``,
-    where ``E_C`` and ``E_P`` are the mean squared errors of CP and PLP and
-    ``C`` is their cross term. It is the formula of ``oracle_weight`` in the
-    package. The clip to [0, 1] is part of that definition; the transitions of
-    ``w*`` to 0 or 1 are counted by ``weight_class`` and ``transitions``.
+    The weight is from Theorem P1, proposal_and_methods_v3.md.
+    ``E_C``, ``E_P`` and ``C`` are ``E[e_C^2]``, ``E[e_P^2]`` and
+    ``E[e_C e_P]``, the means over the noise draws of a state (squared
+    error units). ``e_C`` and ``e_P`` are the CP and PLP forecast errors
+    against the noise-free truth. The weight is
+    ``clip((E_P - C) / max(E_C + E_P - 2C, 1e-300), 0, 1)`` (dimensionless),
+    the formula of ``oracle_weight`` in the package. The clip to [0, 1] is
+    part of that definition. ``weight_class`` and ``transitions`` count the
+    moves of ``w*`` to 0 or 1.
     """
     curvature = sq_cp + sq_plp - 2.0 * cross
     return np.clip((sq_plp - cross) / np.maximum(curvature, 1e-300), 0.0, 1.0)
@@ -2031,9 +2101,10 @@ def weight_class(w: np.ndarray) -> np.ndarray:
 def eligible(sq_cp: np.ndarray, sq_plp: np.ndarray, limit: float) -> np.ndarray:
     """Return which states are eligible for H2a(i).
 
-    A state is eligible if it starts with a run of at least two small horizons,
-    where both root-mean-square errors are at most ``limit``. The arrays have
-    shape ``(n, nH_long)`` over the long horizons in order (1, 2, 4 Lyapunov
+    A state is eligible if it starts with a run of at least two small
+    horizons. At a small horizon, both root-mean-square errors are at most
+    ``limit`` (error units). The arrays have the shape ``(n, nH_long)``
+    for ``n`` states and the long horizons in order (1, 2 and 4 Lyapunov
     times).
     """
     small = (np.sqrt(sq_cp) <= limit) & (np.sqrt(sq_plp) <= limit)
@@ -2043,9 +2114,12 @@ def eligible(sq_cp: np.ndarray, sq_plp: np.ndarray, limit: float) -> np.ndarray:
 def transitions(
     before: np.ndarray, after: np.ndarray, n_classes: int
 ) -> np.ndarray:
-    """Count states by (class before, class after).
+    """Count the states by (class before, class after).
 
-    Returns an ``(n_classes, n_classes)`` integer matrix.
+    Returns
+    -------
+    np.ndarray
+        Integer matrix, shape ``(n_classes, n_classes)``.
     """
     out = np.zeros((n_classes, n_classes), dtype=int)
     np.add.at(out, (np.asarray(before), np.asarray(after)), 1)
@@ -2053,12 +2127,13 @@ def transitions(
 
 
 def mse_change(sq_lo: np.ndarray, sq_hi: np.ndarray) -> dict:
-    """Summarize the relative change of the per-state PLP MSE between levels.
+    """Return statistics of the relative change of the PLP MSE of each state.
 
-    MSE is the mean squared error, taken at the reference horizon H_ref (M3).
-    The change is ``|mse_hi - mse_lo| / mse_lo`` where ``mse_lo > 0``; states
-    with ``mse_lo = 0`` are counted and left out. The function reports the
-    median, the mean, the 0.9 and 0.99 quantiles, and the counts.
+    MSE is the mean squared error at the reference horizon H_ref. The change
+    between two levels is ``|mse_hi - mse_lo| / mse_lo`` (dimensionless),
+    where ``mse_lo > 0``. The function counts the states with
+    ``mse_lo = 0`` and leaves them out. It reports the median, the mean, the
+    0.9 and 0.99 quantiles, and the counts.
     """
     defined = sq_lo > 0
     with np.errstate(all="ignore"):
@@ -2087,15 +2162,19 @@ def group_report(
     limit: float,
     ref: int = REFERENCE_LEVEL,
 ) -> dict:
-    """Return everything Part A reports for one group of segments.
+    """Return the probe report of one group of segments.
 
-    A group is the set of segments that supply the PLP inputs of one QoI. The
-    result has these entries: ``doublings`` (``doubling_stats`` for each
-    ``k -> 2k``), ``chi2``, ``p1``, ``mse_href`` (``mse_change`` per doubling
-    over the concatenated states), ``w_star`` and ``eligibility`` (transition
-    matrices per doubling, over the states of the group), the sizes, and
-    ``tail_ratio`` (``r_A`` of rule R; ``None`` unless the levels 30, 60 and 120
-    are all present).
+    A group is the set of segments that supply the PLP inputs of one QoI.
+    The result has these entries:
+
+    * ``doublings``: ``doubling_stats`` for each ``k -> 2k``.
+    * ``chi2`` and ``p1`` (the prefix check).
+    * ``mse_href``: ``mse_change`` for each doubling, over the joined states.
+    * ``w_star`` and ``eligibility``: transition matrices for each doubling,
+      over the states of the group.
+    * the sizes.
+    * ``tail_ratio``: ``r_A``, or None if one of the levels 30, 60 and 120
+      is absent.
     """
     pairs = [(a, b) for a, b in zip(levels, levels[1:]) if b == 2 * a]
     out: dict = {
@@ -2156,10 +2235,10 @@ def pooled_summary(
 ) -> tuple[dict, dict]:
     """Return the pooled ``lm_summary`` and the ``LM_COUNTS`` sums at one level.
 
-    ``lm_summary`` is ``lpcstudy.estimation.lm_summary``. It is passed in, so
-    that this tool imports no jax at module level. The residual, accepted and
-    late arrays are flattened and joined in the order given, as
-    ``pipeline._lm_arrays`` does.
+    ``lm_summary`` is ``lpcstudy.estimation.lm_summary``. It is an argument,
+    so that this tool imports no jax at module level. The function flattens
+    the residual, accepted and late arrays and joins them in the given order,
+    as ``pipeline._lm_arrays`` does.
     """
     first = segments[0]
     joined = [
@@ -2180,17 +2259,19 @@ def compare_p0(
     summary: Mapping,
     counts: Mapping,
 ) -> list[str]:
-    """Check P0: the probe's pooled summary and counts equal the stored ones.
+    """Return the mismatches of the reproduction check.
 
-    The comparison is exact. ``None`` equals ``None``, and floats are compared
-    with ``==`` because the same arrays go through the same code, so they must
-    agree bit for bit. Keys of the stored ``lm`` block that the summary lacks
-    (``by_kind``) are ignored; every key of the summary must match.
+    The pooled summary and the counts of the probe must equal the stored
+    ones. The comparison is exact. None equals None. Floats are compared
+    with ``==``, because the same arrays go through the same code, so they
+    must agree bit for bit. The function ignores keys of the stored ``lm``
+    block that the summary does not have (``by_kind``). Each key of the
+    summary must match.
 
     Returns
     -------
     list[str]
-        One message per mismatch (empty when P0 holds).
+        One message for each mismatch, empty if the check passes.
     """
     bad = [
         f"lm.{k}: stored {stored_lm.get(k)!r}, probe {v!r}"
@@ -2205,18 +2286,17 @@ def compare_p0(
     return bad
 
 
-# -----------------------------------------------------------------------------
-# Part A: the probe (capture; imports lpcstudy and jax lazily)
-# -----------------------------------------------------------------------------
+# The probe run. Its functions import lpcstudy and jax only when called.
 def thread_environment(env: Mapping[str, str]) -> dict[str, str]:
     """Return the environment of a probe run.
 
     It is the same as in ``tools/run_preset.sh`` for ``LPC_THREADS``.
     ``LPC_THREADS`` (1 to 99, default 4) sets the OpenMP, MKL and OpenBLAS
     thread counts and the XLA CPU pools (``PJRT_NPROC`` and ``NPROC``). The
-    device is the CPU and memory preallocation is off. P0 needs the arm's own
-    thread count (8 at pilot size), because a different count can change the
-    result by round-off, so the probe must not default to another.
+    device is the CPU, and memory preallocation is off. The reproduction
+    check needs the thread count of the arm (8 at pilot size). A different
+    count can change the result by round-off, so the probe must not use a
+    different default.
 
     Raises
     ------
@@ -2240,8 +2320,8 @@ def thread_environment(env: Mapping[str, str]) -> dict[str, str]:
 def running_presets(run: Callable = subprocess.run) -> list[str]:
     """Return the command lines of active ``lpcstudy --preset`` runs.
 
-    It uses ``pgrep -fa``. It fails closed: if ``pgrep`` itself fails, the
-    function raises instead of guessing that no run is active.
+    The function uses ``pgrep -fa``. It fails closed: if ``pgrep`` fails,
+    the function raises an error. It does not assume that no run is active.
 
     Raises
     ------
@@ -2266,9 +2346,12 @@ def refuse_reason(
 ) -> str | None:
     """Return why a probe request is refused, or ``None`` if it is allowed.
 
-    The reasons are: an argument naming the sealed run, a seed id that is not a
-    registered ``DEV-n`` id, a preset other than smoke and pilot, and
-    ``--steps`` that are not 15 and its doublings including 30.
+    The reasons are:
+
+    * an argument that names the sealed run.
+    * a seed id that is not a registered ``DEV-n`` id.
+    * a preset other than smoke and pilot.
+    * ``--steps`` that are not 15 and its doublings, with 30 among them.
     """
     if any("confirmatory" in a.lower() for a in argv):
         return (
@@ -2291,39 +2374,42 @@ def refuse_reason(
     return None
 
 
+# Environment variables that must be equal in the probe and in the arms.
 PRECONDITION_ENV = (
     "LPC_THREADS",
     *THREAD_VARIABLES,
     "XLA_FLAGS",
     "JAX_PLATFORMS",
 )
+# Packages whose versions must be equal in the probe and in the arms.
 PRECONDITION_PACKAGES = ("jax", "jaxlib")
 
 
 def current_commit() -> str | None:
     """Return the git commit hash of this tool's repository, or ``None``.
 
-    ``None`` means git failed. The value is read through
-    ``lpcstudy.provenance.git_state``, the reader that fills the arms'
-    ``commit`` and ``dirty`` fields (WU-0004a R5), so the probe and the arms use
-    one definition. The import is inside the function, like the other
-    ``lpcstudy`` imports of this tool that need jax.
+    None means that git failed. The value comes from
+    ``lpcstudy.provenance.git_state``, the reader that fills the ``commit``
+    and ``dirty`` fields of the arms. Thus the probe and the arms use one
+    definition.
     """
+    # Import here, as the other lpcstudy imports of this tool that need jax.
     from lpcstudy.provenance import git_state
 
     return git_state(ROOT)[0]
 
 
 def git_dirty() -> bool | None:
-    """Return whether this repository is dirty, or ``None`` if git fails.
+    """Return True if this repository is dirty, or None if git fails.
 
-    "Dirty" is defined by ``provenance.git_state`` (see its docstring for the
-    hiding routes it closes and its one accepted limitation). It counts
-    modified, staged and untracked files (``runs/`` is ignored by the tree's
-    ``.gitignore``) and tracked files hidden by the skip-worktree or
-    assume-unchanged bit. In an ordinary checkout the value equals the former
-    ``bool(git status --porcelain)`` of this function (WU-0004a R5).
+    ``provenance.git_state`` defines "dirty". Its docstring gives the ways
+    to hide a change that it detects, and its one accepted limit. It counts
+    modified, staged and untracked files, and tracked files that the
+    skip-worktree or assume-unchanged bit hides. The ``.gitignore`` of the
+    tree ignores ``runs/``. In an ordinary checkout, the value is equal to
+    ``bool(git status --porcelain)``.
     """
+    # Import here, as the other lpcstudy imports of this tool that need jax.
     from lpcstudy.provenance import git_state
 
     return git_state(ROOT)[1]
@@ -2335,17 +2421,21 @@ def precondition_mismatches(
     versions: Mapping[str, str | None],
     commit: str | None,
 ) -> list[str]:
-    """Return where an arm's recorded run differs from this process (M6).
+    """Return the differences between the recorded run of an arm and this one.
 
-    P0 is exact only for the same commit, host, ``LPC_THREADS``, ``XLA_FLAGS``
-    and jax and jaxlib versions (a different batch shape or thread pool changes
-    the result by round-off, E1(a)). The probe therefore refuses to spend hours
-    on an arm it cannot reproduce. This function compares ``provenance.commit``
-    with ``commit`` (and requires ``dirty`` to be false), ``provenance.env`` for
-    the names in ``PRECONDITION_ENV`` (a name that was not recorded is a
-    mismatch), and the versions of ``PRECONDITION_PACKAGES``. The host is not
-    compared here; ``compare`` checks the CPU model of every arm in
-    ``pairing_problems``.
+    The reproduction check is exact only for the same commit, host,
+    ``LPC_THREADS``, ``XLA_FLAGS``, and jax and jaxlib versions. A different
+    batch shape or thread pool changes the result by round-off. Thus the
+    probe refuses to spend hours on an arm that it cannot reproduce. The
+    function compares:
+
+    * ``provenance.commit`` with ``commit``, and ``dirty`` must be False.
+    * ``provenance.env`` for the names in ``PRECONDITION_ENV``. A name that
+      was not recorded is a mismatch.
+    * the versions of ``PRECONDITION_PACKAGES``.
+
+    It does not compare the host. ``compare`` checks the CPU model of each
+    arm in ``pairing_problems``.
     """
     stored = provenance.get("env")
     if not isinstance(stored, Mapping):
@@ -2379,8 +2469,9 @@ def precondition_mismatches(
 def arm_facts(arm: Mapping) -> dict:
     """Return what an arm recorded about its run.
 
-    The facts are the seed id, preset, commit, whether the tree was dirty, the
-    CPU model, ``LPC_THREADS``, ``XLA_FLAGS`` and the jax and jaxlib versions.
+    The facts are the seed id, the preset, the commit, the dirty flag of the
+    tree, the CPU model, ``LPC_THREADS``, ``XLA_FLAGS``, and the jax and
+    jaxlib versions.
     """
     prov = arm.get("provenance") or {}
     env = prov.get("env") or {}
@@ -2400,15 +2491,15 @@ def arm_facts(arm: Mapping) -> dict:
 
 
 def pairing_problems(arms: Mapping[int, Mapping]) -> list[str]:
-    """Return why the arms are not a paired set (F4, M6).
+    """Return the reasons why the arms are not a paired set.
 
-    While any problem is listed, the comparison halts and no part can be class
+    If the list is not empty, the comparison halts and no part can be class
     N. The seed id, the preset, the commit, the CPU model, ``LPC_THREADS``,
-    ``XLA_FLAGS`` and the jax and jaxlib versions must be the same in every arm.
-    Every arm must have been run from a clean tree (``dirty`` false) and must
-    have recorded its provenance. C0 only sees leaves that cannot read PLP
-    output, so a change of the PLP path between arms would pass C0 unnoticed;
-    this check catches it.
+    ``XLA_FLAGS``, and the jax and jaxlib versions must be the same in each
+    arm. Each arm must come from a clean tree (``dirty`` False) and must
+    have recorded its provenance. The pairing check sees only the leaves
+    that cannot read a PLP output. Thus it cannot see a change of the PLP
+    code path between arms, but this function can.
     """
     facts = {k: arm_facts(a) for k, a in arms.items()}
     out = [
@@ -2443,7 +2534,7 @@ def pairing_problems(arms: Mapping[int, Mapping]) -> list[str]:
 def arm_identity(arm: Mapping) -> dict:
     """Return the start and end time recorded in an arm's results.
 
-    They tell which run of the arm a P0 check was made against.
+    They identify the run of the arm that a reproduction check used.
     """
     prov = arm.get("provenance") or {}
     return {"start_utc": prov.get("start_utc"), "end_utc": prov.get("end_utc")}
@@ -2459,7 +2550,8 @@ def probe_provenance(
 ) -> dict:
     """Return the provenance block of a probe file.
 
-    It records what ``probe_problems`` later checks against the arms.
+    It records the facts that ``probe_problems`` later compares with the
+    arms.
     """
     return {
         "commit": commit,
@@ -2472,7 +2564,8 @@ def probe_provenance(
 
 
 def cpu_model() -> str | None:
-    """Return the CPU model as ``provenance.cpu_record`` has it, or ``None``."""
+    """Return the CPU model from ``provenance.cpu_record``, or None."""
+    # Import here, as the other lpcstudy imports of this tool that need jax.
     from lpcstudy.provenance import cpu_record
 
     return cpu_record().get("model")
@@ -2488,8 +2581,9 @@ def probe_header(
 ) -> dict:
     """Return the top of a probe file.
 
-    It holds the schema, label, preset, seed id, levels, horizons, environment
-    and provenance, plus empty ``systems`` and ``halt`` entries to fill in.
+    It holds the schema, label, preset, seed id, levels, horizons,
+    environment and provenance. It also has empty ``systems`` and ``halt``
+    entries, which the probe fills.
     """
     return {
         "schema": "lpcstudy.lm-probe/1",
@@ -2506,17 +2600,18 @@ def probe_header(
 
 
 def probe_problems(probe: Mapping, arms: Mapping[int, Mapping]) -> list[str]:
-    """Return why a Part A file cannot supply ``r_A`` for these arms.
+    """Return the reasons why a probe file cannot give ``r_A`` for these arms.
 
-    The list is empty if it can. The file must come from the same preset, seed
-    id, commit, clean tree, CPU model, ``LPC_THREADS``, ``XLA_FLAGS`` and jax
-    and jaxlib versions as the arms. It must have probed the levels 30, 60 and
-    120. It must hold an exact P0 (an entry with no mismatch) for every arm and
-    every system it covers; a probe run without ``--results`` has none and is
-    not accepted. The P0 entry of an arm records the start and end time of the
-    results file it was checked against (``arm_identity``), and these must be
-    this arm's, so a probe that is exact against other directories at the same
-    commit is not accepted.
+    The list is empty if the file can. The file must have the same preset,
+    seed id, commit, clean tree, CPU model, ``LPC_THREADS``, ``XLA_FLAGS``,
+    and jax and jaxlib versions as the arms. It must cover the levels 30,
+    60 and 120. For each arm and each system in it, it must have a passed
+    reproduction check (an entry with no mismatch). A probe without
+    ``--results`` has no such entry, so the function does not accept it.
+    The entry of an arm records the start and end time of the results file
+    that it used (``arm_identity``). These must be the times of this arm.
+    Thus a probe that passes against other directories at the same commit
+    is not accepted.
     """
     out: list[str] = []
     facts = {k: arm_facts(a) for k, a in arms.items()}
@@ -2587,15 +2682,17 @@ def probe_problems(probe: Mapping, arms: Mapping[int, Mapping]) -> list[str]:
 def derive_estimator(estimator, steps: int):
     """Return the estimator with ``steps`` Levenberg-Marquardt iterations.
 
-    The returned copy has no cached compiled program. ``StateEstimator._fn`` is
-    an init field and ``dataclasses.replace`` copies it. Once the source
-    estimator has been called, a plain ``replace(estimator, refine_steps=k)``
-    would therefore keep running the cached program of the source's own
-    iteration count, and the doubling would read zero. Passing ``_fn=None``
-    rebuilds the program for ``steps`` (the network object is shared). The
-    library should harden this (``field(init=False)``, a later unit); this tool
-    does not change it.
+    The copy has no cached compiled program. ``StateEstimator._fn`` is an
+    init field, and ``dataclasses.replace`` copies it. After a call of the
+    source estimator, a plain ``replace(estimator, refine_steps=k)`` thus
+    continues to run the cached program of the source iteration count.
+    Then the change of the doubling is zero. ``_fn=None`` rebuilds the
+    program for ``steps``, and the copy shares the network object. A change
+    of the library to ``field(init=False)`` would remove this hazard. This
+    tool does not change the library.
     """
+    # Import the module here. The import at the top takes only asdict,
+    # dataclass and field from it.
     import dataclasses
 
     return dataclasses.replace(estimator, refine_steps=steps, _fn=None)
@@ -2606,10 +2703,10 @@ def chunk_rows(
 ) -> list[np.ndarray]:
     """Return the row chunks of ``ensemble_moments`` and ``evaluation_draws``.
 
-    Each chunk has ``max(1, chunk_traj // n_draws)`` states. At pilot size (M =
-    200 draws) that is 30 states: 600 = 20 x 30, 300 = 10 x 30 and 500 = 16 x 30
-    + 20. P0 needs these exact shapes, because a different batch shape changes
-    the result by up to 3e-9 (E1(a)).
+    Each chunk has ``max(1, chunk_traj // n_draws)`` states. At pilot size
+    (200 draws), that is 30 states: 600 = 20 x 30, 300 = 10 x 30 and
+    500 = 16 x 30 + 20. The reproduction check needs these exact shapes,
+    because a different batch shape changes the result by up to 3e-9.
     """
     per_chunk = max(1, chunk_traj // n_draws)
     return [
@@ -2621,10 +2718,10 @@ def chunk_rows(
 class Recorder:
     """Wrap an estimator to keep the replacement flags of each call.
 
-    ``forecast_draws`` calls only ``estimate_counted`` and reduces the flags to
-    per-state counts. The probe needs the per-estimate flags, because the
-    exclusion of replaced estimates is per estimate (M3), so it records them
-    here.
+    ``forecast_draws`` calls only ``estimate_counted``, and it reduces the
+    flags to counts for each state. The probe leaves out each replaced
+    estimate, so it needs the flag of each estimate. This class records
+    them.
     """
 
     def __init__(self, inner) -> None:
@@ -2633,7 +2730,10 @@ class Recorder:
         self.flags: list[np.ndarray] = []
 
     def estimate_counted(self, inputs):
-        """Call the inner estimator and keep the OR of its two flags."""
+        """Return the inner estimator output, and keep the OR of its flags.
+
+        The two flags are the third and fourth outputs.
+        """
         out = self.inner.estimate_counted(inputs)
         self.flags.append(np.asarray(out[2]) | np.asarray(out[3]))
         return out
@@ -2641,7 +2741,21 @@ class Recorder:
 
 @dataclass(frozen=True)
 class Spec:
-    """A segment to probe: where its inputs come from."""
+    """Hold the source of the inputs of one segment to probe.
+
+    Attributes
+    ----------
+    cell, kind, split : str
+        Cell id, kind of noise draws, and data split.
+    rho : float
+        Noise level (fraction of sigma_x).
+    rows : slice
+        States of the split that the segment uses.
+    n_draws : int
+        Number of noise draws of each state.
+    core : bool
+        True for the core cell.
+    """
 
     cell: str
     kind: str
@@ -2658,12 +2772,13 @@ class Spec:
 
 
 def segment_specs(cfg) -> list[Spec]:
-    """Return the segments of one system (M4).
+    """Return the segments of one system.
 
-    They are the core cell (all splits, oracle and eval draws) and, for every
-    noise-sweep cell at a noise level other than the core's, the test rows 0 to
-    ``n_test_sweep - 1``.
+    The segments are the core cell (all splits, oracle and eval draws), and
+    the test rows 0 to ``n_test_sweep - 1`` of each noise-sweep cell at a
+    noise level other than that of the core cell.
     """
+    # Import here, as the other lpcstudy imports of this tool that need jax.
     from lpcstudy.data import SPLITS
     from lpcstudy.pipeline import cell_id
 
@@ -2709,9 +2824,10 @@ def segment_specs(cfg) -> list[Spec]:
 
 
 def groups_of(specs: Sequence[Spec], cfg) -> dict[str, list[tuple[str, slice]]]:
-    """Return the segments that feed each QoI (M4).
+    """Return the segments that feed each QoI.
 
-    For each group the value is a list of ``(segment name, row slice)`` pairs.
+    For each group, the value is a list of ``(segment name, row slice)``
+    pairs. The group "all" has every segment.
     """
     core_test = next(
         s for s in specs if s.core and s.kind == "oracle" and s.split == "test"
@@ -2743,20 +2859,23 @@ def capture_segment(
     ref_horizon: int,
     chunk_traj: int = CHUNK_TRAJ,
 ) -> Segment:
-    """Estimate one segment at every level, as the pipeline does.
+    """Return one segment estimated at each level, as the pipeline does.
 
-    The estimates go through ``forecast_draws`` in the pipeline's chunks.
-    ``estimators`` maps each level to the estimator of ``setup`` rebuilt for it
-    (``derive_estimator``); the compiled programs are kept across the segments
-    of one noise level. The path and amplification caches of ``setup`` are
-    shared, because they do not depend on the estimator.
+    The estimates go through ``forecast_draws`` in the chunks of the
+    pipeline. ``estimators`` maps each level to the estimator of ``setup``
+    rebuilt for it (``derive_estimator``). The compiled programs stay for
+    all segments of one noise level. The segment shares the path and
+    amplification caches of ``setup``, because they do not depend on the
+    estimator.
 
     Raises
     ------
     RuntimeError
-        If the CP errors change with the iteration count. They must not, because
-        CP does not use the PLP estimator; a change would be a defect.
+        If the CP errors change with the iteration count. CP does not use
+        the PLP estimator, so a change is a defect.
     """
+    # Import here, as the other lpcstudy imports of this tool that need jax.
+    # The import at the top takes only asdict, dataclass and field.
     import dataclasses
     from lpcstudy.ensemble import DRAW_COLUMN, forecast_draws
 
@@ -2870,12 +2989,12 @@ def p0_report(
     lm_summary: Callable,
     identity: Mapping | None = None,
 ) -> dict:
-    """Check P0 at one arm.
+    """Return the entry of the reproduction check at one arm.
 
-    For each cell and kind, the probe's pooled summary is compared with the
-    stored one. ``identity`` (``arm_identity`` of the stored results) is
-    recorded in the entry, so ``compare`` can tell which run of the arm the
-    check was made against.
+    For each cell and kind, the function compares the pooled summary of the
+    probe with the stored one. The entry records ``identity``
+    (``arm_identity`` of the stored results). Thus ``compare`` can identify
+    the run of the arm that the check used.
     """
     out: dict = {
         "arm": arm,
@@ -2912,10 +3031,10 @@ def p0_report(
 
 
 def run_probe(args: argparse.Namespace) -> int:
-    """Run the ``probe`` subcommand (see the module docstring).
+    """Run the ``probe`` subcommand and return its exit code.
 
-    Returns the exit code: 0 for no finding, 1 for a halting finding, 64 for a
-    refusal and 75 if the GPU lock is held.
+    See the module docstring. The exit code is 0 for no finding, 1 for a
+    halting finding, 64 for a refusal, and 75 if the GPU lock is held.
     """
     reason = refuse_reason(args.preset, args.seed_id, args.steps, args.argv)
     if reason is not None:
@@ -2935,7 +3054,7 @@ def run_probe(args: argparse.Namespace) -> int:
         )
         return EXIT_REFUSED
     lock_path = Path(os.environ.get("LPC_GPU_LOCK", "/tmp/lpcstudy-gpu.lock"))
-    handle = open(lock_path, "a")  # held until the process ends
+    handle = open(lock_path, "a")  # the lock stays until the process ends
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -2948,9 +3067,10 @@ def run_probe(args: argparse.Namespace) -> int:
         return EXIT_BUSY
     if any(
         os.environ.get(k) != v for k, v in env.items()
-    ):  # BLAS reads its threads at import
+    ):  # BLAS reads its thread count at import, so start the process again
         os.environ.update(env)
         os.execv(sys.executable, [sys.executable, *sys.argv])
+    # Import here: jax starts with these imports, after the thread setup.
     from lpcstudy.estimation import gof_threshold, lm_summary
     from lpcstudy.ensemble import AnalogLibrary
     from lpcstudy.pipeline import Study
@@ -3108,11 +3228,9 @@ def run_probe(args: argparse.Namespace) -> int:
     return 1 if report["halt"] else 0
 
 
-# -----------------------------------------------------------------------------
-# Command line
-# -----------------------------------------------------------------------------
+# Command line.
 def build_parser() -> argparse.ArgumentParser:
-    """Return the command-line parser (abbreviations are switched off)."""
+    """Return the command-line parser, with abbreviations switched off."""
     parser = argparse.ArgumentParser(
         description=(
             "Levenberg-Marquardt iteration-doubling study of the PLP "
@@ -3156,7 +3274,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run_compare(args: argparse.Namespace) -> int:
-    """Run the ``compare`` subcommand and return its exit code."""
+    """Run the ``compare`` subcommand and return its exit code.
+
+    The exit code is 0 for no finding, 1 for a halting finding, and 2 for a
+    usage error or an input that is not readable.
+    """
     if not 2 <= len(args.runs) <= 3:
         print("compare needs RUN15 RUN30 [RUN60]", file=sys.stderr)
         return 2
@@ -3180,9 +3302,11 @@ def run_compare(args: argparse.Namespace) -> int:
 
 
 def run_identical(args: argparse.Namespace) -> int:
-    """Run the ``identical`` subcommand (K3).
+    """Run the ``identical`` subcommand and return its exit code.
 
-    Returns 0 if the two files differ in no compared leaf.
+    This is the neutrality check. The exit code is 0 if the two files
+    differ in no compared leaf, 1 if they differ, and 2 if a file is not
+    readable.
     """
     try:
         a = json.loads(find_results(args.a).read_text())

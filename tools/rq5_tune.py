@@ -1,15 +1,33 @@
 #!/usr/bin/env python3
-"""NGRC tuning on DEV-1 (RQ5-10, AM-17 to AM-20). CPU only.
+"""Tune the NGRC benchmark forecaster on seed DEV-1, on the CPU only.
 
-DEVELOPMENT tool: every record carries ``DEVELOPMENT (DEV-1)``. Stages, each
-resumable from files under ``--out/<tag>/``::
+The next-generation reservoir computer (NGRC) is the benchmark forecaster
+of test T5a (see docs/agent/notes/rq5/plan-t5a.md). An NGRC *structure* is
+a tuple (k, s, m, basis, odd_only): ``k`` taps spaced ``s`` steps apart,
+polynomial features up to degree ``m`` in a monomial or Chebyshev basis,
+and optionally the odd features only. The ridge parameter alpha
+(dimensionless) completes a *pair* (structure, alpha). A *cell* is a pair
+(noise level as a fraction of sigma_x, library size). The core cell is
+(1 %, 10^4). The selection loss and the grids are in ``lpcstudy.rq5.tuning``
+and in docs/agent/notes/rq5/rq5-10-ngrc-tuning.md.
 
-    data    build and save the cell data (contexts built on CPU)
-    stage1  structure and alpha search on the core cell, edge rule, B1 to B3
-    stage2  the seven sweep cells (top 10 structures of stage 1)
-    b4      the [G] reference-mode check
+This is a development tool. Every record carries the label
+``DEVELOPMENT (DEV-1)``. Each stage writes its files under
+``--out/<tag>/`` and skips the work that is already there:
 
-Tags: ``lorenz63``, ``rossler``, ``chua``, ``hyper7``, ``hyper10``.
+* ``data``: build and save the data of each cell. The contexts are built
+  on the CPU.
+* ``stage1``: search the structures and alphas on the core cell, extend
+  the grid once at an edge (the *edge rule*), and run the benchmark checks
+  B1 to B3 of plan-t5a.md, section 2.
+* ``stage2``: search the seven sweep cells over the 10 best structures of
+  stage 1.
+
+The tags are ``lorenz63``, ``rossler``, ``chua``, ``hyper7`` and
+``hyper10``. The tag ``b4`` runs only the check B4: a reproduction of the
+reference mode of Gauthier et al. (2021) on noise-free Lorenz-63.
+Exit codes: 0 on success, ``EXIT_REFUSED`` if the seed guard refuses.
+
 Usage::
 
     LPC_THREADS=4 nohup python tools/rq5_tune.py --tag lorenz63 \\
@@ -40,9 +58,13 @@ from lpcstudy.rq5 import tuning  # noqa: E402
 from lpcstudy.rq5.guard import EXIT_REFUSED, RQ5Refusal, resolve_seed  # noqa: E402
 from lpcstudy.seeds import SeedRefusal, with_seed  # noqa: E402
 
+# Development label of every record.
 LABEL = "DEVELOPMENT (DEV-1): exploratory, not a hypothesis test; provisional thresholds"
+# The only seed of the tuning.
 SEED_ID = "DEV-1"
 LOG = logging.getLogger("rq5_tune")
+# System, configuration preset and embedding dimension D of each tag. None
+# gives the default dimension of Study.context.
 TAGS = {
     "lorenz63": ("lorenz63", "phasej", None),
     "rossler": ("rossler", "phasej", None),
@@ -50,12 +72,25 @@ TAGS = {
     "hyper7": ("rossler_hyper", "full", 7),
     "hyper10": ("rossler_hyper", "rq5hd", 10),
 }
+# Core cell: noise level (fraction of sigma_x) and library size.
 CORE = (0.01, 10_000)
+# Value of alpha that the edge rule adds below or above the alpha grid
+# (dimensionless).
 EXT_ALPHA = {"low": 1e-13, "high": 10.0}
 
 
 def cells(config: StudyConfig) -> dict[str, tuple[float, int]]:
-    """Return the core cell and the seven sweep cells."""
+    """Return the core cell and the seven sweep cells.
+
+    The sweep cells change one coordinate of the core cell: the noise level
+    (names ``rho*``) or the library size (names ``n*``).
+
+    Returns
+    -------
+    dict[str, tuple[float, int]]
+        The noise level (fraction of sigma_x) and the library size of each
+        cell, by cell name.
+    """
     out = {"core": CORE}
     for noise in config.noise_levels:
         if noise != CORE[0]:
@@ -67,14 +102,27 @@ def cells(config: StudyConfig) -> dict[str, tuple[float, int]]:
 
 
 def dump(path: Path, record: object) -> None:
-    """Write a JSON record."""
+    """Write a JSON record. Values that JSON cannot encode become floats."""
     path.write_text(json.dumps(record, indent=1, default=float))
 
 
 def stage_data(
     study: Study, system: str, dim: int, out: Path, config: StudyConfig
 ) -> None:
-    """Build and save the data of every cell."""
+    """Build and save the data of every cell that has no data file yet.
+
+    Parameters
+    ----------
+    study : Study
+        Study on the configuration of DEV-1.
+    system : str
+        System name.
+    dim : int
+        Embedding dimension ``D``, or None for the default dimension of
+        ``Study.context``.
+    out, config : Path, StudyConfig
+        Output folder of the tag, and the configuration of the cells.
+    """
     for name, (noise, size) in cells(config).items():
         target = out / f"data-{name}.npz"
         if target.exists():
@@ -90,7 +138,19 @@ def extend(
     data: tuning.TuneData, rows: list[dict], chosen: dict, system: str,
     workers: int, log: Path,
 ) -> tuple[list[dict], list[int], list[int], list[float], dict]:
-    """Apply the edge rule once. Returns rows, the new edges and a record."""
+    """Apply the edge rule once to the stage 1 selection.
+
+    For each axis where ``chosen`` is at a grid edge, the rule adds one
+    value: alpha 1e-13 or 10, k one lower or one higher, or m one lower or
+    four higher. A k or m value below 1 is not added and is recorded as
+    None. The rule then searches the new values.
+
+    Returns
+    -------
+    tuple
+        The rows with the new rows appended, the extended grids of k, m
+        and alpha (sorted), and a record of the edges and the added values.
+    """
     ks, ms, alphas = list(tuning.K_GRID), list(tuning.M_GRID), list(tuning.ALPHA_GRID)
     edges = tuning.edge_axes(chosen)
     record = {"edges_before": edges, "extended": {}}
@@ -128,7 +188,18 @@ def extend(
 
 
 def stage1(tag: str, system: str, out: Path, workers: int, screen: int, promote: int) -> None:
-    """Search the core cell, apply the edge rule once, run B1 to B3."""
+    """Search the core cell, apply the edge rule, and run checks B1 to B3.
+
+    The stage does nothing if ``stage1.json`` exists. Otherwise it writes
+    the selection, the checks and the 10 best structures to that file.
+    ``screen`` is the number of screen origins, and ``promote`` is the
+    number of pairs that are scored in full.
+
+    Raises
+    ------
+    ValueError
+        If no pair is admissible (``tuning.select``).
+    """
     done = out / "stage1.json"
     if done.exists():
         return
@@ -176,7 +247,17 @@ def stage1(tag: str, system: str, out: Path, workers: int, screen: int, promote:
 def stage2(
     tag: str, system: str, out: Path, workers: int, config: StudyConfig, promote: int
 ) -> None:
-    """Search the sweep cells over the top 10 structures of stage 1."""
+    """Search the sweep cells over the 10 best structures of stage 1.
+
+    If no pair is admissible, the stage scores three times more pairs in
+    full and tries again. If the selection is at an alpha edge, the stage
+    adds one alpha value once. It skips a cell that has a result file.
+
+    Raises
+    ------
+    ValueError
+        If no pair is admissible after all pairs are scored in full.
+    """
     top = json.loads((out / "stage1.json").read_text())["top10"]
     structs = [tuning.config_of(r) for r in top]
     for name in cells(config):
@@ -218,7 +299,7 @@ def stage2(
 
 
 def main() -> int:
-    """Entry point."""
+    """Run the stages of one tag and return the exit code."""
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--tag", required=True, choices=sorted(TAGS) + ["b4"])
     parser.add_argument("--stages", default="data,stage1,stage2")

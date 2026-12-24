@@ -1,17 +1,20 @@
-"""Tests for ``lpcstudy.pipeline``, the assembly line of the study.
+"""Tests of ``lpcstudy.pipeline``, the assembly line of the study.
 
 The pipeline builds forecast cells, fits the rules that choose the blending
-weight, scores them, and records every clip, replacement and fallback in a
-"handling" block. These tests check three things.
+weight, scores them, and records each clip, replacement and fallback in a
+"handling" block. These tests check three things:
 
-* The score of a rule (its regret, the excess error over the best weight).
+* The score of a rule (its *regret*, the excess error over the best weight
+  w*).
 * The rule that chooses the number of regimes K.
-* The bookkeeping: counters, stacking of arrays from several cells, and the
-  handling record, all against small hand-built inputs whose answers can be
-  worked out on paper.
+* The bookkeeping: counters, the stacking of arrays from several cells, and
+  the handling record.
 
-Heavy parts (network training, forecasting) are replaced by stubs, so every
-test runs in well under 5 seconds.
+The references are brute-force minimizations and small hand-built inputs
+whose answers can be worked out on paper. Each test states its tolerance.
+Most comparisons are exact, because the outputs are integers or bit-identical
+floats. Stubs replace the heavy parts (network training, forecasting), so
+each test runs in well under 5 seconds.
 """
 
 from __future__ import annotations
@@ -37,25 +40,25 @@ from unit_helpers import moments_from_triples, realizable_triples
 def test_score_rules_regret_exact() -> None:
     """``score_rules`` reports the exact regret: A* is 0, A0 is E_C - V(w*).
 
-    Regret is the extra error a rule has compared with the best weight w*.
+    Regret is the extra error of a rule over the best weight w*.
 
-    Reference: brute force. For A0 (w = 1) the excess at each
-    (state, horizon) is E_C minus the minimum over ``np.linspace(0, 1,
-    10_000)`` of V, with V evaluated directly from the moment triple. The
-    reference regret per horizon is the mean over the 7 states (each appears
-    E = 2 times). The 210 manufactured triples fill a 7 x 30 array (horizons
-    1..30 = the reference horizon of the default configuration). They have u
-    in (-5, 0) or [0, 0.9], so |1 - w*| >= 0.1 holds; this is asserted as a
-    precondition on the w* the code returns. Half of the triples have u < 0
-    (clipped).
+    Reference: brute force. For A0 (w = 1), the excess at each (state,
+    horizon) is E_C minus the minimum of V over ``np.linspace(0, 1,
+    10_000)``. V is evaluated directly from the moment triple. The reference
+    regret of each horizon is the mean over the 7 states (each appears E = 2
+    times). The 210 manufactured triples fill a 7 x 30 array (horizons 1..30
+    = the reference horizon of the default configuration). They have u in
+    (-5, 0) or [0, 0.9], so |1 - w*| >= 0.1 holds. The test asserts this as
+    a precondition on the w* that the code returns. Half of the triples have
+    u < 0 (clipped).
 
-    Tolerances: the A* regret is ``== 0.0`` exactly (w equals the same clip of
-    the same u, so both squares are bit-identical). The A0 regret uses
-    ``rtol=1e-6`` (the grid argument of
+    Tolerances: the A* regret is ``== 0.0`` exactly (w equals the same clip
+    of the same u, so both squares are bit-identical). The A0 regret uses
+    ``rtol=1e-6``, from the grid argument of
     ``test_excess_mse_matches_grid_minimum``: relative bias at most 2.5e-7 at
-    distance 0.1, round-off about 1e-12). The old c (w - w*)^2 mean must be
-    smaller than the exact A0 regret by more than 1e-3 relative (this detects
-    DEF-0002).
+    distance 0.1, round-off about 1e-12. The mean of the clipped-weight form
+    c (w - w*)^2 must be smaller than the exact A0 regret by more than 1e-3
+    relative. Thus the test detects a return of that wrong form.
     """
     rng = np.random.default_rng(77)
     t = realizable_triples(rng, 105, 105, 0, inside=(0.0, 0.9))
@@ -132,19 +135,20 @@ HAND_VECTORS = (
 
 
 def test_k_rule_hand_vectors() -> None:
-    """The K rule returns the hand-expected K on six fixed excess-vs-K vectors.
+    """The K rule returns the hand-expected K on six fixed excess vectors.
 
-    The rule (M2 §M7) picks the smallest number of regimes K whose excess
-    error is within 5% of the best.
+    The rule picks the smallest number of regimes K whose excess error is
+    within 5% of the best. See Methods v2, section M7 (allocation rules), in
+    docs/study/methods_experimental_procedures_v2.md.
 
-    Reference: hand computation, written beside each vector: the smallest K in
-    (2, 3, 4, 5, 6, 8) with excess_K <= 1.05 * min. Vector 5 (min 1.0) has
-    1.05 exactly at the edge: in float64 ``1.0 + 0.05 == 1.05``, so K = 3 is
-    inside (the subtraction form ``x - m <= 0.05 m`` would give 5, because
-    1.05 - 1.0 = 0.05000000000000004). The last vector replaces 1.05 by
+    Reference: hand computation, written beside each vector: the smallest K
+    in (2, 3, 4, 5, 6, 8) with excess_K <= 1.05 * min. Vector 5 (min 1.0) has
+    1.05 exactly at the edge. In float64 ``1.0 + 0.05 == 1.05``, so K = 3 is
+    inside. The subtraction form ``x - m <= 0.05 m`` would give 5, because
+    1.05 - 1.0 = 0.05000000000000004. The last vector replaces 1.05 by
     ``np.nextafter(1.05, inf)`` and expects 5 (the edge is sharp).
 
-    Tolerance: none; the output is an integer from unrounded float64
+    Tolerance: none. The output is an integer from unrounded float64
     comparisons.
     """
     for excess, expected in HAND_VECTORS:
@@ -156,11 +160,11 @@ def test_k_rule_hand_vectors() -> None:
 def test_k_rule_rejects_bad_input() -> None:
     """Empty input, NaN, infinity and negative excess raise ``ValueError``.
 
-    This is the PRIME.4 rule: bad input is never handled silently.
+    Bad input is never handled silently.
 
     Reference: the documented contract. A negative minimum would invert the
-    multiplicative margin, and the exact excess is never negative, so a
-    negative value signals a bug. A negative margin also raises.
+    multiplicative margin. The exact excess is never negative, so a negative
+    value signals a defect. A negative margin also raises.
 
     Tolerance: none (exception type).
     """
@@ -178,22 +182,23 @@ def test_k_rule_rejects_bad_input() -> None:
 def test_choose_regimes_uses_absolute_excess_at_href_column() -> None:
     """``_choose_regimes`` applies the rule to the excess at the H_ref column.
 
-    H_ref is the reference horizon, the one forecast length the study scores
-    its rules at.
+    H_ref is the reference horizon, the one forecast length at which the
+    study scores its rules.
 
     Reference: hand computation. All 40 states have the same realizable
-    triple E_C = 1.5, E_P = 1.5, C = 0.5 (c = 2, b = 1, u = 0.5, so the excess
-    of weight w is 2 (w - 0.5)^2, exact algebra). Horizons (10, 30, 60) are
-    not contiguous and ``reference_horizon`` is 30, so the column is 1 (found
-    by value). Candidates K = 2, 3, 4 have w = 0.9, 0.7, 0.6 at column 1, i.e.
-    excess 0.32, 0.08, 0.02, so only K = 4 is within 5% of the minimum. At
-    columns 0 and 2 all candidates have w = 0.5 (excess 0), which would give
-    K = 2 if the wrong column were used. K = 12 (w = 0.5 at column 1, excess
-    0) is above ``regime_max_primary`` = 8 and must be ignored, otherwise
-    K = 12 would be chosen. The regime maps share one 2-leaf tree on a 1-D
-    profile; the keys are labels only.
+    triple E_C = 1.5, E_P = 1.5, C = 0.5 (c = 2, b = 1, u = 0.5, so the
+    excess of weight w is 2 (w - 0.5)^2, exact algebra). The horizons (10,
+    30, 60) are not contiguous and ``reference_horizon`` is 30, so the
+    column is 1 (found by value). The candidates K = 2, 3, 4 have w = 0.9,
+    0.7, 0.6 at column 1, that is excess 0.32, 0.08, 0.02. Thus only K = 4
+    is within 5% of the minimum. At columns 0 and 2 all candidates have w =
+    0.5 (excess 0), which would give K = 2 if the code used the wrong
+    column. K = 12 (w = 0.5 at column 1, excess 0) is above
+    ``regime_max_primary`` = 8 and must be ignored, else K = 12 would be
+    chosen. The regime maps share one 2-leaf tree on a 1-D profile. The
+    keys are labels only.
 
-    Tolerance: none; the output is an integer and the margins between the
+    Tolerance: none. The output is an integer, and the margins between the
     excess values are factors of 4 or more.
     """
     n_states = 40
@@ -211,6 +216,7 @@ def test_choose_regimes_uses_absolute_excess_at_href_column() -> None:
     leaf_ids = np.nonzero(tree.tree_.children_left == -1)[0]
 
     def regime_map(w_href: float) -> RegimeMap:
+        """Return a regime map whose H_ref weight is ``w_href``."""
         row = np.array([0.5, w_href, 0.5])
         return RegimeMap(
             tree=tree,
@@ -239,9 +245,9 @@ def test_concat_moments_stacks_the_correlation_fields_and_refuses_a_mixture() ->
 
     Reference: ``np.concatenate`` of hand-built arrays whose entries are their
     own flat index (expected values read off by eye). Two parts of 3 and 2
-    states: the stacked field is the 5 rows in order. Parts without the fields
-    give ``None``. A mixture (one part with, one without) raises
-    ``ValueError`` instead of dropping the field silently (PRIME.4).
+    states: the stacked field is the 5 rows in order. Parts without the
+    fields give None. A mixture (one part with, one without) raises
+    ``ValueError``, so the field is never dropped silently.
 
     Tolerance: exact.
     """
@@ -279,12 +285,12 @@ def test_concat_carries_handled_and_sums_entry_totals() -> None:
     This covers ``_concat_moments`` and ``_concat_evals``.
 
     Reference: hand-built arrays whose entries are their own flat index
-    (expected values read off by eye) and hand-added totals. Two parts of 3
-    and 2 states with 6 counter columns: the stacked ``handled`` is the 5 rows
-    in order; the totals are the sums (3 + 4, 0 + 1, 5 + 6). A part without
-    ``handled`` among parts with it raises ``ValueError`` (PRIME.4); parts
-    without any give ``None``; a part whose totals are ``None`` (a view) gives
-    ``None`` totals.
+    (expected values read off by eye) and totals added by hand. Two parts of
+    3 and 2 states with 6 counter columns: the stacked ``handled`` is the 5
+    rows in order. The totals are the sums (3 + 4, 0 + 1, 5 + 6). A part
+    without ``handled`` among parts with it raises ``ValueError``. Parts
+    without any give None. A part whose totals are None (a view) gives None
+    totals.
 
     Tolerance: exact.
     """
@@ -330,6 +336,7 @@ def test_concat_carries_handled_and_sums_entry_totals() -> None:
     )
 
     def evals(n: int, handled, entry) -> EvaluationDraws:
+        """Return evaluation draws of ``n`` states with the given counts."""
         zeros = np.zeros((n, 2, 3))
         return EvaluationDraws(
             horizons=np.arange(1, 4),
@@ -382,21 +389,21 @@ def _flag_moments(
 
 
 def test_moment_counters_a4_union_and_h2e_slice() -> None:
-    """A4: ``zero_variance_corr`` is the union over horizons.
+    """``zero_variance_corr`` is the union over horizons.
 
-    Its H_ref slice must match the H2e fields.
-
-    A "constant" error means the error did not vary over the oracle draws, so
-    its correlation with the other forecaster's error is undefined (set to 0).
+    Its H_ref slice must match the H2e fields. A *constant* error did not
+    vary over the oracle draws, so its correlation with the error of the
+    other forecaster is undefined (set to 0).
 
     Reference: a hand construction. 4 states, horizons (10, 30, 60), H_ref =
-    30 (column 1). CP is constant at (0,0), (1,1), (2,1), (3,2); PLP is
-    constant at (2,1), (0,2), (3,1). So CP has 4, PLP has 3, both at (2,1) is
-    1, and the union is 4 + 3 - 1 = 6 (D4: an entry that is both CP- and
-    PLP-constant). The H_ref slice, counted by hand: CP at states {1, 2} = 2,
-    PLP at {2, 3} = 2, both {2} = 1. The slice is compared field by field with
-    the ``cp_constant``, ``plp_constant`` and ``both_constant`` of
-    ``h2e_noise_matching`` on a cell holding the same moments.
+    30 (column 1). CP is constant at (0,0), (1,1), (2,1), (3,2). PLP is
+    constant at (2,1), (0,2), (3,1). So CP has 4, PLP has 3, both at (2,1)
+    is 1, and the union is 4 + 3 - 1 = 6 (an entry that is both CP- and
+    PLP-constant counts once). The H_ref slice, counted by hand: CP at
+    states {1, 2} = 2, PLP at {2, 3} = 2, both {2} = 1. The test compares
+    the slice field by field with the ``cp_constant``, ``plp_constant`` and
+    ``both_constant`` of ``h2e_noise_matching`` on a cell with the same
+    moments.
 
     Tolerance: exact integers.
     """
@@ -437,20 +444,20 @@ def test_moment_counters_a4_union_and_h2e_slice() -> None:
 
 
 def test_moment_counters_a5_floors_and_bad_input() -> None:
-    """A5: the two floor counters count one entry each; bad moments raise.
+    """The two floor counters count one entry each, and bad moments raise.
 
-    The floors are sentinels: counters of cases that should never occur, kept
-    so that they would show up if they did.
+    The floors are sentinels: counters of cases that should never occur,
+    kept so that they show if they do.
 
     Reference: hand moments, 4 states x 3 horizons (10, 30, 60), H_ref 30.
     ``E_C = E_P = 2`` and ``C = 1`` give ``c = 2``. The entry (0, 0) has
-    ``E_C = E_P = C = 1`` so ``c = 0`` exactly (one curvature floor). State 2
-    has ``E_P = 0`` at H_ref (column 1) with ``C = 0`` (one decisive floor;
-    ``c = 2``, so no curvature floor). A cancellation case: (1, 2) has ``C``
-    just above ``(E_C + E_P) / 2`` so ``c < 0`` (counted: the expression is
-    ``curvature(moments) < 1e-300``). Expected ``curvature_floor == 2`` and
-    ``decisive_floor == 1``. Moments without the masks, and an unknown
-    ``H_ref``, raise ``ValueError`` (PRIME.4).
+    ``E_C = E_P = C = 1``, so ``c = 0`` exactly (one curvature floor). State
+    2 has ``E_P = 0`` at H_ref (column 1) with ``C = 0`` (one decisive floor,
+    and ``c = 2``, so no curvature floor). A cancellation case: (1, 2) has
+    ``C`` just above ``(E_C + E_P) / 2``, so ``c < 0``. It is counted,
+    because the expression is ``curvature(moments) < 1e-300``. Expected:
+    ``curvature_floor == 2`` and ``decisive_floor == 1``. Moments without
+    the masks, and an unknown ``H_ref``, raise ``ValueError``.
 
     Tolerance: exact integers.
     """
@@ -483,12 +490,12 @@ def test_fit_counters_sum_by_k_and_chosen() -> None:
     It also sums the pooled floors.
 
     Reference: hand-built maps. K = 2 has 1 empty regime, K = 3 has 0, K = 4
-    has 2 (``empty`` masks written out), with pooled floors 0, 1, 0; the
-    chosen K is 4; the A2 floor is 1; there is 1 constant target. Expected:
-    ``empty_regime_fallback == 3``, by-K ``{"2": 1, "3": 0, "4": 2}``, chosen
-    2, ``pooled_curvature_floor == 2``, ``regime_target_constant == 1``. The
-    by-K keys are strings, so that the block survives a round trip through
-    JSON.
+    has 2 (``empty`` masks written out), with pooled floors 0, 1, 0. The
+    chosen K is 4, the A2 floor is 1, and there is 1 constant target.
+    Expected: ``empty_regime_fallback == 3``, by K ``{"2": 1, "3": 0, "4":
+    2}``, chosen 2, ``pooled_curvature_floor == 2``,
+    ``regime_target_constant == 1``. The by-K keys are strings, so that the
+    block survives a round trip through JSON.
 
     Tolerance: exact.
     """
@@ -497,6 +504,7 @@ def test_fit_counters_sum_by_k_and_chosen() -> None:
     from lpcstudy.pipeline import fit_counters
 
     def regime_map(empty: list[bool], pooled: int) -> RegimeMap:
+        """Return a regime map with the given empty masks and floor."""
         return RegimeMap(
             tree=None,
             leaf_ids=np.arange(len(empty)),
@@ -527,20 +535,21 @@ def test_fit_rules_records_fit_counters(monkeypatch) -> None:
 
     The counts are for empty regimes, floors and constant targets.
 
-    Reference: a hand construction with the heavy parts stubbed (proxy fit,
-    error-predictor fit and the profile: the profile of a split is its
-    ``growth_proxy`` column, a 1-D feature). Config: 2 steps per Lyapunov
-    time, H_max = 4, H_ref = 2, K in (2, 3). There are 40 construction states,
-    half at x = -1 (E_C = 2, E_P = 1, C = 0, so w* = 1/3) and half at x = +1
-    (E_C = 1, E_P = 2, C = 0, so w* = 2/3). The error moments make the hybrid
-    exceed theta at horizon 1 for every state, so the log-horizon target is
-    the constant 0 and the weight target is not: ``regime_target_constant`` is
-    exactly 1 (once, not once per K: D7). Calibration profiles are all x = +1,
-    so with only two distinct feature values every K has two leaves and the
-    x = -1 leaf is empty: by K ``{"2": 1, "3": 1}``, total 2. The chosen K is
-    2 (the rule picks the smallest K inside the margin; both maps are
-    identical), so ``empty_regime_fallback_chosen == 1``. All curvatures are
-    3, so ``pooled_curvature_floor == 0``.
+    Reference: a hand construction with stubs for the heavy parts (proxy
+    fit, error-predictor fit and the profile). The profile of a split is its
+    ``growth_proxy`` column, a 1-D feature. Config: 2 steps per Lyapunov
+    time, H_max = 4, H_ref = 2, K in (2, 3). There are 40 construction
+    states: half at x = -1 (E_C = 2, E_P = 1, C = 0, so w* = 1/3) and half
+    at x = +1 (E_C = 1, E_P = 2, C = 0, so w* = 2/3). The error moments make
+    the hybrid exceed theta at horizon 1 for each state. Thus the
+    log-horizon target is the constant 0 and the weight target is not, and
+    ``regime_target_constant`` is exactly 1 (once, not once for each K).
+    The calibration profiles are all x = +1. With only two distinct feature
+    values, each K has two leaves and the x = -1 leaf is empty: by K ``{"2":
+    1, "3": 1}``, total 2. The chosen K is 2 (the rule picks the smallest K
+    inside the margin, and both maps are identical), so
+    ``empty_regime_fallback_chosen == 1``. All curvatures are 3, so
+    ``pooled_curvature_floor == 0``.
 
     Tolerance: exact integers.
     """
@@ -564,6 +573,7 @@ def test_fit_rules_records_fit_counters(monkeypatch) -> None:
     n_draws, n_hor = 2, 4
 
     def split(n: int, x: np.ndarray, planned: bool) -> SplitData:
+        """Return a split of ``n`` states at the feature values ``x``."""
         e_c = np.where(x < 0, 2.0, 1.0)[:, None] * np.ones((1, n_hor))
         e_p = np.where(x < 0, 1.0, 2.0)[:, None] * np.ones((1, n_hor))
         moments = moments_from_triples(e_c, e_p, np.zeros((n, n_hor)))
@@ -618,7 +628,7 @@ def test_fit_rules_records_fit_counters(monkeypatch) -> None:
         lambda ev, *a, **k: ev.growth_proxy[..., None],
     )
     rules = pipeline.fit_rules([cell], config)
-    # WU-0002.14: the allocator network draws from
+    # the allocator network draws from
     # make_rng(seed, system, embed_dim, "allocator")
     assert len(allocator_rngs) == 1
     assert (
@@ -638,11 +648,11 @@ def test_fit_rules_records_fit_counters(monkeypatch) -> None:
 def _planned_lm_arrays(n: int, kind: str):
     """Return planned LM arrays for ``n == 4`` states and 2 draws.
 
-    (LM is the Levenberg-Marquardt estimator; the values are written out in
-    the L6 test.) Oracle: residuals 1..8, accepted [0, 0, 1, 2, 3, 4, 5, 15],
+    LM is the Levenberg-Marquardt estimator. The LM block test writes out
+    the values. Oracle: residuals 1..8, accepted [0, 0, 1, 2, 3, 4, 5, 15],
     late progress on the first and the last estimate. Evaluation: residuals
     10, 20, ..., 70 and inf, accepted [0, 0, 0, 0, 2, 2, 2, 2], no late
-    progress. For other ``n`` the arrays are filled with ones (shape only).
+    progress. For other ``n``, the arrays are filled with ones (shape only).
     """
     if n != 4:
         return (
@@ -697,24 +707,24 @@ def _counted_split(
 
 
 def test_cell_handling_and_system_assembly_a11(tmp_path) -> None:
-    """A11: every counter is an int, totals are sums of parts, JSON round-trips.
+    """Each counter is an int, totals are sums of parts, JSON round-trips.
 
-    Reference: hand sums. Two cells of 4 test states, 2 oracle draws (M) and 2
-    evaluation draws, 3 horizons. Cell 1 has ``handled`` all 1 in the six
+    Reference: hand sums. Two cells of 4 test states, 2 oracle draws (M) and
+    2 evaluation draws, 3 horizons. Cell 1 has ``handled`` all 1 in the six
     columns (so each oracle column sums to 4) and the evaluation draws
-    ``handled + 1`` (each sums to 8), entry totals (cp, plp, nonfinite) (1, 2,
-    3) for the oracle kind and (2, 3, 4) for the evaluation kind, and one
-    CP-constant entry. Cell 2 has ``handled`` all 2 with entry totals (0, 0,
-    5) and (1, 1, 6), and no constant entry.
+    ``handled + 1`` (each sums to 8). Its entry totals (cp, plp, nonfinite)
+    are (1, 2, 3) for the oracle kind and (2, 3, 4) for the evaluation kind,
+    and it has one CP-constant entry. Cell 2 has ``handled`` all 2 with entry
+    totals (0, 0, 5) and (1, 1, 6), and no constant entry.
 
     Hand totals: ``invariant_mean_replacements``: cell 1 oracle 4 + eval 8,
     cell 2 oracle 8 + eval 12 = 32. ``error_clips`` = cell 1 (1+2+3) +
     (2+3+4) = 15, cell 2 5 + (1+1+6) = 13, total 28. ``zero_variance_corr`` =
-    1 (cell 1 oracle). Oracle blocks 1, 0, 2 flags; the fit block counts 1, 1,
-    0, 1. The system total of each counter equals the sum over cells, their
-    evaluation sub-blocks, the oracle blocks and the fit; the run total equals
-    the sum over two systems. ``json.dumps`` round-trips. The denominators
-    follow n, M, E, nH.
+    1 (cell 1 oracle). Oracle blocks 1, 0, 2 flags. The fit block counts 1,
+    1, 0, 1. The system total of each counter equals the sum over cells,
+    their evaluation sub-blocks, the oracle blocks and the fit. The run total
+    equals the sum over two systems. ``json.dumps`` round-trips. The
+    denominators follow n, M, E, nH.
 
     Tolerance: exact integers.
     """
@@ -842,11 +852,11 @@ def test_cell_handling_and_system_assembly_a11(tmp_path) -> None:
             ),
         },
     )
-    # est_nu = 3 > cap 2 on every draw; the construction split has no draws, so
-    # only the test split counts.
+    # est_nu = 3 > cap 2 on every draw. The construction split has no draws,
+    # so only the test split counts.
     study.record_rules("lorenz63", cell1, rules)
     handling = study.system_handling("lorenz63", {"H1b/n_failed_resamples": 2})
-    assert handling["schema"] == "lpcstudy.handling/2"  # WU-0005.4 (O1)
+    assert handling["schema"] == "lpcstudy.handling/2"
     assert set(handling["totals"]) == set(ALL_COUNTERS)
     assert all(type(v) is int for v in handling["totals"].values())
     evaluation = handling["cells"][cell_id("base", 0.01, 10_000, True)][
@@ -902,29 +912,26 @@ def test_cell_handling_and_system_assembly_a11(tmp_path) -> None:
     assert json.loads(json.dumps(run)) == run
 
 
-# ---------------------------------------------------------------------------
-# WU-0005.4 (L6): the Levenberg-Marquardt block of the handling record. Hand
-# values below.
-# ---------------------------------------------------------------------------
+# The Levenberg-Marquardt block of the handling record. Hand values below.
 def test_cell_handling_lm_block_hand_values() -> None:
-    """L6: ``cell_handling`` builds the ``lm`` block per kind and in total.
+    """``cell_handling`` builds the ``lm`` block for each kind and in total.
 
     The block summarizes the Levenberg-Marquardt fits (median and 95th
-    percentile of the final cost, iteration counts, and so on).
+    percentile of the final cost, iteration counts, and others).
 
     Reference: hand order statistics of the planned arrays of
     ``_planned_lm_arrays`` (4 states, 2 draws each for the oracle and the
-    evaluation kind), noise 0.5 so the goodness-of-fit threshold on c is
+    evaluation kind), noise 0.5, so the goodness-of-fit threshold on c is
     18.4668 * 0.25 = 4.617.
 
-    * Oracle (n = 8): residuals 1..8, median 4.5, p95 = x_(ceil(7.6)) = 8;
-      accepted [0,0,1,2,3,4,5,15] has median 2.5 and 2 zeros (0.25); late
-      progress 2 of 8; above 4.617: 5,6,7,8 (0.5).
+    * Oracle (n = 8): residuals 1..8, median 4.5, p95 = x_(ceil(7.6)) = 8.
+      Accepted [0,0,1,2,3,4,5,15] has median 2.5 and 2 zeros (0.25). Late
+      progress 2 of 8. Above 4.617: 5,6,7,8 (0.5).
     * Evaluation (n = 8): residuals 10..70 and inf, median 45, p95 = x_(8) =
-      inf -> None, one infinite residual; accepted [0,0,0,0,2,2,2,2] has
+      inf -> None, one infinite residual. Accepted [0,0,0,0,2,2,2,2] has
       median 1, no decrease 0.5, late 0, above 1.0.
     * All (n = 16): sorted 1..8, 10..70, inf: median (8 + 10)/2 = 9, p95 =
-      x_(16) = inf -> None; accepted: six zeros, 1, five 2s, 3, 4, 5, 15 ->
+      x_(16) = inf -> None. Accepted: six zeros, 1, five 2s, 3, 4, 5, 15 ->
       median 2, no decrease 6/16, late 2/16, above 12/16.
 
     The check kind has no estimate: n is 0 and the values are None. The
@@ -1017,9 +1024,9 @@ def test_cell_handling_lm_block_hand_values() -> None:
         == check["gof_dof"]
         == 4
     )
-    # R2: with 7 degrees of freedom (D = 10, m = 3) the threshold on c is 24.32
+    # With 7 degrees of freedom (D = 10, m = 3) the threshold on c is 24.32
     # * 0.25 = 6.08, so only the oracle residuals 7 and 8 exceed it (0.25,
-    # against 0.5 for dof 4); dof is stored.
+    # against 0.5 for dof 4). The dof is stored.
     wide = cell_handling(
         {
             "test": _counted_split(
@@ -1039,8 +1046,8 @@ def test_cell_handling_lm_block_hand_values() -> None:
 def test_cell_handling_refuses_moments_without_lm_arrays() -> None:
     """``cell_handling`` raises for missing LM arrays or wrong shapes.
 
-    Reference: construction (PRIME.4: no silent n = 0 for a cell that has
-    estimates). The error names the split.
+    Reference: construction. A cell that has estimates must not give a
+    silent n = 0. The error names the split.
 
     Tolerance: exact.
     """
@@ -1064,14 +1071,14 @@ def test_cell_handling_refuses_moments_without_lm_arrays() -> None:
 
 
 def test_check_record_lm_block_and_size_check() -> None:
-    """L6: ``check_record`` summarizes a validation check as the ``check`` kind.
+    """``check_record`` summarizes a validation check as the ``check`` kind.
 
-    Reference: hand values. 2 states x 2 draws: residuals [1, 2, 3, 4] (median
-    2.5, p95 = x_(ceil(3.8)) = 4), accepted [0, 1, 2, 3] (median 1.5, one
-    zero: 0.25), late [0, 0, 1, 0] (0.25); noise 0.5, threshold 4.617: none
-    above (0.0). The other kinds are empty, the ``lm`` of the record equals
-    its ``check`` part plus ``by_kind``, and the two new counters flow through
-    the handled dict. A wrong array size raises.
+    Reference: hand values. 2 states x 2 draws: residuals [1, 2, 3, 4]
+    (median 2.5, p95 = x_(ceil(3.8)) = 4), accepted [0, 1, 2, 3] (median
+    1.5, one zero: 0.25), late [0, 0, 1, 0] (0.25). Noise 0.5, threshold
+    4.617: none above (0.0). The other kinds are empty. The ``lm`` of the
+    record equals its ``check`` part plus ``by_kind``. The two new counters
+    flow through the handled dict. A wrong array size raises.
 
     Tolerance: exact.
     """
@@ -1127,14 +1134,14 @@ def test_check_record_lm_block_and_size_check() -> None:
 
 
 def test_concat_stacks_lm_arrays_and_refuses_partial() -> None:
-    """Stacking cells joins the LM arrays in order; a partial set raises.
+    """Stacking cells joins the LM arrays in order, and a partial set raises.
 
     This covers ``_concat_moments`` and ``_concat_evals``.
 
-    Reference: hand arrays (rows of residual r_i = i, accepted 2 i, late
-    i mod 2, for the rows 0..4 split 3 + 2): the stack equals the whole. If
-    only some parts carry them the call raises (no silent drop); if none does,
-    the field stays ``None``.
+    Reference: hand arrays (rows of residual r_i = i, accepted 2 i, late i
+    mod 2, for the rows 0..4 split 3 + 2): the stack equals the whole. If
+    only some parts have them, the call raises (no silent drop). If none
+    has them, the field stays None.
 
     Tolerance: exact.
     """
@@ -1174,6 +1181,7 @@ def test_concat_stacks_lm_arrays_and_refuses_partial() -> None:
     def evals(
         n: int, lo: int, hi: int, with_lm: bool = True
     ) -> EvaluationDraws:
+        """Return evaluation draws of the rows ``lo`` to ``hi``."""
         zeros = np.zeros((n, 2, 3))
         extra = (
             dict(
@@ -1215,18 +1223,18 @@ def test_concat_stacks_lm_arrays_and_refuses_partial() -> None:
 def test_estimator_streams_are_labeled_by_system_dimension_delay_noise_and_width(
     monkeypatch, tmp_path
 ) -> None:
-    """WU-0002.14 (b): each width trains from its own labeled random stream.
+    """Each width trains from its own labeled random stream.
 
     ``Study.setup`` trains psi (the state estimator) from
-    ``make_rng(seed, system, D, delay, "estimator", f"{rho:g}", width)``, one
-    stream per width.
+    ``make_rng(seed, system, D, delay, "estimator", f"{rho:g}", width)``,
+    one stream for each width.
 
-    Reference: the label written out by hand and a fresh ``make_rng`` for each
-    width (the stream factory is called inside the stubbed
-    ``train_estimator``, which replaces the training). The factory must return
-    a generator in its initial state, different between widths, and with the
-    same label for the second call of the same setup (the network is cached by
-    system, D, delay and noise, so the stub runs once).
+    Reference: the label written out by hand and a new ``make_rng`` for each
+    width. The stream factory is called inside the stub of
+    ``train_estimator``, which replaces the training. The factory must
+    return a generator in its initial state, different between widths. The
+    second call of the same setup must have the same label. The network is
+    cached by system, D, delay and noise, so the stub runs once.
 
     Tolerance: none (bit-generator state equality).
     """
@@ -1239,8 +1247,9 @@ def test_estimator_streams_are_labeled_by_system_dimension_delay_noise_and_width
     streams: list = []
 
     def stub(inputs, targets, noise, widths, epochs, stream):
+        """Record the stream and return a stub network."""
         streams.append((noise, widths, stream))
-        # the stub network has the one method ``setup`` reads since WU-0003.7a
+        # the stub network has the one method that ``setup`` reads
         return SimpleNamespace(
             width=widths[0], weights_digest=lambda: "0" * 64
         ), {widths[0]: 1.0}
@@ -1271,19 +1280,20 @@ def test_estimator_streams_are_labeled_by_system_dimension_delay_noise_and_width
 def test_setup_logs_the_weights_digest_of_each_trained_estimator(
     monkeypatch, tmp_path
 ) -> None:
-    """WU-0003.7a (a2): the estimator log carries a digest of the weights.
+    """The estimator log has a digest of the weights.
 
     ``estimator_log[<key>]["weights_digest"]`` is the SHA-256 hash of the
-    weights of the trained network. It is logged once per trained network (a
-    cached network is not logged twice), with the existing leaves unchanged.
+    weights of the trained network. It is logged once for each trained
+    network (a cached network is not logged twice), and the other leaves are
+    unchanged.
 
-    Reference: ``hashlib.sha256`` of the layer arrays of a hand-built network
-    (weight then bias per layer, little-endian binary64, row-major), packed
-    with ``struct`` in the test. The training is replaced by a stub that
-    returns that network, so the digest is independent of any training. The
-    existing keys keep their values (``val_loss_by_width``, ``chosen_width``)
-    and the log entry has exactly the keys val_loss_by_width, chosen_width,
-    seconds and weights_digest.
+    Reference: ``hashlib.sha256`` of the layer arrays of a hand-built
+    network (weight then bias for each layer, little-endian binary64,
+    row-major), packed with ``struct`` in the test. A stub replaces the
+    training and returns that network, so the digest is independent of any
+    training. The other keys keep their values (``val_loss_by_width``,
+    ``chosen_width``). The log entry has exactly the keys
+    val_loss_by_width, chosen_width, seconds and weights_digest.
 
     Tolerance: exact.
     """
@@ -1349,17 +1359,17 @@ def test_setup_logs_the_weights_digest_of_each_trained_estimator(
 def test_run_cell_asks_for_half_draw_moments_only_with_the_dump_on_for_the_base_test_split(
     monkeypatch, tmp_path
 ) -> None:
-    """WU-0003.7b: ``run_cell`` asks for half-draw moments only with the dump.
+    """``run_cell`` asks for half-draw moments only with the dump on.
 
     It passes ``half_out`` to the test split of a base cell, and only then.
 
     Reference: a spy on ``ensemble_moments`` and a stub for everything else
-    (hand-built cells, no computation). Dump off: ``half_out`` is ``None`` in
-    every call, for a core and a sweep cell. Dump on: a core cell (three
-    splits) gives a dict to the ``test`` call only, and the arrays the spy put
-    in it are recorded under ``(system, rho, n_lib, core)``; a sweep cell
-    records under ``core = False``; a variant (label other than ``base``) gets
-    no dict.
+    (hand-built cells, no computation). Dump off: ``half_out`` is None in
+    each call, for a core and a sweep cell. Dump on: a core cell (three
+    splits) gives a dict to the ``test`` call only, and the arrays that the
+    spy put in it are recorded under ``(system, rho, n_lib, core)``. A sweep
+    cell records under ``core = False``. A variant (label other than
+    ``base``) gets no dict.
 
     Tolerance: exact.
     """
@@ -1383,6 +1393,7 @@ def test_run_cell_asks_for_half_draw_moments_only_with_the_dump_on_for_the_base_
         reference_horizon=None,
         half_out=None,
     ):
+        """Record each call of ``ensemble_moments`` and fill ``half_out``."""
         seen.append((split, half_out is not None))
         if half_out is not None:
             half_out.update(
@@ -1398,6 +1409,7 @@ def test_run_cell_asks_for_half_draw_moments_only_with_the_dump_on_for_the_base_
     ctx = SimpleNamespace(spec=SimpleNamespace(dim=3), embed_dim=7)
 
     def make(dump):
+        """Return a study with the given dump setting and stub parts."""
         study = pipeline.Study(SMOKE, tmp_path)
         study.dump = dump
         monkeypatch.setattr(

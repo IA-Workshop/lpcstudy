@@ -1,11 +1,11 @@
 """Tests of the tier markers and the CPU-only guard in ``tests/conftest.py``.
 
 ``tests/conftest.py`` sorts every test into a tier (unit, integration, slow or
-gpu) by its folder and stops tests outside ``tests/gpu`` from using a GPU. These
-rules keep quick checks from touching the shared GPU, so they protect every
-other test of the study (WU-0010.1). The independent reference for every test
-here is the written rule, not the conftest's own output: the folder-to-tier
-table of DEVELOPMENT_WORKFLOW.md section 4.1 (``tests/unit`` is unit,
+gpu) by its folder and stops tests outside ``tests/gpu`` from using a GPU.
+These rules keep quick checks away from the shared GPU, so they protect every
+other test of the study. The independent reference for every test here is the
+written rule, not the output of the conftest: the folder-to-tier table of
+DEVELOPMENT_WORKFLOW.md section 4.1 (``tests/unit`` is unit,
 ``tests/integration`` is integration, ``tests/slow`` is slow, ``tests/gpu`` is
 gpu) and the section 4.5 rule that tests outside ``tests/gpu/`` never request a
 GPU. Each test builds a small throwaway ``tests/`` tree with the ``pytester``
@@ -29,7 +29,7 @@ TIERS = ("unit", "integration", "slow", "gpu")
 
 
 def _tree(pytester: pytest.Pytester) -> Path:
-    """Build the throwaway tree: copy the real conftest and pytest.ini into it.
+    """Build the throwaway tree with copies of the real conftest and pytest.ini.
 
     Returns the new ``tests`` folder, ready for the test to add tier folders.
     """
@@ -43,7 +43,7 @@ def _tree(pytester: pytest.Pytester) -> Path:
 def test_directory_sets_exactly_one_tier_marker(
     pytester: pytest.Pytester,
 ) -> None:
-    """A test in ``tests/<tier>/`` gets that tier's marker and no other."""
+    """Make sure that a test in ``tests/<tier>/`` gets only that tier marker."""
     tests = _tree(pytester)
     for tier in TIERS:
         (tests / tier).mkdir()
@@ -58,7 +58,9 @@ def test_directory_sets_exactly_one_tier_marker(
 def test_test_outside_a_tier_directory_fails_collection(
     pytester: pytest.Pytester,
 ) -> None:
-    """A test in ``tests/misc/`` stops collection and names the placement rule.
+    """Make sure that a test in ``tests/misc/`` stops collection with the rule.
+
+    The error names the placement rule.
 
     ``misc`` is not a tier folder, so pytest must refuse to collect the file.
     """
@@ -75,11 +77,11 @@ def test_test_outside_a_tier_directory_fails_collection(
 def test_gpu_request_outside_gpu_tier_fails_with_clear_message(
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``jax.devices("gpu")`` in ``tests/unit`` fails with the guard's message.
+    """Make sure that ``jax.devices("gpu")`` in ``tests/unit`` fails.
 
-    ``JAX_PLATFORMS`` is unset here on purpose: the guard acts before JAX does,
-    so the GPU driver is never started and the guard does not rely on that
-    setting.
+    The failure has the message of the guard. ``JAX_PLATFORMS`` is unset
+    here on purpose. The guard acts before JAX does, so the GPU driver never
+    starts and the guard does not rely on that setting.
     """
     tests = _tree(pytester)
     (tests / "unit").mkdir()
@@ -97,10 +99,11 @@ def test_gpu_request_outside_gpu_tier_fails_with_clear_message(
 def test_gpu_tier_is_not_guarded(
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The same call in ``tests/gpu`` is not stopped by the guard.
+    """Make sure that the guard does not stop the same call in ``tests/gpu``.
 
-    With ``JAX_PLATFORMS=cpu`` JAX itself refuses the request (no GPU is present
-    or touched), and the message must come from JAX, not from the guard.
+    With ``JAX_PLATFORMS=cpu`` JAX itself refuses the request (no GPU is
+    present or touched), and the message must come from JAX, not from the
+    guard.
     """
     tests = _tree(pytester)
     (tests / "gpu").mkdir()
@@ -116,10 +119,11 @@ def test_gpu_tier_is_not_guarded(
 def test_tier_marker_that_differs_from_directory_fails_collection(
     pytester: pytest.Pytester,
 ) -> None:
-    """A ``@pytest.mark.gpu`` test in ``tests/unit/`` stops collection.
+    """Make sure that a ``@pytest.mark.gpu`` test in ``tests/unit/`` stops.
 
-    A marker that disagrees with the folder is refused, so a marker can neither
-    lift the guard nor give a test two tiers.
+    The collection stops. A marker that disagrees with the folder is
+    refused. So a marker cannot lift the guard, and cannot give a test two
+    tiers.
     """
     tests = _tree(pytester)
     (tests / "unit").mkdir()

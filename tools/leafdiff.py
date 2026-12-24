@@ -1,41 +1,48 @@
-#!/usr/bin/env python3
-"""Leaf-wise comparison of two ``results.json`` files, floats by IEEE bytes
-(WU-0002.14, review R4).
+"""Compare two ``results.json`` files leaf by leaf, floats by IEEE bytes.
 
-A study run writes one ``results.json`` file: a large tree of numbers, strings
-and lists. This tool answers one question about two such files: is every number
-the same, down to the last bit? It is how the staged smoke runs of WU-0002.14
-and the P1 criteria check that a code change did not move any result. It only
-reads statistics and computes none, and it uses the standard library only. No
-other module of the study imports it, except a few tests.
+A study run writes one ``results.json`` file: a large tree of numbers,
+strings and lists. This tool answers one question about two such files: is
+each number the same, to the last bit? Smoke runs before and after a code
+change use it to show that no result moved. It reads statistics and
+calculates none. It uses the standard library only. No study module
+imports it. Only some tests do.
 
 Usage::
 
     python3 -I tools/leafdiff.py A_RESULTS_JSON B_RESULTS_JSON
         [--group-depth N] [--show N] [--predicted-equal FILE]
 
-How the comparison works. Both files are flattened to "leaves", the values at
-the bottom of the tree, each named by a path of keys joined with ``/`` (a ``/``
-inside a key is written ``%2F``; list items are written ``[i]``). The length of
-every list is also a leaf, ``<path>/#len``, so a change of shape is noticed. The
-top-level ``provenance`` block and every key named ``seconds`` are skipped,
-because they record the host and the wall-clock time, not results. Two leaves
-are equal only if they have the same type and, for floats, the same 8 IEEE-754
-bytes. So ``0.0`` and ``-0.0`` differ, a NaN equals a NaN with the same payload,
-and the integer ``1`` differs from the float ``1.0``.
+Comparison. The tool flattens both files to *leaves*, the values at the
+bottom of the tree. The name of a leaf is its path of keys, joined with
+``/``. A ``/`` in a key becomes ``%2F``, and a list item becomes ``[i]``.
+The length of each list is also a leaf, ``<path>/#len``, so a change of
+shape shows. The tool skips the top-level ``provenance`` block and each key
+named ``seconds``, because they record the host and the wall-clock time,
+not results. Two leaves are equal only if they have the same type and, for
+floats, the same 8 IEEE-754 bytes. Thus ``0.0`` and ``-0.0`` differ, a NaN
+equals a NaN with the same payload, and the integer ``1`` differs from the
+float ``1.0``.
 
-What is reported. The report gives the leaf counts, the number of different
-leaves, of added leaves (only in B) and of removed leaves (only in A), the
-counts of each grouped by the first ``--group-depth`` path segments (default 3),
-and the first ``--show`` paths of each kind (default 20). With
-``--predicted-equal FILE`` (one regular expression per line; ``#`` starts a
-comment; a path matches if the expression matches the whole path) the leaves
-that a line predicts to be equal are checked. A predicted leaf that differs or
-is missing is listed as a DEFECT, and the equal leaves that no line predicted
-are counted.
+Report. The report gives:
 
-Exit codes: 0 when no leaf is different, added or removed (and there is no
-DEFECT); 1 when at least one is; 2 for an unreadable input or a usage error.
+* the leaf counts, and the number of different leaves, of added leaves
+  (only in B) and of removed leaves (only in A);
+* the counts of each kind, grouped by the first ``--group-depth`` path
+  segments (default 3);
+* the first ``--show`` paths of each kind (default 20).
+
+With ``--predicted-equal FILE``, the tool checks the leaves that the file
+predicts to be equal. The file has one regular expression on each line. A
+line that starts with ``#`` is a comment. A path matches if the expression
+matches the whole path. A predicted leaf that differs or is missing is
+listed as a DEFECT. The tool counts the equal leaves that no line
+predicted.
+
+Exit codes:
+
+* 0: no leaf is different, added or removed, and there is no DEFECT;
+* 1: at least one is;
+* 2: an input is not readable, or a usage error.
 """
 
 from __future__ import annotations
@@ -48,7 +55,9 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+# Top-level keys that hold host data, not results.
 EXCLUDED_TOP = frozenset({"provenance"})
+# Key of a wall-clock time, skipped at each depth.
 EXCLUDED_KEY = "seconds"
 
 
@@ -60,27 +69,27 @@ def _escape(key: object) -> str:
 def flatten(
     tree: object, prefix: tuple[str, ...] = (), top: bool = True
 ) -> dict[str, object]:
-    """Turn a JSON tree into a flat ``{path: leaf}`` dictionary.
+    """Change a JSON tree into a flat ``{path: leaf}`` dictionary.
 
-    A path is the keys on the way down, joined with ``/``. A list contributes
-    one leaf for its length (``<path>/#len``) and one subtree per item
-    (``[i]``). An empty dictionary becomes the leaf ``<path>/<empty>``. Under
-    ``top`` (the root) the ``provenance`` key is skipped, and the key
-    ``seconds`` is skipped at every depth.
+    A path is the keys from the root down, joined with ``/``. A list gives
+    one leaf for its length (``<path>/#len``) and one subtree for each item
+    (``[i]``). An empty dictionary, other than the root, becomes the leaf
+    ``<path>/<empty>``. At the root (``top``), the ``provenance`` key is
+    skipped. The key ``seconds`` is skipped at each depth.
 
     Parameters
     ----------
     tree : object
         A parsed JSON value.
     prefix : tuple of str
-        The path of ``tree`` within the whole file.
+        The path of ``tree`` in the whole file.
     top : bool
         True only for the root, where ``provenance`` is excluded.
 
     Returns
     -------
     dict of str to object
-        Leaf path to leaf value.
+        Each leaf path, mapped to its leaf value.
     """
     out: dict[str, object] = {}
     if isinstance(tree, dict):
@@ -100,11 +109,11 @@ def flatten(
 
 
 def leaf_key(value: object) -> tuple:
-    """Return the identity of a leaf: its type and, for a float, its 8 IEEE
-    bytes.
+    """Return the identity of a leaf: its type, and its value or float bytes.
 
-    Comparing these keys, instead of the values, is what makes ``0.0`` differ
-    from ``-0.0`` and a NaN equal itself.
+    For a float, the identity holds the 8 IEEE bytes. A comparison of these
+    keys, not of the values, makes ``0.0`` differ from ``-0.0``, and makes a
+    NaN equal itself.
     """
     if isinstance(value, float):
         return ("float", struct.pack("<d", value))
@@ -136,8 +145,9 @@ def compare(a: dict[str, object], b: dict[str, object]) -> dict[str, list[str]]:
 
 
 def group_counts(paths: list[str], depth: int) -> Counter:
-    """Count paths by their first ``depth`` segments, to see where differences
-    cluster.
+    """Count the paths by their first ``depth`` segments.
+
+    The counts show where the differences collect.
     """
     return Counter("/".join(p.split("/")[:depth]) for p in paths)
 
@@ -145,15 +155,15 @@ def group_counts(paths: list[str], depth: int) -> Counter:
 def check_predicted(
     result: dict[str, list[str]], patterns: list[str]
 ) -> dict[str, list[str]]:
-    """Check the leaves that the ``--predicted-equal`` patterns say must not
-    change.
+    """Check the leaves that the ``--predicted-equal`` patterns predict equal.
 
     Parameters
     ----------
     result : dict
         The output of ``compare``.
     patterns : list of str
-        Regular expressions; a path is "covered" if one matches all of it.
+        Regular expressions. A path is *covered* if one of them matches
+        the whole path.
 
     Returns
     -------
@@ -182,7 +192,7 @@ def report(
     show: int,
     predicted: dict | None,
 ) -> list[str]:
-    """Build the text report (a list of lines) from the comparison.
+    """Return the text report of the comparison, as a list of lines.
 
     Parameters
     ----------
@@ -197,7 +207,7 @@ def report(
     show : int
         How many example paths to print for each kind.
     predicted : dict or None
-        The output of ``check_predicted``, or None when not requested.
+        The output of ``check_predicted``, or None if not requested.
     """
     lines = [
         f"A: {a_path}",

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Weekly GPU-hour tally from ``run.meta.json`` files (WU-0012.3, LPC.AUTH.3).
+"""Add up the GPU hours of the current week from the ``run.meta.json`` files.
 
-The study may use at most 60 hours of GPU time per week (rule LPC.AUTH.3).
-Every study run writes a small file called ``run.meta.json`` that records its
-device, start time and end time. This tool adds up the GPU time in those files
-for the current week and refuses to start a new run that could pass the cap.
-``tools/run_preset.sh`` calls it before every preset run; nothing in
-``lpcstudy/`` imports it.
+The study can use at most 60 hours of GPU time in each calendar week. See
+LPC.AUTH.3 (development compute and its expenditure) in
+docs/agent/governance/authorizations.md. Each study run writes a small
+file ``run.meta.json`` with its device, start time and end time. This tool
+adds up the GPU time in those files for the current week. It refuses a new
+run that could go past the cap. ``tools/run_preset.sh`` calls it before each
+preset run. No module in ``lpcstudy/`` imports it.
 
 Usage::
 
@@ -14,26 +15,36 @@ Usage::
         [--now YYYY-MM-DDTHH:MM:SSZ] sum
     python3 -I tools/gpu_hours.py [--root DIR]... [--now ...] check --hours H
 
-Where it looks (roots). By default it scans ``<worktree>/runs`` for every
-worktree in ``git worktree list --porcelain`` (a worktree is one checked-out
-copy of the repository; all of them share one tally), plus
-``<this repository>/runs``. If git fails, it scans ``<this repository>/runs``
-alone and prints a note on stderr. ``--root`` (repeatable) replaces the
-default. Every ``**/run.meta.json`` is read once (counted once by resolved
-path); symlinks are not followed and ``*.tmp`` files are ignored.
+Where it looks (the roots). By default, it scans ``<worktree>/runs`` for
+each worktree in ``git worktree list --porcelain``, plus
+``<this repository>/runs``. A *worktree* is one checked-out copy of the
+repository. All worktrees share one tally. If git fails, the tool scans
+only ``<this repository>/runs`` and prints a note on stderr. The option
+``--root`` (repeatable) replaces the default. The tool reads each
+``**/run.meta.json`` once, by its resolved path. It does not follow
+symlinks, and it reads no ``*.tmp`` file.
 
 Which week. The current ISO week in UTC, from Monday 00:00Z up to, but not
-including, the next Monday 00:00Z. Only runs with ``device == "gpu"`` count.
+including, the next Monday 00:00Z. Only the runs with ``device == "gpu"``
+count.
 
-What a run contributes. The whole seconds of overlap between its
-``[start, end)`` interval and the week, so a run that crosses a week boundary
-is split. A run whose ``end_utc`` is null or missing (still running, killed or
-rebooted) is counted with ``end = min(now, start + 12 h)``, the wrapper's
-timeout, which is the conservative choice. These cases are counted as
-unreadable and named on stderr (PRIME.4: never skip silently): a directory
-that cannot be listed, a file that cannot be read or has another schema or a
-malformed field, a run that ends before it starts, and an open run that starts
-after ``now``. ``sum`` reports them; ``check`` refuses with exit 65.
+What a run adds. The whole seconds of overlap between its ``[start, end)``
+interval and the week. Thus the tool splits a run that crosses a week
+boundary. An *open* run has an ``end_utc`` that is null or missing: it is
+still running, or it was killed, or the machine was rebooted. The tool
+counts it with ``end = min(now, start + 12 h)``. The 12 h is the timeout of
+the wrapper, and it is the conservative choice.
+
+The tool counts these cases as unreadable and names each one on stderr,
+so that it skips none silently:
+
+* A directory that it cannot list.
+* A file that it cannot read, or that has another schema or a malformed
+  field.
+* A run that ends before it starts.
+* An open run that starts after ``now``.
+
+``sum`` reports them. ``check`` refuses with exit 65.
 
 Output (stdout, one line)::
 
@@ -44,10 +55,16 @@ Output (stdout, one line)::
 them without an end, and ``cpu_excluded`` counts the non-GPU runs that overlap
 the week.
 
-``check --hours H`` (H from 0 to 12) exits 65 if ``used + H * 3600 s > 60 h``
-(exactly 60 h passes), 64 on bad usage, and otherwise 0. H = 12 reserves a
-whole run: the wrapper's ``timeout 12h`` bounds every run, so the weekly cap
-cannot be passed (LPC.AUTH.3: refer to the owner before the cap).
+Exit codes of ``check --hours H``, with H from 0 to 12:
+
+* 65 if ``used + H * 3600 s > 60 h`` (exactly 60 h passes), or if a file
+  or directory is unreadable.
+* 64 on bad usage.
+* 0 otherwise.
+
+``sum`` exits 0, or 64 on bad usage. H = 12 reserves a whole run. The
+``timeout 12h`` of the wrapper limits each run, so the weekly cap cannot be
+passed. The rule is to refer to the owner before the cap.
 """
 
 from __future__ import annotations
@@ -63,30 +80,44 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+# Schema id of a meta file.
 SCHEMA = "lpcstudy.run-meta/1"
+# File name of a meta file.
 META_NAME = "run.meta.json"
+# Weekly GPU cap (s).
 CAP_SECONDS = 60 * 3600
+# Longest run, the timeout of the wrapper (s).
 RUN_LIMIT_SECONDS = 12 * 3600
+# Largest value of --hours (h).
 MAX_HOURS = Decimal(12)
+# strptime format of a UTC time stamp.
 FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# Pattern of a UTC time stamp, YYYY-MM-DDTHH:MM:SSZ.
 STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+# Exit code for bad usage.
 EXIT_USAGE = 64
+# Exit code for a refused start: the cap, or an unreadable file.
 EXIT_CAP = 65
 
 
 class BadMeta(Exception):
-    """A ``run.meta.json`` file (or time string) that cannot be used.
+    """Signal a ``run.meta.json`` file or time string that is not usable.
 
-    The message is the reason, and it is printed next to the file name.
+    The message is the reason. The tool prints it next to the file name.
     """
 
 
 @dataclass(frozen=True)
 class Run:
-    """One run from a meta file.
+    """Hold one run from a meta file.
 
-    Times are epoch seconds (seconds since 1970-01-01 00:00 UTC). ``end`` is
-    None while the run is still open.
+    Attributes
+    ----------
+    device : str
+        ``"cpu"`` or ``"gpu"``.
+    start, end : int
+        Start and end time, in epoch seconds (s since 1970-01-01 00:00 UTC).
+        ``end`` is None while the run is open.
     """
 
     device: str
@@ -96,10 +127,21 @@ class Run:
 
 @dataclass
 class Tally:
-    """The weekly tally and the counts that are reported with it.
+    """Hold the weekly tally and the counts that the report gives with it.
 
-    ``unreadable`` holds one ``(path, reason)`` pair for each file or
-    directory that could not be used, so none is skipped silently.
+    Attributes
+    ----------
+    week : str
+        ISO week id, for example ``"2026-W42"``.
+    seconds : int
+        GPU time in the week (s).
+    runs, open_runs : int
+        GPU runs that overlap the week, and the open runs among them.
+    cpu_excluded : int
+        Runs on another device that overlap the week.
+    unreadable : list of (Path, str)
+        One ``(path, reason)`` pair for each file or directory that the tool
+        could not use, so that it skips none silently.
     """
 
     week: str
@@ -120,10 +162,10 @@ class Tally:
 
 
 class Parser(argparse.ArgumentParser):
-    """An argument parser whose usage errors exit 64 (not argparse's 2).
+    """Parse arguments, and exit 64 on a usage error, not 2 as argparse does.
 
-    Exit 64 is this tool's own code for "bad usage". It lets the wrapper tell
-    a bad command line from a refused start (exit 65).
+    Exit 64 is the code of this tool for bad usage. With it, the wrapper can
+    tell a bad command line from a refused start (exit 65).
     """
 
     def error(self, message: str) -> None:  # type: ignore[override]
@@ -154,20 +196,21 @@ def parse_stamp(text: object) -> int:
 
 
 def week_bounds(now: int) -> tuple[str, int, int]:
-    """Return the ISO week id and its epoch bounds.
+    """Return the ISO week id and the epoch bounds of the week.
 
-    The week runs from Monday 00:00Z up to, but not including, the next
+    The week is from Monday 00:00Z up to, but not including, the next
     Monday 00:00Z.
 
     Parameters
     ----------
     now : int
-        Epoch seconds of a moment inside the week.
+        Epoch time of a moment in the week (s).
 
     Returns
     -------
     tuple
-        ``("2026-W42", start, end)``.
+        ``(week id, start, end)``, for example ``("2026-W42", start, end)``,
+        with the bounds in epoch seconds.
     """
     moment = dt.datetime.fromtimestamp(now, dt.timezone.utc)
     year, week, weekday = moment.isocalendar()
@@ -179,7 +222,7 @@ def week_bounds(now: int) -> tuple[str, int, int]:
 
 
 def load_run(path: Path) -> Run:
-    """Read one meta file and check that it is usable.
+    """Read one meta file, make sure that it is usable, and return its run.
 
     Raises
     ------
@@ -212,19 +255,20 @@ def find_meta_files(
 ) -> tuple[list[Path], list[tuple[Path, str]]]:
     """Return every ``run.meta.json`` under the roots, once each.
 
-    Symlinked directories are not followed.
+    The function does not follow a symlinked directory.
 
     Returns
     -------
     tuple
-        The meta files, and the directories that could not be listed as
-        ``(path, reason)`` pairs. The caller counts those as unreadable; they
-        are never skipped silently (PRIME.4).
+        The meta files, and the directories that it could not list, as
+        ``(path, reason)`` pairs. The caller counts these directories as
+        unreadable, so that it skips none silently.
     """
     seen: dict[Path, Path] = {}
     errors: dict[Path, str] = {}
 
     def on_error(error: OSError) -> None:
+        """Record the first error of a directory that os.walk cannot list."""
         errors.setdefault(
             Path(error.filename or "?"),
             f"directory not readable ({type(error).__name__})",
@@ -248,12 +292,12 @@ def tally_week(
     Parameters
     ----------
     files : list of Path
-        Meta files, each counted once.
+        Meta files, each one time.
     now : int
-        Epoch seconds; it picks the week and bounds the open runs.
+        Epoch time (s). It selects the week and limits the open runs.
     walk_errors : list
-        Directories that could not be listed; they start the ``unreadable``
-        list.
+        Directories that could not be listed. They are the first entries of
+        the ``unreadable`` list.
     """
     week, week_start, week_end = week_bounds(now)
     total = runs = open_runs = cpu_excluded = 0
@@ -311,12 +355,12 @@ def default_roots(repo: Path) -> list[Path]:
 
 
 def existing_roots(roots: list[Path]) -> list[Path]:
-    """Keep the roots that are directories.
+    """Return the roots that are directories.
 
-    A missing ``runs/`` (a worktree that has not run anything yet) holds no
-    meta file, so nothing is lost by leaving it out. An explicit ``--root``
-    that is missing is refused in ``main``. A root listed twice is harmless,
-    because ``find_meta_files`` counts each file once.
+    A missing ``runs/`` (a worktree with no run yet) holds no meta file, so
+    no run is lost. ``main`` refuses an explicit ``--root`` that is missing.
+    A root that occurs twice does no harm, because ``find_meta_files``
+    counts each file once.
     """
     return [root for root in roots if root.is_dir()]
 
@@ -324,7 +368,7 @@ def existing_roots(roots: list[Path]) -> list[Path]:
 def parse_hours(text: str) -> Decimal:
     """Return the hours to reserve as an exact decimal in [0, 12].
 
-    Decimal (rather than float) keeps the cap comparison exact.
+    A Decimal, not a float, keeps the comparison with the cap exact.
 
     Raises
     ------
@@ -381,8 +425,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Run the tool and return the exit code.
 
-    The codes are 0 (fine), 64 (bad usage) and 65 (the cap would be passed,
-    or some file could not be read so the tally is not trustworthy).
+    The codes are 0 (no problem), 64 (bad usage) and 65 (a refused start).
+    The tool refuses a start if the cap would be passed, or if a file could
+    not be read, because then the tally is not trustworthy.
     """
     args = build_parser().parse_args(argv)
     try:

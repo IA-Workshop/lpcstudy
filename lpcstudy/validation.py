@@ -1,23 +1,31 @@
-"""Validation gate: checks that the code works before results are trusted.
+"""Run the validation gate: checks that the code works before results count.
 
-Before any hypothesis is tested, the study checks the machinery itself. Checks
-V1-V6 run before the experiments and V7 after experiment E1:
+The study design is docs/study/proposal_and_methods_v3.md (v3). Before
+the study tests a hypothesis, it checks its own machinery (v3, section 6).
+Checks V1 to V6 run before the experiments, and V7 runs after experiment
+E1 (the noise sweep):
 
-* V1 compares automatic-differentiation Jacobians with finite differences;
-* V2 checks that the state estimator reaches the Cramer-Rao floor (the
-  smallest error any unbiased estimator can reach) at small noise;
-* V3 reports the analog forecaster's valid-prediction time as a sanity
-  reference against published values;
-* V5 checks the Kaplan-Meier survival estimator on data with a known answer;
-* V6 checks the RK4 flow map by halving the step.
+* V1 compares the Jacobians from automatic differentiation with finite
+  differences.
+* V2 checks that the state estimator reaches the Cramer-Rao floor at
+  small noise. This floor is the smallest error that an unbiased
+  estimator can reach.
+* V3 reports the *valid-prediction time* of the analog forecaster (CP): the
+  time that its forecast stays within the tolerance. It is a reference
+  against published values.
+* V5 checks the Kaplan-Meier survival estimator on data with a known
+  answer.
+* V6 checks the fourth-order Runge-Kutta (RK4) flow map: it halves the
+  step.
 
-(V4, the convergence check, is computed elsewhere; V7, the estimator
-efficiency, is in ``analysis.py``.) ``gate_status`` turns the numbers into
-pass/fail flags.
+Other modules compute V4, the draw-count convergence check, and V7, the
+estimator efficiency (``analysis.py``). ``gate_status`` turns the numbers
+into pass or fail flags.
 
-The module also holds a separate verification of Theorem P2(c), a bound on
-how much observation noise moves the retrieved analog (``check_p2_bound``).
-It is report-only: it is not a hypothesis test and not part of the gate.
+The module also verifies Theorem P2(c) of v3, section 3
+(``check_p2_bound``). The theorem bounds how much observation noise moves
+the retrieved analog. This verification is for reports only. It is not a
+hypothesis test and not part of the gate.
 
 ``experiments.py`` calls these checks. They use ``dynamics.py`` (delay map,
 amplification, observability), ``ensemble.py`` (forecasts and the analog
@@ -47,27 +55,29 @@ from .systems import make_flow_step, simulate_trajectory
 def check_jacobians(
     ctx: SystemContext, n_states: int = 10, horizon: int = 30
 ) -> dict[str, float]:
-    """V1: compare automatic Jacobians with central finite differences.
+    """Compare the automatic Jacobians with central finite differences (V1).
 
     A central finite difference estimates a derivative as
-    ``(f(s + h) - f(s - h)) / (2h)``; it is slow but independent of the
-    automatic-differentiation machinery, so agreement is good evidence that
-    the Jacobians are right.
+    ``(f(s + h) - f(s - h)) / (2h)``. It is slow, but independent of the
+    automatic differentiation, so agreement is good evidence that the
+    Jacobians are correct. The check uses the first ``n_states`` test
+    states.
 
     Parameters
     ----------
     ctx : SystemContext
         System context.
     n_states : int, optional
-        States checked.
+        Number of states to check.
     horizon : int, optional
-        Horizon for ``Gamma_H``.
+        Horizon of ``Gamma_H`` and of the gain ``g_H`` (steps).
 
     Returns
     -------
     dict[str, float]
-        Largest relative errors for the delay-map Jacobian ``A`` and for
-        ``g_H``.
+        Largest relative errors of the delay-map Jacobian ``A`` (largest
+        absolute entry error over the largest absolute entry) and of
+        ``g_H`` (dimensionless).
     """
     step = make_flow_step(ctx.spec, ctx.spec.params, ctx.interval)
     fwd = delay_map_forward(
@@ -104,6 +114,7 @@ def check_jacobians(
     gains = np.asarray(amp(jnp.asarray(states)))[:, -1]
 
     def obs_after(s: np.ndarray) -> float:
+        """Return the observable after ``horizon`` steps (units of sigma_x)."""
         traj = simulate_trajectory(step, jnp.asarray(s), horizon + 1)
         return float(traj[-1, ctx.spec.observed_index]) / ctx.obs_scale
 
@@ -128,36 +139,39 @@ def check_cramer_rao(
     n_draws: int = 200,
     seed: int = 0,
 ) -> dict[str, float]:
-    """V2: Gauss-Newton least squares attains ``rho^2 nu^2`` at small noise.
+    """Make sure that least squares attains ``rho^2 nu^2`` at small noise (V2).
 
-    The estimate is computed in the forward parametrization (oldest window
-    state), then mapped to ``s_t`` by the flow; no backward integration is
-    used.
+    The estimate uses the forward parametrization: it fits the oldest
+    window state, then the flow maps it to ``s_t``. No backward integration
+    occurs. Each fit starts at the true window-start state and does three
+    Gauss-Newton steps. The error is in whitened coordinates.
 
     Parameters
     ----------
     ctx : SystemContext
         System context.
     noise : float, optional
-        Small noise level (fraction of ``sigma_x``).
+        Small noise level ``rho`` (fraction of ``sigma_x``).
     n_states : int, optional
-        States checked.
+        Number of test states to check.
     n_draws : int, optional
-        Monte Carlo draws per state.
+        Number of Monte Carlo draws for each state.
     seed : int, optional
-        Seed.
+        Seed of the noise draws.
 
     Returns
     -------
     dict[str, float]
-        Median and range of ``E||s_hat - s||^2 / (rho^2 nu^2)``.
+        Median, minimum and maximum over the states of
+        ``E||W (s_hat - s)||^2 / (rho^2 nu^2)``, with ``W`` the whitening
+        matrix (dimensionless).
 
     Notes
     -----
-    The default seed is a fixed literal (0) on purpose: V2 is a verification
-    fixture, a deterministic comparison against the Cramer-Rao bound that must
-    not move with the study seed, so it stays outside the ``make_rng``
-    convention (WU-0002.11, DEF-0011, Q7).
+    The default seed is the fixed literal 0 on purpose. V2 is a
+    verification fixture: a deterministic comparison with the Cramer-Rao
+    bound, which must not move with the study seed. Thus it stays outside
+    the ``make_rng`` convention.
     """
     step = make_flow_step(ctx.spec, ctx.spec.params, ctx.interval)
     fwd = delay_map_forward(
@@ -209,33 +223,35 @@ def check_cramer_rao(
 def check_kaplan_meier(
     seed: int = 0, n_samples: int = 20_000, horizon_max: int = 60
 ) -> dict[str, float]:
-    """V5: compare Kaplan-Meier with the exact survival of geometric times.
+    """Compare Kaplan-Meier with the exact survival of geometric times (V5).
 
-    Event times are geometric (a constant chance of failure per step) and are
-    censored at random times and at the horizon ``horizon_max``. The exact
-    survival curve is ``(1 - hazard)^t``, so the estimator can be checked
-    against a known answer.
+    The event times are geometric, with a constant *hazard* of 0.05: the
+    chance of failure in each step. Uniform random times in
+    ``1..horizon_max`` censor them, and so does the horizon
+    ``horizon_max``. The exact survival curve is ``(1 - hazard)^t``, so the
+    check compares the estimator with a known answer.
 
     Parameters
     ----------
     seed : int, optional
-        Seed.
+        Seed of the draws.
     n_samples : int, optional
         Sample size.
     horizon_max : int, optional
-        Administrative censoring horizon.
+        Administrative censoring horizon (steps).
 
     Returns
     -------
     dict[str, float]
-        Largest absolute deviation from the true survival function.
+        Largest absolute deviation from the true survival function
+        (dimensionless).
 
     Notes
     -----
-    The default seed is a fixed literal (0) on purpose: V5 is a verification
-    fixture whose comparison with the exact survival must not move with the
-    study seed, so it stays outside the ``make_rng`` convention (WU-0002.11,
-    DEF-0011, Q7).
+    The default seed is the fixed literal 0 on purpose. V5 is a
+    verification fixture, and its comparison with the exact survival must
+    not move with the study seed. Thus it stays outside the ``make_rng``
+    convention.
     """
     rng = np.random.default_rng(seed)
     hazard = 0.05
@@ -251,26 +267,28 @@ def check_kaplan_meier(
 def check_integrator(
     ctx: SystemContext, n_states: int = 20, horizon: int = 30
 ) -> dict[str, float]:
-    """V6: step-halving check of the RK4 flow map over one Lyapunov time.
+    """Check the RK4 flow map with a halved step over one Lyapunov time (V6).
 
-    The flow map is run with the normal step and with half that step. For a
-    fourth-order method the two results should agree closely if the step is
-    small enough.
+    The check runs the flow map with the normal largest step and with half
+    of it. For a fourth-order method, the two results agree closely if the
+    step is small enough. The default horizon of 30 steps is one Lyapunov
+    time.
 
     Parameters
     ----------
     ctx : SystemContext
         System context.
     n_states : int, optional
-        States checked.
+        Number of test states to check.
     horizon : int, optional
-        Steps integrated.
+        Number of steps to integrate.
 
     Returns
     -------
     dict[str, float]
-        Largest observable discrepancy (units of ``sigma_x``).
+        Largest difference of the observable (units of ``sigma_x``).
     """
+    # Import here: only this check uses ``replace``.
     from dataclasses import replace
 
     coarse = make_flow_step(ctx.spec, ctx.spec.params, ctx.interval)
@@ -311,42 +329,46 @@ def check_cp_horizon(
     steps_per_lyapunov: int,
     reference_horizon: int | None = None,
 ) -> dict:
-    """V3: report the CP valid-prediction time (sanity reference).
+    """Report the valid-prediction time of CP, as a reference (V3).
 
-    The valid-prediction time is how long the forecast stays within the
-    tolerance ``theta``. It is a sanity reference against Zhang & Gilpin and
-    is reported only, not gated.
+    The valid-prediction time is the time that the forecast stays within
+    the tolerance ``theta``, measured against the noisy verifying
+    observation. It is a reference against Zhang and Gilpin (2026, v3
+    references). The study reports it and does not gate it.
 
     Parameters
     ----------
     setup : ForecastSetup
-        Forecasters (core noise level).
+        Forecasters at the core noise level.
     library : AnalogLibrary
         Core library.
     unit_noise : np.ndarray
-        Query noise ``(n, 1, D)``.
+        Standard-normal query noise, shape ``(n, 1, D)`` for ``n`` states
+        and ``D`` delay coordinates.
     verify_unit : np.ndarray
-        Verification noise ``(n, 1, H_max)``.
+        Standard-normal verification noise, shape ``(n, 1, H_max)``.
     horizon_max : int
-        ``H_max``.
+        Largest horizon ``H_max`` (steps).
     theta : float
-        Tolerance.
+        Tolerance (units of ``sigma_x``).
     steps_per_lyapunov : int
-        Steps per Lyapunov time.
+        Number of steps in one Lyapunov time.
     reference_horizon : int, optional
-        ``H_ref`` in steps, for the H_ref columns of the handling counts.
+        ``H_ref`` (steps), for the ``H_ref`` columns of the handling counts.
 
     Returns
     -------
     dict
-        ``cp_median_vpt_lyapunov``: Kaplan-Meier median CP horizon in
-        Lyapunov times; and ``handling``: the counts of the forecasts
-        (``handled`` column sums, ``clip_entries``, sizes, the noise level,
-        ``D - m`` and the Levenberg-Marquardt arrays of the estimates) for the
-        caller to record and pop, so that no leaf is added to the validation
-        result. Only the CP clip can affect this check (PLP is computed and
-        unused), so the PLP counters of that record are inert.
+        * ``cp_median_vpt_lyapunov``: the Kaplan-Meier median CP horizon,
+          in Lyapunov times.
+        * ``handling``: the counts of the forecasts (column sums of
+          ``handled``, ``clip_entries``, sizes, the noise level, ``D - m``
+          and the Levenberg-Marquardt arrays of the estimates). The caller
+          records and removes it, so the validation result gets no new
+          leaf. Only the CP clip can change this check. PLP is computed but
+          not used, so the PLP counters of the record have no effect.
     """
+    # Import here: only this check uses these names.
     from .ensemble import DRAW_COLUMN, DRAW_COUNTERS, forecast_draws
 
     horizons = np.arange(1, horizon_max + 1)
@@ -378,22 +400,29 @@ def check_cp_horizon(
 def gate_status(validation: dict, v7: dict) -> dict[str, bool]:
     """Return the pass flags of the validation gate.
 
-    The gate covers V1, V2, V4, V5, V6 and V7; V3 is reported only. V7
-    (estimator efficiency, :func:`lpcstudy.analysis.v7_efficiency`) needs the
-    noise sweep of E1, so the gate is final only after E1 (WU-0002.10).
+    The gate covers V1, V2, V4, V5, V6 and V7. V3 is only reported. V7, the
+    estimator efficiency (:func:`lpcstudy.analysis.v7_efficiency`), needs
+    the noise sweep of E1, so the gate is final only after E1. The limits
+    are those of v3, section 6:
+
+    * V1: both relative errors below 1e-4.
+    * V2: the median ratio in [0.8, 1.2].
+    * V5: the largest deviation below 0.01.
+    * V6: the largest difference below 1e-3 sigma_x.
 
     Parameters
     ----------
     validation : dict
-        Validation results of one system (V1-V6).
+        Validation results of one system (V1 to V6).
     v7 : dict
-        The V7 result of the same system; its ``"pass"`` flag is the V7 flag.
+        The V7 result of the same system. Its ``"pass"`` flag is the V7
+        flag.
 
     Returns
     -------
     dict[str, bool]
-        Flag per check and the overall ``"gate_pass"`` (all of V1, V2, V4, V5,
-        V6, V7).
+        One flag for each check, and the overall ``"gate_pass"``: True if
+        and only if V1, V2, V4, V5, V6 and V7 all pass.
     """
     flags = {
         "V1": validation["delay_jacobian_rel_err"] < 1e-4
@@ -408,26 +437,27 @@ def gate_status(validation: dict, v7: dict) -> dict[str, bool]:
     return {k: bool(v) for k, v in flags.items()}
 
 
-# ---------------------------------------------------------------------------
-# Verification of Theorem P2(c) (WU-0005.5): N against the bound, state by
-# state. Not a hypothesis test and not part of the validation gate;
-# report-only (a violation is a defect, never a mark).
-# ---------------------------------------------------------------------------
+# Verification of Theorem P2(c): the noise sensitivity N against the bound,
+# state by state. It is not a hypothesis test and not part of the gate. It
+# is for reports only: a violation is a defect, never a mark.
 P2C_KAPPA: float = 1e-13
-"""Relative slack on the k-d tree distance relations (WU-0005.5a, M4).
+"""Relative slack on the distance relations of the k-d tree (dimensionless).
 
-It is about 450 unit round-offs, and 22 times the first-order bound
+It is about 450 unit round-offs. It is 22 times the first-order bound
 ``20 u (r2 + ||eta||)`` on the round-off of a computed ``Delta``.
 """
 
 UNIT_ROUNDOFF: float = 2.0**-53
-"""Unit round-off ``u`` of IEEE float64, used in the bound ``tau_N``."""
+"""Unit round-off ``u`` of IEEE float64, for the bound ``tau_N``."""
 
+# Text of the "kind" field of the P2(c) block.
 P2C_KIND: str = (
     "verification check (NVVUQ.14, v3 Theorem P2(c)); not a hypothesis test; "
     "no verdict; not in the validation gate"
 )
 
+# Text of the "form" field of the P2(c) block: the inequality chain that the
+# check tests.
 P2C_FORM: str = (
     "N_M^2 <= A_M <= B_M on the same M draws (the empirical law of the draws "
     "is a law of eta, so P2(c) holds for it exactly); the population form "
@@ -438,26 +468,27 @@ P2C_FORM: str = (
 def chi_tail_moment(
     order: int | float, threshold: float | np.ndarray, dim: int
 ) -> float | np.ndarray:
-    """Return ``E[chi_D^j 1{chi_D >= t}]`` in closed form (WU-0005.5a, M6).
+    """Return ``E[chi_D^j 1{chi_D >= t}]`` in closed form.
 
-    Here ``chi_D`` is the length of a standard normal vector in ``D``
-    dimensions. With ``s = c^2 / 2`` in the chi density the moment is
-    ``2^(j/2) Gamma((D+j)/2) / Gamma(D/2) * Q((D+j)/2, t^2/2)``, where ``Q``
-    is the regularized upper incomplete gamma function.
+    ``chi_D`` is the length of a standard normal vector in ``D``
+    dimensions. The substitution ``s = c^2 / 2`` in the chi density gives
+    ``2^(j/2) Gamma((D+j)/2) / Gamma(D/2) * Q((D+j)/2, t^2/2)``. ``Q`` is
+    the regularized upper incomplete gamma function.
 
     Parameters
     ----------
     order : int or float
-        The moment order ``j``.
+        Moment order ``j``.
     threshold : float or np.ndarray
-        The lower limit ``t >= 0`` of the chi variable.
+        Lower limit ``t >= 0`` of the chi variable (dimensionless).
     dim : int
-        The degrees of freedom ``D``.
+        Degrees of freedom ``D``.
 
     Returns
     -------
     float or np.ndarray
-        The moment (``1`` for ``j = 0, t = 0``; ``D`` for ``j = 2, t = 0``).
+        The moment (dimensionless). It is 1 for ``j = 0, t = 0`` and ``D``
+        for ``j = 2, t = 0``.
     """
     return (
         2.0 ** (order / 2)
@@ -469,34 +500,35 @@ def chi_tail_moment(
 def p2_bound_population(
     r1: np.ndarray, delta: np.ndarray, noise: float, dim: int
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the population bound ``B_inf`` of P2(c) and a term's variance.
+    """Return the population bound ``B_inf`` of P2(c) and a term variance.
 
-    ``B_inf = 4 / (rho^2 D) * E[(r1 + ||eta||)^2 1{||eta|| >= Delta/2}]`` for
-    ``eta ~ N(0, rho^2 I_D)``, so ``||eta|| / rho ~ chi_D``. With
-    ``G_j = chi_tail_moment(j, t, D)`` and ``t = Delta / (2 rho)`` it is
+    ``B_inf = 4 / (rho^2 D) * E[(r1 + ||eta||)^2 1{||eta|| >= Delta/2}]``
+    for ``eta ~ N(0, rho^2 I_D)``, so ``||eta|| / rho ~ chi_D``. With
+    ``G_j = chi_tail_moment(j, t, D)`` and ``t = Delta / (2 rho)``, it is
     ``4 / (rho^2 D) (r1^2 G0 + 2 r1 rho G1 + rho^2 G2)``. The per-draw term
-    ``b_r`` has ``Var(b_r) = (4 / (rho^2 D))^2 (m2 - m1^2)`` with
-    ``m2 = sum_k C(4, k) r1^(4-k) rho^k G_k``; the Monte Carlo variance of
-    ``B_M`` (the mean of ``M`` terms) is ``Var(b_r) / M``. Both are
-    report-only (v3 Theorem P2(c), Methods v2 M5).
+    ``b_r`` has ``Var(b_r) = (4 / (rho^2 D))^2 (m2 - m1^2)``, with
+    ``m1 = r1^2 G0 + 2 r1 rho G1 + rho^2 G2`` and
+    ``m2 = sum_k C(4, k) r1^(4-k) rho^k G_k``. The Monte Carlo variance of
+    ``B_M``, the mean of ``M`` terms, is ``Var(b_r) / M``. Both are for
+    reports only (Theorem P2(c), proposal_and_methods_v3.md, and section M5
+    of docs/study/methods_experimental_procedures_v2.md).
 
     Parameters
     ----------
-    r1 : np.ndarray
-        Distance to the nearest library vector, per state.
-    delta : np.ndarray
-        Gap ``r2 - r1`` to the second nearest, per state (``>= 0``).
+    r1, delta : np.ndarray
+        For each state, the distance to the nearest library vector, and the
+        gap ``r2 - r1 >= 0`` to the second nearest (units of sigma_x).
     noise : float
-        Noise level ``rho``.
+        Noise level ``rho`` (fraction of sigma_x).
     dim : int
         Delay dimension ``D``.
 
     Returns
     -------
     tuple[np.ndarray, np.ndarray]
-        ``B_inf`` and ``Var(b_r)`` per state. The variance is a difference of
-        two terms and loses digits when it is small relative to ``m2``; it is
-        used in a sum over states only.
+        ``B_inf`` and ``Var(b_r)`` for each state. The variance is a
+        difference of two terms, and it loses digits if it is small
+        relative to ``m2``. Only a sum over states uses it.
     """
     tail = delta / (2.0 * noise)
     moments = [chi_tail_moment(k, tail, dim) for k in range(5)]
@@ -519,67 +551,74 @@ def p2_bound_terms(
 ) -> dict[str, np.ndarray]:
     """Compute the terms of Theorem P2(c) for a set of states.
 
-    The terms are those of v3 section 3 and Methods v2 section M5, computed
-    on the production retrieval path.
-
-    For each clean query ``x`` (row of ``clean``) the function takes the draws
-    ``q_r = x + rho z_r`` exactly as ``forecast_draws`` forms them, retrieves
-    ``Y_r`` through ``AnalogLibrary.query`` and ``analog_vectors`` (k = 1),
-    and evaluates, with ``X_1`` the nearest library vector to ``x`` at
-    distance ``r1``, ``r2`` the second, ``Delta = r2 - r1`` and
-    ``eta_r = ||q_r - x||``:
-
-    * ``N_M``: ``retrieval_spread`` of the ``Y_r`` (the code's N, same draws);
-    * ``A_M = mean ||Y_r - X_1||^2 / (rho^2 D)``;
-    * ``B_M = 4 mean (r1 + eta_r)^2 1{eta_r >= Delta/2} / (rho^2 D)``, the
-      theorem's bound on the same draws; ``B_sw`` the same with
-      ``1{Y_r is not X_1}`` as indicator (reported only);
-    * ``B_plus``: ``B_M`` with the indicator widened by
-      ``s_r = kappa (r2 + eta_r)``, the bound used to check (round-off safe,
-      WU-0005.5a M4).
-
-    In exact arithmetic ``N_M^2 <= A_M <= B_M`` for every state and every
-    ``M`` (Huygens, the per-draw triangle inequality and P2(a)). The per-state
-    checks are counted in the ``n_*`` and ``fail_*`` arrays; none is a
-    tolerance to tune (``P2C_KAPPA``, ``tau_N``).
-
-    ``X_1`` is read from ``library.tree.data`` at the tree position of the
-    clean query, not through ``analog_vectors``, and ``eta_r`` is recomputed
-    from the very array ``q`` that is queried; this gives the chain checks
-    power against an indexing defect (WU-0005.5a, M3).
+    The terms are those of v3, section 3, and of Methods v2, section M5,
+    on the production retrieval path. ``x`` is a clean query (a row of
+    ``clean``). ``X_1`` is its nearest library vector, at distance ``r1``.
+    ``r2`` is the second distance, ``Delta = r2 - r1``, and
+    ``eta_r = ||q_r - x||``. The function forms the draws
+    ``q_r = x + rho z_r`` as ``forecast_draws`` does. It retrieves ``Y_r``
+    through ``AnalogLibrary.query`` and ``analog_vectors`` (k = 1). The
+    Notes section lists the terms.
 
     Parameters
     ----------
     library : AnalogLibrary
-        The library (a fixed set of noisy vectors).
+        The library, a fixed set of noisy vectors.
     clean : np.ndarray
-        Clean query delay vectors ``(n, D)``.
+        Clean query delay vectors ``(n, D)`` (units of sigma_x).
     unit_noise : np.ndarray
         Standard-normal query noise ``(n, M, D)``.
     noise : float
-        Query noise level ``rho`` (``> 0``).
+        Query noise level ``rho > 0`` (fraction of sigma_x).
 
     Returns
     -------
     dict[str, np.ndarray]
-        Per-state arrays (length ``n``): ``r1``, ``r2``, ``delta``, ``n_m``,
-        ``a_m``, ``b_m``, ``b_sw``, ``b_plus``, ``tau``
-        (``tau_N = M u max|Y| / rho``), ``center``
-        (``||Ybar - X_1||^2 / (rho^2 D)``), ``max_ratio`` (largest
-        ``||Y_r - X_1|| / (2 (r1 + eta_r))``), ``eta_sq``
-        (``sum_r eta_r^2``), ``n_switch`` (draws with ``Y_r`` not the nearest
-        vector), ``n_p2a``, ``n_triangle``, ``n_consistency``, ``n_band``
-        (draw counts), ``fail_n_le_a``, ``fail_a_le_b``, ``fail_headline`` and
-        ``violation`` (booleans).
+        Arrays of length ``n``, one value for each state. The Notes section
+        lists the keys.
 
     Raises
     ------
     ValueError
-        If the shapes disagree, ``noise <= 0`` or the library holds fewer than
-        two vectors.
+        If the shapes disagree, if ``noise <= 0``, or if the library holds
+        fewer than two vectors.
     FloatingPointError
-        If a ratio has a zero denominator (``r1 = 0`` and ``eta = 0``),
-        instead of a silent inf.
+        If a ratio has a zero denominator (``r1 = 0`` and ``eta = 0``). The
+        function raises and does not return a silent inf.
+
+    Notes
+    -----
+    The terms:
+
+    * ``N_M``: ``retrieval_spread`` of the ``Y_r``, the N of the code on
+      the same draws.
+    * ``A_M = mean ||Y_r - X_1||^2 / (rho^2 D)``.
+    * ``B_M = 4 mean (r1 + eta_r)^2 1{eta_r >= Delta/2} / (rho^2 D)``, the
+      bound of the theorem on the same draws. ``B_sw`` is the same with the
+      indicator ``1{Y_r is not X_1}``, and is only reported.
+    * ``B_plus``: ``B_M`` with the indicator widened by
+      ``s_r = kappa (r2 + eta_r)``. The check uses this bound, because it
+      is safe against round-off.
+
+    In exact arithmetic, ``N_M^2 <= A_M <= B_M`` for each state and each
+    ``M``. This follows from the Huygens identity, the per-draw triangle
+    inequality and P2(a). The ``n_*`` and ``fail_*`` arrays count the
+    per-state checks. ``P2C_KAPPA`` and ``tau_N`` are not tolerances to
+    tune.
+
+    ``X_1`` comes from ``library.tree.data`` at the tree position of the
+    clean query, not through ``analog_vectors``. ``eta_r`` comes from the
+    same array ``q`` that is queried. Thus the chain checks can detect an
+    indexing defect.
+
+    The keys of the result: ``r1``, ``r2``, ``delta``, ``n_m``, ``a_m``,
+    ``b_m``, ``b_sw``, ``b_plus``, ``tau`` (``tau_N = M u max|Y| / rho``),
+    ``center`` (``||Ybar - X_1||^2 / (rho^2 D)``), ``max_ratio`` (largest
+    ``||Y_r - X_1|| / (2 (r1 + eta_r))``) and ``eta_sq``
+    (``sum_r eta_r^2``). The draw counts are ``n_switch`` (draws whose
+    ``Y_r`` is not the nearest vector), ``n_p2a``, ``n_triangle``,
+    ``n_consistency`` and ``n_band``. The booleans are ``fail_n_le_a``,
+    ``fail_a_le_b``, ``fail_headline`` and ``violation``.
     """
     data = library.tree.data
     if (
@@ -600,7 +639,7 @@ def p2_bound_terms(
     n_states, n_draws, dim = unit_noise.shape
     kappa = P2C_KAPPA
 
-    # The clean query: r1, r2 and X_1 straight from the tree.
+    # The clean query: r1, r2 and X_1 directly from the tree.
     dist_clean, pos_clean = library.tree.query(
         clean, k=2, workers=worker_count()
     )
@@ -682,9 +721,19 @@ def p2_bound_terms(
 
 
 def pool_terms(parts: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
-    """Concatenate the per-state arrays of several ``p2_bound_terms`` results.
+    """Join the per-state arrays of several ``p2_bound_terms`` results.
 
-    This is used, for example, to pool the splits of one cell.
+    For example, ``check_p2_bound`` uses it to pool the splits of one cell.
+
+    Parameters
+    ----------
+    parts : list[dict[str, np.ndarray]]
+        Results of ``p2_bound_terms``, at least one, with the same keys.
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        For each key, the arrays of all parts, in order.
     """
     return {
         key: np.concatenate([part[key] for part in parts]) for key in parts[0]
@@ -694,7 +743,7 @@ def pool_terms(parts: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
 def _spread(values: np.ndarray) -> dict:
     """Return the median, 90th percentile, maximum and count of ``values``.
 
-    The statistics are ``None`` if ``values`` is empty.
+    The statistics are None if ``values`` is empty.
     """
     if len(values) == 0:
         return {"n_states": 0, "median": None, "p90": None, "max": None}
@@ -709,43 +758,52 @@ def _spread(values: np.ndarray) -> dict:
 def p2_bound_summary(
     terms: dict[str, np.ndarray], noise: float, n_draws: int, dim: int
 ) -> dict:
-    """Summarize pooled ``p2_bound_terms`` as JSON-ready numbers.
+    """Summarize pooled ``p2_bound_terms`` as numbers ready for JSON.
 
-    The result holds the ``verification.P2c`` fields.
-
-    Counts of states: ``n_violations`` (a state failing the headline
-    ``N^2 <= B_plus (1 + 5k) + tau_N^2`` or any chain item),
-    ``n_headline_violations`` and ``n_chain_violations`` (``N_le_A``,
-    ``A_le_B``, ``p2a``, ``triangle``, ``consistency``: states with at least
-    one failure). ``n_switching_states`` (some draw retrieves another vector),
-    ``n_zero_bound_states`` (``B_M == 0``), ``n_ties`` (states with
-    ``Delta <= kappa r2``, indistinguishable from a tie; the bound holds for
-    ties) and ``n_band_draws`` (draws within the slack of the threshold, about
-    1e-12 per draw expected). Tightness: ``N / sqrt(B_M)`` over the states
-    with ``B_M > 0``, and the medians of ``N^2/A``, ``A/B_sw`` and ``B_sw/B``
-    over the switching states with ``A > 0`` and ``B > 0`` (``n_states`` says
-    how many). ``population`` holds ``sum N^2 / sum B_inf`` and
-    ``z_B = (sum B_M - sum B_inf) / sqrt(sum Var(b) / M)`` (``None`` if the
-    denominator is not positive); no per-state count against ``B_inf`` is
-    reported, it has no pass/fail meaning (WU-0005.5a, M2).
-    ``noise_second_moment`` is the mean of ``||eta||^2 / (D rho^2)`` over all
-    draws with its standard error ``sqrt(2 / (n M D))``.
+    The result holds the fields of ``verification.P2c``. The Notes section
+    lists them.
 
     Parameters
     ----------
     terms : dict[str, np.ndarray]
         Pooled output of :func:`p2_bound_terms`.
     noise : float
-        Query noise level ``rho``.
+        Query noise level ``rho`` (fraction of sigma_x).
     n_draws : int
-        Draws per state ``M``.
+        Number of draws ``M`` for each state.
     dim : int
         Delay dimension ``D``.
 
     Returns
     -------
     dict
-        The summary (plain Python types).
+        The summary, in plain Python types.
+
+    Notes
+    -----
+    Counts of states:
+
+    * ``n_violations``: states that fail the main inequality
+      ``N^2 <= B_plus (1 + 5k) + tau_N^2`` or an item of the chain.
+    * ``n_headline_violations``, and ``n_chain_violations`` for
+      ``N_le_A``, ``A_le_B``, ``p2a``, ``triangle`` and ``consistency``:
+      the states with at least one failure.
+    * ``n_switching_states``: states where a draw retrieves another vector.
+    * ``n_zero_bound_states``: states with ``B_M == 0``.
+    * ``n_ties``: states with ``Delta <= kappa r2``, which the check cannot
+      tell from a tie (the bound holds for ties).
+    * ``n_band_draws``: draws within the slack of the threshold. The
+      expected rate is about 1e-12 for each draw.
+
+    ``tightness`` holds ``N / sqrt(B_M)`` over the states with ``B_M > 0``.
+    It also holds the medians of ``N^2/A``, ``A/B_sw`` and ``B_sw/B`` over
+    the switching states with ``A > 0`` and ``B > 0``, and their count.
+    ``population`` holds ``sum N^2 / sum B_inf`` and
+    ``z_B = (sum B_M - sum B_inf) / sqrt(sum Var(b) / M)``. Each is None if
+    its denominator is not positive. There is no per-state count against
+    ``B_inf``, because it has no pass or fail meaning.
+    ``noise_second_moment`` is the mean of ``||eta||^2 / (D rho^2)`` over
+    all draws, with its standard error ``sqrt(2 / (n M D))``.
     """
     n_states = len(terms["r1"])
     switching = terms["n_switch"] > 0
@@ -824,30 +882,36 @@ def check_p2_bound(
 ) -> dict:
     """Build the P2(c) verification block for several splits of one cell.
 
-    The block is stored as ``verification.P2c``.
+    The caller stores the block as ``verification.P2c``.
 
     Parameters
     ----------
     library : AnalogLibrary
-        The cell's library.
+        The library of the cell.
     cleans : dict[str, np.ndarray]
-        Clean query delay vectors ``(n, D)`` per split.
+        Clean query delay vectors ``(n, D)`` for each split (units of
+        sigma_x).
     unit_noises : dict[str, np.ndarray]
-        The cell's oracle noise ``(n, M, D)`` per split (the same arrays the
-        cell used).
+        Standard-normal oracle noise ``(n, M, D)`` for each split: the same
+        arrays that the cell used.
     noise : float
-        Query noise level ``rho``.
+        Query noise level ``rho`` (fraction of sigma_x).
     noise_sens : dict[str, np.ndarray], optional
-        The cell's ``moments.noise_sens`` per split. If given,
-        ``same_draws_identical`` says whether the recomputed ``N_M`` equals
-        them bitwise (P1: the check uses the same draws); otherwise it is
-        ``None`` (not compared).
+        The ``moments.noise_sens`` of the cell for each split. If given,
+        ``same_draws_identical`` is True if and only if the recomputed
+        ``N_M`` is bitwise equal to it, which shows that the check uses the
+        same draws. If not given, it is None (no comparison).
 
     Returns
     -------
     dict
-        :func:`p2_bound_summary` of the pooled splits plus ``splits`` (states
-        per split) and ``same_draws_identical``.
+        :func:`p2_bound_summary` of the pooled splits, plus ``splits`` (the
+        number of states of each split) and ``same_draws_identical``.
+
+    Raises
+    ------
+    ValueError, FloatingPointError
+        As ``p2_bound_terms``.
     """
     parts = {
         name: p2_bound_terms(library, cleans[name], unit_noises[name], noise)

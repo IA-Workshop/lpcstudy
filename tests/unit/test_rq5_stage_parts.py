@@ -1,4 +1,8 @@
-"""Unit tests of the T5d and T5e stage helpers.
+"""Unit tests of the helpers of two RQ5 stages.
+
+The stages are the explanation-fidelity test and the corrective
+decision-utility test. See tests T5d and T5e in
+docs/agent/notes/rq5/plan-t5bde.md, sections 2.4 and 2.5.
 
 References: ``DecisionTreeRegressor.apply`` for the stored-tree walk (exact);
 hand-computed toy gains; a linear target for the effect regressors; counts of
@@ -18,6 +22,7 @@ from lpcstudy.rq5 import explain, policy
 
 
 def _arrays(tree, weights):
+    """Return the arrays of a stored A5 tree, as a dump holds them."""
     t = tree.tree_
     return {
         "a5_feature": t.feature, "a5_threshold": t.threshold,
@@ -28,7 +33,10 @@ def _arrays(tree, weights):
 
 
 def test_stored_allocator_matches_sklearn_tree() -> None:
-    """The array walk reaches the leaf of ``tree.apply``, including near-threshold values."""
+    """The array walk reaches the leaf of ``tree.apply``.
+
+    The check includes values near a threshold.
+    """
     rng = make_rng(3, "stage-parts", "tree")
     x = rng.normal(size=(300, 4))
     tree = DecisionTreeRegressor(max_leaf_nodes=9, random_state=0).fit(x, x[:, 0] + x[:, 2] ** 2)
@@ -44,7 +52,10 @@ def test_stored_allocator_matches_sklearn_tree() -> None:
 
 
 def test_state_resamples_multiplicity_and_strata() -> None:
-    """Each resample keeps every seed's origin count and draws only that seed's rows."""
+    """Each resample keeps the origin count of each seed and its own rows.
+
+    A resample draws only the rows of that seed.
+    """
     n_states, per, seeds = 12, 3, 2
     state = np.tile(np.repeat(np.arange(n_states), per), seeds)
     owner = np.repeat(np.arange(seeds), n_states * per)
@@ -55,14 +66,18 @@ def test_state_resamples_multiplicity_and_strata() -> None:
 
 
 def test_direction_reading_cases() -> None:
-    """Consistent needs lower > 0 and point >= 0.1; contradicted needs upper < 0."""
+    """Check the direction reading at its edges.
+
+    "Consistent" needs lower > 0 and point >= 0.1. "Contradicted" needs
+    upper < 0.
+    """
     assert explain.direction_reading(0.3, {"lower_95": 0.1, "upper_95": 0.5}) == "consistent"
     assert explain.direction_reading(0.05, {"lower_95": 0.01, "upper_95": 0.1}) == "inconclusive"
     assert explain.direction_reading(-0.3, {"lower_95": -0.5, "upper_95": -0.1}) == "contradicted"
 
 
 def test_deletion_scores_nan_where_constant() -> None:
-    """A constant |phi| row is excluded (NaN); ties score 0.5."""
+    """Exclude a constant |phi| row (NaN), and score ties 0.5."""
     phi = np.array([[1.0, 0.0, 0.0, 0.0], [2.0, 2.0, 2.0, 2.0]])
     resp = np.array([[0.0, 0.0, 0.0, 0.0], [1.0, 2.0, 3.0, 4.0]])
     score = explain.deletion_scores(phi, resp)
@@ -83,7 +98,7 @@ def test_fit_effect_models_recovers_linear_gains() -> None:
 
 
 def _toy():
-    """Two seeds, 6 origins each (3 states x 2 draws); integer-valued gains."""
+    """Return two seeds of 6 origins (3 states x 2 draws) and integer gains."""
     base = np.full((2, 6), 10.0)
     dl_cp = np.array([[3.0, 0, 5, 1, 0, 0], [0, 0, 0, 4, 2, 0]])
     dl_plp = np.array([[0.0, 6, 0, 0, 2, 0], [1, 0, 7, 0, 0, 2]])
@@ -91,7 +106,9 @@ def _toy():
 
 
 def test_evaluate_system_toy_values() -> None:
-    """Perfect predictions equal the oracle (regret 0); zero predictions do nothing.
+    """Perfect predictions equal the oracle (regret 0).
+
+    Zero predictions do nothing.
 
     Budget 1/3 of 6 origins = 2 per seed. Oracle gains: seed 0 takes 6 and 5,
     seed 1 takes 7 and 4, so the mean gain per origin is 22 / 12 and the

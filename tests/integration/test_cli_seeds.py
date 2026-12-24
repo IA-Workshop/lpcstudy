@@ -1,5 +1,7 @@
-"""Seed refusals of ``python -m lpcstudy`` run as a subprocess (WU-0001.3,
-LPC.PC.7).
+"""Seed refusals of ``python -m lpcstudy``, run as a subprocess.
+
+The cases check the rule LPC.PC.7 (seed separation) in
+docs/agent/governance/.
 
 The unit tests in ``tests/unit/test___main__.py`` call ``main`` in the test
 process. These cases run the real entry point ``main`` in a fresh interpreter,
@@ -30,10 +32,10 @@ SEED = 123456789012345
 SALT = "0f" * 16
 # Only ever used with a tmp_path ledger and synthetic values.
 CONFIRMATORY = "--confirmatory"
-# The driver pins the repository state to a clean tree at a known commit
-# (WU-0004a): the sealed flag is refused on a dirty tree before the commitment
-# is looked at, and these cases test the commitment and variable refusals,
-# which must not depend on whether the checkout is clean. The tree guard itself
+# The driver fixes the repository state to a clean tree at a known commit.
+# It refuses the sealed flag on a dirty tree before it reads the commitment.
+# These cases test the commitment and variable refusals, which must not
+# depend on whether the checkout is clean. The tree guard itself
 # is tested in tests/unit/test___main__.py.
 DRIVER = (
     "import sys; from pathlib import Path; from lpcstudy import provenance; "
@@ -44,8 +46,9 @@ DRIVER = (
 
 
 def write_ledger(path: Path, entries: list[dict]) -> Path:
-    """Write a hash-chained ledger (the chain is computed here with
-    ``hashlib``).
+    """Write a hash-chained ledger and return its path.
+
+    The chain is computed here with ``hashlib``.
     """
     lines, previous = [], "0" * 64
     for number, entry in enumerate(entries, start=1):
@@ -109,15 +112,19 @@ def test_refusal_exits_64_with_one_line_and_writes_nothing(
     case: str,
     tmp_path: Path,
 ) -> None:
-    """Each refusal exits 64, gives one stderr line and creates no output
-    (WU-0001.3).
+    """Each refusal exits 64, gives one stderr line and creates no output.
 
-    Reference: the refusal contract of the plan. The assertions are exact:
-    return code 64; the stderr text is exactly one line and starts with
-    ``lpcstudy: refused (LPC.PC.7):``; the out directory does not exist and no
-    ``results.json`` exists under ``tmp_path``. The cases are the four refusals
-    (unknown id; no or mismatched commitment; missing variables; raw integer
-    seed). No synthetic seed or salt appears on stderr. Tolerance: none.
+    Reference: the refusal contract of the driver. The exact assertions are:
+
+    - The return code is 64.
+    - The stderr text is exactly one line and starts with
+      ``lpcstudy: refused (LPC.PC.7):``.
+    - The out directory does not exist, and no ``results.json`` exists under
+      ``tmp_path``.
+
+    The cases are the four refusals: unknown id, no or mismatched commitment,
+    missing variables, and raw integer seed. No synthetic seed or salt appears
+    on stderr. Tolerance: none.
     """
     args, entries, extra_env = CASES[case]
     ledger = write_ledger(tmp_path / "ledger.jsonl", entries)

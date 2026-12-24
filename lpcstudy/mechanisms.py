@@ -1,94 +1,157 @@
-"""LPC contribution study, experiment E: mechanisms (phase J, WU-0049).
+"""Describe three mechanisms behind the hypothesis results (experiment E).
 
-DEVELOPMENT, exploratory: every number is a description of one development
-realization, read as "consistent", "not consistent" or "not determined" by a
-rule written here before any phase J result of E was seen. No causal claim
-is made, and nothing here is set beside CONF-1. It runs offline on the state
-dump of schema /3 (``lpcstudy.dump``) and on the run's ``results.json``.
+This is experiment E of phase J, "mechanisms and cross-system differences".
+See docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md, section
+4.E. The design of the study is docs/study/proposal_and_methods_v3.md (v3).
+The mathematics specification
+docs/agent/notes/2026-10-26-phase-j-math-spec.md takes precedence. It sets
+the reference horizon ``H_0 = H_ref = 1`` Lyapunov time (30 steps). It also
+keeps only the horizons where both root-mean-square (RMS) errors are at most
+``0.5 sigma_x``, as in part (i) of H2a.
 
-Governing documents: the phase J plan (section 4.E) and the mathematics
-specification (``...-phase-j-math-spec.md``), which governs: the amplification
-mismatch uses ``H_0 = 1`` Lyapunov time (``H_ref``), restricted to the
-horizons where both r.m.s. errors are at most ``0.5 sigma_x`` (as H2a(i)).
+All numbers are development estimates, exploratory, from one development
+realization. Each result has a *reading* ("consistent", "not consistent" or
+"not determined"): fixed words, written before any phase J result of
+experiment E was seen. The module makes no causal claim, and no result goes
+beside a confirmatory result. The module runs offline on the state dump of
+schema ``lpcstudy.states/3`` (``lpcstudy.dump``) and on ``results.json``.
+
+Terms:
+
+* *CP* and *PLP* are the analog and the physics-based forecasters.
+  ``E_C``, ``E_P`` and ``C`` are ``E[e_C^2]``, ``E[e_P^2]`` and
+  ``E[e_C e_P]``, the means over the noise draws of a state (squared error
+  units). ``w*`` is the best weight on CP (Theorem P1, v3 section 3).
+* The *profile* has four coordinates, the local predictability conditions:
+  recurrence R, observability O, instability I and noise sensitivity N.
+  The *oracle* profile uses the true state, the *deployable* profile only
+  the observations.
+* A *tercile* group is one of three equal-count groups (0 low, 2 high).
+* Spearman's rho is the correlation of the ranks.
+* A *moving-block bootstrap* resamples blocks of consecutive states with
+  replacement, so their serial dependence stays.
+* *failure rule*: a resample *fails* if its value is not finite. Each
+  failure goes to the unfavorable tail: ``-inf`` for the lower bound,
+  ``+inf`` for the upper bound.
 
 E-H2a, directional amplification (:func:`h2a_block`)
-    Per test state, ``m(H) = ln[E_C(H) / E_C(H_0)] - ln[E_P(H) / E_P(H_0)]``
-    where ``sqrt(E_C)`` and ``sqrt(E_P)`` are at most ``0.5`` at ``H`` and at
-    ``H_0`` (other entries are excluded and counted). Reported by tercile of
-    ``I`` (the oracle growth rate): the median ``m``, the drift ``w*(H) -
-    w*(H_0)`` (same entries) and the uncentered error correlation ``C /
-    sqrt(E_C E_P)`` (every state; it needs no restriction). The association
-    of ``m`` with ``I`` is Spearman's rho with a moving-block interval (95%,
-    the shared index sets, restricted to the kept states of each resample).
+    H2a is "separation: once the seeds are fixed, w* does not depend on
+    horizon or instability" (v3 section 2). For each test state, the
+    *mismatch* is ``m(H) = ln[E_C(H) / E_C(H_0)] - ln[E_P(H) / E_P(H_0)]``.
+    An entry is kept only if ``sqrt(E_C)`` and ``sqrt(E_P)`` are at most
+    0.5 at ``H`` and at ``H_0``. The other entries are excluded and
+    counted. For each tercile of ``I`` (the oracle growth rate), the block
+    gives the median ``m``, the median *drift* ``w*(H) - w*(H_0)`` (same
+    entries), and the uncentered error correlation ``C / sqrt(E_C E_P)``.
+    The correlation uses every state, because it needs no restriction. The
+    association of ``m`` with ``I`` is Spearman's rho, with a 95 %
+    moving-block interval. The interval uses the shared index sets, and
+    each resample keeps only its kept states.
 
-    Reading (fixed in advance). Over the horizons beyond ``H_0`` with at
-    least 50 kept states: "consistent" (with the student's reading that the
-    instability enters ``w*(H)`` through uneven growth) if at one of them
-    the interval of Spearman(m, I) lies beyond the margin ``NEAR_ZERO`` on
-    one side (lower bound > 0.1 or upper bound < -0.1; math spec addendum
-    WU-0045c S2) and the median ``|drift|`` of the high-``I`` tercile
-    exceeds that of the low tercile; "not consistent" if at every one of
-    them the interval lies inside ``(-0.1, 0.1)``; otherwise "not
-    determined", and "not determined (fewer than 50 kept states)" if no such
-    horizon exists. With the same margin on both sides, the two determined
-    words make contradictory claims on the true Spearman.
+    Reading, fixed in advance. The usable horizons are the horizons after
+    ``H_0`` with at least 50 kept states.
+
+    * "consistent" if at one usable horizon both statements are true. This
+      agrees with the reading of the student that instability enters
+      ``w*(H)`` through uneven growth.
+
+      - The interval of Spearman(m, I) is past the margin ``NEAR_ZERO`` on
+        one side: lower bound > 0.1 or upper bound < -0.1.
+      - The median ``|drift|`` of the high-``I`` tercile is more than that
+        of the low tercile.
+    * "not consistent" if at each usable horizon the interval is in
+      ``(-0.1, 0.1)``.
+    * "not determined (fewer than 50 kept states)" if no horizon is usable.
+    * "not determined" in all other cases.
+
+    The margin is the same on the two sides. Thus the two determined words
+    make claims about the true Spearman that contradict. See addendum S2
+    (E-H2a words contradict) in the mathematics specification.
 
 E-H2e, library size and correlation (:func:`h2e_block`)
-    On the sweep states (the first ``n_test_sweep`` test states), per noise
-    level of the library sweep, between the smallest and the largest library
-    of the sweep (``10^3`` and ``10^5`` in the full preset): ``Delta corr =
-    corr(10^5) - corr(10^3)``
-    of the H2e error correlation (``sweep/.../err_corr_href``, centered over
-    the oracle draws; 0 by convention where an error is constant over the
-    draws, counted) and ``Delta R = (ln seed_sq(10^5) - ln seed_sq(10^3)) / 2``
-    from ``h1a/rho=<g>/seed_sq`` (the change of ``R = ln eps / rho``; a
-    non-finite or non-positive seed is excluded and counted). Stratified by
-    terciles of R, O, I, N (core-cell oracle profile) and of ``Delta R``.
-    Candidate mechanism (plan, stated before looking): the correlation rises
-    most where R falls most, so ``median Delta corr > 0`` and Spearman(Delta
-    corr, Delta R) ``< 0``.
+    H2e is "noise matching: CP and PLP errors become correlated as the
+    library grows" (v3 section 2). The block uses the *sweep states*, the
+    first ``n_test_sweep`` test states. For each noise level of the library
+    sweep, it compares the smallest and the largest library of the sweep
+    (``10^3`` and ``10^5`` in the full preset):
 
-    Reading (fixed in advance), on all valid states (primary, the H2e
-    convention) and on the states whose correlation is non-zero at both
-    sizes (sensitivity): "consistent" if the interval of the median ``Delta
-    corr`` lies above 0 and that of Spearman lies below 0; "not consistent"
-    if the Spearman interval lies above 0 or the median's below 0; otherwise
-    "not determined". The final reading is the primary one if the two agree,
-    else "not determined (depends on the zero-variance convention)".
+    * ``Delta corr = corr(10^5) - corr(10^3)`` of the H2e error correlation
+      (``sweep/.../err_corr_href``). This correlation is centered over the
+      oracle draws. It is 0 by convention where an error is constant over
+      the draws, and these states are counted.
+    * ``Delta R = (ln seed_sq(10^5) - ln seed_sq(10^3)) / 2``, from
+      ``h1a/rho=<g>/seed_sq``. This is the change of ``R = ln(eps / rho)``.
+      A seed that is not finite or not positive is excluded and counted.
 
-E-H3c, A5 against A4 by system (:func:`h3c_block`, :func:`h3c_reading`)
-    The H3c ratio and interval of the run (no verdict word), then per system:
-    the share of the top 1% of states in the per-state A5 and A4 loss
-    (``core/state_mse`` at ``H_ref``) and in ``|A5 - A4|``; lag
-    autocorrelations of the per-state difference in time order and of its
-    block means (block of the run's bootstrap); the chosen K and the leaf
-    occupancy (``core/a5_leaf``, ``a5_leaf_calibration``); the within- and
-    between-leaf variance of ``w*(H_ref)`` over (state, draw) pairs; the LPC
-    marginals (quantiles, skewness, excess kurtosis, Sarle's bimodality
-    coefficient ``BC``) and pairwise Spearman correlations of the oracle and
-    the deployable profile; where the top 1% of ``|A5 - A4|`` states sit in
-    the profile (mean percentile of each coordinate, share in the high-I
-    tercile) and two geometric proxies of the Lorenz-63 lobe switch: the
-    percentile of ``|x_t|`` and a sign change of ``x`` within the delay
-    window.
+    The block gives the results for each tercile of R, O, I and N (the
+    oracle profile of the core cell) and of ``Delta R``. The plan stated
+    the candidate mechanism before the data were seen: the correlation
+    increases most where R decreases most. Thus ``median Delta corr > 0``
+    and Spearman(Delta corr, Delta R) ``< 0``.
 
-    Candidate explanation (plan, stated before looking): Lorenz-63's wide
-    interval comes from a heavy-tailed per-state loss in high-I states;
-    Rössler's narrow interval from a near-unimodal profile. Reading (fixed
-    in advance), per seed: "not determined (pattern not reproduced)" unless
-    Lorenz-63 has the widest and Rössler the narrowest H3c interval. Then
-    Lorenz-63 part: "consistent" if the top 1% of states carry at least 10%
-    of ``sum |A5 - A4|`` and their median I percentile is at least 2/3;
-    "not consistent" if that share is below 5% or the percentile below 1/2.
-    Rössler part: "consistent" if every coordinate of the deployable profile
-    (pooled over draws, the input of the A5 tree) has ``BC < 5/9`` (Sarle's
-    unimodality rule); "not consistent" if two or more have ``BC > 5/9``.
-    Overall: "consistent" if both parts are, "not consistent" if either is,
-    else "not determined".
+    Reading, fixed in advance. It has two parts. The primary part uses all
+    valid states (the H2e convention). The sensitivity part uses the states
+    whose correlation is not 0 at the two sizes.
 
-Randomness: the H2e interval indices come from ``make_rng(seed, system,
-"bootstrap", "phase-J-H2e")`` (a new label); E-H2a uses the shared index sets
-of ``contribution.bootstrap_generator``. Nothing else is random.
+    * "consistent" if the interval of the median ``Delta corr`` is above 0
+      and the interval of Spearman is below 0.
+    * "not consistent" if the Spearman interval is above 0, or the interval
+      of the median is below 0.
+    * "not determined" in all other cases.
+
+    The final reading is the primary reading if the two parts agree. If
+    not, it is "not determined (depends on the zero-variance convention)".
+
+E-H3c, A5 against A4 for each system (:func:`h3c_block`, :func:`h3c_reading`)
+    H3c is "a few regimes cost almost nothing against the closed form" (v3
+    section 2). A4 is the closed-form allocation rule, and A5 is the regime
+    lookup. The block gives the H3c ratio and interval of the run, with no
+    verdict word. Then, for each system, it gives these descriptions:
+
+    * the share of the top 1 % of states in the loss of A5 and of A4 for
+      each state (``core/state_mse`` at ``H_ref``), and in ``|A5 - A4|``;
+    * the lag autocorrelations of the difference for each state, in time
+      order, and of its block means (the bootstrap block of the run);
+    * the chosen number of regimes K and the leaf occupancy
+      (``core/a5_leaf``, ``a5_leaf_calibration``);
+    * the variance of ``w*(H_ref)`` in and between the leaves, over
+      (state, draw) pairs;
+    * the marginals of the oracle and the deployable profile (quantiles,
+      skewness, excess kurtosis, and the Sarle bimodality coefficient
+      ``BC``), and the Spearman correlation of each pair of coordinates;
+    * where the top 1 % of the ``|A5 - A4|`` states are in the profile (the
+      mean percentile of each coordinate, and the share in the high-I
+      tercile);
+    * two geometric proxies of the switch between the two lobes of
+      Lorenz-63: the percentile of ``|x_t|``, and a sign change of ``x`` in
+      the delay window.
+
+    The plan stated the candidate explanation before the data were seen.
+    The wide interval of Lorenz-63 comes from a heavy-tailed loss in the
+    high-I states. The narrow interval of Rossler comes from a profile with
+    almost one mode.
+
+    Reading for each seed, fixed in advance:
+
+    * "not determined (an H3c interval is missing)" if a system has no H3c
+      interval.
+    * "not determined (pattern not reproduced)" unless Lorenz-63 has the
+      widest and Rossler the narrowest H3c interval.
+    * Lorenz-63 part: "consistent" if the top 1 % of states have at least
+      10 % of ``sum |A5 - A4|`` and their median I percentile is at least
+      2/3. "Not consistent" if that share is below 5 % or the percentile is
+      below 1/2.
+    * Rossler part: "consistent" if each coordinate of the deployable
+      profile (pooled over the draws, which is the input of the A5 tree)
+      has ``BC < 5/9`` (the Sarle rule for one mode). "Not consistent" if
+      two or more coordinates have ``BC > 5/9``.
+    * Overall: "consistent" if both parts are "consistent", "not
+      consistent" if one part is "not consistent", and "not determined" in
+      all other cases.
+
+Random numbers: the interval indices of E-H2e come from ``make_rng(seed,
+system, "bootstrap", "phase-J-H2e")``. E-H2a uses the shared index sets of
+``contribution.bootstrap_generator``. Nothing else is random.
 """
 
 from __future__ import annotations
@@ -110,28 +173,36 @@ from .data import make_rng
 from .statistics import endpoint_mc_error, percentile_interval
 
 AMPLITUDE_LIMIT: float = 0.5
-"""The r.m.s. restriction of the mismatch, in units of ``sigma_x`` (H2a(i))."""
+"""Largest RMS error of a kept mismatch entry (fraction of ``sigma_x``).
+
+This is the restriction of part (i) of H2a."""
 MIN_KEPT: int = 50
-"""A horizon of E-H2a enters the reading only with this many kept states."""
+"""Fewest kept states of an E-H2a horizon that enters the reading."""
 NEAR_ZERO: float = 0.1
-"""E-H2a: a Spearman interval inside ``(-0.1, 0.1)`` reads as no association."""
+"""Margin of E-H2a (dimensionless).
+
+A Spearman interval in ``(-0.1, 0.1)`` reads as no association."""
 TOP_SHARE: float = 0.01
-"""The tail of E-H3c: the top 1% of states."""
+"""Tail of E-H3c: the top 1 % of the states (dimensionless)."""
 HEAVY_TAIL: float = 0.10
-"""E-H3c: the top 1% carry at least this share (10 times their count)."""
+"""Smallest share of the sum for a heavy tail in E-H3c (dimensionless).
+
+This share is 10 times the share of the top 1 % in the count."""
 LIGHT_TAIL: float = 0.05
-"""E-H3c: below this share the tail is not heavy."""
+"""Share of the sum below which the E-H3c tail is not heavy (dimensionless)."""
 UNIMODAL_BC: float = 5.0 / 9.0
-"""Sarle's bimodality coefficient threshold (uniform distribution)."""
+"""Limit of the Sarle bimodality coefficient (dimensionless).
+
+It is the value of the coefficient for a uniform distribution."""
 QUANTILES: tuple[float, ...] = (0.05, 0.25, 0.5, 0.75, 0.95)
-"""Quantiles of the marginal summaries."""
+"""Quantiles of the marginal summaries (dimensionless)."""
 MAX_LAG: int = 5
-"""Lags of the autocorrelation of the per-state difference."""
+"""Largest lag of the autocorrelation of the difference for each state."""
 
 
-# ------------------------------------------------------------ small tools
+# Statistical tools of the three blocks.
 def terciles(values: np.ndarray) -> tuple[np.ndarray, list[float]]:
-    """Tercile labels 0, 1, 2 (low to high) and the two cut points.
+    """Return the tercile labels 0, 1, 2 (low to high) and the two cut points.
 
     A value equal to a cut point goes to the lower group.
     """
@@ -140,7 +211,10 @@ def terciles(values: np.ndarray) -> tuple[np.ndarray, list[float]]:
 
 
 def spearman(x: np.ndarray, y: np.ndarray) -> float:
-    """Spearman's rho (Pearson correlation of average ranks); NaN if constant."""
+    """Return Spearman's rho, the Pearson correlation of the average ranks.
+
+    The result is NaN if one variable is constant.
+    """
     rx, ry = rankdata(x), rankdata(y)
     rx, ry = rx - rx.mean(), ry - ry.mean()
     den = math.sqrt(float(np.sum(rx**2) * np.sum(ry**2)))
@@ -148,6 +222,11 @@ def spearman(x: np.ndarray, y: np.ndarray) -> float:
 
 
 def _interval_record(point: float, values: np.ndarray, level: float) -> dict:
+    """Return the record of a point estimate and its percentile interval.
+
+    The interval follows the failure rule of ``percentile_interval``. A
+    value that is not finite in the record becomes None.
+    """
     lower, upper, n_failed = percentile_interval(values, level)
     return {
         "estimate": point if np.isfinite(point) else None,
@@ -168,11 +247,12 @@ def spearman_row(
     mask: np.ndarray | None = None,
     level: float = SHAPLEY_LEVEL,
 ) -> dict:
-    """Spearman's rho on the masked states with a paired resample interval.
+    """Return Spearman's rho on the masked states, with a paired interval.
 
-    Each resample keeps its draws of masked states (a state drawn twice
-    counts twice); a resample with fewer than 3 kept states or a constant
-    variable is failed and counted (M-7).
+    Each resample keeps its draws of the masked states. A state drawn two
+    times counts two times. A resample with fewer than 3 kept states, or
+    with a constant variable, fails, and the record counts it (failure
+    rule).
     """
     keep = np.ones(len(x), bool) if mask is None else mask
     point = spearman(x[keep], y[keep]) if keep.sum() >= 3 else float("nan")
@@ -191,16 +271,17 @@ def median_row(
     mask: np.ndarray | None = None,
     level: float = SHAPLEY_LEVEL,
 ) -> dict:
-    """Median of the masked states with a resample interval.
+    """Return the median of the masked states, with a resample interval.
 
-    A resample with no masked state has a NaN median: failed and counted
-    (M-7) by ``percentile_interval``.
+    A resample with no masked state has a NaN median. Thus it fails, and
+    ``percentile_interval`` counts it (failure rule).
     """
     keep = np.ones(len(values), bool) if mask is None else mask
     point = float(np.median(values[keep])) if keep.any() else float("nan")
     picked = np.where(keep[index], values[index], np.nan)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN resample
+        # An all-NaN resample warns. The interval counts it as failed.
+        warnings.simplefilter("ignore", RuntimeWarning)
         boot = np.nanmedian(picked, axis=1)
     row = _interval_record(point, boot, level)
     row["n_states"] = int(keep.sum())
@@ -208,10 +289,12 @@ def median_row(
 
 
 def bimodality_coefficient(values: np.ndarray) -> float:
-    """Sarle's ``BC = (g^2 + 1) / (k + 3 (n - 1)^2 / ((n - 2)(n - 3)))``.
+    """Return the Sarle bimodality coefficient of a sample.
 
-    ``g`` is the sample skewness and ``k`` the sample excess kurtosis, both
-    bias-corrected; ``BC > 5/9`` suggests more than one mode.
+    ``BC = (g^2 + 1) / (k + 3 (n - 1)^2 / ((n - 2)(n - 3)))``. Here ``g`` is
+    the sample skewness, ``k`` the sample excess kurtosis (both with the
+    bias correction), and ``n`` the sample size. ``BC > 5/9`` suggests more
+    than one mode.
     """
     n = len(values)
     g = float(skew(values, bias=False))
@@ -220,9 +303,15 @@ def bimodality_coefficient(values: np.ndarray) -> float:
 
 
 def tail_share(values: np.ndarray, share: float = TOP_SHARE) -> float:
-    """Share of ``sum(values)`` carried by the top ``share`` of entries.
+    """Return the share of ``sum(values)`` in the top ``share`` of the entries.
 
-    ``values`` must be non-negative; the top count is ``ceil(share n)``.
+    The top count is ``ceil(share n)``, and at least 1. The result is NaN if
+    the sum is 0.
+
+    Raises
+    ------
+    ValueError
+        If a value is negative.
     """
     if np.any(values < 0):
         raise ValueError("tail_share needs non-negative values")
@@ -234,7 +323,11 @@ def tail_share(values: np.ndarray, share: float = TOP_SHARE) -> float:
 
 
 def autocorrelation(values: np.ndarray, lags: int) -> list[float]:
-    """Sample autocorrelations at lags ``1..lags`` (mean removed, biased)."""
+    """Return the sample autocorrelations at the lags ``1..lags``.
+
+    The function removes the mean and uses the biased estimate (divisor
+    ``n``). The result is NaN at each lag if the values are constant.
+    """
     centred = values - values.mean()
     den = float(np.sum(centred**2))
     if den == 0:
@@ -246,8 +339,9 @@ def autocorrelation(values: np.ndarray, lags: int) -> list[float]:
 
 
 def variance_split(values: np.ndarray, groups: np.ndarray) -> dict:
-    """Within- and between-group variance (population form, pooled).
+    """Return the variance in the groups and between the groups.
 
+    The variances use the population form (divisor ``n``). Thus
     ``within + between = total`` (the law of total variance).
     """
     total = float(np.var(values))
@@ -267,7 +361,10 @@ def variance_split(values: np.ndarray, groups: np.ndarray) -> dict:
 
 
 def marginal_summary(profile: np.ndarray) -> dict:
-    """Quantiles, skewness, excess kurtosis and BC of each coordinate."""
+    """Return the quantiles, skewness, kurtosis and BC of each coordinate.
+
+    The kurtosis is the excess kurtosis.
+    """
     out = {}
     for j, name in enumerate(CONDITIONS):
         x = profile[:, j]
@@ -286,7 +383,7 @@ def marginal_summary(profile: np.ndarray) -> dict:
 
 
 def pair_spearman(profile: np.ndarray) -> dict[str, float]:
-    """Spearman's rho of every pair of coordinates."""
+    """Return Spearman's rho of each pair of profile coordinates."""
     out = {}
     for j in range(4):
         for k in range(j + 1, 4):
@@ -296,16 +393,18 @@ def pair_spearman(profile: np.ndarray) -> dict[str, float]:
     return out
 
 
-# ------------------------------------------------------------------ E-H2a
+# E-H2a: directional amplification.
 def amplification_mismatch(
     e_c: np.ndarray, e_p: np.ndarray, ref: int, limit: float = AMPLITUDE_LIMIT
 ) -> tuple[np.ndarray, np.ndarray]:
-    """``m(H)`` per state and horizon, and the entries kept by the restriction.
+    """Return the mismatch ``m(H)`` of each state and horizon, and the mask.
 
-    ``m = ln[E_C(H) / E_C(H_0)] - ln[E_P(H) / E_P(H_0)]`` with ``H_0`` the
-    column ``ref``; an entry is kept where ``sqrt(E_C)`` and ``sqrt(E_P)`` are
-    at most ``limit`` at ``H`` and at ``H_0`` and every moment is positive.
-    Inputs ``(n, H)``; ``m`` is NaN only where a moment is not positive.
+    ``m = ln[E_C(H) / E_C(H_0)] - ln[E_P(H) / E_P(H_0)]``, where ``H_0`` is
+    the column ``ref``. An entry is kept where ``sqrt(E_C)`` and
+    ``sqrt(E_P)`` are at most ``limit`` at ``H`` and at ``H_0``, and each
+    moment is positive. The inputs have the shape ``(n, k)`` for ``n``
+    states and ``k`` horizons. ``m`` is NaN only where a moment is not
+    positive. The mask is True for the kept entries.
     """
     positive = (e_c > 0) & (e_p > 0)
     small = (np.sqrt(e_c) <= limit) & (np.sqrt(e_p) <= limit) & positive
@@ -323,7 +422,10 @@ def amplification_mismatch(
 def error_correlation(
     e_c: np.ndarray, e_p: np.ndarray, cross: np.ndarray
 ) -> np.ndarray:
-    """The uncentered correlation ``C / sqrt(E_C E_P)`` (NaN if a moment is 0)."""
+    """Return the uncentered correlation ``C / sqrt(E_C E_P)``.
+
+    The result is NaN where ``E_C`` or ``E_P`` is not positive.
+    """
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(
             (e_c > 0) & (e_p > 0), cross / np.sqrt(e_c * e_p), np.nan
@@ -333,6 +435,7 @@ def error_correlation(
 def _group_median(
     values: np.ndarray, mask: np.ndarray, groups: np.ndarray
 ) -> list[float | None]:
+    """Return the median of the masked values of each tercile, or None."""
     out: list[float | None] = []
     for g in range(3):
         keep = mask & (groups == g)
@@ -343,7 +446,10 @@ def _group_median(
 def _curve_by_group(
     values: np.ndarray, mask: np.ndarray, groups: np.ndarray, min_count: int
 ) -> list[list[float | None]]:
-    """Median per group and column (None where fewer than ``min_count``)."""
+    """Return the median of each tercile and column.
+
+    The median is None where fewer than ``min_count`` values are masked.
+    """
     out = []
     for g in range(3):
         row: list[float | None] = []
@@ -359,7 +465,10 @@ def _curve_by_group(
 
 
 def h2a_block(data: SystemData, index: np.ndarray) -> dict:
-    """E-H2a on the test states (oracle moments on ``1..H_max``)."""
+    """Return the E-H2a block of one system on the test states.
+
+    The block uses the oracle moments at the horizons ``1..H_max`` (steps).
+    """
     t = data.test
     e_c, e_p, cross = t["E_C"], t["E_P"], t["C"]
     ref = int(data.horizons[data.ref_index]) - 1
@@ -410,7 +519,7 @@ def h2a_block(data: SystemData, index: np.ndarray) -> dict:
         "figure": {
             "H": grid.tolist(),
             "n_kept": kept.sum(axis=0).tolist(),
-            # Entries outside ``kept`` are placeholders, never read.
+            # Entries outside ``kept`` are placeholders. They are never read.
             "median_m": _curve_by_group(
                 np.where(kept, m, 0.0), kept, groups, 10
             ),
@@ -423,7 +532,10 @@ def h2a_block(data: SystemData, index: np.ndarray) -> dict:
 
 
 def h2a_reading(rows: dict, ref: int) -> dict:
-    """The E-H2a reading of the module docstring from the horizon rows."""
+    """Return the E-H2a reading of the horizon rows.
+
+    The module docstring gives the reading rule.
+    """
     usable = [
         (h, r)
         for h, r in rows.items()
@@ -466,7 +578,7 @@ def h2a_reading(rows: dict, ref: int) -> dict:
     }
 
 
-# ------------------------------------------------------------------ E-H2e
+# E-H2e: library size and correlation.
 def h2e_block(
     data: SystemData,
     arrays: dict[str, np.ndarray],
@@ -474,7 +586,11 @@ def h2e_block(
     n_resamples: int,
     block: int,
 ) -> dict:
-    """E-H2e on the sweep states, per noise level of the library sweep."""
+    """Return the E-H2e block for each noise level of the library sweep.
+
+    The block uses the sweep states. ``n_resamples`` and ``block`` are the
+    number of resamples and the block length (states) of the interval.
+    """
     n_sweep = int(arrays["meta/n_test_sweep"])
     profile = data.test["profile_oracle"][:n_sweep]
     sizes = [int(v) for v in arrays["h1a/n_lib"]]
@@ -525,7 +641,7 @@ def h2e_block(
                 ],
                 "median_delta_R": _group_median(delta_r, valid, groups),
             }
-        dr_groups = np.full(len(valid), -1)  # invalid states: no group
+        dr_groups = np.full(len(valid), -1)  # an invalid state has no group
         dr_groups[valid], dr_cuts = terciles(delta_r[valid])
         by["delta_R"] = {
             "cuts": dr_cuts,
@@ -534,7 +650,8 @@ def h2e_block(
         }
         parts = {}
         for part, mask in (("all", valid), ("both_defined", defined)):
-            # Outside ``mask`` the inputs are placeholders, never read.
+            # Outside ``mask``, the inputs are placeholders. They are never
+            # read.
             parts[part] = {
                 "median_delta_corr": median_row(delta_c, index, mask),
                 "spearman_delta_corr_delta_R": spearman_row(
@@ -576,7 +693,7 @@ def h2e_block(
 
 
 def h2e_part_reading(part: dict) -> str:
-    """The E-H2e reading of one state set (module docstring)."""
+    """Return the E-H2e reading of one state set (see the module docstring)."""
     m_lo, m_hi = part["median_delta_corr"]["ci"]
     s_lo, s_hi = part["spearman_delta_corr_delta_R"]["ci"]
     if (s_lo is not None and s_lo > 0) or (m_hi is not None and m_hi < 0):
@@ -586,14 +703,18 @@ def h2e_part_reading(part: dict) -> str:
     return "not determined"
 
 
-# ------------------------------------------------------------------ E-H3c
+# E-H3c: A5 against A4 for each system.
 def h3c_block(
     data: SystemData,
     arrays: dict[str, np.ndarray],
     system_results: dict,
     block: int,
 ) -> dict:
-    """E-H3c descriptives of one system (no interval beyond the run's)."""
+    """Return the E-H3c descriptions of one system.
+
+    The block computes no interval. The only interval is the H3c interval
+    of the run. ``block`` is the bootstrap block length (states).
+    """
     t = data.test
     ref = data.ref_index
     h3c = system_results["H3c"]
@@ -624,6 +745,7 @@ def h3c_block(
     w_pairs = np.repeat(w_star, leaf_test.shape[1])
 
     def occupancy(leaves: np.ndarray) -> dict:
+        """Return the number of leaves in use and the share of each leaf."""
         ids, counts = np.unique(leaves, return_counts=True)
         return {
             "n_leaves_used": int(len(ids)),
@@ -633,6 +755,7 @@ def h3c_block(
         }
 
     def location(rows: np.ndarray) -> dict:
+        """Return where the given states are in the profile."""
         return {
             "mean_percentile": {
                 name: float(pct[rows, j].mean())
@@ -656,7 +779,9 @@ def h3c_block(
     for j, name in enumerate(CONDITIONS):
         lo, hi = np.quantile(deploy[:, j], [0.001, 0.999])
         edges = np.linspace(lo, hi, bins + 1)
-        counts, _ = np.histogram(deploy[:, j], edges)  # outside: counted
+        # The histogram omits the values outside the edges. The record
+        # counts them in "n_outside_shown".
+        counts, _ = np.histogram(deploy[:, j], edges)
         hist[name] = {
             "edges": edges.tolist(),
             "counts": counts.tolist(),
@@ -714,7 +839,7 @@ def h3c_block(
 
 
 def h3c_reading(blocks: dict[str, dict]) -> dict:
-    """The E-H3c reading of one seed from its three systems' blocks."""
+    """Return the E-H3c reading of one seed from the blocks of three systems."""
     widths = {s: b["H3c"]["width"] for s, b in blocks.items()}
     needed = ("lorenz63", "rossler", "chua")
     if any(widths.get(s) is None for s in needed):

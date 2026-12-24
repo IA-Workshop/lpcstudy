@@ -1,42 +1,64 @@
-"""The statistics that decide each pre-registered hypothesis of the study.
+"""Compute the statistics that decide each pre-registered hypothesis.
 
-The study compares an analog forecaster (CP) with a physics-based forecaster
-(PLP) on three chaotic systems and asks whether four local predictability
-conditions decide how to blend the two. This module turns the finished forecast
-errors into numbers. For every hypothesis (H1a-H1d, H2a-H2e, H3a-H3c), for the
-reported gain bound, for the estimator check V7 and for the secondary question
-Q-N, it computes a point estimate, a block-bootstrap confidence interval and a
-verdict. (A block bootstrap redraws runs of consecutive states with
-replacement, so that the time order of neighboring states is respected.) The
-identifiers are the v3 ones of :mod:`lpcstudy.identifiers`.
+The study design is docs/study/proposal_and_methods_v3.md (v3). The study
+compares an analog forecaster (*CP*, context parroting) with a physics-based
+forecaster (*PLP*, latent-state propagation) on three chaotic systems. CP
+copies the future of the nearest past delay vector. PLP estimates the hidden
+state, then integrates the known equations. The study asks if four local
+predictability conditions decide how to blend the two forecasters.
 
-Who calls whom: :mod:`lpcstudy.experiments` builds the cells and scores
-(:mod:`lpcstudy.pipeline`, :mod:`lpcstudy.oracle`, :mod:`lpcstudy.allocation`)
-and calls the functions here once per system; :mod:`lpcstudy.clip_sensitivity`
-re-runs a few of them on altered inputs. The resampling and the verdict rules
-come from :mod:`lpcstudy.statistics`. The study verdict is "supported" only if
-all three systems pass.
+This module turns the finished forecast errors into numbers. It covers each
+hypothesis (H1a to H1d, H2a to H2e, H3a to H3c), the gain bound, the
+estimator check V7 and the secondary question Q-N. For each one, it computes
+a point estimate, a block-bootstrap confidence interval and a verdict. A
+*moving-block bootstrap* resamples blocks of consecutive states with
+replacement, so their serial dependence stays. A *state* is a start point
+of a forecast on the trajectory. The *seed* of a forecaster is its initial
+error: ``eps_s`` for CP and ``delta`` for PLP. ``e_C`` and ``e_P`` are the
+CP and PLP forecast errors against the noise-free truth. The *best weight*
+``w*`` on CP minimizes the mean squared error of ``w e_C + (1 - w) e_P``
+over the noise draws (Theorem P1 in docs/study/proposal_and_methods_v3.md).
+The identifiers are those of v3, as :mod:`lpcstudy.identifiers` lists them.
+The allocators are those of v3, section 5: A2 (one global weight for each
+horizon), A3 (a learned allocator that predicts the two errors), A4 (the
+deployable closed form), A4o (A4 with the exact seeds), A5 (the regime
+lookup) and A* (the oracle best weight of each state).
 
-What to know before reading the code:
+Callers: :mod:`lpcstudy.experiments` builds the cells and the scores with
+:mod:`lpcstudy.pipeline`, :mod:`lpcstudy.oracle` and
+:mod:`lpcstudy.allocation`. Then it calls the functions here one time for
+each system. :mod:`lpcstudy.clip_sensitivity` runs some of them again on
+changed inputs. The resampling and the verdict rules come from
+:mod:`lpcstudy.statistics`. The study verdict is "supported" only if all
+three systems pass.
 
-* Every function returns a plain ``dict`` that can be written as JSON, with the
-  point estimate, its interval and the pre-registered threshold.
-* A criterion with a pass/fail rule also returns a three-valued ``verdict``
-  (``pass``, ``fail`` or ``inconclusive``, with a ``reason`` for the last one;
-  DEC-0008 A1/A3) from the shared helpers of :mod:`lpcstudy.statistics`.
-  ``pass`` is simply ``verdict == "pass"`` (DEC-0012; v3 section 7). The gain
-  bound has no bar ("without a pass/fail bar", v3 section 2) and no verdict.
-* The primary endpoints H2a, H2b and H3c use Bonferroni-adjusted intervals at
-  level ``1 - 0.05/3`` (the 5% error is split over three endpoints); all others
-  use 95% intervals.
-* A result that cannot be computed, or whose interval touches a band edge, is
-  *inconclusive* and says why. Failed bootstrap resamples are counted
-  (``n_failed_resamples``) and widen the interval; they are never dropped. H3a
-  has no equivalence margin, so its verdict is only ``pass`` or
-  ``inconclusive`` (DEC-0008 A3).
-* The bands and bounds below are pre-registered. Branches that encode them
-  (closed or open band edges, the 50-state minimum, the order of the guards)
-  are written conservatively and must change only with the owner's approval.
+Conventions of the code:
+
+* Each function returns a plain ``dict`` that can be written as JSON. It
+  holds the point estimate, its interval and the pre-registered threshold.
+* A criterion with a pass or fail rule also returns a ``verdict``. A
+  *verdict* is "pass", "fail" or "inconclusive", from an interval and a
+  target band. An inconclusive verdict has a ``reason``. The helpers of
+  :mod:`lpcstudy.statistics` make the verdicts. See DEC-0008 A1 (boundary
+  convention) and DEC-0008 A3 (verdict guards) in
+  docs/agent/records/decisions.md. The key ``pass`` is
+  ``verdict == "pass"`` (v3, section 7). The gain bound has no pass or fail
+  bar (v3, section 2), so it has no verdict.
+* The primary endpoints H2a, H2b and H3c use Bonferroni-adjusted intervals
+  at level ``1 - 0.05/3``: the 5 % error rate is split over three
+  endpoints. All other intervals have the level 95 %.
+* A result that cannot be computed is inconclusive and gives the reason. A
+  result whose interval touches a band edge is also inconclusive. The
+  *failure rule*: a resample *fails* if its value is not finite. Each
+  failure goes to the unfavorable tail: ``-inf`` for the lower bound,
+  ``+inf`` for the upper bound. The failures are counted in
+  ``n_failed_resamples`` and widen the interval. They are never dropped.
+  H3a has no equivalence margin, so its verdict is only "pass" or
+  "inconclusive".
+* The bands and bounds below are pre-registered. The branches that apply
+  them are conservative: closed or open band edges, the 50-state minimum
+  and the order of the guards. Change them only with the approval of the
+  owner.
 """
 
 from __future__ import annotations
@@ -90,11 +112,14 @@ from .statistics import (
     spearman,
 )
 
-# Confidence level of the primary endpoints (H2a, H2b, H3c): the 5% error rate
-# is split over three endpoints (Bonferroni).
+# Confidence level of the primary endpoints H2a, H2b and H3c
+# (dimensionless). The 5 % error rate is split over three endpoints
+# (Bonferroni).
 PRIMARY_LEVEL = 1.0 - 0.05 / 3.0
-# Level of every other interval.
+# Confidence level of every other interval (dimensionless).
 H1_LEVEL = 0.95
+# Names of the four columns of the deployable LPC profile, in column order:
+# recurrence, observability, instability and noise sensitivity.
 PROFILE_NAMES = (
     "log_eps_tilde",
     "log_nu_tilde",
@@ -102,46 +127,66 @@ PROFILE_NAMES = (
     "log_noise_sens",
 )
 H2B_LIBRARY_SIZES = (1_000, 10_000)
-"""Library sizes of H2b(ii): the paired change in w* from 10^3 to 10^4."""
+"""Library sizes of H2b (ii), in points: paired change in w*, 10^3 to 10^4."""
 H2E_NOISES = (0.01, 0.02)
-"""Noise levels of H2e (both must pass)."""
+"""Noise levels of H2e, as fractions of sigma_x. Both levels must pass."""
 H2E_LIBRARY_SIZES = (1_000, 100_000)
-"""Library sizes of H2e: the change in error correlation, 10^3 to 10^5."""
+"""Library sizes of H2e, in points.
+
+H2e uses the change of the error correlation from 10^3 to 10^5.
+"""
 H3B_LEAVES = 8
-"""Fixed leaf count of the H3b trees (DEC-0008 A3, A4(e))."""
+"""Fixed number of leaves of each H3b tree.
+
+See DEC-0008 A3 (verdict guards) in docs/agent/records/decisions.md.
+"""
 H3A_ALPHA = 0.01
-"""H3a: every Holm-adjusted log-rank p must be below this (v3 section 2)."""
+"""Bound on each Holm-adjusted log-rank p of H3a (v3, section 2).
+
+Each adjusted p must be less than this value (dimensionless).
+"""
 H3C_BOUND = 1.05
-"""H3c: the upper bound of the MSE ratio must not exceed this (closed)."""
+"""Bound on the upper end of the H3c MSE ratio (closed, dimensionless)."""
 
-# Pre-registered bands. Each is (lower, upper) for the interval of a statistic.
-# Whether an edge is closed (touching it counts as inside) is part of the rule.
-H1A_BAND = (0.75, 1.25)  # DEC-0008 A1/A4(h): ratio (1/d_fit)/(1/d_LB), closed
-H1B_BAND = (0.8, 1.2)  # v3 H1b: closed
-H1D_BAND = (0.7, float("inf"))  # v3 H1d: [0.7, inf), closed
-H1C_BAND = (0.8, 1.25)  # v3 H1c (PLP): closed (DEC-0008 A1)
-H2C_BAND = (float("-inf"), 0.0)  # v3 H2c: upper bound < 0, edge 0 open
-H2C_CLOSED = (True, False)  # which edges of H2C_BAND are closed
-H2D_BAND = (float("-inf"), 0.10)  # v3 H2d: upper bound <= 0.10, edge closed
+# The pre-registered bands. Each band is (lower, upper) for the interval of
+# a statistic. If an edge is closed, an interval that touches it is inside.
+# The closed or open edges are part of the rule.
+#
+# H1a band on the ratio (1/d_fit) / (1/d_LB), closed (dimensionless).
+H1A_BAND = (0.75, 1.25)
+# H1b band on the slope, closed (dimensionless).
+H1B_BAND = (0.8, 1.2)
+# H1d band [0.7, inf) on each Spearman correlation, closed (dimensionless).
+H1D_BAND = (0.7, float("inf"))
+# H1c band on the PLP horizon ratio, closed (dimensionless).
+H1C_BAND = (0.8, 1.25)
+# H2c band: the upper bound must be less than 0. The edge 0 is open
+# (squared error units).
+H2C_BAND = (float("-inf"), 0.0)
+# Which edges of H2C_BAND are closed, (lower, upper).
+H2C_CLOSED = (True, False)
+# H2d band: the upper bound must be at most 0.10. The edge is closed
+# (dimensionless).
+H2D_BAND = (float("-inf"), 0.10)
 H1C_MIN_INTERVAL = 10
-"""H1c: fewest finite ratios for which an interval is computed at all.
+"""Fewest finite H1c ratios for which the code computes an interval.
 
-For 10 to 49 states the interval is reported, though the verdict then reads
+For 10 to 49 states, the result gives the interval, but the verdict reads
 ``n_states < 50``. Fewer than 10 states give no number.
 """
 H1A_EXPONENT_BOUNDS = (0.01, 10.0)
-"""Bounds of the fitted ``2/d`` in :func:`_fit_seed_law` (``curve_fit``).
+"""Bounds of the fitted ``2/d`` in :func:`_fit_seed_law` (dimensionless).
 
-A fit at a bound is a constrained estimate, counted in
-``n_exponent_at_bound`` (DEF-0001, row N3).
+The solver is ``curve_fit``. A fit at a bound is a constrained estimate.
+The result counts these fits in ``n_exponent_at_bound``.
 """
 H1A_BOUND_TOL = 1e-6
-"""A ``2/d`` within this distance of a bound counts as at the bound.
+"""Distance from a bound at which a ``2/d`` counts as at the bound.
 
-The trust-region solver keeps its iterates strictly inside the bounds: an
-exponent constrained at 0.01 returned 0.0100000000250 (a distance of
-2.5e-11), so 1e-6 separates a constrained fit from a free one by four
-orders of magnitude.
+The trust-region solver keeps its iterates strictly inside the bounds. An
+exponent constrained at 0.01 returned 0.0100000000250, a distance of
+2.5e-11. Thus 1e-6 separates a constrained fit from a free fit by four
+orders of magnitude (dimensionless).
 """
 
 
@@ -152,14 +197,32 @@ def _boot(
     rng: np.random.Generator,
     level: float = 0.95,
 ) -> tuple[float, float, float, int]:
-    """Block bootstrap from ``rng``: estimate, interval, dropped count.
+    """Return a block-bootstrap estimate, interval and dropped count.
 
     The estimate and the bounds are those of ``statistics.block_bootstrap``.
-    The last number counts the resamples whose statistic was NaN and that
-    ``np.nanquantile`` therefore dropped (DEF-0001, row T3). The two callers
-    (V7 and the CP side of H1b) report it as ``n_dropped_resamples``. The
-    generator is consumed, so each call needs its own ``make_rng(config.seed,
-    system, "bootstrap", ...)`` (WU-0002.14; needs owner review before freeze).
+    The last number counts the resamples with a NaN statistic, which
+    ``np.nanquantile`` drops. The two callers, V7 and the CP part of H1b,
+    give this count as ``n_dropped_resamples``. The call consumes the
+    generator. Thus each call needs its own generator
+    ``make_rng(config.seed, system, "bootstrap", ...)``.
+
+    Parameters
+    ----------
+    config : StudyConfig
+        Study configuration: number of resamples and block length.
+    stat : callable
+        Statistic of an index array of resampled states.
+    n_items : int
+        Number of states.
+    rng : np.random.Generator
+        Generator of the resample indices.
+    level : float
+        Confidence level (dimensionless).
+
+    Returns
+    -------
+    tuple of (float, float, float, int)
+        Estimate, lower bound, upper bound and number of dropped resamples.
     """
     return block_bootstrap_dropped(
         stat,
@@ -171,7 +234,9 @@ def _boot(
     )
 
 
-# ------------------------------------------------------------------------ RQ1
+# Research question 1 (RQ1, "mechanism", v3, section 2): do the four
+# conditions predict the error of each forecaster with the forms of the
+# theory?
 def v7_efficiency(
     levels: np.ndarray,
     deltas: np.ndarray,
@@ -179,55 +244,55 @@ def v7_efficiency(
     config: StudyConfig,
     system: str,
 ) -> dict:
-    """V7: the estimator reaches the Cramer-Rao scaling ``delta = rho nu``.
+    """Check that the estimator reaches the Cramer-Rao scaling (check V7).
 
-    The Cramer-Rao bound is the smallest error any unbiased estimator of the
-    state can reach; here it says the estimation error ``delta`` should grow in
-    proportion to the noise level ``rho``, with the state's own factor ``nu``.
-    Two checks are made, both on medians over the sweep states. The intervals
-    are reported but enter neither flag (E0 verification check, decided like
-    V2):
+    The Cramer-Rao bound is the smallest error of an unbiased estimator of
+    the state. Here, the estimation error ``delta`` must grow in proportion
+    to the noise level ``rho``, with the factor ``nu`` of each state. V7 is
+    a check of the validation gate (v3, section 6, E0), and it is decided as
+    check V2 is. It has two parts, each on medians over the sweep states:
 
-    * the median over states of the per-state least-squares slope of ``ln
-      delta_i`` on ``ln rho`` lies in [0.9, 1.1] (v3 E0; DEC-0008 A2);
-    * at **every** ``rho``, the median over states of ``delta_i / (rho nu_i)``
-      lies in [0.9, 1.1], each state with its own oracle ``nu_i`` (Methods v2
-      M2 section M10).
+    * The median over states of the least-squares slope of ``ln delta_i``
+      on ``ln rho`` is in [0.9, 1.1] (v3, section 6).
+    * At each ``rho``, the median over states of ``delta_i / (rho nu_i)``
+      is in [0.9, 1.1], with the oracle ``nu_i`` of each state (Methods v2,
+      section M10).
 
-    A state with a non-finite or non-positive ``delta`` at any level, or a
-    non-finite or non-positive ``nu_i``, is counted in ``n_nonfinite`` and kept
-    (never dropped). Its statistics are NaN, so the median is NaN, and ``pass``
-    is false (PRIME.4).
+    The intervals are only reported. They do not enter the two flags. A
+    state with a non-finite or non-positive ``delta`` at a level, or a
+    non-finite or non-positive ``nu_i``, is counted in ``n_nonfinite`` and
+    kept. Its statistics are NaN, so the median is NaN and ``pass`` is
+    False.
 
     Parameters
     ----------
     levels : np.ndarray
-        Noise levels ``rho``, shape ``(n_levels,)``: at least two distinct
-        positive values.
+        Noise levels ``rho``, shape ``(L,)`` for ``L`` levels, as fractions
+        of sigma_x. At least two distinct positive values.
     deltas : np.ndarray
         Root-mean-square whitened estimation error ``delta_i(rho)``, shape
-        ``(n_states, n_levels)``.
+        ``(n, L)`` for ``n`` states (dimensionless: the states are
+        whitened).
     nu : np.ndarray
-        Per-state oracle ``nu_i`` (noise-free, the same states at every level),
-        shape ``(n_states,)``.
+        Oracle ``nu_i`` of each state, shape ``(n,)``. It is noise-free, and
+        the states are the same at each level (dimensionless).
     config : StudyConfig
-        Study configuration (bootstrap settings).
+        Study configuration: the bootstrap settings.
     system : str
         System name. The bootstrap generators are ``make_rng(config.seed,
         system, "bootstrap", "V7", "slope")`` and ``(..., "V7",
-        f"efficiency-{rho:g}")`` (WU-0002.14; needs owner review before
-        freeze).
+        f"efficiency-{rho:g}")``.
 
     Returns
     -------
     dict
-        ``median_slope`` with its interval ``ci`` (reported only),
-        ``threshold`` and ``slope_pass``; ``efficiency_median_by_noise``, its
-        interval ``efficiency_ci_by_noise`` (reported only) and
-        ``efficiency_pass_by_noise`` per level; ``n_states``, ``n_nonfinite``,
-        ``n_dropped_resamples`` (NaN resamples dropped by the reported
-        intervals: ``slope`` and ``efficiency[rho]``; DEF-0001); and ``pass``
-        (slope and every level, bands closed).
+        ``median_slope``, its reported interval ``ci``, ``threshold`` and
+        ``slope_pass``. For each level: ``efficiency_median_by_noise``, its
+        reported interval ``efficiency_ci_by_noise`` and
+        ``efficiency_pass_by_noise``. Also ``n_states``, ``n_nonfinite``
+        and ``n_dropped_resamples``: the NaN resamples that the intervals
+        ``slope`` and ``efficiency[rho]`` dropped. ``pass`` is True if the
+        slope and each level pass. The bands are closed.
 
     Raises
     ------
@@ -329,22 +394,21 @@ def v7_efficiency(
 def v7_noise_scaling(
     noise_cells: dict[float, Cell], config: StudyConfig
 ) -> dict:
-    """Run V7 on the cells of the noise sweep.
-
-    Pulls the arrays out of the cells, then calls :func:`v7_efficiency`.
+    """Run check V7 on the cells of the noise sweep.
 
     Parameters
     ----------
     noise_cells : dict[float, Cell]
-        Cells of the noise sweep (test-sweep states, the same states at every
-        level), keyed by noise level.
+        Cells of the noise sweep, keyed by noise level (fraction of sigma_x).
+        The cells hold the same test-sweep states at each level.
     config : StudyConfig
         Study configuration.
 
     Returns
     -------
     dict
-        The result of :func:`v7_efficiency` (levels sorted ascending).
+        The result of :func:`v7_efficiency`, with the levels in ascending
+        order.
     """
     levels = sorted(noise_cells)
     deltas = np.column_stack(
@@ -359,10 +423,23 @@ def v7_noise_scaling(
 def _floor_power_law(
     log_n: np.ndarray, log_c2: float, exponent: float, log_f2: float
 ) -> np.ndarray:
-    """Model ``ln(c^2 n^(-b) + f^2)`` of the analog error against library size.
+    """Return the model ``ln(c^2 n^(-b) + f^2)`` of the CP seed error.
 
-    Here ``log_n = ln n`` and ``b = 2/d``, so the power term is the error from
-    the finite library and ``f^2`` is a floor that more data cannot remove.
+    The power term is the error from the finite library. The floor ``f^2`` is
+    an error that more data cannot remove.
+
+    Parameters
+    ----------
+    log_n : np.ndarray
+        ``ln n``, with ``n`` the library size (points).
+    log_c2, exponent, log_f2 : float
+        ``ln c^2``, the exponent ``b = 2/d`` and ``ln f^2``. Here ``d`` is the
+        local dimension (dimensionless).
+
+    Returns
+    -------
+    np.ndarray
+        The model value of ``ln eps^2`` (log of squared error units).
     """
     return np.log(
         np.exp(log_c2) * np.exp(log_n) ** (-exponent) + np.exp(log_f2)
@@ -372,19 +449,30 @@ def _floor_power_law(
 def _fit_seed_law(
     sizes: np.ndarray, mean_sq: np.ndarray
 ) -> tuple[float, float]:
-    """Fit ``eps^2 = c^2 n_lib^(-2/d) + f^2``; return ``(2/d, f^2)``.
+    """Fit ``eps^2 = c^2 n_lib^(-2/d) + f^2`` and return ``(2/d, f^2)``.
 
-    ``eps`` is the analog seed error and ``n_lib`` the library size. The
-    exponent ``2/d`` is bounded to ``H1A_EXPONENT_BOUNDS`` by the solver, which
-    is a silent clip: the solver cannot leave the bounds. A result at a bound
-    is therefore a constrained estimate, and the caller flags it
-    (:func:`_median_fit_stats`, ``n_exponent_at_bound``). ``curve_fit`` also
-    warns that the covariance of the parameters could not be estimated
-    (``OptimizeWarning``). The covariance is not used, and the fit has three
-    parameters, so the warning appears whenever there are three library sizes
-    or fewer, as in the smoke preset. The caller counts those warnings
-    (``n_covariance_warnings``). A fit that does not converge returns ``(nan,
-    nan)``.
+    Here ``eps`` is the CP seed error and ``n_lib`` is the library size. The
+    solver keeps ``2/d`` in ``H1A_EXPONENT_BOUNDS``. This is a silent clip,
+    so a result at a bound is a constrained estimate. The caller
+    :func:`_median_fit_stats` counts it in ``n_exponent_at_bound``.
+
+    ``curve_fit`` warns (``OptimizeWarning``) if it cannot estimate the
+    parameter covariance. The fit has three parameters, so the warning occurs
+    for three library sizes or fewer, as in the smoke preset. The covariance
+    is not used. The caller counts the warnings in ``n_covariance_warnings``.
+
+    Parameters
+    ----------
+    sizes : np.ndarray
+        Library sizes ``n_lib`` (points).
+    mean_sq : np.ndarray
+        Squared seed error at each size (squared error units).
+
+    Returns
+    -------
+    tuple of (float, float)
+        ``2/d`` (dimensionless) and ``f^2`` (squared error units). If the fit
+        does not converge, both are NaN.
     """
     log_n = np.log(sizes)
     guess = (
@@ -415,24 +503,43 @@ def _median_fit_stats(
     sizes: np.ndarray,
     rows: np.ndarray,
 ) -> np.ndarray:
-    """Median seed-law fit on ``rows``, as a five-entry array.
+    """Return the seed-law fit on the medians of ``rows``, as five numbers.
 
-    The fit is :func:`_fit_seed_law` applied to the column medians of
-    ``seed_sq[rows]``. The reference is the mean of ``inverse_dim[rows]``. The
-    ratio is the fitted ``1/d`` divided by that reference. A median that is not
-    positive and finite, a fit that raises ``ValueError`` (``curve_fit`` does
-    for non-finite residuals, and ``_fit_seed_law`` catches only
-    ``RuntimeError``), or a fit that returns NaN gives NaN for the first three
-    entries, so a failed (counted) bootstrap resample. A reference that is not
-    positive gives a NaN ratio.
+    The fit is :func:`_fit_seed_law` on the column medians of
+    ``seed_sq[rows]``. The reference is the mean of ``inverse_dim[rows]``.
+    The ratio is the fitted ``1/d`` over the reference. The first three
+    entries are NaN in each of these cases, so the resample fails and the
+    caller counts it:
 
-    The last two entries are counts, never NaN (DEF-0001, rows N2 and N3; they
-    leave the first three unchanged): 1.0 if the fitted ``2/d`` is within
-    ``H1A_BOUND_TOL`` of a bound of the fit (0 if there is no fit), and the
-    number of ``OptimizeWarning`` the fit emitted. The fit runs under
-    ``catch_warnings(record=True)`` with every warning recorded. The
-    ``OptimizeWarning`` are counted and **not** re-issued; every other warning
-    is re-issued unchanged.
+    * a median is not positive and finite,
+    * the fit raises ``ValueError`` (``curve_fit`` does for non-finite
+      residuals, and ``_fit_seed_law`` catches only ``RuntimeError``),
+    * the fit returns NaN.
+
+    A reference that is not positive gives a NaN ratio. The last two entries
+    are counts and are never NaN. They do not change the first three:
+
+    * 1.0 if the fitted ``2/d`` is in ``H1A_BOUND_TOL`` of a bound, else 0.
+    * The number of ``OptimizeWarning`` of the fit. These warnings are not
+      issued again. Each other warning is issued again unchanged.
+
+    Parameters
+    ----------
+    seed_sq : np.ndarray
+        Squared CP seed errors, shape ``(n, S)`` for ``n`` states and ``S``
+        library sizes (squared error units).
+    inverse_dim : np.ndarray
+        Estimate of ``1/d`` of each state, shape ``(n,)`` (dimensionless).
+    sizes : np.ndarray
+        Library sizes, shape ``(S,)`` (points).
+    rows : np.ndarray
+        Indices of the states of this resample.
+
+    Returns
+    -------
+    np.ndarray
+        Ratio, fitted ``1/d``, ``f^2``, the at-bound flag and the warning
+        count, shape ``(5,)``.
     """
     medians = np.median(seed_sq[rows], axis=0)
     two_over_d, floor_sq = float("nan"), float("nan")
@@ -476,36 +583,41 @@ def h1a_library_scaling(
     config: StudyConfig,
     capture: dict | None = None,
 ) -> dict:
-    """H1a: how fast the analog error falls with library size, against theory.
+    """Test H1a: the CP seed shrinks with the library size.
 
-    The analog forecaster looks up similar past states in a library of size
-    ``n_lib``. Theory says its error falls like ``n_lib^(-1/d)``, where ``d``
-    is the local dimension of the attractor. H1a checks this with the fit
-    ``eps_s^2 ~ b^2 n_lib^(-2/d) + f^2`` and compares the fitted ``1/d`` with
-    the Levina-Bickel estimate of ``1/d`` (a standard local-dimension
-    estimator). Implements DEC-0008 A4(h), A5, A1 and A3.
+    H1a is "The analog seed shrinks with library size as nearest-neighbor
+    theory predicts" (v3, section 2).
 
-    At each noise level the fit is to the *median* over states of the squared
-    analog seed error at each library size (robust to heavy tails). The
+    CP looks up similar past states in a library of ``n_lib`` points. Theory
+    gives a CP error that falls as ``n_lib^(-1/d)``, with ``d`` the local
+    dimension of the attractor. H1a fits ``eps_s^2 ~ b^2 n_lib^(-2/d) + f^2``.
+    It compares the fitted ``1/d`` with the Levina-Bickel estimate of ``1/d``,
+    a standard estimator of the local dimension. See DEC-0008 A4 (definitions)
+    in docs/agent/records/decisions.md.
+
+    At each noise level, the fit uses the median over states of the squared CP
+    seed error at each library size. The median is robust to heavy tails. The
     reference ``1/d_LB`` is the mean over states of ``S / (k - 1)``
-    (:func:`lpcstudy.oracle.inverse_dimension`; exactly unbiased for ``1/d``,
-    whereas the median of ``S / (k - 1)`` would be biased by -1.7% and the v1
-    reference ``1 / median(local_dim)`` by +3.7%). The statistic is the ratio
-    ``(1/d_fit)/(1/d_LB)``. Its 95% block-bootstrap interval is joint: one
-    resampled state set per resample feeds the numerator and the denominator.
-    The ratio passes at a noise level iff the interval lies in the closed band
-    [0.75, 1.25]; it fails iff the interval misses the band; otherwise it is
-    inconclusive. The whole passes iff every noise level passes (v3 section 7).
-    The floor ``f`` is reported only (the v1 condition "floor increasing in
-    rho" is removed).
+    (:func:`lpcstudy.oracle.inverse_dimension`). This mean is exactly
+    unbiased for ``1/d``. The median of ``S / (k - 1)`` has a bias of -1.7 %,
+    and the old reference ``1 / median(local_dim)`` has a bias of +3.7 %.
 
-    A state with a non-finite seed error (any library size, any noise level) or
-    a non-finite reference is excluded from both parts and counted
-    (``n_excluded_nonfinite``). Fewer than ``statistics.MIN_STATES`` (50)
-    states left gives inconclusive ("n_states < 50"); a non-finite point
-    estimate gives inconclusive ("not computable"). Failed resamples are
-    counted per noise level (``n_failed_resamples``) and placed at the
-    unfavorable tail by the shared helper.
+    The statistic is the ratio ``(1/d_fit) / (1/d_LB)``. Its 95 % interval is
+    joint: one resampled set of states gives the numerator and the
+    denominator. At each noise level, the ratio passes if and only if the
+    interval is in the closed band [0.75, 1.25]. It fails if and only if the
+    interval misses the band, and else it is inconclusive. H1a passes if and
+    only if each noise level passes (v3, section 7). The floor ``f`` is only
+    reported. The old condition "floor increasing in rho" is removed.
+
+    These states are excluded from both parts and counted in
+    ``n_excluded_nonfinite``: a state with a non-finite seed error at a
+    library size and noise level, or with a non-finite reference. If fewer
+    than ``statistics.MIN_STATES`` (50) states stay, the verdict is
+    inconclusive ("n_states < 50"). A non-finite point estimate is
+    inconclusive ("not computable"). The failure rule applies to the
+    resamples, and each noise level counts its failures in
+    ``n_failed_resamples``.
 
     Parameters
     ----------
@@ -514,34 +626,34 @@ def h1a_library_scaling(
     config : StudyConfig
         Study configuration.
     capture : dict, optional
-        If given (the opt-in state dump, WU-0003.7c), it is filled with
-        references to arrays that the function already computes and uses (the
-        caller copies them, as ``StateDump.record_extra`` does; nothing here
-        writes to them): ``noise_levels`` and ``n_lib`` (the sorted levels and
-        sizes), ``local_dim`` and ``inverse_dim`` (per test-sweep state, before
-        the finite filter), and ``rho=<g>/seed_sq`` (shape ``(n, len(n_lib))``,
-        the squared analog seed errors before the filter). Nothing is computed
-        for it and nothing flows back.
+        The opt-in state dump. If given, the function puts in it references
+        to arrays that it computes and uses. The caller copies them, as
+        ``StateDump.record_extra`` does, and this function never writes to
+        them. The keys are ``noise_levels`` and ``n_lib`` (the sorted levels
+        and sizes), ``local_dim`` and ``inverse_dim`` (for each test-sweep
+        state, before the finite filter), and ``rho=<g>/seed_sq``. This last
+        array has the shape ``(n, S)`` for ``S`` library sizes. It holds the
+        squared CP seed errors before the filter. No extra value is computed
+        for the dump, and no value flows back.
 
     Returns
     -------
     dict
         ``inverse_dim_reference``, ``reference_estimator``, ``n_states``,
-        ``n_excluded_nonfinite``, ``band``, ``level``, ``verdict``, ``reason``,
-        ``pass`` and ``by_noise[rho]``. Each ``by_noise`` entry holds
-        ``fitted_inverse_dim``, ``ci_inverse_dim`` (marginal, reported only),
-        ``ratio``, ``ratio_ci``, ``n_failed_resamples``,
-        ``n_exponent_at_bound`` and ``n_covariance_warnings`` (each ``{point,
-        resamples}``: the fits whose ``2/d`` is at a bound of ``curve_fit`` and
-        the ``OptimizeWarning`` emitted; counts only, DEF-0001), ``verdict``,
+        ``n_excluded_nonfinite``, ``band``, ``level``, ``verdict``,
+        ``reason``, ``pass`` and ``by_noise[rho]``. Each ``by_noise`` entry
+        holds ``fitted_inverse_dim``, ``ci_inverse_dim`` (marginal, reported
+        only), ``ratio``, ``ratio_ci``, ``n_failed_resamples``, ``verdict``,
         ``reason``, ``floor_rms`` and ``median_seed_by_n_lib`` (square root of
-        the median).
+        the median). It also holds two counts, each ``{point, resamples}``:
+        ``n_exponent_at_bound`` (fits with ``2/d`` at a bound of
+        ``curve_fit``) and ``n_covariance_warnings`` (``OptimizeWarning``).
 
     Raises
     ------
     ValueError
-        If the cells do not share the same ``local_dim`` (the same states), or
-        a seed error has a different number of states.
+        If the cells do not share the same ``local_dim`` (the same states),
+        or a seed error has a different number of states.
     """
     noises = sorted({k[0] for k in library_cells})
     sizes = np.array(sorted({k[1] for k in library_cells}), dtype=float)
@@ -665,35 +777,34 @@ def h1a_library_scaling(
 
 
 def h1b_seed_amplifier(cell: Cell, config: StudyConfig) -> dict:
-    """H1b: errors grow with the seed error through the gain, with unit slope.
+    """Test H1b, "PLP error = seed x amplifier" (v3, section 2).
 
-    At the reference horizon ``H_ref`` the regression of ``log rms(e_H)`` on
-    ``log(g_H seed / sqrt(m))`` should have slope 1, where ``g_H`` is the error
-    gain, ``seed`` the starting error and ``m`` the dimension.
+    At the reference horizon ``H_ref``, the regression of ``log rms(e_H)`` on
+    ``log(g_H seed / sqrt(m))`` must have the slope 1. Here ``g_H`` is the
+    error gain, ``seed`` the initial error and ``m`` the dimension.
 
-    The verdict rests on the PLP regression only (v3 H1b): its 95%
-    block-bootstrap interval must lie in the closed band [0.8, 1.2] (pass),
-    miss it (fail), or else the verdict is inconclusive (DEC-0008 A1, A3). The
-    CP slope and interval are reported with no verdict (the CP regression is
-    contaminated by the copied observation noise and is a diagnostic). States
-    whose regression pair (``x``, ``y``) is not finite are excluded from that
-    regression and counted (``n_excluded_nonfinite``; DEC-0008 A3). The PLP
-    verdict applies the minimum of 50 states after exclusion, and a CP
-    exclusion never shrinks the PLP regression.
+    Only the PLP regression decides. Its 95 % interval passes in the closed
+    band [0.8, 1.2], fails if it misses the band, and else is inconclusive.
+    See DEC-0008 A1 (boundary convention) in docs/agent/records/decisions.md.
+    The CP slope and interval have no verdict. They are a diagnostic, because
+    the copied observation noise contaminates the CP regression. A state with
+    a non-finite pair (``x``, ``y``) is excluded from that regression and
+    counted in ``n_excluded_nonfinite``. The PLP verdict applies the minimum
+    of 50 states after the exclusion. A CP exclusion never removes states
+    from the PLP regression.
 
-    The squared error enters as ``max(E e^2 - floor, 1e-12)``. A regression
-    state where the floor binds (``E e^2 - floor < 1e-12``, so ``y`` is pinned
-    at ``0.5 ln 1e-12 = -13.8``, a high-leverage outlier) is kept and counted
-    in ``n_floored`` (DEF-0001, row N4; for the PLP regression, whose floor is
-    0, it is a sentinel that should read 0).
+    The squared error enters as ``max(E e^2 - floor, 1e-12)``. The floor of
+    CP is the copied noise variance, and the floor of PLP is 0. If the bound
+    1e-12 applies, ``y`` is fixed at ``0.5 ln 1e-12 = -13.8``, an outlier
+    with high leverage. The state stays and is counted in ``n_floored``. For
+    PLP this count is a sentinel that must read 0.
 
-    Both regressions bootstrap from a fresh ``make_rng(config.seed, system,
-    "bootstrap", "H1b")``, so the CP and PLP resamples are paired (WU-0002.14;
-    with different numbers of kept states the index arrays differ anyway).
-    Failed resamples of the PLP slope are counted (``PLP.n_failed_resamples``)
-    and placed at the unfavorable tail. The CP interval still drops non-finite
-    resamples (``block_bootstrap_dropped``); it is reported only, and the drops
-    are counted (``CP.n_dropped_resamples``).
+    The two regressions each use a new generator ``make_rng(config.seed,
+    system, "bootstrap", "H1b")``, so their resamples are paired. If the
+    numbers of kept states differ, the index arrays differ. The failure rule
+    applies to the PLP slope, with the count ``PLP.n_failed_resamples``. The
+    CP interval drops non-finite resamples (``block_bootstrap_dropped``). It
+    is only reported, and ``CP.n_dropped_resamples`` counts the drops.
 
     Parameters
     ----------
@@ -705,10 +816,12 @@ def h1b_seed_amplifier(cell: Cell, config: StudyConfig) -> dict:
     Returns
     -------
     dict
-        ``CP`` (``slope``, ``ci``, ``n_floored``, ``n_dropped_resamples``),
-        ``PLP`` (``slope``, ``ci``, ``n_floored``, ``n_failed_resamples``),
-        ``threshold`` [0.8, 1.2], ``n_states`` and ``n_excluded_nonfinite`` (of
-        the PLP regression), ``verdict``, ``reason`` and ``pass``.
+        ``CP`` (``slope``, ``ci``, ``n_excluded_nonfinite``, ``n_floored``,
+        ``n_dropped_resamples``) and ``PLP`` (``slope``, ``ci``,
+        ``n_excluded_nonfinite``, ``n_floored``, ``n_failed_resamples``).
+        Also ``threshold`` [0.8, 1.2], ``n_states`` and
+        ``n_excluded_nonfinite`` of the PLP regression, ``verdict``,
+        ``reason`` and ``pass``.
     """
     m = cell.splits["test"].moments
     o = cell.oracles["test"]
@@ -725,7 +838,7 @@ def h1b_seed_amplifier(cell: Cell, config: StudyConfig) -> dict:
         y_all = 0.5 * np.log(np.maximum(sq - floor, 1e-12))
         keep = np.isfinite(x_all) & np.isfinite(
             y_all
-        )  # excluded and counted (DEC-0008 A3)
+        )  # excluded and counted
         x, y = x_all[keep], y_all[keep]
         n_excluded = int(len(x_all) - len(x))
         n_floored = int(
@@ -793,39 +906,37 @@ def h1c_ratio_block(
     *,
     with_verdict: bool = True,
 ) -> dict:
-    """Median of the per-state H1c ratios with its 95% block-bootstrap interval.
+    """Return the median of the H1c ratios and its 95 % bootstrap interval.
 
-    Non-finite ratios are excluded and counted (``n_excluded_nonfinite``;
-    DEC-0008 A3). ``n_states`` is the number of finite ratios. With at least
-    ``H1C_MIN_INTERVAL`` (10) of them, the interval comes from
-    ``block_bootstrap_counted`` with a fresh ``make_rng(config.seed, system,
-    "bootstrap", "H1c")`` (the PLP and the CP share the label, WU-0002.14), and
-    failed resamples are counted (``n_failed_resamples``). With fewer,
-    ``median_ratio`` and ``ci`` are None (a number that was not computed is not
-    shown). The 50-state minimum of DEC-0008 A3 is applied by
-    ``criterion_verdict`` (inconclusive, ``n_states < 50``); it can only turn a
-    verdict into inconclusive. The band is [0.8, 1.25], closed (v3 H1c).
+    Non-finite ratios are excluded and counted in ``n_excluded_nonfinite``.
+    ``n_states`` is the number of finite ratios. For at least
+    ``H1C_MIN_INTERVAL`` (10) of them, ``block_bootstrap_counted`` gives the
+    interval with a new ``make_rng(config.seed, system, "bootstrap", "H1c")``.
+    PLP and CP use the same labels. The failure rule applies, with the count
+    ``n_failed_resamples``. For fewer ratios, ``median_ratio`` and ``ci`` are
+    None, so a number that was not computed does not appear.
+    ``criterion_verdict`` applies the 50-state minimum (inconclusive,
+    ``n_states < 50``). This minimum can only make a verdict inconclusive.
+    The band is [0.8, 1.25], closed (v3, section 2).
 
     Parameters
     ----------
     ratios : np.ndarray
-        ``Lambda_bar x slope`` of each eligible state.
+        ``Lambda_bar x slope`` of each eligible state (dimensionless).
     config : StudyConfig
-        Study configuration (resamples, block, seed).
+        Study configuration: resamples, block length and seed.
     system : str
-        System name, a label of the bootstrap generator (WU-0002.14). It is the
-        bootstrap seed of a verdict statistic and needs owner review before
-        freeze.
+        System name, a label of the bootstrap generator.
     with_verdict : bool, optional
-        Add ``verdict``, ``reason`` and ``pass``. False for the CP, which is
-        reported with no verdict (v3 H1c names the PLP; DEC-0016 O3).
+        If True, add ``verdict``, ``reason`` and ``pass``. False for CP, which
+        has no verdict, because v3 section 2 names PLP for H1c.
 
     Returns
     -------
     dict
-        ``median_ratio``, ``ci``, ``n_states``, ``n_excluded_nonfinite``,
-        ``n_failed_resamples`` and, with a verdict, ``verdict``, ``reason`` and
-        ``pass``.
+        ``median_ratio``, ``ci``, ``n_states``, ``n_excluded_nonfinite`` and
+        ``n_failed_resamples``. With a verdict, also ``verdict``, ``reason``
+        and ``pass``.
     """
     values = np.asarray(ratios, dtype=float)
     finite = np.isfinite(values)
@@ -868,25 +979,26 @@ def h1c_ratio_block(
 def h1c_horizon_law(
     cell: Cell, config: StudyConfig, capture: dict | None = None
 ) -> dict:
-    """H1c: the horizon grows like ``ln theta`` with slope ``1 / Lambda_bar``.
+    """Test H1c: the horizon grows with the log tolerance at rate 1/Lambda.
 
-    For each state, the forecast horizon ``T`` at which the error first exceeds
-    a tolerance ``theta`` should change linearly with ``ln theta``, and the
-    slope should equal ``1 / Lambda_bar`` where ``Lambda_bar`` is the state's
-    local growth rate of errors. The per-state ratio ``Lambda_bar x slope``
-    should therefore be 1.
+    H1c is "Horizon law: horizon grows with log tolerance at rate 1/Lambda"
+    (v3, section 2).
 
-    The verdict rests on the PLP median only (v3 H1c "(PLP)"): its 95%
-    block-bootstrap interval must lie in the closed band [0.8, 1.25] (pass),
-    miss it (fail), or else the verdict is inconclusive, with the 50-state
-    minimum (DEC-0008 A1, A3; DEC-0016 O3). The CP median and interval are
-    reported with no verdict. A state is eligible when it has at least three
+    The *horizon* ``T`` of a forecast is the number of steps until its error
+    first exceeds the tolerance ``theta``. For each state, ``T`` must change
+    linearly with ``ln theta``, with the slope ``1 / Lambda_bar``. Here
+    ``Lambda_bar`` is the local growth rate of errors of the state (per step).
+    Thus the ratio ``Lambda_bar x slope`` of each state must be 1.
+
+    Only the PLP median decides (v3, section 2, "(PLP)"). Its 95 % interval
+    passes in the closed band [0.8, 1.25], fails if it misses the band, and
+    else is inconclusive. The 50-state minimum applies. The CP median and
+    interval have no verdict. A state is eligible if it has at least three
     events at the admissible thresholds, horizons above one step, positive
-    growth and varying horizons. The others are counted
-    (``n_ineligible_states``), as are the non-finite ratios
-    (``n_excluded_nonfinite``). The bootstrap of both medians is
-    :func:`h1c_ratio_block` (generator labels ``(seed, system, "bootstrap",
-    "H1c")``, WU-0002.14).
+    growth and horizons that are not all equal. ``n_ineligible_states``
+    counts the other states, and ``n_excluded_nonfinite`` counts the
+    non-finite ratios. :func:`h1c_ratio_block` gives the bootstrap of both
+    medians, with the generator labels ``(seed, system, "bootstrap", "H1c")``.
 
     Parameters
     ----------
@@ -895,23 +1007,24 @@ def h1c_horizon_law(
     config : StudyConfig
         Study configuration.
     capture : dict, optional
-        If given (the opt-in state dump, WU-0003.7c), it is filled with
-        references to arrays the function builds (the caller copies them, as
-        ``StateDump.record_extra`` does): ``thresholds`` and, for ``PLP`` and
-        ``CP``, ``<name>/ratio`` (the per-state ratio of every state, NaN where
-        the state is not eligible) and ``<name>/eligible`` (bool). The ratios
-        of the eligible states, in order, are the array that
-        :func:`h1c_ratio_block` receives. Nothing is computed for it and
-        nothing flows back.
+        The opt-in state dump. If given, the function puts in it references
+        to arrays that it makes. The caller copies them, as
+        ``StateDump.record_extra`` does. The keys are ``thresholds`` and, for
+        ``PLP`` and ``CP``, ``<name>/ratio`` and ``<name>/eligible`` (bool).
+        The ratio array has the ratio of each state, NaN for a state that is
+        not eligible. The ratios of the eligible states, in order, are the
+        input of :func:`h1c_ratio_block`. No extra value is computed for the
+        dump, and no value flows back.
 
     Returns
     -------
     dict
-        ``thresholds``; ``PLP`` and ``CP`` (:func:`h1c_ratio_block` plus
-        ``n_ineligible_states``; ``verdict``, ``reason`` and ``pass`` for the
-        PLP only); ``threshold`` [0.8, 1.25]; and the PLP ``verdict``,
-        ``reason``, ``pass``, ``n_failed_resamples`` and ``n_states`` at the
-        top level (DEC-0012: every criterion result carries them).
+        ``thresholds``, ``threshold`` [0.8, 1.25], and ``PLP`` and ``CP``:
+        the result of :func:`h1c_ratio_block` plus ``n_ineligible_states``.
+        Only ``PLP`` has ``verdict``, ``reason`` and ``pass``. The top level
+        repeats the PLP ``verdict``, ``reason``, ``pass``,
+        ``n_failed_resamples`` and ``n_states``, as each criterion result
+        does.
     """
     m = cell.splits["test"].moments
     growth = cell.oracles["test"].growth
@@ -963,7 +1076,9 @@ def h1c_horizon_law(
     return res
 
 
+# H1d pairs with a verdict: the two seeds and the growth rate.
 H1D_TESTED = ("analog_seed", "estimation_seed", "growth")
+# H1d pairs that are only reported: noise sensitivity N-hat against N.
 H1D_REPORTED = ("nhat",)
 
 
@@ -972,51 +1087,52 @@ def h1d_correlations(
     system: str,
     config: StudyConfig,
 ) -> dict:
-    """H1d core: rank correlation of each proxy with its oracle, with intervals.
+    """Return the Spearman correlation of each proxy with its oracle (H1d).
 
-    A *proxy* is a quantity the deployed rule can compute from data; its
-    *oracle* is the true value that only the study can know. The Spearman
-    correlation (the ordinary correlation of the ranks) measures how well the
-    proxy orders the states. Each pair gets a 95% block-bootstrap percentile
-    interval of the Spearman correlation (resamples and block length from
-    ``config``: 2000 and 5 in the study), seeded by ``make_rng(config.seed,
+    A *proxy* is a quantity that the deployed rule computes from the data.
+    Its *oracle* is the true value, which only the study knows. The Spearman
+    correlation is the correlation of the ranks, so it measures how well the
+    proxy orders the states. Each pair has a 95 % percentile interval from the
+    moving-block bootstrap, with the resamples and block length of ``config``
+    (2000 and 5 in the study). The generator is ``make_rng(config.seed,
     system, "bootstrap", "H1d", name)``.
 
-    The three tested pairs (``analog_seed``, ``estimation_seed``, ``growth``)
-    are each judged by their lower bound against ``[0.7, inf)`` (closed;
-    DEC-0008 A1, v3 H1d). The whole is ``combine_verdicts`` of the three. The
-    pair ``nhat`` (N-hat against N) is reported with its interval and **no
-    verdict** (v3 sections 2 and 8). A pair is cleaned row by row: states where
-    either member is non-finite are excluded and counted, so a reported row
-    with missing values never shrinks a tested one. A row with fewer than
-    ``statistics.MIN_STATES`` (50) states, or a correlation that cannot be
-    computed, is inconclusive (DEC-0008 A3). Failed resamples are counted.
+    The lower bound of each tested pair (``analog_seed``,
+    ``estimation_seed``, ``growth``) must be in ``[0.7, inf)``, closed (v3,
+    section 2). The verdict is ``combine_verdicts`` of the three. The pair
+    ``nhat`` (N-hat against N) has an interval and no verdict (v3, sections 2
+    and 8). Each pair loses only its own non-finite states, which are counted.
+    Thus missing values of a reported pair never remove states of a tested
+    pair. A pair with fewer than ``statistics.MIN_STATES`` (50) states, or with
+    a correlation that cannot be computed, is inconclusive. The failure rule
+    applies to the resamples.
 
     Parameters
     ----------
     pairs : dict[str, tuple[np.ndarray, np.ndarray]]
-        ``(proxy, oracle)`` per name. The names are exactly ``analog_seed``,
-        ``estimation_seed``, ``growth`` and ``nhat``; the arrays are 1-D of
-        equal length, in time order.
+        ``(proxy, oracle)`` for each name. The names are exactly
+        ``analog_seed``, ``estimation_seed``, ``growth`` and ``nhat``. The
+        arrays are 1-D, of equal length, in time order.
     system : str
-        System name (seed label).
+        System name, a label of the generator.
     config : StudyConfig
-        Study configuration (bootstrap settings, master seed).
+        Study configuration: bootstrap settings and master seed.
 
     Returns
     -------
     dict
-        ``rows`` (per name: ``spearman``, ``interval``, ``n_failed_resamples``,
-        ``n_states``, ``n_excluded_nonfinite``, and for tested rows ``verdict``
-        and ``reason``), ``threshold`` 0.7, ``level``, ``n_states`` (the
-        smallest of the tested rows), ``n_excluded_nonfinite`` (the largest of
-        the tested rows), ``verdict``, ``reason`` and ``pass``.
+        ``rows``: for each name, ``spearman``, ``interval``,
+        ``n_failed_resamples``, ``n_states`` and ``n_excluded_nonfinite``, and
+        for a tested pair also ``verdict`` and ``reason``. Also ``threshold``
+        0.7, ``level``, ``n_states`` (the smallest of the tested pairs),
+        ``n_excluded_nonfinite`` (the largest of the tested pairs),
+        ``verdict``, ``reason`` and ``pass``.
 
     Raises
     ------
     ValueError
-        If the names are not the four above or a pair is not two 1-D arrays of
-        equal length.
+        If the names are not the four above, or a pair is not two 1-D arrays
+        of equal length.
     """
     if set(pairs) != {*H1D_TESTED, *H1D_REPORTED}:
         raise ValueError(
@@ -1089,20 +1205,23 @@ def h1d_correlations(
 
 
 def h1d_proxies(cell: Cell, rules: FittedRules, config: StudyConfig) -> dict:
-    """H1d: each deployable proxy against its oracle; the lower bound must reach
-    0.7.
+    """Test H1d: the deployable estimates track their exact values.
 
-    Tested pairs (first evaluation draw): (eps-hat, eps_s), (delta-hat, delta),
-    (Lambda-hat, Lambda-bar). Reported only, with an interval and no verdict:
-    (N-hat, N), and the Spearman correlation of the estimation seed with ``rho
-    nu`` (a plain number). See :func:`h1d_correlations`.
+    H1d is "Deployable estimates of recurrence, observability and
+    instability track their exact values" (v3, section 2).
+
+    The lower bound of each Spearman interval must reach 0.7. The tested pairs
+    use the first evaluation draw: (eps-hat, eps_s), (delta-hat, delta) and
+    (Lambda-hat, Lambda-bar). Two values are only reported. (N-hat, N) has an
+    interval and no verdict. The Spearman correlation of the PLP seed with
+    ``rho nu`` is a plain number. See :func:`h1d_correlations`.
 
     Parameters
     ----------
     cell : Cell
         Core cell.
     rules : FittedRules
-        Fitted rules (seed proxies).
+        Fitted rules, with the seed proxies.
     config : StudyConfig
         Study configuration.
 
@@ -1129,17 +1248,21 @@ def h1d_proxies(cell: Cell, rules: FittedRules, config: StudyConfig) -> dict:
 
 
 QN_SMALL = 0.05
-"""Upper bound that separates a small from a substantial Q-N gain (v3 s. 7)."""
+"""Q-N bound between a small and a substantial gain (v3, section 7).
+
+The gain is ``Delta R^2`` (dimensionless).
+"""
 
 
 def qn_regressor(seed: int) -> HistGradientBoostingRegressor:
-    """Gradient-boosted regressor of Q-N (Methods v2 M10 E3; DEC-0008 A4(c)).
+    """Return the gradient-boosted regressor of Q-N (Methods v2, section M10).
 
-    ``l2_regularization=1.0`` is part of the design (A4(c)): it was in the
-    pilot code and is documented here. ``early_stopping=False`` is explicit; at
-    10^4 samples or fewer it is what the default ``'auto'`` does, so no earlier
-    result changes. The scikit-learn seed is ``sklearn_seed(seed,
-    "qn-regressor")`` (DEF-0010).
+    The value ``l2_regularization=1.0`` is part of the design. It was in the
+    pilot code, and it is documented here. See DEC-0008 A4 (definitions) in
+    docs/agent/records/decisions.md. ``early_stopping=False`` is explicit.
+    For 10^4 samples or fewer, the default ``'auto'`` does the same, so no
+    earlier result changes. The scikit-learn seed is ``sklearn_seed(seed,
+    "qn-regressor")``.
 
     Parameters
     ----------
@@ -1149,7 +1272,7 @@ def qn_regressor(seed: int) -> HistGradientBoostingRegressor:
     Returns
     -------
     HistGradientBoostingRegressor
-        Unfitted regressor.
+        Regressor that is not fitted.
     """
     return HistGradientBoostingRegressor(
         max_iter=300,
@@ -1163,21 +1286,46 @@ def qn_regressor(seed: int) -> HistGradientBoostingRegressor:
 
 
 def _masked_logit(weight: np.ndarray, rows: np.ndarray) -> np.ndarray:
-    """Logit ``ln(w / (1 - w))`` of ``weight`` on ``rows``; 0 elsewhere.
+    """Return the logit ``ln(w / (1 - w))`` of ``weight`` on ``rows``, else 0.
 
-    Outside ``rows`` the weight is replaced by the placeholder 0.5 (logit 0),
-    which is never read, so the logarithm is defined everywhere.
+    Outside ``rows``, the placeholder weight 0.5 (logit 0) replaces the
+    weight, so the logarithm is defined at each state. The code never reads
+    the placeholder.
+
+    Parameters
+    ----------
+    weight : np.ndarray
+        Weights in ``[0, 1]`` (dimensionless).
+    rows : np.ndarray
+        Boolean mask of the rows to transform.
+
+    Returns
+    -------
+    np.ndarray
+        Logits (dimensionless).
     """
     inner = np.where(rows, weight, 0.5)
     return np.log(inner / (1.0 - inner))
 
 
 def _r2(y: np.ndarray, pred: np.ndarray, idx: np.ndarray) -> float:
-    """``1 - SS_res / SS_tot`` of ``pred`` against ``y`` on rows ``idx``.
+    """Return ``1 - SS_res / SS_tot`` of ``pred`` against ``y`` on rows ``idx``.
 
     This is the coefficient of determination: 1 for a perfect fit, 0 for a fit
-    no better than the mean. NaN if it is undefined (no rows, or ``y``
-    constant).
+    that is not better than the mean. The value is NaN if it is not defined:
+    no rows, or a constant ``y``.
+
+    Parameters
+    ----------
+    y, pred : np.ndarray
+        Target and prediction, shape ``(n,)``.
+    idx : np.ndarray
+        Row indices. Repeats are permitted.
+
+    Returns
+    -------
+    float
+        The coefficient of determination (dimensionless).
     """
     if idx.size == 0:
         return float("nan")
@@ -1193,49 +1341,51 @@ def delta_r2(
     pred_four: np.ndarray,
     idx: np.ndarray,
 ) -> float:
-    """Out-of-sample gain ``R^2(F4) - R^2(F3)`` on rows ``idx`` (Q-N).
+    """Return the out-of-sample gain ``R^2(F4) - R^2(F3)`` on rows ``idx``.
 
-    ``F3`` is the model with three predictors and ``F4`` the model with the
-    fourth added. Each ``R^2`` is ``1 - SS_res / SS_tot`` with ``SS_tot`` about
-    the mean of ``y[idx]``, so a resample with repeated rows is handled by
-    passing the resampled ``idx``. NaN if the rows are empty or ``y`` is
-    constant on them (the bootstrap then counts a failed resample).
+    This is the statistic of Q-N. ``F3`` is the model with three predictors,
+    and ``F4`` adds the fourth. Each ``R^2`` is ``1 - SS_res / SS_tot``, with
+    ``SS_tot`` about the mean of ``y[idx]``. Thus a resample with repeated
+    rows needs only the resampled ``idx``. The value is NaN if the rows are
+    empty or ``y`` is constant on them. The bootstrap then counts a failed
+    resample.
 
     Parameters
     ----------
     y : np.ndarray
         Target, shape ``(n,)``.
     pred_three, pred_four : np.ndarray
-        Predictions of the three- and four-coordinate models, shape ``(n,)``.
+        Predictions of the models with three and four columns, shape ``(n,)``.
     idx : np.ndarray
-        Row indices (repeats allowed).
+        Row indices. Repeats are permitted.
 
     Returns
     -------
     float
-        ``R^2(F4) - R^2(F3)``.
+        ``R^2(F4) - R^2(F3)`` (dimensionless).
     """
     return _r2(y, pred_four, idx) - _r2(y, pred_three, idx)
 
 
 def qn_reading(lower: float, upper: float) -> str:
-    """Reading of a Q-N interval for ``Delta R^2`` by the table of v3 section 7.
+    """Return the reading of a Q-N interval for ``Delta R^2`` (v3, section 7).
 
-    The unrounded float64 bounds are compared:
+    A *reading* is the fixed words for an interval. It is not a pass or fail
+    verdict. The code compares the unrounded float64 bounds:
 
-    * upper bound < 0.05 and lower bound <= 0: ``"reduces"`` (N reduces to the
-      other three);
-    * lower bound > 0 and upper bound < 0.05: ``"distinct but small"``;
-    * lower bound > 0 and upper bound >= 0.05: ``"substantial"``;
-    * otherwise (including a NaN bound): ``"undetermined"``.
+    * upper bound < 0.05 and lower bound <= 0: ``"reduces"`` (N reduces to
+      the other three conditions),
+    * lower bound > 0 and upper bound < 0.05: ``"distinct but small"``,
+    * lower bound > 0 and upper bound >= 0.05: ``"substantial"``,
+    * all other cases, a NaN bound included: ``"undetermined"``.
 
-    This is a pre-registered table: keep the strict and non-strict comparisons
-    exactly as written.
+    The table is pre-registered. Keep the strict and non-strict comparisons
+    exactly as they are.
 
     Parameters
     ----------
     lower, upper : float
-        Interval bounds.
+        Interval bounds (dimensionless).
 
     Returns
     -------
@@ -1256,10 +1406,23 @@ def qn_reading(lower: float, upper: float) -> str:
 def _qn_reading_reason(
     lower: float, upper: float, n_test: int
 ) -> tuple[str, str | None]:
-    """Q-N reading, and why it is "undetermined" if the table is not the cause.
+    """Return the Q-N reading, and the reason if the cause is not the table.
 
-    Too few test states, a NaN bound, or an infinite bound (failed resamples at
-    or above the threshold) each get their own reason (DEC-0008 A3).
+    Each of these cases has its own reason: too few test states, a NaN bound,
+    and an infinite bound (the failed resamples are at or above the
+    threshold).
+
+    Parameters
+    ----------
+    lower, upper : float
+        Interval bounds (dimensionless).
+    n_test : int
+        Number of test states in the domain of the target.
+
+    Returns
+    -------
+    tuple of (str, str or None)
+        The reading, and the reason or None.
     """
     if n_test < MIN_STATES:
         return "undetermined", f"n_states < {MIN_STATES}"
@@ -1279,32 +1442,33 @@ def qn_targets(
     log_t_train: np.ndarray,
     log_t_test: np.ndarray,
 ) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
-    """Check the Q-N inputs and return the three targets with their domains.
+    """Make sure that the Q-N inputs are valid, and return the three targets.
 
-    Shared by :func:`qn_profile_block` and the profile ablation of WU-0039b
-    (``lpcstudy.ablation``), so both fit and score the same targets.
+    :func:`qn_profile_block` and the profile ablation of
+    ``lpcstudy.ablation`` use this function, so they fit and score the same
+    targets.
 
     Parameters
     ----------
     x_train, x_test : np.ndarray
-        Profiles, shape ``(n, 4)``.
+        Profiles, shape ``(n, 4)`` (dimensionless).
     w_train, w_test : np.ndarray
-        Oracle weights ``w*(H_ref)`` in ``[0, 1]``.
+        Oracle weights ``w*(H_ref)`` in ``[0, 1]`` (dimensionless).
     log_t_train, log_t_test : np.ndarray
-        Log state horizons.
+        Logs of the state horizons (horizons in steps).
 
     Returns
     -------
     dict
-        ``logit_w_interior``, ``w_zero_indicator`` and ``log_horizon``, each
-        ``(train domain, train target, test domain, test target)``. Outside its
-        domain a target holds a placeholder that is never read.
+        ``logit_w_interior``, ``w_zero_indicator`` and ``log_horizon``. Each
+        is ``(train domain, train target, test domain, test target)``. Outside
+        its domain, a target holds a placeholder that the code never reads.
 
     Raises
     ------
     ValueError
         If the profiles do not have four columns, the lengths disagree, or
-        ``w*`` leaves ``[0, 1]``.
+        ``w*`` is not finite or not in ``[0, 1]``.
     """
     if x_train.shape[1] != 4 or x_test.shape[1] != 4:
         raise ValueError("profiles need four columns")
@@ -1362,70 +1526,70 @@ def qn_profile_block(
     level: float = 0.95,
     capture: dict | None = None,
 ) -> dict:
-    """Q-N for one profile: ``Delta R^2`` of F4 against F3 for three targets.
+    """Return the Q-N gains ``Delta R^2`` of F4 over F3 for one profile.
 
-    The question (DEC-0008 A4(a)) is whether the fourth predictability
-    condition, noise sensitivity N, adds information beyond the first three.
-    ``F3`` uses the first three coordinates of the profile, ``F4`` all four.
-    Each target is fitted by :func:`qn_regressor` under squared loss:
+    Q-N asks how much the fourth condition, noise sensitivity N, adds to the
+    first three. See DEC-0008 A4 (definitions) in
+    docs/agent/records/decisions.md. ``F3`` uses the first three columns of
+    the profile, and ``F4`` uses all four. :func:`qn_regressor` fits each
+    target under squared loss:
 
-    * ``logit_w_interior``: ``logit w*`` trained on the interior states (``0 <
-      w* < 1``) of the training splits, evaluated on the interior test states;
+    * ``logit_w_interior``: ``logit w*``, trained on the interior training
+      states (``0 < w* < 1``) and scored on the interior test states.
     * ``w_zero_indicator``: ``1{w* = 0}`` on all states, so ``R^2`` is the
-      Brier skill score; predictions outside ``[0, 1]`` are not clipped, only
-      counted;
-    * ``log_horizon``: the log state horizon on all states, reported without a
-      reading (D-04).
+      Brier skill score. Predictions outside ``[0, 1]`` are counted, not
+      clipped.
+    * ``log_horizon``: the log state horizon on all states, with no reading.
 
-    The three intervals come from one bootstrap (one vector statistic), so they
-    share the resample index sets. The interior filter is applied inside each
-    resample over all test states in time order. A non-finite resample is
-    failed and counted (A3). The intervals resample test states with the fitted
-    models held fixed, so they omit training variability (v3 and Methods v2
-    E3). Passing the same integer ``boot_seed`` for several profiles shares
-    their resamples. The reading of the first two targets is :func:`qn_reading`
-    of the interval, or "undetermined" with a reason if fewer than 50 test
-    states are in the domain.
+    The three intervals come from one bootstrap of a vector statistic, so
+    they share the resample indices. Each resample applies the interior
+    filter over all test states in time order. The failure rule applies.
+    The intervals resample test states with the fitted models fixed, so they
+    omit the training variability (v3, and Methods v2, section E3). The same
+    integer ``boot_seed`` for several profiles gives them the same resamples.
+    The reading of the first two targets is :func:`qn_reading` of the
+    interval. With fewer than 50 test states in the domain, it is
+    "undetermined" with a reason.
 
     Parameters
     ----------
     x_train, x_test : np.ndarray
-        Profiles, shape ``(n, 4)``, of the training (construction plus
-        calibration) and test splits.
+        Profiles, shape ``(n, 4)``, of the training splits (construction plus
+        calibration) and of the test split (dimensionless).
     w_train, w_test : np.ndarray
-        Oracle weights ``w*(H_ref)`` in ``[0, 1]``.
+        Oracle weights ``w*(H_ref)`` in ``[0, 1]`` (dimensionless).
     log_t_train, log_t_test : np.ndarray
-        Log state horizons.
+        Logs of the state horizons (horizons in steps).
     seed : int
-        Master seed for :func:`qn_regressor`.
+        Master seed of :func:`qn_regressor`.
     n_resamples, block : int
-        Bootstrap resamples and block length.
+        Number of resamples and block length (states).
     boot_seed : int or np.random.Generator
         Randomness of the resample indices.
     level : float, optional
-        Confidence level (95%: Q-N is an estimate, v3 section 7).
+        Confidence level, 95 %, because Q-N is an estimate (v3, section 7).
     capture : dict, optional
-        If given (the opt-in state dump, WU-0003.7b), it is filled with copies
-        of what the function already computed: per target the two predictions
-        on every test state (``pred3`` and ``pred4``), the target ``y``
-        (placeholder 0.0 outside its domain) and the ``domain`` mask, keyed
-        ``<target>/<name>``. Nothing is computed for it and nothing flows back.
+        The opt-in state dump. If given, the function puts in it references to
+        arrays that it computed, keyed ``<target>/<name>``. For each target:
+        the two predictions on each test state (``pred3``, ``pred4``), the
+        target ``y`` (placeholder 0.0 outside its domain) and the ``domain``
+        mask. No extra value is computed for the dump, and no value flows back.
 
     Returns
     -------
     dict
-        ``logit_w_interior``, ``w_zero_indicator`` and ``log_horizon`` (each
-        with ``r2_three``, ``r2_four``, ``delta_r2``, ``ci``,
-        ``n_failed_resamples``, ``n_train``, ``n_test``; the first two also
-        ``reading`` and ``reason``; the indicator also
-        ``n_pred_outside_unit``), and ``noise_sens_r2_from_three`` (how well N
-        is predicted from the other three).
+        ``logit_w_interior``, ``w_zero_indicator`` and ``log_horizon``. Each
+        has ``r2_three``, ``r2_four``, ``delta_r2``, ``ci``,
+        ``n_failed_resamples``, ``n_train`` and ``n_test``. The first two also
+        have ``reading`` and ``reason``, and the indicator also has
+        ``n_pred_outside_unit``. Also ``noise_sens_r2_from_three``: the ``R^2``
+        of N predicted from the other three columns.
 
     Raises
     ------
     ValueError
         If the profiles do not have four columns, the lengths disagree, or
-        ``w*`` leaves ``[0, 1]``.
+        ``w*`` is not finite or not in ``[0, 1]``.
     """
     targets = qn_targets(
         x_train, x_test, w_train, w_test, log_t_train, log_t_test
@@ -1445,6 +1609,7 @@ def qn_profile_block(
         )
 
     def stat(idx: np.ndarray) -> np.ndarray:
+        """Return the three ``Delta R^2`` values of one resample ``idx``."""
         out = []
         for name in names:
             _, _, rows_test, y_test = targets[name]
@@ -1503,45 +1668,47 @@ def qn_profile_block(
 
 
 QN_PROFILES: tuple[str, str] = ("oracle", "deployable")
-"""The two Q-N profiles: the oracle one (primary) and the deployable one."""
+"""The two Q-N profiles: oracle (primary) and deployable (secondary)."""
 
 
 def qn_data(cell: Cell, rules: FittedRules, config: StudyConfig) -> dict:
-    """Return the training and test data of Q-N for both profiles.
+    """Return the training and test data of Q-N for the two profiles.
 
-    Training is construction plus calibration, in that order; testing is the
-    test split. The targets are ``w*(H_ref)`` and the log characteristic
-    horizon of the oracle hybrid at ``primary_threshold``
-    (:func:`state_horizon_target`). The oracle profile is
-    :func:`oracle_profile`; the deployable one is the first evaluation draw
-    of :func:`deployable_profile`. Shared by :func:`qn_noise_redundancy` and
-    the profile ablation of WU-0039b, so both see the same arrays. No random
-    number is drawn.
+    The training data are the construction split, then the calibration
+    split. The test data are the test split. The targets are ``w*(H_ref)``
+    and the log characteristic horizon of the oracle hybrid at
+    ``primary_threshold`` (:func:`state_horizon_target`). The oracle profile
+    is :func:`oracle_profile`. The deployable profile is the first
+    evaluation draw of :func:`deployable_profile`. :func:`qn_noise_redundancy`
+    and the profile ablation use this function, so they see the same arrays.
+    The function draws no random numbers.
 
     Parameters
     ----------
     cell : Cell
         Core cell.
     rules : FittedRules
-        Fitted rules (seed proxies for the deployable profile).
+        Fitted rules, with the seed proxies of the deployable profile.
     config : StudyConfig
         Study configuration.
 
     Returns
     -------
     dict
-        ``w_train``, ``w_test``, ``log_t_train``, ``log_t_test`` and, for each
-        kind of ``QN_PROFILES``, the pair ``(x_train, x_test)``.
+        ``w_train``, ``w_test``, ``log_t_train`` and ``log_t_test``, and for
+        each kind of ``QN_PROFILES`` the pair ``(x_train, x_test)``.
     """
     col = config.reference_horizon - 1
     lt = config.steps_per_lyapunov
 
     def targets(split: str) -> tuple[np.ndarray, np.ndarray]:
+        """Return ``w*(H_ref)`` and the log state horizon of one split."""
         m = cell.splits[split].moments
         t = state_horizon_target(m, cell.noise, config.primary_threshold)
         return oracle_weight(m)[:, col], np.log(t)
 
     def profiles(kind: str, split: str) -> np.ndarray:
+        """Return the oracle or deployable profile of one split."""
         if kind == "oracle":
             return oracle_profile(cell, split, config)
         ev = cell.splits[split].evals
@@ -1570,39 +1737,38 @@ def qn_noise_redundancy(
     config: StudyConfig,
     dump: StateDump | None = None,
 ) -> dict:
-    """Q-N: can the fourth condition (noise sensitivity) be reduced to the other
-    three?
+    """Estimate Q-N: can noise sensitivity reduce to the other three conditions?
 
-    This is an estimate, not a pass/fail criterion (v3 section 7; DEC-0008
-    A4(a)). It makes a nested out-of-sample comparison: models are trained on
-    the construction plus calibration states and scored on the test states, for
-    the oracle profile (primary) and the deployable profile (secondary). See
-    :func:`qn_profile_block` for the three targets (interior logit of ``w*``,
-    the indicator ``1{w* = 0}``, the log horizon), the intervals and the
-    readings. The resamples are shared across targets and across the two
-    profiles (a fresh ``make_rng(config.seed, system, "bootstrap", "Q-N")`` for
-    each profile, WU-0002.14: a shared generator would advance). The counts of
-    ``w* = 0`` and ``w* = 1`` over the test states are reported.
+    Q-N is "How much does N add to the other three?" (v3, section 2). It is
+    an estimate, not a pass or fail criterion (v3, section 7). The comparison
+    is nested and out of sample. The models train on the construction and
+    calibration states and score on the test states. This occurs for the
+    oracle profile (primary) and the deployable profile (secondary). See
+    :func:`qn_profile_block` for the three targets, the intervals and the
+    readings. All targets and the two profiles share the resamples. Each
+    profile has a new ``make_rng(config.seed, system, "bootstrap", "Q-N")``,
+    because a shared generator would advance. The result gives the counts of
+    ``w* = 0`` and ``w* = 1`` over the test states.
 
     Parameters
     ----------
     cell : Cell
         Core cell.
     rules : FittedRules
-        Fitted rules (seed proxies for the deployable profile).
+        Fitted rules, with the seed proxies of the deployable profile.
     config : StudyConfig
         Study configuration.
     dump : StateDump, optional
-        The opt-in state dump (WU-0003.7b): receives copies of the test
-        profile, the targets and the predictions of both models, per profile
-        kind. It changes nothing computed here.
+        The opt-in state dump. It receives copies of the test profile, the
+        targets and the predictions of the two models, for each profile kind.
+        It changes no computed value.
 
     Returns
     -------
     dict
         ``role`` ("estimate"), ``primary`` ("oracle"), ``n_w_zero``,
         ``n_w_one``, ``n_test``, ``threshold`` (a text description of the
-        reading table) and the blocks ``oracle`` and ``deployable`` of
+        reading table), and the blocks ``oracle`` and ``deployable`` of
         :func:`qn_profile_block`.
     """
     data = qn_data(cell, rules, config)
@@ -1652,37 +1818,48 @@ def qn_noise_redundancy(
     return out
 
 
-# ------------------------------------------------------------------------ RQ2
+# Research question 2 (RQ2, "decision", v3, section 2): does an allocation
+# from the conditions beat simple alternatives?
 H2A_RANGE_BAND = (-np.inf, 0.1)
-"""H2a(i): the interval of the median range must lie below 0.1 (edge open)."""
+"""H2a part (i) band: the interval must be below 0.1, open edge.
+
+The statistic is the median range of ``w*`` (dimensionless).
+"""
 H2A_PARTIAL_BAND = (-0.1, 0.1)
-"""H2a(ii): each interval must lie inside the open band (DEC-0008 A1)."""
+"""H2a part (ii) band: each interval must be inside this open band.
+
+The statistic is a partial correlation (dimensionless).
+"""
 
 
 def quadratic_controls(seeds: np.ndarray) -> np.ndarray:
-    """Quadratic controls ``[x1, x2, x1^2, x2^2, x1 x2]`` of the seed ratios.
+    """Return the controls ``[x1, x2, x1^2, x2^2, x1 x2]`` of the seeds.
 
-    Here ``x = (ln(eps_s / rho), ln(delta / rho))`` (DEC-0008 A4(a2)), centered
-    on the mean of the rows given. Centering leaves the span of ``[1, Q]``
-    unchanged (polynomials of degree 2 are closed under translation), so a
-    partial correlation does not depend on it; it only conditions the
-    least-squares design. The intercept is added by ``partial_correlation``.
+    Here ``x = (ln(eps_s / rho), ln(delta / rho))``, centered on the mean of
+    the given rows. See DEC-0008 A4 (definitions) in
+    docs/agent/records/decisions.md. The centering does not change the span
+    of ``[1, Q]``, because a translated polynomial of degree 2 is a
+    polynomial of degree 2. Thus a partial correlation does not depend on
+    it. The centering only
+    improves the condition of the least-squares design.
+    ``partial_correlation`` adds the intercept.
 
     Parameters
     ----------
     seeds : np.ndarray
-        Array of shape ``(n, 2)`` holding ``ln(eps_s / rho)`` and ``ln(delta /
-        rho)``.
+        ``ln(eps_s / rho)`` and ``ln(delta / rho)``, shape ``(n, 2)``
+        (dimensionless).
 
     Returns
     -------
     np.ndarray
-        Array of shape ``(n, 5)`` of controls.
+        Controls, shape ``(n, 5)`` (dimensionless).
 
     Raises
     ------
     ValueError
-        If ``seeds`` is not ``(n, 2)`` with finite entries.
+        If ``seeds`` does not have the shape ``(n, 2)`` or has a non-finite
+        entry.
     """
     x = np.asarray(seeds, dtype=float)
     if x.ndim != 2 or x.shape[1] != 2 or not np.all(np.isfinite(x)):
@@ -1698,13 +1875,25 @@ def quadratic_controls(seeds: np.ndarray) -> np.ndarray:
 def _partial_corr(
     target: np.ndarray, variable: np.ndarray, controls: np.ndarray
 ) -> float:
-    """Partial correlation of ``target`` and ``variable`` given ``controls``.
+    """Return the partial correlation of ``target`` and ``variable``.
 
-    Returns NaN when the value is not defined: a target or variable that is
-    constant on the rows given (an indicator with one class in a resample), or
-    too few rows for the least-squares fit. The caller's bootstrap counts a
-    non-finite value as a failed resample (DEC-0008 A3); nothing is replaced
-    here.
+    The partial correlation is given ``controls``. The value is NaN if it is
+    not defined: a constant target or variable on the given rows (an
+    indicator with one class in a resample), or too few rows for the
+    least-squares fit. The bootstrap of the caller counts a non-finite value
+    as a failed resample. This function replaces no value.
+
+    Parameters
+    ----------
+    target, variable : np.ndarray
+        The two variables, shape ``(n,)``.
+    controls : np.ndarray
+        Controls, shape ``(n, c)`` for ``c`` controls.
+
+    Returns
+    -------
+    float
+        The partial correlation (dimensionless).
     """
     if (
         target.size <= controls.shape[1] + 2
@@ -1734,36 +1923,37 @@ def h2a_initial_segments(
     seed: int | np.random.Generator,
     level: float = PRIMARY_LEVEL,
 ) -> dict:
-    """H2a(i): median range of ``w*`` over the initial segment of the horizons.
+    """Return H2a part (i): the median range of ``w*`` over the first horizons.
 
-    ``w*`` is the oracle blending weight. Let ``L`` be the number of leading
-    horizons at which both root-mean-square errors are small (the linear
-    regime). A state is eligible iff ``L >= 2``; its range (max minus min of
-    ``w*``) is taken over the first ``L`` horizons. The statistic is the median
-    of the ranges of the eligible states (DEC-0008 A4(b)). The block bootstrap
-    runs over all states in time order and re-evaluates eligibility in each
-    resample, at level ``level``. The complete-case version (``L`` equal to all
-    horizons) is reported as a sensitivity, with its interval from the same
-    resamples and no verdict. Non-finite resamples (an empty eligible set) are
-    failed and counted (A3).
+    Let ``L`` be the number of leading horizons at which both root-mean-square
+    errors are small (the linear regime). A state is eligible if and only if
+    ``L >= 2``. Its range (maximum minus minimum of ``w*``) is over the first
+    ``L`` horizons. The statistic is the median of the ranges of the eligible
+    states. See DEC-0008 A4 (definitions) in docs/agent/records/decisions.md.
+    The block bootstrap is over all states in time order, at ``level``. Each
+    resample evaluates the eligibility again. The complete-case version (``L``
+    equal to all horizons) is a sensitivity, with its interval from the same
+    resamples and no verdict. The failure rule applies: an empty eligible set
+    gives a non-finite resample.
 
-    The verdict is ``criterion_verdict`` for the band ``(-inf, 0.1)``, upper
-    edge open: pass iff the upper bound is below 0.1, fail iff the lower bound
-    is at least 0.1, and inconclusive with fewer than 50 eligible states.
+    The verdict is ``criterion_verdict`` for the band ``(-inf, 0.1)``, with
+    the upper edge open. It passes if and only if the upper bound is less than
+    0.1. It fails if and only if the lower bound is at least 0.1. It is
+    inconclusive for fewer than 50 eligible states.
 
     Parameters
     ----------
     w_cols : np.ndarray
         Weights ``w*``, shape ``(n, k)``, at the ``k`` horizons of at least 1
-        LT (Lyapunov time), in time order.
+        Lyapunov time (LT), in time order (dimensionless).
     small : np.ndarray
-        Boolean array ``(n, k)``: both root-mean-square errors at most
-        ``linear_regime_rms``.
+        Boolean, shape ``(n, k)``. True if both root-mean-square errors are at
+        most ``linear_regime_rms``.
     horizon_labels : list[str]
-        Labels of the ``k`` horizons (in LT) for the span keys, for example
+        Labels of the ``k`` horizons (LT) for the span keys, for example
         ``["1", "2", "4"]``.
     n_resamples, block : int
-        Bootstrap resamples and block length.
+        Number of resamples and block length (states).
     seed : int or np.random.Generator
         Randomness of the resample indices.
     level : float, optional
@@ -1774,11 +1964,11 @@ def h2a_initial_segments(
     dict
         ``median_range``, ``range_ci``, ``ci_mc_se``,
         ``range_n_failed_resamples``, ``n_eligible_states``,
-        ``n_excluded_states``, ``n_noncontiguous_states`` (states that the
-        earlier rule "at least two small horizons" admitted whose small
-        horizons are not an initial segment), ``range_by_span`` (median and
-        count of the states with ``L`` equal to each span), ``complete_case``,
-        ``part_i_verdict`` and ``part_i_reason``.
+        ``n_excluded_states``, ``n_noncontiguous_states``, ``range_by_span``,
+        ``complete_case``, ``part_i_verdict`` and ``part_i_reason``.
+        ``n_noncontiguous_states`` counts the states with at least two small
+        horizons that are not an initial segment. ``range_by_span`` gives the
+        median and the count of the states for each value of ``L``.
 
     Raises
     ------
@@ -1805,9 +1995,11 @@ def h2a_initial_segments(
     spread = np.where(eligible, high - low, np.nan)
 
     def median_of(rows: np.ndarray) -> float:
+        """Return the median range of the states ``rows``, or NaN."""
         return float(np.median(spread[rows])) if rows.size else float("nan")
 
     def stat(idx: np.ndarray) -> np.ndarray:
+        """Return the eligible and complete-case medians of one resample."""
         return np.array(
             [median_of(idx[eligible[idx]]), median_of(idx[complete[idx]])]
         )
@@ -1835,7 +2027,7 @@ def h2a_initial_segments(
     return {
         "median_range": float(point[0]),
         "range_ci": interval,
-        "ci_mc_se": list(endpoint_mc_error(values[:, 0], level)),  # WU-0008.2a
+        "ci_mc_se": list(endpoint_mc_error(values[:, 0], level)),
         "range_n_failed_resamples": n_failed,
         "n_eligible_states": n_eligible,
         "n_excluded_states": int(n_states - n_eligible),
@@ -1864,46 +2056,45 @@ def h2a_part_ii(
     seed: int | np.random.Generator,
     level: float = PRIMARY_LEVEL,
 ) -> dict:
-    """H2a(ii): does the weight depend on instability, given the seeds?
+    """Return H2a part (ii): does the weight depend on instability, given seeds?
 
-    ``w*`` is the oracle weight at ``H_ref`` in ``[0, 1]`` (no clip constant).
-    With ``Q(x) = [x1, x2, x1^2, x2^2, x1 x2]`` and ``x = (ln(eps_s/rho),
-    ln(delta/rho))`` the controls are the seed errors. A *partial correlation*
-    is the correlation of two variables after the part explained by the
-    controls is removed from both. The three parts (DEC-0008 A4(a), A4(a2), A1,
-    A3) are:
+    ``w*`` is the oracle weight at ``H_ref``, in ``[0, 1]``, with no clip
+    constant. The controls are ``Q(x) = [x1, x2, x1^2, x2^2, x1 x2]``, with
+    ``x = (ln(eps_s/rho), ln(delta/rho))``. A *partial correlation* is the
+    correlation of two variables after the part that the controls explain is
+    removed from both. See DEC-0008 A4 (definitions) in
+    docs/agent/records/decisions.md. The parts are:
 
     * (ii-a) the partial correlation of ``1{w* = 0}`` with ``Lambda_tilde``
-      given ``Q``, over all states;
-    * (ii-b) the same for ``logit w*`` over the states with ``0 < w* < 1``;
-    * (ii-c) the same for ``1{w* = 1}`` over all states, added only if ``w* =
-      1`` holds in strictly more than 5% of the states (decided once, on the
-      full sample).
+      given ``Q``, over all states,
+    * (ii-b) the same for ``logit w*``, over the states with ``0 < w* < 1``,
+    * (ii-c) the same for ``1{w* = 1}`` over all states. This part is added
+      only if ``w* = 1`` in strictly more than 5 % of the states. The full
+      sample decides this one time.
 
-    All parts use level ``level`` and the same resample index sets. The domain
-    filter is applied inside each resample over all states in time order, and
-    the least-squares fit is redone in each resample. A non-finite value in a
-    resample (a constant indicator, too few rows) is a failed resample and is
-    counted (A3). Each part gets ``criterion_verdict`` against the open band
-    ``(-0.1, 0.1)``: inconclusive if its full-sample domain has fewer than 50
-    states or its estimate is not computable. Part (ii) passes iff every part
-    passes and fails iff any part fails. The false-fail probability under the
-    null at the band edge is at most ``k * alpha / 2`` with ``alpha = 0.05/3``
-    and ``k`` the number of parts (the near edge only; union bound).
+    All parts use ``level`` and the same resample indices. Each resample
+    applies the domain filter over all states in time order and fits the
+    least squares again. The failure rule applies, for example to a constant
+    indicator or too few rows. Each part has ``criterion_verdict`` for the
+    open band ``(-0.1, 0.1)``. A part is inconclusive if its full-sample
+    domain has fewer than 50 states or its estimate cannot be computed. Part
+    (ii) passes if and only if each part passes. It fails if and only if a
+    part fails. Under the null at the band edge, the probability of a false
+    fail is at most ``k * alpha / 2``, with ``alpha = 0.05/3`` and ``k`` the
+    number of parts. This union bound counts only the near edge.
 
     Parameters
     ----------
     w_ref : np.ndarray
         Oracle weights ``w*(H_ref)``, shape ``(n,)``, in ``[0, 1]``, in time
-        order.
+        order (dimensionless).
     growth_scaled : np.ndarray
-        ``Lambda_tilde`` per state (growth rate per Lyapunov time), shape
-        ``(n,)``.
+        ``Lambda_tilde`` of each state, shape ``(n,)`` (growth rate per
+        Lyapunov time).
     seeds : np.ndarray
-        Array of shape ``(n, 2)`` holding ``ln(eps_s / rho)`` and ``ln(delta /
-        rho)``.
+        ``ln(eps_s / rho)`` and ``ln(delta / rho)``, shape ``(n, 2)``.
     n_resamples, block : int
-        Bootstrap resamples and block length.
+        Number of resamples and block length (states).
     seed : int or np.random.Generator
         Randomness of the shared resample indices.
     level : float, optional
@@ -1912,16 +2103,16 @@ def h2a_part_ii(
     Returns
     -------
     dict
-        ``part_ii`` (parts ``zero``, ``interior`` and, if triggered, ``one``,
-        each with ``partial_corr``, ``ci``, ``ci_mc_se``, ``n_states``,
-        ``n_failed_resamples``, ``verdict``, ``reason``), ``n_w_zero``,
-        ``n_w_one``, ``controls`` and ``part_ii_verdict``.
+        ``part_ii``: the parts ``zero``, ``interior`` and, if added, ``one``.
+        Each has ``partial_corr``, ``ci``, ``ci_mc_se``, ``n_states``,
+        ``n_failed_resamples``, ``verdict`` and ``reason``. Also
+        ``n_w_zero``, ``n_w_one``, ``controls`` and ``part_ii_verdict``.
 
     Raises
     ------
     ValueError
-        If the arrays disagree in length or ``w_ref`` leaves ``[0, 1]`` or is
-        not finite.
+        If the arrays disagree in length, or ``w_ref`` is not finite or not
+        in ``[0, 1]``.
     """
     weight = np.asarray(w_ref, dtype=float)
     lam = np.asarray(growth_scaled, dtype=float)
@@ -1953,6 +2144,7 @@ def h2a_part_ii(
     domain_size = {"zero": n_states, "interior": n_interior, "one": n_states}
 
     def stat(idx: np.ndarray) -> np.ndarray:
+        """Return the partial correlation of each part of resample ``idx``."""
         out = []
         for name in names:
             rows = idx[interior[idx]] if name == "interior" else idx
@@ -1979,7 +2171,7 @@ def h2a_part_ii(
             "ci": interval,
             "ci_mc_se": list(
                 endpoint_mc_error(values[:, col], level)
-            ),  # WU-0008.2a
+            ),
             "n_states": domain_size[name],
             "n_failed_resamples": n_failed,
             "verdict": verdict,
@@ -1999,20 +2191,25 @@ def h2a_part_ii(
 
 
 def h2a_separation(cell: Cell, config: StudyConfig) -> dict:
-    """H2a (primary): beyond 1 LT the weight follows the seeds, not instability.
+    """Test H2a (primary): past 1 LT, the seeds set the weight, not instability.
 
-    H2a has two parts (DEC-0008 A4): (i) the median range of ``w*`` over
-    initial segments of the horizons 1, 2, 4 LT in the small-error regime
-    (:func:`h2a_initial_segments`); (ii) the multi-part partial correlation of
-    ``w*(H_ref)`` with ``Lambda_tilde`` given quadratic seed controls
-    (:func:`h2a_part_ii`). Both bootstraps are new: randomness comes from
-    ``make_rng(config.seed, system, label)`` (DEC-0012, WU-0002.14), both at
-    level ``1 - 0.05/3``. H2a passes iff both parts pass and fails iff either
-    fails; ``pass`` is ``verdict == "pass"``.
+    H2a is "Separation: once the seeds are fixed, w* does not depend on
+    horizon or instability" (v3, section 2). See DEC-0008 A4 (definitions) in
+    docs/agent/records/decisions.md. It has two parts:
 
-    The small-error regime (FW assumption A6) means that both forecasters' root
-    mean square errors are at most ``config.linear_regime_rms`` at the leading
-    horizons.
+    * (i) the median range of ``w*`` over initial segments of the horizons 1,
+      2 and 4 LT in the small-error regime (:func:`h2a_initial_segments`),
+    * (ii) the partial correlations of ``w*(H_ref)`` with ``Lambda_tilde``
+      given quadratic seed controls (:func:`h2a_part_ii`).
+
+    The two bootstraps use ``make_rng(config.seed, system, label)``, both at
+    the level ``1 - 0.05/3``. H2a passes if and only if both parts pass. It
+    fails if and only if a part fails. ``pass`` is ``verdict == "pass"``. In
+    the *small-error regime*, the root-mean-square errors of the two
+    forecasters are at most ``config.linear_regime_rms`` at the leading
+    horizons. This is the operational form of assumption A6 of
+    docs/study/methods_experimental_procedures_v2.md (small seeds, no
+    saturation).
 
     Parameters
     ----------
@@ -2026,8 +2223,8 @@ def h2a_separation(cell: Cell, config: StudyConfig) -> dict:
     dict
         The keys of :func:`h2a_initial_segments` and :func:`h2a_part_ii`, plus
         ``verdict``, ``pass``, ``threshold``, ``median_range_unrestricted``,
-        ``short_horizon_range_median`` and ``unconditional_spearman_w_lambda``
-        (on the unclipped ``w*`` in ``[0, 1]``).
+        ``short_horizon_range_median`` and ``unconditional_spearman_w_lambda``.
+        The last one uses the unclipped ``w*`` in ``[0, 1]``.
     """
     m = cell.splits["test"].moments
     o = cell.oracles["test"]
@@ -2035,8 +2232,8 @@ def h2a_separation(cell: Cell, config: StudyConfig) -> dict:
     w_star = oracle_weight(m)
     long_horizons = [h for h in config.eval_horizons_lyapunov if h >= 1.0]
     cols = [m.at(int(h * lt)) for h in long_horizons]
-    # Small-error regime (FW assumption A6): both forecasters' root-mean-square
-    # errors are at most config.linear_regime_rms at the leading horizons.
+    # Small-error regime (assumption A6 of Methods v2): the root-mean-square
+    # errors of both forecasters are at most config.linear_regime_rms.
     small = (np.sqrt(m.sq_cp[:, cols]) <= config.linear_regime_rms) & (
         np.sqrt(m.sq_plp[:, cols]) <= config.linear_regime_rms
     )
@@ -2095,28 +2292,34 @@ def h2a_separation(cell: Cell, config: StudyConfig) -> dict:
 def _per_state_spearman_counted(
     levels: np.ndarray, values: np.ndarray
 ) -> tuple[np.ndarray, int]:
-    """Spearman correlation of each row of ``values`` with ``levels``.
+    """Return the Spearman correlation of each row of ``values`` and ``levels``.
 
-    Returns the correlation per row and the number of rows that were scored 0
-    by the tie convention. Ties (for example weights clipped to 0 at several
-    levels) receive average ranks, so a state whose weight does not change
-    across levels scores 0, not +1. That 0 is the convention that defines the
-    H2b(i) estimand (it shrinks the mean toward 0 and cannot flip its sign).
-    The states that get it, those with a zero rank denominator, are returned as
-    an ``int`` count (DEF-0001, row N6; ``H2b.noise.n_constant_states``).
+    Ties, for example weights clipped to 0 at several levels, get average
+    ranks. Thus a state with the same weight at each level scores 0, not +1.
+    This 0 is the convention that defines the H2b part (i) estimand. It moves
+    the mean toward 0 and cannot change its sign. The states with this score
+    have a zero rank denominator, and the function returns their count.
 
-    The count is of ``not (denom > 0)``, which also includes a NaN denominator
-    (``rankdata`` propagates NaN, so a row with a non-finite weight would be
-    scored 0 by ``np.where`` and must be counted too; ``denom == 0`` would
-    leave it zeroed and uncounted). Such a row cannot occur today: the weights
-    are ``oracle_weight`` of moments built from errors clipped at +-10, so they
-    are finite (:func:`h2b_knob_response` takes them as they are).
+    The count is of ``not (denom > 0)``, which also includes a NaN
+    denominator. ``rankdata`` propagates NaN, so ``np.where`` scores 0 for a
+    row with a non-finite weight, and the count must include it. With
+    ``denom == 0``, such a row would score 0 without a count. Such a row
+    cannot occur now. The weights are ``oracle_weight`` of moments from errors
+    clipped at +-10, so they are finite. :func:`h2b_knob_response` uses them
+    without a change.
+
+    Parameters
+    ----------
+    levels : np.ndarray
+        The levels, shape ``(L,)``.
+    values : np.ndarray
+        Values of each state at each level, shape ``(n, L)``.
 
     Returns
     -------
     tuple[np.ndarray, int]
-        The per-state correlations and the number of states scored 0 by the
-        convention.
+        The correlation of each state, and the number of states that score 0
+        by the convention.
     """
     ranks = rankdata(values, axis=1)
     lev = rankdata(levels)
@@ -2130,21 +2333,43 @@ def _per_state_spearman_counted(
 
 
 def _decision(verdict: str, reason: str | None) -> dict:
-    """The ``verdict``, ``reason`` and ``pass`` keys of a result (DEC-0012).
+    """Return the ``verdict``, ``reason`` and ``pass`` keys of a result.
 
-    ``verdict`` is "pass", "fail" or "inconclusive"; ``reason`` is the one
-    given by ``criterion_verdict`` for an inconclusive result and None for a
-    pass or a fail; ``pass`` is ``verdict == "pass"``.
+    ``verdict`` is "pass", "fail" or "inconclusive". ``reason`` is the reason
+    from ``criterion_verdict`` for an inconclusive result, and None for a pass
+    or a fail. ``pass`` is ``verdict == "pass"``.
+
+    Parameters
+    ----------
+    verdict : str
+        The verdict.
+    reason : str or None
+        The reason of an inconclusive verdict.
+
+    Returns
+    -------
+    dict
+        The three keys.
     """
     return {"verdict": verdict, "reason": reason, "pass": verdict == "pass"}
 
 
 def _combined_decision(parts: dict[str, tuple[str, str | None]]) -> dict:
-    """``verdict``, ``reason`` and ``pass`` of a criterion with several parts.
+    """Return ``verdict``, ``reason`` and ``pass`` of a criterion with parts.
 
-    The verdict is ``combine_verdicts`` of the parts (v3 section 7: all must
-    pass; one fail fails it). The reason lists the inconclusive parts, and is
-    None unless the combination is inconclusive.
+    The verdict is ``combine_verdicts`` of the parts (v3, section 7: all parts
+    must pass, and one fail makes a fail). The reason lists the inconclusive
+    parts. It is None if the combined verdict is not inconclusive.
+
+    Parameters
+    ----------
+    parts : dict[str, tuple[str, str or None]]
+        Verdict and reason of each part, keyed by part name.
+
+    Returns
+    -------
+    dict
+        The keys of :func:`_decision`.
     """
     verdict = combine_verdicts(v for v, _ in parts.values())
     reason = (
@@ -2160,13 +2385,13 @@ def _combined_decision(parts: dict[str, tuple[str, str | None]]) -> dict:
 
 
 def _split_weights(cell: Cell, config: StudyConfig) -> np.ndarray:
-    """Oracle weights ``w*(H_ref)`` of the test-sweep states of a cell."""
+    """Return the oracle weights ``w*(H_ref)`` of the test-sweep states."""
     m = cell.splits["test"].moments
     return oracle_weight(m)[:, m.at(config.reference_horizon)]
 
 
 def _missing_cells(cells: dict, wanted: list[tuple[float, int]]) -> list[str]:
-    """Names of the cells in ``wanted`` that are missing from ``cells``."""
+    """Return the names of the cells in ``wanted`` that are not in ``cells``."""
     return [
         f"rho={rho:g} n_lib={n}" for rho, n in wanted if (rho, n) not in cells
     ]
@@ -2182,27 +2407,39 @@ def _paired_change(
     statistic: str = "mean",
     mc_error: bool = False,
 ) -> tuple[dict, str, str | None]:
-    """Bootstrap interval of a mean or median of paired differences.
+    """Return the bootstrap interval of a mean or median of paired differences.
 
-    Each state has a value in a ``low`` cell and in a ``high`` cell (for
-    example the weight at two library sizes), so the per-state difference is
-    *paired*. One index array (the block resample of states) serves both cells,
-    and the generator is ``make_rng(config.seed, *labels)`` (DEC-0012; the
-    callers' labels start with the system, WU-0002.14). Failed (non-finite)
-    resamples are counted at the unfavorable tail (DEC-0008 A3). With
-    ``mc_error`` the result also carries ``ci_mc_se``
-    (``statistics.endpoint_mc_error`` on the same resample values; WU-0008.2a:
-    set only for the primary H2b(ii)). The estimate and interval are those of
-    ``block_bootstrap_counted``, whose body is called here
-    (``bootstrap_values`` then ``percentile_interval``, bitwise the same).
+    Each state has a value in a ``low`` cell and in a ``high`` cell, for
+    example the weight at two library sizes. Thus the difference of each state
+    is *paired*. One index array, the block resample of the states, serves
+    both cells. The generator is ``make_rng(config.seed, *labels)``, and the
+    labels of the callers start with the system. The failure rule applies.
+    If ``mc_error`` is True, the result also has ``ci_mc_se``, from
+    ``statistics.endpoint_mc_error`` on the same resample values. Only the
+    primary H2b part (ii) sets it. The estimate and the interval are those of
+    ``block_bootstrap_counted``. This function calls its body
+    (``bootstrap_values``, then ``percentile_interval``), bit for bit the same.
+
+    Parameters
+    ----------
+    low, high : np.ndarray
+        Values of each state in the two cells, shape ``(n,)``.
+    config, level, labels, name, statistic, mc_error
+        Study configuration, confidence level, generator labels, result key,
+        ``"mean"`` or ``"median"``, and the flag for ``ci_mc_se``.
 
     Returns
     -------
     tuple[dict, str, str | None]
         ``{<name>, ci, level, n_states, n_failed_resamples,
-        n_zero_difference}`` (and ``ci_mc_se`` with ``mc_error``), then the
-        verdict and the reason of the criterion "lower bound > 0" (strict,
-        DEC-0008 A1) from ``criterion_verdict``.
+        n_zero_difference}``, plus ``ci_mc_se`` if ``mc_error`` is True. Then
+        the verdict and the reason of the criterion "lower bound > 0" (strict)
+        from ``criterion_verdict``.
+
+    Raises
+    ------
+    ValueError
+        If ``low`` and ``high`` are not 1-D arrays of the same shape.
     """
     if low.shape != high.shape or low.ndim != 1:
         raise ValueError(
@@ -2243,10 +2480,24 @@ def _paired_change(
 def _unavailable(
     level: float, missing: list[str], name: str
 ) -> tuple[dict, str, str]:
-    """A paired change that cannot be computed: no value, no NaN, inconclusive.
+    """Return a paired change that cannot be computed: no value, inconclusive.
 
-    A missing cell gives ``None`` entries and a reason that names the cells
-    (PRIME.4: nothing is invented).
+    A missing cell gives None entries, not NaN, and a reason that names the
+    cells. No value is invented.
+
+    Parameters
+    ----------
+    level : float
+        Confidence level (dimensionless).
+    missing : list[str]
+        Names of the missing cells.
+    name : str
+        Key of the statistic.
+
+    Returns
+    -------
+    tuple[dict, str, str]
+        The result, "inconclusive" and the reason.
     """
     return (
         {
@@ -2267,52 +2518,50 @@ def h2b_knob_response(
     library_cells: dict[tuple[float, int], Cell],
     config: StudyConfig,
 ) -> dict:
-    """H2b (primary): ``w*`` rises with the noise level and library size.
+    """Test H2b (primary): ``w*`` rises with the noise level and library size.
 
-    Two parts, then a combined verdict.
+    H2b is "w* rises with noise level, and with library size below
+    saturation" (v3, section 2). It has two parts and a combined verdict:
 
-    * (i) ``noise``: the mean over states of the per-state Spearman correlation
-      of ``w*(H_ref)`` with ``rho``. The interval is at level ``1 - 0.05/3``
-      (WU-0002.14: new generator). It passes iff its lower bound is above 0
-      (strict), fails iff the whole interval is at or below 0, and is otherwise
-      inconclusive (``criterion_verdict``, including the 50-state guard). Two
-      counts sit beside it (DEF-0001; report only, no treatment changes).
-      ``n_constant_states`` counts the states scored 0 because their weight is
-      the same at every level (a zero rank denominator; the tie convention,
-      which is conservative for "> 0" because it shrinks the mean toward 0; at
-      pilot size 20-40% of the states have ``w* = 0`` at every level).
-      ``n_failed_resamples`` counts the non-finite resamples, which
-      ``block_bootstrap_counted`` places at the unfavorable tail (DEC-0008 A3;
-      DEF-0019, WU-0002.9b). At the threshold ``floor((B - 1) a) + 1`` both
-      bounds are infinite and the verdict is inconclusive (a mean of finite
-      correlations cannot fail, so 0 is expected). The generator is
-      ``make_rng(config.seed, system, "bootstrap", "H2b-noise")`` (WU-0002.14).
-      ``n_dropped_resamples`` is kept as an alias with the same value (a
-      published key since WU-0002.11b; nothing is dropped any more).
+    * (i) ``noise``: the mean over states of the Spearman correlation of
+      ``w*(H_ref)`` with ``rho`` of each state, at the level ``1 - 0.05/3``.
+      It passes if and only if the lower bound is above 0 (strict). It fails
+      if and only if the interval is at or below 0. Else it is inconclusive
+      (``criterion_verdict``, with the 50-state guard). The generator is
+      ``make_rng(config.seed, system, "bootstrap", "H2b-noise")``.
     * (ii) ``library_change``: the mean over states of ``w*_i(H_ref, 10^4) -
-      w*_i(H_ref, 10^3)`` at ``rho = config.core_noise`` (1%), with one
-      block-bootstrap index array for both sizes, level ``1 - 0.05/3``. It
-      passes iff the lower bound is above 0 (strict; DEC-0008 A1). A missing
-      cell gives ``mean_change = None``, an inconclusive verdict and the
-      missing cells in ``reason``; an interval with the lower bound at or below
-      0, or with failed resamples at or above the threshold, is inconclusive
-      (DEC-0008 A3).
-    * The verdict is ``combine_verdicts`` of (i) and (ii) (v3 section 7: one
-      fail fails it; the reason lists the inconclusive parts). ``pass`` is
-      ``verdict == "pass"``.
+      w*_i(H_ref, 10^3)`` at ``rho = config.core_noise`` (1 %). One block
+      index array serves both sizes, at the level ``1 - 0.05/3``. It passes if
+      and only if the lower bound is above 0 (strict). A missing cell gives
+      ``mean_change = None``, an inconclusive verdict and the missing cells in
+      ``reason``. The failure rule applies.
+    * The verdict is ``combine_verdicts`` of (i) and (ii) (v3, section 7: one
+      fail makes a fail). The reason lists the inconclusive parts.
 
-    Reported only, at 95% (v3 section 7, Methods v2 M2 section M12):
-    ``library_curves``, the mean and the median of ``w*(H_ref)`` with intervals
-    for every ``n_lib`` at every ``rho`` of the library sweep (the M2 curve;
-    all sizes share each resample), and ``library_change_reported``, the 10^3
-    to 10^4 change at every other ``rho`` of the sweep (``0.02``). The
-    per-``rho`` library Spearman and the saturation rule of v1 (median ``w*``
-    at the largest ``n_lib`` below 0.95) are gone (D-05; M2 section M14).
+    Part (i) gives three counts, which change no treatment.
+    ``n_constant_states`` counts the states with the same weight at each
+    level, which score 0 (a zero rank denominator). This tie convention is
+    conservative for "> 0", because it moves the mean toward 0. At pilot
+    size, 20 % to 40 % of the states have ``w* = 0`` at each level.
+    ``n_failed_resamples`` counts the resamples that the failure rule places
+    in the unfavorable tail. At the threshold ``floor((B - 1) a) + 1``, both
+    bounds are infinite and the verdict is inconclusive. A mean of finite
+    correlations cannot fail, so the expected count is 0.
+    ``n_dropped_resamples`` is an alias with the same value. It is a published
+    key, and no resample is dropped.
+
+    Reported only, at 95 % (v3, section 7, Methods v2, section M12):
+    ``library_curves`` gives the mean and the median of ``w*(H_ref)`` with
+    intervals for each ``n_lib`` at each ``rho`` of the library sweep. All
+    sizes share each resample. ``library_change_reported`` is the change from
+    10^3 to 10^4 at each other ``rho`` of the sweep (``0.02``). The library
+    Spearman of each ``rho`` and the old saturation rule (median ``w*`` at the
+    largest ``n_lib`` below 0.95) are removed (Methods v2, section M14).
 
     Parameters
     ----------
     noise_cells : dict[float, Cell]
-        Noise sweep at the core library size.
+        Noise sweep at the core library size, keyed by noise level.
     library_cells : dict[tuple[float, int], Cell]
         Library sweep, keyed ``(rho, n_lib)``.
     config : StudyConfig
@@ -2322,8 +2571,8 @@ def h2b_knob_response(
     -------
     dict
         ``noise``, ``library_change``, ``library_curves``,
-        ``library_change_reported``, ``threshold``, ``verdict``, ``reason`` and
-        ``pass``.
+        ``library_change_reported``, ``threshold``, ``verdict``, ``reason``
+        and ``pass``.
     """
     res: dict = {}
     system = noise_cells[min(noise_cells)].system
@@ -2350,7 +2599,7 @@ def h2b_knob_response(
         "ci": [lo, hi],
         "ci_mc_se": list(
             endpoint_mc_error(noise_values, PRIMARY_LEVEL)
-        ),  # WU-0008.2a
+        ),
         "monotone_medians": bool(np.all(np.diff(medians) > 0)),
         "n_constant_states": n_constant,
         "n_failed_resamples": int(noise_failed),
@@ -2467,50 +2716,53 @@ def h2b_knob_response(
 def h2e_noise_matching(
     library_cells: dict[tuple[float, int], Cell], config: StudyConfig
 ) -> dict:
-    """H2e: the CP-PLP error correlation changes with library size.
+    """Test H2e: the CP-PLP error correlation changes with library size.
 
-    The per-state correlation ``r_i(rho, n_lib)`` is the correlation, over the
-    oracle noise draws, of the CP and PLP errors at ``H_ref``
-    (``ensemble.draw_correlation``; two-pass Pearson). The statistic at each
-    ``rho`` of ``H2E_NOISES`` is the median over states of ``r_i(rho, 10^5) -
-    r_i(rho, 10^3)``, with a 95% block-bootstrap interval (one index array).
-    ``pass`` needs the lower bound above 0 (strict) at both 1% and 2%.
+    H2e is "Noise matching: CP and PLP errors become correlated as the library
+    grows" (v3, section 2). The correlation ``r_i(rho, n_lib)`` of each state
+    is over the oracle noise draws, of the CP and PLP errors at ``H_ref``
+    (``ensemble.draw_correlation``, two-pass Pearson). At each ``rho`` of
+    ``H2E_NOISES``, the statistic is the median over states of
+    ``r_i(rho, 10^5) - r_i(rho, 10^3)``. Its 95 % interval uses one block
+    index array for both cells. ``pass`` needs the lower bound above 0
+    (strict) at 1 % and at 2 %.
 
-    A state whose CP or PLP error is constant over the draws has correlation
-    exactly 0 in both cells (DEC-0011 O2, Methods v2 section M11). The counts
-    of such states per cell (``zero_variance_corr``, split into CP-constant,
-    PLP-constant and both) and of states whose change is exactly 0
-    (``n_zero_difference``) are reported. A median with an atom at 0 can put
-    the lower bound at exactly 0, which is inconclusive; that is intended.
+    A state with a constant CP or PLP error over the draws has the
+    correlation 0 exactly in both cells (Methods v2, section M11). The result
+    gives the count of such states in each cell (``zero_variance_corr``, for
+    CP constant, PLP constant and both). It also gives the count of states
+    with a change of exactly 0 (``n_zero_difference``). A median with an atom
+    at 0 can put the lower bound at exactly 0, which is inconclusive. This is
+    intended.
 
-    The bootstrap generator is ``make_rng(config.seed, system, "h2e",
-    f"{rho:g}")`` (WU-0002.14). Any cell missing for a ``rho`` (the smoke
-    preset has neither 10^5 nor 2%) gives ``median_change = None`` and a reason
-    naming it; no NaN is invented. Non-finite correlations are not dropped:
-    they make the estimate or a resample non-finite, so they are counted and
-    widen the interval.
+    The generator is ``make_rng(config.seed, system, "h2e", f"{rho:g}")``. A
+    missing cell for a ``rho`` gives ``median_change = None`` and a reason
+    that names the cell. The smoke preset has neither 10^5 nor 2 %. No NaN is
+    invented. Non-finite correlations are not dropped. They make the estimate
+    or a resample non-finite, so they are counted and widen the interval.
 
     Parameters
     ----------
     library_cells : dict[tuple[float, int], Cell]
-        Library sweep, keyed ``(rho, n_lib)`` (cells with ``err_corr``).
+        Library sweep, keyed ``(rho, n_lib)``, with ``err_corr`` moments.
     config : StudyConfig
         Study configuration.
 
     Returns
     -------
     dict
-        ``by_noise`` (per ``rho``: ``median_change``, ``ci``, ``level``,
+        ``by_noise``: for each ``rho``, ``median_change``, ``ci``, ``level``,
         ``n_states``, ``n_failed_resamples``, ``n_zero_difference``,
-        ``verdict``, ``reason``, ``pass``), ``corr_curve[rho][n_lib]`` (median
-        correlation for every available cell),
+        ``verdict``, ``reason`` and ``pass``. Also ``corr_curve[rho][n_lib]``
+        (median correlation of each available cell),
         ``zero_variance_corr[rho][n_lib]``, ``threshold``, ``verdict``,
-        ``reason``, ``pass``.
+        ``reason`` and ``pass``.
 
     Raises
     ------
     ValueError
-        If a cell's moments carry no ``err_corr``.
+        If the moments of a cell have no ``err_corr``, ``cp_constant`` or
+        ``plp_constant``.
     """
     ref = config.reference_horizon
     corr: dict[tuple[float, int], np.ndarray] = {}
@@ -2575,62 +2827,60 @@ def h2c_state_dependence(
     config: StudyConfig,
     system: str,
 ) -> dict:
-    """H2c: A4 beats A2 and the best single forecaster at ``H_ref``.
+    """Test H2c: A4 beats A2 and the better single forecaster at ``H_ref``.
 
-    A4 is the blend with state-dependent weights, A2 the blend with one global
-    weight, and A0 and A1 the CP and PLP alone. The better single forecaster is
-    chosen on the calibration split, not on the test data that the differences
-    are computed on (DEC-0008 A4(i)): it is the one with the smaller realized
-    MSE at ``H_ref`` of A0 and A1 on the calibration split's evaluation draws,
-    against the noise-free truth, the same definition as on test. A tie goes to
-    A0. The two values are reported as ``calibration_mse``.
+    H2c is "The closed-form allocator beats a global weight and the better
+    single forecaster" (v3, section 2). A0 is CP alone and A1 is PLP alone.
+    The calibration split selects the better single forecaster, not the test
+    data of the differences. See DEC-0008 A4 (definitions) in
+    docs/agent/records/decisions.md. It is the one of A0 and A1 with the
+    smaller realized MSE at ``H_ref`` on the evaluation draws of the
+    calibration split, against the noise-free truth, as on the test split. A
+    tie goes to A0. The result gives the two values as ``calibration_mse``.
 
-    Each decided part goes through ``block_bootstrap_counted`` with a fresh
-    ``make_rng(config.seed, system, "bootstrap", "H2c")`` (failed resamples are
-    counted and widen the interval). Because each part draws from its own fresh
-    generator, the index arrays are identical across parts; a shared generator
-    would advance. The verdict of a part is ``criterion_verdict`` against the
-    band ``(-inf, 0)`` with the upper edge open (DEC-0008 A1: a difference
-    whose upper bound is 0 is not below 0, so it fails), at 95% and with the
-    50-state minimum. The criterion is ``combine_verdicts`` of the two parts
-    (v3 section 7). The top-level ``n_failed_resamples`` is the larger of the
-    two parts' counts (the parts share the same resamples).
+    Each decided part uses ``block_bootstrap_counted`` with a new
+    ``make_rng(config.seed, system, "bootstrap", "H2c")``. Each part has its
+    own new generator, so the index arrays of the parts are identical. A
+    shared generator would advance. The failure rule applies. The verdict of
+    a part is ``criterion_verdict`` for the band ``(-inf, 0)``, with the upper
+    edge open, at 95 % and with the 50-state minimum. Thus a difference with
+    the upper bound 0 is not below 0, and it fails. The criterion is
+    ``combine_verdicts`` of the two parts (v3, section 7). The top-level
+    ``n_failed_resamples`` is the larger count of the two parts.
 
-    The entry ``A4o_minus_A2`` (A4 with the oracle seeds against A2; reported
-    only, no pass; D-20) is the paired mean difference of the per-state squared
-    errors at ``H_ref``, at 95%, on the same states and the same resamples as
-    the other differences. It is a new bootstrap, so it goes through
-    ``block_bootstrap_counted`` and reports ``n_failed_resamples`` (DEC-0012;
-    bitwise equal to ``block_bootstrap`` when no resample fails).
+    ``A4o_minus_A2`` is only reported, with no pass. It is the paired mean
+    difference of the squared errors at ``H_ref``, at 95 %, on the same
+    states and resamples as the other differences. It uses
+    ``block_bootstrap_counted``, so it gives ``n_failed_resamples``. If no
+    resample fails, it is bit for bit equal to ``block_bootstrap``.
 
     Parameters
     ----------
     scores : dict[str, RuleScores]
-        Test-split scores.
+        Scores of the test split.
     calibration : SplitData
-        Calibration split of the core cell, with evaluation draws (only
-        ``evals.cp_err`` and ``evals.plp_err`` at ``H_ref`` are read).
+        Calibration split of the core cell, with evaluation draws. Only
+        ``evals.cp_err`` and ``evals.plp_err`` at ``H_ref`` are read.
     config : StudyConfig
         Study configuration.
     system : str
-        System name, a label of the bootstrap generator (WU-0002.14). It is the
-        bootstrap seed of a verdict statistic and needs owner review before
-        freeze.
+        System name, a label of the bootstrap generator.
 
     Returns
     -------
     dict
-        ``best_single``, ``calibration_mse``, the mean paired differences with
-        intervals (``A4_minus_A2``, ``A4_minus_<best>``, each with
-        ``n_failed_resamples``, ``verdict``, ``reason`` and ``pass``;
-        ``A4o_minus_A2`` reported only), and the criterion's ``verdict``,
-        ``reason``, ``pass`` and ``n_failed_resamples``.
+        ``best_single``, ``calibration_mse``, and the mean paired differences
+        with intervals. ``A4_minus_A2`` and ``A4_minus_<best>`` each have
+        ``mean``, ``ci``, ``relative``, ``n_failed_resamples``, ``verdict``,
+        ``reason`` and ``pass``. ``A4o_minus_A2`` is only reported. Also the
+        ``verdict``, ``reason``, ``pass`` and ``n_failed_resamples`` of the
+        criterion.
 
     Raises
     ------
     ValueError
-        If the calibration split has no evaluation draws, lacks ``H_ref``, or a
-        calibration MSE is not finite.
+        If the calibration split has no evaluation draws, does not include
+        ``H_ref``, or has a calibration MSE that is not finite.
     """
     evals = calibration.evals
     if evals is None or config.reference_horizon not in evals.horizons:
@@ -2714,29 +2964,30 @@ def h2c_state_dependence(
 def h2d_empirical_comparison(
     scores: dict[str, RuleScores], config: StudyConfig, system: str
 ) -> dict:
-    """H2d: A4 is within 10% of A3 in-distribution (part (ii) is removed in v3).
+    """Test H2d: the MSE of A4 is within 10 % of the MSE of A3.
 
-    The statistic is ``mean(A4) / mean(A3) - 1`` over states. The verdict uses
-    the 95% block-bootstrap interval (``make_rng(config.seed, system,
-    "bootstrap", "H2d")``) against the band ``(-inf, 0.10]``, closed at 0.10
-    (v3 H2d: "upper bound <= 0.10"; DEC-0008 A1; DEC-0011 O4 is lifted by
-    WU-0002.9). It passes if the upper bound is at most 0.10, fails if the
-    lower bound is above it, and is otherwise inconclusive, with the 50-state
-    minimum. Failed resamples are counted and widen the interval. No single
-    resample value can equal 0.10 (for a result near 0.1 the subtraction is
-    exact on a multiple of ``2**-52``, which 0.1 is not), but the interpolated
-    percentile bound can, so the edge is a live case.
+    H2d is "The closed form is within 10% of a learned allocator" (v3,
+    section 2). Its part (ii) is removed in v3. The statistic is
+    ``mean(A4) / mean(A3) - 1`` over states. The verdict uses the 95 %
+    interval (``make_rng(config.seed, system, "bootstrap", "H2d")``) for the
+    band ``(-inf, 0.10]``, closed at 0.10 (v3: "upper bound <= 0.10"). It
+    passes if the upper bound is at most 0.10. It fails if the lower bound is
+    above 0.10, and else it is inconclusive, with the 50-state minimum. The
+    failure rule applies.
+
+    No single resample value can be equal to 0.10. Near 0.1, the subtraction
+    is exact on a multiple of ``2**-52``, and 0.1 is not such a multiple. But
+    the interpolated percentile bound can be equal to 0.10, so the code must
+    handle the edge.
 
     Parameters
     ----------
     scores : dict[str, RuleScores]
-        Core test scores.
+        Scores of the core test split.
     config : StudyConfig
         Study configuration.
     system : str
-        System name, a label of the bootstrap generator (WU-0002.14). It is the
-        bootstrap seed of a verdict statistic and needs owner review before
-        freeze.
+        System name, a label of the bootstrap generator.
 
     Returns
     -------
@@ -2770,20 +3021,21 @@ def h2d_empirical_comparison(
 
 
 def gain_horizon_bound(cell: Cell, config: StudyConfig) -> dict:
-    """Gain bound: hybrid horizon gain at most ``ln 2 / (2 Lambda_bar)``.
+    """Compare the horizon gain of the blend with ``ln 2 / (2 Lambda_bar)``.
 
-    The gain is how many steps longer the oracle blend stays accurate than the
-    better of the two single forecasters. It is reported against the P1 bound
-    with no pass/fail bar (v3 section 2; concordance D-21(a)), so there is no
-    ``pass`` and no ``threshold``. It is evaluated on states with positive
-    growth, uncensored single-forecaster horizons (the error really crossed the
-    tolerance) and nonnegative error covariance at the better forecaster's
-    crossing. The number of states each screen excludes is reported next to
-    ``n_states`` (``n_screened_out``; the screens overlap, so each count is
-    over all ``n_total_states``, and a state may be in several). The screen is
-    the v1 one: the covariance screen is centered and at one horizon, and the
-    subset that satisfies P1's hypotheses at every horizon is not computed
-    (concordance D-21(b), (c); the report row stays marked pending).
+    The gain is the number of steps that the oracle blend stays accurate past
+    the better of the two single forecasters. The result compares it with the
+    bound of Theorem P1, with no pass or fail bar (v3, section 2). Thus it has
+    no ``pass`` and no ``threshold``. The states must have positive growth,
+    uncensored single-forecaster horizons (the error crossed the tolerance)
+    and a nonnegative error covariance at the crossing of the better
+    forecaster. A *censored* run is still accurate at the cutoff.
+    ``n_screened_out`` gives the number of states that each screen excludes.
+    The screens overlap, so each count is over all ``n_total_states``, and a
+    state can be in more than one. The screen is that of v1: the covariance
+    screen is centered and at one horizon. The code does not compute the
+    subset that satisfies the hypotheses of Theorem P1 at each horizon, and
+    the report row stays marked pending.
 
     Parameters
     ----------
@@ -2795,12 +3047,12 @@ def gain_horizon_bound(cell: Cell, config: StudyConfig) -> dict:
     Returns
     -------
     dict
-        ``fraction_within_bound`` (fraction of states within the bound, with a
-        tolerance of +1 step for discretization), ``n_states`` (those that pass
-        every screen), ``n_total_states``, ``n_screened_out``
+        ``fraction_within_bound`` (fraction of states in the bound, with a
+        tolerance of +1 step for the discretization), ``n_states`` (the states
+        that pass each screen), ``n_total_states``, ``n_screened_out``
         (``growth_nonpositive``, ``censored_single_forecaster``,
-        ``negative_covariance``; a NaN covariance counts as negative) and the
-        median and maximum gain in Lyapunov times.
+        ``negative_covariance``, where a NaN covariance counts as negative),
+        and the median and maximum gain in Lyapunov times.
     """
     m = cell.splits["test"].moments
     growth = cell.oracles["test"].growth
@@ -2843,11 +3095,12 @@ def gain_horizon_bound(cell: Cell, config: StudyConfig) -> dict:
     }
 
 
-# ------------------------------------------------------------------------ RQ3
+# Research question 3 (RQ3, "compression", v3, section 2): can a few
+# regimes of the four conditions carry the weight and the horizon?
 def _finite_or_none(value: float) -> float | None:
-    """``value`` as a float, or None if it is not finite.
+    """Return ``value`` as a float, or None if it is not finite.
 
-    A degenerate fit is not a number, and None is written to JSON as null.
+    A degenerate fit is not a number, and JSON writes None as null.
     """
     return float(value) if np.isfinite(value) else None
 
@@ -2861,40 +3114,36 @@ def h3a_logrank(
     lt: int,
     chosen_k: int,
 ) -> dict:
-    """H3a: regimes differ in horizon; all Holm-adjusted log-rank p < 0.01.
+    """Test H3a, "regimes separate forecast horizons" (v3, section 2).
 
-    The states are grouped into regimes. A log-rank test compares the time to
-    failure (the realized horizon) of two groups, allowing for censored
-    observations (forecasts that never failed within the window). Because
-    several pairs are tested, the p-values are adjusted by Holm's step-down
-    method.
+    The states are put in regimes. A log-rank test compares the time to
+    failure (the realized horizon) of two groups, with censored runs. The
+    test covers many pairs, so Holm's step-down method adjusts the p-values.
+    There is one observation per state, the first evaluation draw. The caller
+    gives the regime, realized horizon and event flag of that draw, so the
+    test does not treat repeated draws of a state as independent.
 
-    There is one observation per state, the first evaluation draw (DEC-0008
-    A4(f)): the caller passes the first-draw regime, realized horizon and event
-    flag, so the test does not treat repeated draws of a state as independent.
-    The regimes are ordered by their Kaplan-Meier median horizon (NaN, a median
-    not reached, is mapped to infinity so that it comes last; the number of
-    such regimes is reported as ``n_km_not_reached``) with
-    ``np.argsort(kind="stable")``, so a tie is ordered by regime index and the
-    pairs do not depend on the CPU (DEF-0013). The family is all ``K_real - 1``
-    consecutive pairs.
+    The regimes are in the order of their Kaplan-Meier median horizon, with
+    ``np.argsort(kind="stable")``. A NaN median (not reached) maps to
+    infinity, so it comes last, and ``n_km_not_reached`` counts these
+    regimes. A tie goes in regime-index order, so the pairs do not depend on
+    the CPU. The family is all ``K_real - 1`` consecutive pairs.
 
-    A pair with an empty regime or with zero log-rank variance
-    (``logrank_parts``) is not computed: its raw p is ``None`` and it enters
-    the Holm family at p = 1 (conservative; DEC-0011 O1). No minimum number of
-    states per regime is imposed (DEC-0011 O1), but the full sample (the test
-    states) needs at least ``MIN_STATES`` = 50 (DEC-0008 A3), otherwise the
-    result is inconclusive with the reason ``"n_states < 50"``. ``pass`` needs
-    every pair computed and every adjusted p < 0.01 (strict). No equivalence
-    margin is set, so H3a cannot fail (DEC-0008 A3): anything else is
-    inconclusive, with the reason. With fewer than two regimes there is no pair
-    and the result is inconclusive.
+    A pair with an empty regime or a zero log-rank variance
+    (``logrank_parts``) is not computed. Its raw p is None, and it enters the
+    Holm family at p = 1 (conservative). There is no minimum of states for
+    each regime. The full sample of test states needs at least
+    ``MIN_STATES`` = 50, else the result is inconclusive with the reason
+    ``"n_states < 50"``. ``pass`` needs each pair computed and each adjusted
+    p < 0.01 (strict). No equivalence margin is set, so H3a cannot fail. Each
+    other result is inconclusive, with the reason. Fewer than two regimes give
+    no pair, and the result is inconclusive. See DEC-0008 A3 (verdict guards)
+    in docs/agent/records/decisions.md.
 
     Parameters
     ----------
     first_regime : np.ndarray
-        Regime index of each test state at the first evaluation draw, shape
-        ``(n,)``.
+        Regime index of each test state at the first draw, shape ``(n,)``.
     durations, events : np.ndarray
         Realized horizon (steps) and event flag of the A5 rule at that draw,
         shape ``(n,)``.
@@ -2907,40 +3156,40 @@ def h3a_logrank(
     lt : int
         Steps per Lyapunov time.
     chosen_k : int
-        The regime count chosen by the K rule.
+        The number of regimes that the K rule chose.
 
     Returns
     -------
     dict
         ``chosen_K``, ``pairs`` (regime indices, in test order),
-        ``logrank_p_raw`` (None where not computed), ``logrank_p_holm``,
-        ``n_per_regime``, ``n_events_per_regime`` and
+        ``logrank_p_raw`` (None if not computed), ``logrank_p_holm``,
+        ``n_per_regime``, ``n_events_per_regime``,
         ``n_censored_per_regime``, ``n_km_not_reached``, ``n_empty_regimes``,
         ``n_degenerate_pairs``, ``iqr_lt``, ``iqr_lt_mean``, ``threshold``,
-        ``verdict``, ``reason``, ``pass``.
+        ``verdict``, ``reason`` and ``pass``.
 
-        The counts per regime are in regime-index order, on the same first-draw
-        states and event flags as the test; events plus censored equals
-        ``n_per_regime``. They are reported beside the p-values because the
-        test sets no minimum per regime and a regime with one event can give an
-        extreme p (DEF-0018, ruling B6b); they enter no decision.
-        ``n_empty_regimes`` counts regimes with no test state (independent of
-        ``n_km_not_reached``, which counts regimes whose Kaplan-Meier median,
-        from the calibration split, is not reached). ``n_degenerate_pairs``
-        counts pairs not computed because the log-rank variance is 0
-        (``logrank_test`` would return p = 1 for them, DEF-0001 row T2; a pair
-        with an empty regime is not counted here). ``iqr_lt`` is the
-        interquartile range of the characteristic horizon in Lyapunov times per
-        regime (None below 2 states); ``iqr_lt_mean`` is their mean weighted by
-        regime size (the v1 ``mean_iqr_lyapunov``; None if no regime has 2
-        states).
+    Notes
+    -----
+    The counts for each regime are in regime-index order, on the same
+    first-draw states and event flags as the test. Events plus censored runs
+    equal ``n_per_regime``. They are reported beside the p-values, because the
+    test sets no minimum for each regime, and a regime with one event can give
+    an extreme p. They enter no decision. ``n_empty_regimes`` counts the
+    regimes with no test state. It is independent of ``n_km_not_reached``,
+    which counts the regimes with a Kaplan-Meier median (from the calibration
+    split) that is not reached. ``n_degenerate_pairs`` counts the pairs with a
+    log-rank variance of 0, which are not computed. ``logrank_test`` would
+    return p = 1 for them. A pair with an empty regime is not in this count.
+    ``iqr_lt`` is the interquartile range of the characteristic horizon of
+    each regime, in Lyapunov times (None for fewer than 2 states).
+    ``iqr_lt_mean`` is their mean, weighted by regime size (the old
+    ``mean_iqr_lyapunov``, None if no regime has 2 states).
     """
     n_regimes = len(horizons_km)
     n_states = len(first_regime)
     counts = [int(np.sum(first_regime == k)) for k in range(n_regimes)]
-    # WU-0004d (DEF-0018, owner ruling B6b): the events and the censored
-    # states of each regime, beside the p-values. Read-only: nothing below
-    # uses them.
+    # The events and the censored states of each regime, reported beside the
+    # p-values. Only reported: no code below uses them.
     events_per_regime = [
         int(np.count_nonzero(events[first_regime == k]))
         for k in range(n_regimes)
@@ -2995,7 +3244,7 @@ def h3a_logrank(
     decided = bool(pairs) and not why
     if (
         n_states < MIN_STATES
-    ):  # the full-sample minimum of DEC-0008 A3 (DEC-0011 O1)
+    ):  # the minimum applies to the full sample, not to each regime
         verdict, reason = "inconclusive", f"n_states < {MIN_STATES}"
     elif decided and max(adjusted) < H3A_ALPHA:
         verdict, reason = "pass", None
@@ -3034,10 +3283,21 @@ def h3a_logrank(
 def _h3b_trees(
     seed: int,
 ) -> tuple[DecisionTreeRegressor, DecisionTreeRegressor]:
-    """The weight tree and the horizon tree of H3b, each with 8 leaves.
+    """Return the weight tree and the horizon tree of H3b, each with 8 leaves.
 
-    ``max_leaf_nodes = 8`` is fixed (DEC-0008 A3, A4(e)) so that the estimand
-    does not depend on the data-chosen number of regimes K.
+    ``max_leaf_nodes = 8`` is fixed, so the estimand does not depend on the
+    number of regimes K that the data choose. See DEC-0008 A3 (verdict guards)
+    in docs/agent/records/decisions.md.
+
+    Parameters
+    ----------
+    seed : int
+        Master seed.
+
+    Returns
+    -------
+    tuple of DecisionTreeRegressor
+        The weight tree and the horizon tree, not fitted.
     """
     return (
         DecisionTreeRegressor(
@@ -3052,11 +3312,23 @@ def _h3b_trees(
 
 
 def _state_rows(idx: np.ndarray, n_draws: int) -> np.ndarray:
-    """Rows of the flattened ``(n * E, p)`` profile owned by the states ``idx``.
+    """Return the rows of the flat ``(n * E, p)`` profile of the states ``idx``.
 
-    State ``i`` owns rows ``i * E, ..., i * E + E - 1`` (all of its ``E``
-    draws). The rows of ``idx`` are concatenated in the order of ``idx``, so a
+    State ``i`` has the rows ``i * E, ..., i * E + E - 1``: all of its ``E``
+    draws. The rows of ``idx`` are concatenated in the order of ``idx``, so a
     resample keeps the draws of a state together.
+
+    Parameters
+    ----------
+    idx : np.ndarray
+        State indices.
+    n_draws : int
+        Number of draws ``E`` of each state.
+
+    Returns
+    -------
+    np.ndarray
+        Row indices, shape ``(len(idx) * E,)``.
     """
     return (idx[:, None] * n_draws + np.arange(n_draws)).ravel()
 
@@ -3069,83 +3341,72 @@ def h3b_importances(
     config: StudyConfig,
     system: str,
 ) -> dict:
-    """H3b: importance of ``Lambda_tilde`` in a weight tree and a horizon tree.
+    """Test H3b, "instability sets the horizon, not the weight" (v3, section 2).
 
-    A regression tree splits the states into groups by thresholds on the
-    profile coordinates; the *impurity importance* of a coordinate is the share
-    of the total error reduction that its splits provide. H3b asks that
-    ``Lambda_tilde`` matters for the horizon but not for the blending weight.
+    A regression tree splits the states into groups at thresholds of the
+    profile columns. The *impurity importance* of a column is its share of the
+    total error reduction of the splits. H3b requires that ``Lambda_tilde`` is
+    important for the horizon, but not for the weight. Two trees with
+    ``max_leaf_nodes = 8`` fit the deployable profiles of the construction
+    states. The fixed count keeps the estimand independent of K. The weight
+    tree fits ``w*(H_ref)`` with the curvature ``c`` at ``H_ref`` as the sample
+    weight (the curvature-weighted regret of Theorem P3(a),
+    proposal_and_methods_v3.md). The horizon tree fits ``ln T``, with no
+    weights. The ``E`` draws of a state share its target. The point estimate
+    is the fit on all data. See DEC-0008 A3 (verdict guards) in
+    docs/agent/records/decisions.md.
 
-    Two trees with ``max_leaf_nodes = 8`` (DEC-0008 A3, A4(e); fixed so that
-    the estimand does not depend on the data-chosen K) are fitted on the
-    construction states' deployable profiles. The weight tree fits
-    ``w*(H_ref)`` with the curvature ``c`` at ``H_ref`` as sample weight
-    (Theorem P3(a): the curvature-weighted regret). The horizon tree fits ``ln
-    T`` (unweighted). The ``E`` evaluation draws of a state share its target.
-    The point estimate is the full-data fit.
+    The interval is a moving-block bootstrap of the construction states, at
+    95 %, with ``make_rng(config.seed, system, "h3b-bootstrap")``. All draws of
+    a state stay together, and each resample fits both trees again, with the
+    curvature of the resampled rows. The intervals are percentile intervals.
+    The importances are in [0, 1], and under the hypothesis the weight
+    importance is at the bound 0, where a basic interval is anti-conservative.
+    The intervals take the fitted proxies as fixed. Their coverage is not
+    sure, because the split column can change between resamples. For this
+    reason, the result gives ``stability``. The parts are:
 
-    The interval is a moving-block bootstrap (blocks of
-    ``config.bootstrap_block`` consecutive construction states,
-    ``config.bootstrap_resamples`` resamples, 95%, ``make_rng(config.seed,
-    system, "h3b-bootstrap")``) in which all draws of a state stay together and
-    **both trees are refitted in every resample**; the weight curvature is that
-    of the resampled rows. Intervals are percentile intervals (importances lie
-    in [0, 1] and the weight importance sits on the boundary 0 under the
-    hypothesis, where a basic interval is anti-conservative). They condition on
-    the fitted proxies (which are not refitted) and are not guaranteed to
-    cover, because the split variable can switch between resamples (the
-    bootstrap of a non-smooth functional); ``stability`` is reported for that
-    reason.
+    * ``weight_lambda``: the importance of ``Lambda_tilde`` in the weight
+      tree. It passes if and only if the interval is in [0, 0.2).
+    * ``D``: ``imp_t(Lambda_tilde)`` minus the largest ``imp_t`` of the other
+      columns, from the joint importance vector of each resample. It passes if
+      and only if the lower bound is above 0 (strict).
+    * ``stability``: the fraction of the ``B`` resamples with ``D > 0``
+      (strict). A failed resample and ``D = 0`` count as "not first".
 
-    * ``weight_lambda``: importance of ``Lambda_tilde`` in the weight tree.
-      Band [0, 0.2): pass iff the interval lies inside it (upper bound strictly
-      below 0.2).
-    * ``D``: ``imp_t(Lambda_tilde)`` minus the maximum of the other
-      coordinates' ``imp_t``, computed in each resample from the joint
-      importance vector. Pass iff the lower bound is above 0 (strict).
-    * ``stability``: the share of the ``B`` resamples with ``D > 0`` strictly;
-      a failed resample and ``D = 0`` count as "not first" (the denominator is
-      ``B``).
-
-    A tree with a single leaf has no split: its importances are 0/0, so they
-    are not computable, not zero. Such a fit is detected by ``tree_.n_leaves ==
-    1``. In a resample it is a failed resample (NaN, counted at the unfavorable
-    tail of the interval, DEC-0008 A3). A degenerate full-data fit makes that
-    part inconclusive. ``pass`` needs both parts to pass.
+    A tree with one leaf has no split. Its importances are 0/0, so they cannot
+    be computed, and they are not zero. ``tree_.n_leaves == 1`` finds such a
+    fit. In a resample, the failure rule applies. A degenerate fit on all data
+    makes that part inconclusive. ``pass`` needs both parts to pass.
 
     Parameters
     ----------
     con_profile : np.ndarray
-        Deployable profile of the construction states, shape ``(n, E, 4)``, in
-        time order.
-    w_target : np.ndarray
-        ``w*(H_ref)`` per state, shape ``(n,)``.
-    curvature_ref : np.ndarray
-        Curvature ``c`` at ``H_ref`` per state, shape ``(n,)`` (the weight
-        tree's sample weight).
-    t_target : np.ndarray
-        ``ln T`` per state (log characteristic horizon), shape ``(n,)``.
+        Deployable profile of the construction states, shape ``(n, E, 4)``
+        for ``n`` states and ``E`` draws, in time order.
+    w_target, curvature_ref, t_target : np.ndarray
+        ``w*(H_ref)`` (dimensionless), the curvature ``c`` at ``H_ref``
+        (squared error units) and ``ln T`` (log of steps) of each state,
+        shape ``(n,)``.
     config : StudyConfig
-        Study configuration (seed, bootstrap settings).
+        Study configuration: seed and bootstrap settings.
     system : str
-        System name, a label of the bootstrap generator (WU-0002.14). It is the
-        bootstrap seed of a verdict statistic and needs owner review before
-        freeze.
+        System name, a label of the bootstrap generator.
 
     Returns
     -------
     dict
-        ``weight_lambda``, ``D``, ``stability``, ``weight_tree_importance`` and
-        ``horizon_tree_importance`` (full-data vectors by coordinate, None if
-        degenerate), ``degenerate_fits``, ``nan_resamples``, ``n_states``,
-        ``n_resamples``, ``max_leaf_nodes``, ``threshold``, ``verdict``,
-        ``reason`` and ``pass``.
+        ``weight_lambda``, ``D``, ``stability``, ``weight_tree_importance``
+        and ``horizon_tree_importance`` (vectors of the fit on all data, keyed
+        by column, None if degenerate), ``degenerate_fits``,
+        ``nan_resamples``, ``n_states``, ``n_resamples``, ``max_leaf_nodes``,
+        ``threshold``, ``verdict``, ``reason`` and ``pass``.
 
     Raises
     ------
     ValueError
-        If the shapes disagree or the profile does not have
-        ``len(PROFILE_NAMES)`` coordinates.
+        If the shapes disagree, or the profile does not have
+        ``len(PROFILE_NAMES)`` columns.
     """
     n_states, n_draws, n_coords = con_profile.shape
     if n_coords != len(PROFILE_NAMES) or any(
@@ -3161,6 +3422,7 @@ def h3b_importances(
     others = np.array([j for j in range(n_coords) if j != lam])
 
     def importances(idx: np.ndarray) -> np.ndarray:
+        """Return the importances of the two trees fit on the states ``idx``."""
         rows = _state_rows(idx, n_draws)
         tree_w, tree_t = _h3b_trees(config.seed)
         tree_w.fit(
@@ -3278,26 +3540,26 @@ def h3c_ratio(
     config: StudyConfig,
     system: str,
 ) -> dict:
-    """H3c (primary): cost of the regimes, ``mean(A5) / mean(A4)`` at ``H_ref``.
+    """Test H3c (primary): the cost of regimes, ``mean(A5) / mean(A4)``.
 
-    A5 uses the discrete regimes and A4 the closed-form weights. The statistic
-    is a ratio of means with the same block-bootstrap index array in the
-    numerator and the denominator (paired on states), at level ``1 - 0.05/3``,
-    with ``make_rng(config.seed, system, "h3c-ratio")``. It passes iff the
-    upper bound is at most 1.05 (closed; DEC-0008 A1). Failed resamples are
-    counted (DEC-0008 A3). The interval conditions on the fitted A4 and A5.
+    H3c is "A few regimes cost almost nothing against the closed form" (v3,
+    section 2). A5 uses the discrete regimes, and A4 uses the closed-form
+    weights. The statistic, at ``H_ref``, is a ratio of means. The numerator
+    and the denominator use the same block index array, so the ratio is
+    paired on states. The level is ``1 - 0.05/3``, and the generator is
+    ``make_rng(config.seed, system, "h3c-ratio")``. It passes if and only if
+    the upper bound is at most 1.05 (closed). The failure rule applies. The
+    interval takes the fitted A4 and A5 as fixed.
 
     Parameters
     ----------
     a5_state_mse, a4_state_mse : np.ndarray
-        Per-state realized squared error at ``H_ref`` of A5 and A4, shape
-        ``(n,)``.
+        Realized squared error of each state at ``H_ref`` for A5 and A4, shape
+        ``(n,)`` (squared error units).
     config : StudyConfig
         Study configuration.
     system : str
-        System name, a label of the bootstrap generator (WU-0002.14). It is the
-        bootstrap seed of a verdict statistic and needs owner review before
-        freeze.
+        System name, a label of the bootstrap generator.
 
     Returns
     -------
@@ -3316,8 +3578,8 @@ def h3c_ratio(
             "need two (n,) arrays; "
             f"got {a5_state_mse.shape}, {a4_state_mse.shape}"
         )
-    # The body of block_bootstrap_counted (same seed, bitwise the same), to keep
-    # the resample values for ci_mc_se.
+    # The body of block_bootstrap_counted (same seed, bit for bit the same),
+    # to keep the resample values for ci_mc_se.
     point, values = bootstrap_values(
         lambda idx: float(a5_state_mse[idx].mean() / a4_state_mse[idx].mean()),
         len(a5_state_mse),
@@ -3339,7 +3601,7 @@ def h3c_ratio(
         "ci": [lower, upper],
         "ci_mc_se": list(
             endpoint_mc_error(values, PRIMARY_LEVEL)
-        ),  # WU-0008.2a
+        ),
         "level": PRIMARY_LEVEL,
         "n_states": int(len(a5_state_mse)),
         "n_failed_resamples": n_failed,
@@ -3354,25 +3616,28 @@ def h3_regimes(
     scores: dict[str, RuleScores],
     config: StudyConfig,
 ) -> dict:
-    """H3a-H3c and the regime curve (sufficiency, structure, cost of regimes).
+    """Test H3a to H3c and give the regime curve.
+
+    The three tests are sufficiency, structure and the cost of regimes.
 
     Parameters
     ----------
     cell : Cell
         Core cell.
     rules : FittedRules
-        Fitted rules (regime maps).
+        Fitted rules, with the regime maps.
     scores : dict[str, RuleScores]
-        Test scores (for H3a and H3c).
+        Test scores, for H3a and H3c.
     config : StudyConfig
         Study configuration.
 
     Returns
     -------
     dict
-        Results for H3a (:func:`h3a_logrank`), H3b (:func:`h3b_importances`)
-        and H3c (:func:`h3c_ratio`), and the reported ``regime_curve`` (regret
-        ratio and realized regime count by requested ``K``).
+        Results of H3a (:func:`h3a_logrank`), H3b (:func:`h3b_importances`)
+        and H3c (:func:`h3c_ratio`), and the reported ``regime_curve``: the
+        regret ratio and the realized number of regimes for each requested
+        ``K``.
     """
     test = cell.splits["test"]
     m, ev = test.moments, test.evals
@@ -3431,17 +3696,33 @@ def h3_regimes(
     return out
 
 
-# ------------------------------------------------------------------ secondary
+# Reported results with no verdict: oracle recovery, score summaries and
+# the data of the figures.
 def oracle_recovery(scores: dict[str, RuleScores], config: StudyConfig) -> dict:
-    """Share of the oracle's gain over A2 that deployable rules recover.
+    """Return the fraction of the oracle gain over A2 that a rule keeps.
 
-    A value of 1 means the deployable rule matches the oracle; 0 means it does
-    no better than A2. NaN where the oracle has no gain.
+    The value 1 means that the deployable rule equals the oracle. The value 0
+    means that it is not better than A2. The value is NaN if the oracle has no
+    gain.
+
+    Parameters
+    ----------
+    scores : dict[str, RuleScores]
+        Scores of each rule.
+    config : StudyConfig
+        Study configuration: the reference horizon.
+
+    Returns
+    -------
+    dict
+        ``A4_vs_A4o``, ``A5_vs_Astar``, ``A4_vs_Astar`` (dimensionless) and
+        ``mse_at_href``, the MSE of each rule at ``H_ref``.
     """
     ref = config.reference_horizon - 1
     mse = {k: float(v.mse[ref]) for k, v in scores.items()}
 
     def gain(rule: str, oracle: str) -> float:
+        """Return the fraction of ``rule`` against ``oracle``, or NaN."""
         denom = mse["A2"] - mse[oracle]
         return (mse["A2"] - mse[rule]) / denom if denom > 0 else float("nan")
 
@@ -3456,7 +3737,24 @@ def oracle_recovery(scores: dict[str, RuleScores], config: StudyConfig) -> dict:
 def summarize_scores(
     scores: dict[str, RuleScores], horizons: np.ndarray, config: StudyConfig
 ) -> dict:
-    """JSON summary of rule scores at the evaluation horizons."""
+    """Return a JSON summary of the rule scores at the evaluation horizons.
+
+    Parameters
+    ----------
+    scores : dict[str, RuleScores]
+        Scores of each rule.
+    horizons : np.ndarray
+        Horizons of the score arrays (steps).
+    config : StudyConfig
+        Study configuration: the evaluation horizons.
+
+    Returns
+    -------
+    dict
+        For each rule: ``mse``, ``regret`` (keyed by horizon in LT),
+        ``agreement_href``, ``km_median_lyapunov``, ``rmst_lyapunov`` and
+        ``mse_href``.
+    """
     cols = [
         int(np.nonzero(horizons == h)[0][0])
         for h in config.eval_horizons
@@ -3482,7 +3780,22 @@ def summarize_scores(
 
 
 def weight_profiles(cell: Cell, config: StudyConfig) -> dict:
-    """Median and quartiles of the oracle weight per horizon (for figures)."""
+    """Return the median and quartiles of the oracle weight at each horizon.
+
+    The figures use these values.
+
+    Parameters
+    ----------
+    cell : Cell
+        Cell of the test states.
+    config : StudyConfig
+        Study configuration.
+
+    Returns
+    -------
+    dict
+        ``horizons`` (steps), ``median``, ``q25`` and ``q75`` (dimensionless).
+    """
     m = cell.splits["test"].moments
     w = oracle_weight(m)
     return {
@@ -3494,10 +3807,23 @@ def weight_profiles(cell: Cell, config: StudyConfig) -> dict:
 
 
 def km_curves(scores: dict[str, RuleScores], horizon_max: int) -> dict:
-    """Kaplan-Meier survival curves of realized horizons per rule (for figures).
+    """Return the Kaplan-Meier survival curve of the horizons of each rule.
 
-    A Kaplan-Meier curve estimates the share of forecasts still accurate at
-    each horizon, allowing for censored forecasts.
+    A Kaplan-Meier curve estimates the fraction of forecasts that are still
+    accurate at each horizon, with censored runs. The figures use these
+    curves.
+
+    Parameters
+    ----------
+    scores : dict[str, RuleScores]
+        Scores of each rule. A rule with no durations is left out.
+    horizon_max : int
+        Last horizon of the curves (steps).
+
+    Returns
+    -------
+    dict
+        The survival values of each rule (dimensionless).
     """
     return {
         k: kaplan_meier(v.durations, v.events, horizon_max).survival.tolist()

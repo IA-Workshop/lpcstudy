@@ -1,22 +1,31 @@
-"""Seed registry and guard for the confirmatory seed (LPC.PC.7, NVVUQ.18).
+"""Choose the master seed of a run, and refuse every seed that is not allowed.
 
-Every random number in the study comes from a "master seed", an integer that
-makes a run repeatable. This module decides which master seed a run may use.
+Every random number in the study comes from a *master seed*: an integer
+that makes a run repeatable. This module decides which master seed a run
+can use. It implements the seed separation rule: development runs use only
+registered development seeds, and the confirmatory seed is used only if it
+matches its sealed commitment. See LPC.PC.7 (seed separation) in
+docs/agent/governance/project-constitution.md.
 
-* A development run names a registered seed by id (``DEV-0``, ``DEV-1``, ...).
-  The ids and their values live in ``seeds/development_seeds.json``. A raw
-  integer is never accepted from the command line.
-* A confirmatory run (a final test of the hypotheses) names a sealed id
-  (``CONF-1``, ``CONF-2``, ...) and takes its seed and a secret "salt" from
-  environment variables. The seed is accepted only if its SHA-256 hash (a
-  one-way fingerprint) matches the latest commitment for that id that was
-  recorded in the governance ledger before any data were seen. This proves the
-  seed was fixed in advance without revealing it.
+* A *development* run names a registered seed by its ID (``DEV-0``,
+  ``DEV-1``, ...). The IDs and their values are in
+  ``seeds/development_seeds.json``. A raw integer is never accepted from the
+  command line.
+* A *confirmatory* run is a final test of the hypotheses. It names a sealed
+  ID (``CONF-1``, ``CONF-2``, ...) and reads its seed and a secret *salt*
+  from environment variables. The salt is a random hexadecimal string that
+  goes into the hash together with the seed.
+* The confirmatory seed is accepted only if its salted SHA-256 hash (a
+  one-way fingerprint) agrees with the latest *commitment* for that ID in
+  the governance ledger. The owner records the commitment before any data
+  are seen. Thus the hash shows that the seed was fixed in advance, and it
+  does not show the seed.
 
-Every refusal is a ``SeedRefusal`` whose message names LPC.PC.7 and never
-contains a seed or salt value. ``__main__`` calls this module before anything
-else is run; ``with_seed`` then stamps the chosen seed on a ``StudyConfig``
-from ``config``, and ``data.make_rng`` turns it into random streams.
+Every refusal is a ``SeedRefusal``. Its message names LPC.PC.7, and it never
+contains a seed value or a salt value. ``__main__`` calls this module before
+it runs anything else. Then ``with_seed`` writes the chosen seed into a
+``StudyConfig`` from ``config``, and ``data.make_rng`` makes the random
+streams from it.
 """
 
 from __future__ import annotations
@@ -30,41 +39,48 @@ from pathlib import Path
 
 from .config import StudyConfig
 
-# File layout: the schema name that the registry file must carry, and where the
-# registry and the ledger live in the repository.
+# Schema name that the registry file must have.
 REGISTRY_SCHEMA = "lpcstudy.seed-registry/1"
+# Root folder of the repository.
 REPO_ROOT = Path(__file__).resolve().parents[1]
+# Registry file of the development seeds.
 REGISTRY_PATH = REPO_ROOT / "seeds" / "development_seeds.json"
+# Governance ledger, which holds the commitments of the confirmatory seeds.
 LEDGER_PATH = REPO_ROOT / "docs" / "agent" / "governance" / "ledger.jsonl"
-# Seeds are unsigned 64-bit integers; the environment variable names below
-# carry the confirmatory seed and its salt.
+# Upper limit (not included) of a seed. Seeds are unsigned 64-bit integers.
 SEED_LIMIT = 2**64
+# Form of a development seed ID: DEV-n, with n >= 0 and no leading zero.
 SEED_ID_PATTERN = re.compile(r"DEV-(0|[1-9][0-9]*)")
+# Form of a sealed seed ID: CONF-n, with n >= 1 and no leading zero.
 SEALED_ID_PATTERN = re.compile(r"CONF-[1-9][0-9]*")
 HELD_OUT_IDS = frozenset(f"DEV-{n}" for n in range(10, 15))
 """RQ5 held-out ids. Only RQ5 code, at its freeze tag, may read them."""
+# Environment variable that holds the confirmatory seed.
 SEED_VARIABLE = "LPC_CONF_SEED"
+# Environment variable that holds the salt of the confirmatory seed.
 SALT_VARIABLE = "LPC_CONF_SALT"
 
 
 class SeedRefusal(Exception):
-    """A seed request that LPC.PC.7 forbids.
+    """Signal a seed request that the seed separation rule forbids.
 
-    The message never holds a seed or salt value, so printing it is safe.
+    The message starts with "(LPC.PC.7)". It never holds a seed value or a
+    salt value, so it is safe to print.
 
     Parameters
     ----------
     reason : str
-        Why the request was refused (also kept as ``self.reason``).
+        Why the request is refused. It is also kept as ``self.reason``.
     """
 
     def __init__(self, reason: str) -> None:
+        """Make the refusal with the message "(LPC.PC.7) <reason>"."""
         super().__init__(f"(LPC.PC.7) {reason}")
         self.reason = reason
 
 
 def load_registry(path: Path) -> dict[str, int]:
-    """Read the development-seed registry and check that it is well formed.
+    """Read the registry of development seeds and check its form.
 
     Parameters
     ----------
@@ -74,14 +90,22 @@ def load_registry(path: Path) -> dict[str, int]:
     Returns
     -------
     dict[str, int]
-        Maps each seed id (``DEV-n``) to its master seed.
+        The master seed of each seed ID (``DEV-n``).
 
     Raises
     ------
     SeedRefusal
-        If the file cannot be read, has another ``schema``, has an id that is
-        not ``DEV-n``, repeats an id or a value, or holds a value that is not
-        an ``int`` (a ``bool`` is not) in ``[0, 2**64)``.
+        If one of these conditions is true:
+
+        * the file cannot be read, or it is not valid JSON;
+        * the top level is not an object, or its ``schema`` is not
+          ``REGISTRY_SCHEMA``;
+        * ``seeds`` is not a list;
+        * an entry is not an object, or its ``id`` is not of the form
+          ``DEV-n``;
+        * two entries have the same ID, or the same value;
+        * a value is not an ``int`` in ``[0, 2**64)``. A ``bool`` is not
+          accepted as an ``int``.
     """
     try:
         document = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -132,10 +156,10 @@ def load_registry(path: Path) -> dict[str, int]:
 
 
 def _shown_id(seed_id: str) -> str:
-    """Return ``seed_id`` if it is safe to echo, else ``"<value>"``.
+    """Return ``seed_id`` if it is safe to show, else ``"<value>"``.
 
-    Only a short ``letters-digits`` token is echoed, so a raw integer seed
-    passed as an id never appears in a refusal.
+    The ID is shown only if it is 1 to 8 letters, a hyphen, and 1 to 4
+    digits. Thus a raw integer seed given as an ID never shows in a refusal.
     """
     if re.fullmatch(r"[A-Za-z]{1,8}-[0-9]{1,4}", seed_id):
         return seed_id
@@ -143,12 +167,12 @@ def _shown_id(seed_id: str) -> str:
 
 
 def resolve_dev_seed(seed_id: str, registry: Mapping[str, int]) -> int:
-    """Look up the master seed registered for a development id.
+    """Return the registered master seed of a development seed ID.
 
     Parameters
     ----------
     seed_id : str
-        An id of the form ``DEV-n``.
+        An ID of the form ``DEV-n``.
     registry : Mapping[str, int]
         The output of ``load_registry``.
 
@@ -160,7 +184,8 @@ def resolve_dev_seed(seed_id: str, registry: Mapping[str, int]) -> int:
     Raises
     ------
     SeedRefusal
-        If ``seed_id`` is not of the form ``DEV-n`` or is not in the registry.
+        If ``seed_id`` is not of the form ``DEV-n``, or if it is not in the
+        registry.
     """
     if not SEED_ID_PATTERN.fullmatch(seed_id):
         shown = _shown_id(seed_id)
@@ -183,32 +208,36 @@ def check_commitment(
     ledger_path: Path,
     seed_id: str = "CONF-1",
 ) -> None:
-    """Check a seed and salt against the commitment in the ledger.
+    """Make sure that a seed and a salt agree with the ledger commitment.
 
-    The ledger is a hash-chained, append-only log. Its chain is verified
-    first, so a tampered ledger is refused. Then the latest ``commitment``
-    entry whose ``data.seed_id`` equals ``seed_id`` is compared, in constant
-    time (so timing reveals nothing), with ``make_commitment(seed,
-    salt_hex)``.
+    The ledger is an append-only log. Each entry holds the hash of the entry
+    before it (a hash chain). The function checks the chain first, so it
+    refuses a changed ledger. Then it compares ``make_commitment(seed,
+    salt_hex)`` with the latest ``commitment`` entry whose ``data.seed_id``
+    is ``seed_id``. The comparison takes constant time, so the time does not
+    show the digest.
 
     Parameters
     ----------
     seed : int
         The master seed to check.
     salt_hex : str
-        The salt as a hexadecimal string.
+        The salt, as a hexadecimal string.
     ledger_path : Path
-        The ledger file (``LEDGER_PATH`` in production, a temporary file in
-        tests).
+        The ledger file: ``LEDGER_PATH`` in a real run, a temporary file in
+        the tests.
     seed_id : str
-        The commitment identifier in ``data.seed_id``.
+        The commitment ID in ``data.seed_id``.
 
     Raises
     ------
     SeedRefusal
-        If the ledger is missing or its chain is broken, holds no commitment
-        for ``seed_id``, or the digest differs.
+        If the commitment tools cannot be imported, the ledger cannot be
+        read, its chain is broken, it has no commitment for ``seed_id``, or
+        the digest is different.
     """
+    # Import here: the tools are not part of the package. They can be
+    # imported only when the run starts from the repository root.
     try:
         from tools.ledger import verify_chain
         from tools.seal_confirmatory_seed import make_commitment
@@ -258,33 +287,38 @@ def confirmatory_seed(
     ledger_path: Path,
     seed_id: str = "CONF-1",
 ) -> int:
-    """Read the confirmatory seed and salt from the environment and verify them.
+    """Read the confirmatory seed and salt from the environment, and check them.
 
-    The id is checked first, before the environment is read: it must be of
-    the form ``CONF-n`` (n >= 1, no leading zero). The pair is then checked
-    against the latest ledger commitment for that id (``check_commitment``),
-    never against another id's.
+    The function checks the ID first, before it reads the environment. The ID
+    must be of the form ``CONF-n``, with n >= 1 and no leading zero. Then it
+    checks the seed and the salt against the latest ledger commitment of that
+    ID (``check_commitment``). It never uses the commitment of a different ID.
 
     Parameters
     ----------
     environ : Mapping[str, str]
-        The environment, holding ``LPC_CONF_SEED`` and ``LPC_CONF_SALT``.
+        The environment, which holds ``LPC_CONF_SEED`` and ``LPC_CONF_SALT``.
     ledger_path : Path
-        The ledger file holding the commitment for ``seed_id``.
+        The ledger file that holds the commitment of ``seed_id``.
     seed_id : str
-        The sealed id, ``CONF-n`` (default ``CONF-1``, the first sealed
-        seed).
+        The sealed ID ``CONF-n``. The default ``CONF-1`` is the first sealed
+        seed.
 
     Returns
     -------
     int
-        The verified master seed.
+        The master seed, after the check.
 
     Raises
     ------
     SeedRefusal
-        If the id is not ``CONF-n``, a variable is missing or malformed, or
-        the commitment check fails.
+        If one of these conditions is true:
+
+        * the ID is not of the form ``CONF-n``;
+        * a variable is missing or empty;
+        * the seed is not only decimal digits, or it is not below 2**64;
+        * the salt is not only lowercase hexadecimal digits (or is empty);
+        * the commitment check fails.
     """
     if not SEALED_ID_PATTERN.fullmatch(seed_id):
         raise SeedRefusal(
@@ -315,20 +349,20 @@ def confirmatory_seed(
 
 
 def with_seed(config: StudyConfig, seed_id: str, seed: int) -> StudyConfig:
-    """Return a copy of ``config`` with its seed id and master seed replaced.
+    """Return a copy of ``config`` with a new seed ID and master seed.
 
     Parameters
     ----------
     config : StudyConfig
         The preset to copy.
     seed_id : str
-        The seed id to record (``DEV-n`` or ``CONF-n``).
+        The seed ID to record (``DEV-n`` or ``CONF-n``).
     seed : int
         The master seed.
 
     Returns
     -------
     StudyConfig
-        The new configuration; ``config`` itself is unchanged.
+        The new configuration. The function does not change ``config``.
     """
     return dataclasses.replace(config, seed_id=seed_id, seed=seed)

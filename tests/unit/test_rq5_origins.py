@@ -1,17 +1,19 @@
-"""Tests of ``lpcstudy/rq5/origins.py`` (O1, O2; AM-4).
+"""Tests of ``lpcstudy/rq5/origins.py``, the forecast origins and windows.
 
-Synthetic context: a hand-made observable series, delay 3 and dimension 4, so
-the history is 9 steps. References are independent of the code under test:
+See tests O1 (shared positions) and O2 (fill stream) in
+docs/agent/notes/rq5/plan-master.md (task RQ5-01). Synthetic context: a
+hand-made observable series, delay 3 and dimension 4, so the history is 9
+steps. The references are independent of the code under test:
 ``delay_vectors`` plus the evaluation noise formula of
-``ensemble.forecast_draws`` (O1, shared positions), a NumPy generator built
+``ensemble.forecast_draws`` (shared positions), a NumPy generator built
 directly from ``zlib.crc32`` (fill stream), a plain loop over origins (clean
 window values), and ``AnalogLibrary.build`` (training series).
 
 Tolerances. Shared positions and the library series: none, the same
 floating-point operations in the same order (bitwise). Common random numbers
-across noise levels: the recovered unit noise ``(window - clean) / rho`` carries
-round-off of about ``eps64 * |clean| / rho`` <= 2.2e-16 * 3 / 0.005 = 1.3e-13,
-so 1e-10 leaves three orders of margin and no statistical error is involved.
+across noise levels: the recovered unit noise ``(window - clean) / rho`` has a
+round-off of about ``eps64 * |clean| / rho`` <= 2.2e-16 * 3 / 0.005 = 1.3e-13.
+Thus 1e-10 leaves three orders of margin, and no statistical error enters.
 """
 
 from __future__ import annotations
@@ -81,11 +83,12 @@ def setup(tmp_path_factory: pytest.TempPathFactory):  # noqa: ANN201
 
 
 def test_o1_shared_positions_equal_evaluation_inputs(setup) -> None:  # noqa: ANN001
-    """O1: ``windows[..., W-1-j*tau]`` equals the evaluation draw's input j.
+    """``windows[..., W-1-j*tau]`` equals input j of the evaluation draw.
 
     Reference: ``delay_vectors(eval_clean, times, tau, D) + rho * unit`` as in
     ``ensemble.forecast_draws``, with the unit noise from ``Study.unit_noise``.
-    Verification noise and the clean future are checked the same way. Bitwise.
+    The verification noise and the clean future are checked in the same way.
+    Bitwise.
     """
     study, ctx = setup
     rho = 0.01
@@ -113,12 +116,12 @@ def test_o1_shared_positions_equal_evaluation_inputs(setup) -> None:  # noqa: AN
 
 
 def test_o2_fill_stream_and_common_random_numbers(setup) -> None:  # noqa: ANN001
-    """O2: a longer window fills the other positions from the labeled stream.
+    """A longer window fills the other positions from the labeled stream.
 
     Reference: a generator built from ``zlib.crc32`` of the joined labels, a
-    loop over origins for the clean values, and the shared positions of O1.
-    The unit noise recovered at two noise levels agrees (common random
-    numbers); the tolerance is the round-off bound in the module docstring.
+    loop over origins for the clean values, and the shared positions. The
+    unit noise recovered at two noise levels agrees (common random numbers).
+    The tolerance is the round-off bound in the module docstring.
     """
     study, ctx = setup
     length = 2 * HISTORY + 1
@@ -142,9 +145,9 @@ def test_o2_fill_stream_and_common_random_numbers(setup) -> None:  # noqa: ANN00
 
 
 def test_window_length_bounds_and_short_history(setup) -> None:  # noqa: ANN001
-    """Lengths outside [H+1, 2H+1] raise; an origin without history raises.
+    """Lengths outside [H+1, 2H+1] raise, and an origin without history raises.
 
-    Reference: the range stated in the RQ5-01 row, applied by hand
+    Reference: the range in task RQ5-01 of the plan, applied by hand
     (H + 1 = 10, 2H + 1 = 19). Exact.
     """
     study, ctx = setup
@@ -160,7 +163,7 @@ def test_window_length_bounds_and_short_history(setup) -> None:  # noqa: ANN001
 
 
 def test_training_series_equals_the_library_noisy_series(setup) -> None:  # noqa: ANN001
-    """The training series is the data the analog library holds, first N values.
+    """The training series is the first N values of the analog library data.
 
     Reference: ``AnalogLibrary.build(...).noisy_series[: history + size +
     horizon_max]``. Bitwise: both compute ``clean + rho * unit_noise``.

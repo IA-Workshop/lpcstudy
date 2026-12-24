@@ -1,9 +1,18 @@
-"""Tests of ``lpcstudy/rq5/policy.py`` (T15 to T17, the MCKP bound).
+"""Test ``lpcstudy/rq5/policy.py``: budget policies and the knapsack bound.
 
-References: brute force over all 3^N action assignments (integer-valued
-gains, so equality is exact), a Monte Carlo mean of seeded random policies
-(4 standard errors), ``scipy.optimize.linprog`` on the full LP relaxation
-(1e-9, the solver's default feasibility tolerance), and hand-computed toys.
+A policy picks, for each *origin* (a pair of test state and noise draw), an
+action: none, enhance CP, or enhance PLP. The cost-weighted reference is the
+linear-programming (LP) relaxation of the multiple-choice knapsack problem
+(MCKP). See test T5e in docs/agent/notes/rq5/plan-t5bde.md, section 2.5.
+
+The references are:
+
+* brute force over all 3^N action assignments (integer-valued gains, so
+  equality is exact);
+* a Monte Carlo mean of seeded random policies (4 standard errors);
+* ``scipy.optimize.linprog`` on the full LP relaxation (1e-9, the default
+  feasibility tolerance of the solver);
+* toy examples computed by hand.
 """
 
 from __future__ import annotations
@@ -19,6 +28,7 @@ from lpcstudy.rq5 import policy
 
 
 def _gain(actions, dl_cp, dl_plp) -> float:
+    """Return the total gain of the actions (1 enhances CP, 2 enhances PLP)."""
     return float(
         sum(
             (dl_cp[i] if a == 1 else dl_plp[i] if a == 2 else 0.0)
@@ -44,7 +54,7 @@ def test_oracle_policy_brute_force(count: int, budget: int) -> None:
 
 
 def test_budget_policy_skips_nonpositive() -> None:
-    """Only positive predictions are enhanced, the larger action is taken."""
+    """The policy enhances only positive predictions, with the larger action."""
     actions = policy.budget_policy(
         np.array([3.0, -1.0, 0.0, 1.0]), np.array([1.0, -2.0, 0.0, 2.0]), 1.0
     )
@@ -71,7 +81,7 @@ def test_random_expectation_monte_carlo() -> None:
 
 
 def test_policy_outcomes_toy() -> None:
-    """Hand-computed gain, reduction, cost, negative share and regret."""
+    """Check the gain, reduction, cost, negative share and regret by hand."""
     base = np.array([4.0, 4.0, 2.0, 2.0])
     cp = np.array([2.0, 5.0, 2.0, 2.0])
     plp = np.array([3.0, 4.0, 1.0, 2.0])
@@ -89,6 +99,7 @@ def test_policy_outcomes_toy() -> None:
 
 
 def _lp_reference(dl_cp, dl_plp, costs, budget) -> float:
+    """Return the optimum of the full LP relaxation by ``linprog``."""
     count = len(dl_cp)
     value = np.concatenate([np.maximum(dl_cp, 0), np.maximum(dl_plp, 0)])
     cost = np.concatenate([np.full(count, costs[0]), np.full(count, costs[1])])
@@ -143,7 +154,7 @@ def test_mckp_unit_costs_equal_oracle() -> None:
 
 
 def test_action_record_roundtrip(tmp_path) -> None:
-    """The record keeps each policy's actions and the development label."""
+    """The record keeps the actions of each policy and the development label."""
     record = policy.ActionRecord(
         "lorenz63",
         "DEV-1",
@@ -158,8 +169,10 @@ def test_action_record_roundtrip(tmp_path) -> None:
 
 
 def test_fit_reduction_models_selects_and_predicts() -> None:
-    """On a signal-bearing toy the CV gain is positive and the fit returns
-    two regressors of the right output length.
+    """On a toy with signal, the CV gain is positive and the fit has 2 models.
+
+    The fit returns two regressors of the right output length. CV is
+    cross-validation.
 
     Reference: the oracle gain per origin is 0.25 E[|x0| in the top quartile]
     = about 0.39, so a fitted policy must clear 0.3.

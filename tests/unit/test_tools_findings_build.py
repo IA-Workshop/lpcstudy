@@ -1,36 +1,39 @@
-"""Tests of ``tools/findings_build.py``, the builder of the preliminary
-findings document (WU-0020.2, fix round 1).
+"""Test ``tools/findings_build.py``, the builder of the findings document.
 
-The tool must do three things for the study: copy stored numbers and verdict
-words into a short document without changing them, prove that the document
-says nothing else, and refuse to mix the sources that its sections keep apart.
-A wrong copy would put a wrong number in front of the owner and the student,
-so the tests check the tool against references that do not come from it:
+The tool copies stored numbers and verdict words into a short document
+without changes. It proves that the document says nothing else, and it
+refuses to mix the sources that its sections keep apart. A wrong copy puts
+a wrong number in front of the owner and the student. Thus the tests
+compare the tool with references that do not come from the tool:
 
-* **Synthetic results with planted values.** ``make_results`` builds a small
-  ``results.json`` whose quoted leaves hold values chosen by hand (the
-  estimate of part ``i`` is ``0.1 + 0.01 i`` with an interval of plus or minus
-  0.05). The document, the trace and the figure arrays must show those values.
-  Nothing is computed, so every comparison is exact string or float equality.
-* **The stored comparison record.** ``docs/agent/records/work/
-  WU-0003-9c-compare-R5R6.txt`` is a ``compare_runs`` output written long
-  before this tool; its 18 z values, maximum 2.26, sum of squares 15.77 and
-  zero failing parts must come out of ``parse_td`` unchanged (A10).
-* **The code's and the proposal's own tables.** The identifier list and the
-  primary part paths are compared with ``lpcstudy.identifiers`` and
-  ``tools/compare_runs.py``. The secondary leaf paths are typed below from the
-  real DEV-2 ``results.json`` (not built from the constants, so the check is
-  not circular), and every band and bar is compared with the text of
-  ``docs/study/proposal_and_methods_v3.md``.
-* **A list of perturbations.** ``test_check_fails_on_every_perturbation``
-  changes a built document in the ways a reviewer found that an earlier
-  version missed (a swapped sentence, a blanked mark, a hidden number, a
-  swapped figure, an edited source) and requires ``check`` to fail on each.
+* Synthetic results with planted values. ``make_results`` builds a small
+  ``results.json``. Each quoted leaf holds a value chosen by hand: the
+  estimate of part ``i`` is ``0.1 + 0.01 i``, with an interval of plus or
+  minus 0.05. The document, the trace and the figure arrays must show these
+  values. Nothing is computed, so each comparison is exact equality.
+* The stored comparison record ``docs/agent/records/work/
+  WU-0003-9c-compare-R5R6.txt``. It is a ``compare_runs`` output, written
+  before this tool existed. ``parse_td`` must return its 18 z values,
+  maximum 2.26, sum of squares 15.77 and zero failing parts unchanged.
+* The tables of the code and of the study design. The identifier list and
+  the primary part paths are compared with ``lpcstudy.identifiers`` and
+  ``tools/compare_runs.py``. The secondary leaf paths are typed below from
+  the real DEV-2 ``results.json``. They do not come from the constants, so
+  the check is not circular. Each band and bar is compared with the text of
+  docs/study/proposal_and_methods_v3.md (v3).
+* A list of perturbations. ``test_check_fails_on_every_perturbation``
+  changes a built document in the ways that an earlier version missed: a
+  swapped sentence, a blanked mark, a hidden number, a swapped figure and
+  an edited source. ``check`` must fail on each.
 
-Tolerances. Every check is exact: formatting a float with a fixed format is
-deterministic, so a tolerance would only hide a defect. Tests that need no
-real figure stub the two drawing functions with a blank figure, which keeps
-each test to a second or two; the figure tests and the determinism test draw
+A *TD* text is a ``compare_runs`` report of the loosest reproducibility
+tier, for two runs whose data differ. The figures are F1 (primary forest
+plot), F2 (secondary forest plot) and F3 (cross-check).
+
+Tolerances: each check is exact. A float with a fixed format is
+deterministic, so a tolerance can only hide a defect. Tests that need no
+real figure replace the two drawing functions with a blank figure, so each
+test takes a second or two. The figure tests and the determinism test draw
 the real figures.
 """
 
@@ -161,7 +164,7 @@ def make_results(
         planted = {item["leaf"] for item in CONSTANTS["result_counts"]}
         for k, item in enumerate(CONSTANTS["reported_quantities"]):
             if item["leaf"] in planted:
-                continue  # the same leaf is also a result count (planted above)
+                continue  # this leaf is also a result count, planted above
             if item["fmt"] == "d":
                 set_path(block, item["leaf"], 7 * n + k)
             else:
@@ -205,10 +208,11 @@ def make_markdown(results: dict) -> str:
 def make_td(
     differing: str | None = "2", tier: str | None = "TD", result: str = "PASS"
 ) -> str:
-    """Build a compare_runs text with hand-typed z values.
+    """Build a compare_runs text with z values typed by hand.
 
-    ``REFDIR`` and ``NEWDIR`` stand for the two run directories; ``render_args``
-    replaces them. The one listed leaf has the same stored value in both runs.
+    ``REFDIR`` and ``NEWDIR`` stand for the two run directories.
+    ``render_args`` replaces them. The one listed leaf has the same stored
+    value in both runs.
     """
     lines = [f"tier: {tier} (x)"] if tier else ["mode: --td-only"]
     lines += ["REF: REFDIR", "NEW: NEWDIR"]
@@ -244,7 +248,7 @@ def write_run(directory: Path, results: dict) -> Path:
 
 
 def render_args(tmp: Path, **extra) -> Namespace:
-    """Arguments of ``render`` over synthetic runs written under ``tmp``."""
+    """Make the arguments of ``render`` for synthetic runs under ``tmp``."""
     write_run(tmp / "official", extra.pop("official", None) or make_results())
     write_run(
         tmp / "cross", extra.pop("cross", None) or make_results(backend="gpu")
@@ -270,7 +274,7 @@ def render_args(tmp: Path, **extra) -> Namespace:
 
 @contextlib.contextmanager
 def stub_figures():
-    """Replace the two drawing functions by a blank figure (fast, exact)."""
+    """Replace the two drawing functions with a blank figure (fast, exact)."""
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(
             fb, "draw_panels", lambda *a, **k: plt.figure(figsize=(1, 1))
@@ -291,7 +295,7 @@ def fast_build(tmp: Path, **extra) -> Path:
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
-    """One full render with real figures and a development appendix."""
+    """Render once with real figures and a development appendix."""
     tmp = tmp_path_factory.mktemp("build")
     args = render_args(tmp)
     write_run(tmp / "dev", make_results())
@@ -302,7 +306,7 @@ def built(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def fast(tmp_path_factory):
-    """A clean build with stub figures and a development appendix."""
+    """Make a clean build with stub figures and a development appendix."""
     tmp = tmp_path_factory.mktemp("fast")
     write_run(tmp / "dev", make_results())
     return fast_build(tmp, development=str(tmp / "dev"))
@@ -310,7 +314,10 @@ def fast(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def bad(tmp_path_factory):
-    """A build where chua failed both gates and two verdicts are not pass."""
+    """Make a build in which chua fails both gates.
+
+    Two verdicts of the build are not "pass".
+    """
     tmp = tmp_path_factory.mktemp("bad")
     official = make_results(gate={"chua": False})
     official["verdicts"]["H2a"].update(verdict="not supported")
@@ -323,15 +330,18 @@ def bad(tmp_path_factory):
 
 
 def doc_of(out: Path) -> str:
+    """Return the text of the built document."""
     return (out / "doc.md").read_text()
 
 
 def trace_of(out: Path) -> list[dict]:
+    """Return the rows of the trace file of a build."""
     with (out / "doc.trace.csv").open(newline="") as handle:
         return list(csv.DictReader(handle))
 
 
 def write_trace(out: Path, rows: list[dict]) -> None:
+    """Write ``rows`` as the trace file of a build."""
     with (out / "doc.trace.csv").open("w", newline="") as handle:
         writer = csv.DictWriter(
             handle, fieldnames=list(rows[0]), lineterminator="\n"
@@ -341,13 +351,14 @@ def write_trace(out: Path, rows: list[dict]) -> None:
 
 
 def rebuilt(out: Path) -> dict:
+    """Read the sources of a build again from its sources file."""
     record = json.loads((out / "doc.sources.json").read_text())
     paths = {n: Path(p) for n, p in record["files"].items()}
     return fb.read_sources(paths, CONSTANTS)
 
 
 def check_copy(out: Path, tmp: Path, name: str, edit=None) -> int:
-    """Copy a build, edit the document text, run ``check``; return its code."""
+    """Copy a build, edit its text, run ``check`` and return the exit code."""
     copy_dir = tmp / name
     shutil.copytree(out, copy_dir)
     if edit is not None:
@@ -360,13 +371,13 @@ def check_copy(out: Path, tmp: Path, name: str, edit=None) -> int:
         return fb.run_check(copy_dir, "doc", {})
 
 
-# --- references independent of the tool ---------------------------------
+# Tests against references that are independent of the tool.
 def test_constants_match_code_tables() -> None:
-    """The identifier list and primary part paths equal the code's tables.
+    """Make sure that the identifiers and primary paths equal the code tables.
 
     Reference: ``lpcstudy.identifiers.HYPOTHESIS_TABLE`` (keys and roles) and
     ``tools/compare_runs.TD_PARTS`` (the 6 primary parts and their leaf
-    paths), both defined independently of this tool. Exact equality.
+    paths). Both are defined independently of this tool. Exact equality.
     """
     sys.path.insert(0, str(ROOT))
     from lpcstudy.identifiers import HYPOTHESIS_TABLE
@@ -388,8 +399,8 @@ def test_constants_match_code_tables() -> None:
     assert ours == theirs
 
 
-# Typed by hand from the leaf names of the real DEV-2 results.json (the
-# structure printed by walking it), not built from the constants.
+# Typed by hand from the leaf names of the real DEV-2 results.json, as a
+# walk of its structure printed them. Not built from the constants.
 REAL_LEAVES = {
     "H1a rho-1%": ("H1a/by_noise/0.01/ratio", "H1a/by_noise/0.01/ratio_ci", "H1a/by_noise/0.01/verdict"),
     "H1a rho-2%": ("H1a/by_noise/0.02/ratio", "H1a/by_noise/0.02/ratio_ci", "H1a/by_noise/0.02/verdict"),
@@ -412,7 +423,11 @@ REAL_LEAVES = {
 
 
 def test_secondary_leaf_paths_match_the_real_results_layout() -> None:
-    """Secondary and Q-N leaf paths equal a list typed from the real file."""
+    """Make sure that secondary and Q-N paths equal a list from the real file.
+
+    Q-N is the v3 question "how much does N add to the other three", for the
+    noise sensitivity condition N.
+    """
     parts = CONSTANTS["secondary_parts"] + CONSTANTS["qn_parts"]
     mine = {
         p["name"]: (p["estimate"], p["interval"], p["verdict"]) for p in parts
@@ -421,11 +436,12 @@ def test_secondary_leaf_paths_match_the_real_results_layout() -> None:
 
 
 def v3_text() -> str:
-    """The v3 text without Markdown escapes and emphasis marks."""
+    """Return the v3 text without Markdown escapes and emphasis marks."""
     return V3.read_text().replace("\\", "").replace("*", "")
 
 
-# Bands and bars: (band, an exact phrase of v3 section 2, 6 or 7 that states it).
+# Bands and bars: (band, an exact phrase of v3 section 2, 6 or 7 that states
+# it).
 BANDS = {
     "H2a(i)": ([None, 0.1], "(i) interval below 0.1"),
     "H2a(ii) zero": ([-0.1, 0.1], "(ii) every part's interval inside (−0.1, 0.1)"),
@@ -454,12 +470,12 @@ BARS = {
 
 
 def test_bands_and_bars_equal_the_proposal() -> None:
-    """Every band, edge and bar is stated by the text of v3 (sections 2, 6, 7).
+    """Make sure that the v3 text states each band, edge and bar.
 
-    Reference: the phrase typed in ``BANDS`` and ``BARS`` must be found in
-    ``docs/study/proposal_and_methods_v3.md``, and the band in
-    ``design_constants.json`` must equal the band typed beside it. The Q-N
-    reading edges 0 and 0.05 are quoted from the section 7 reading table.
+    Reference: the phrase typed in ``BANDS`` and ``BARS`` must occur in v3,
+    sections 2, 6 and 7. The band in ``design_constants.json`` must equal the
+    band typed beside it. The Q-N reading edges 0 and 0.05 are quoted from
+    the reading table of v3, section 7.
     """
     text = v3_text()
     parts = {p["name"]: p for p in ALL_PARTS}
@@ -480,7 +496,7 @@ def test_bands_and_bars_equal_the_proposal() -> None:
 
 
 def test_coverage_limit_quotes_v3_section_8() -> None:
-    """The coverage limitation is v3 section 8's sentence, word for word."""
+    """Make sure that the coverage limitation is the v3, section 8 sentence."""
     cited = CONSTANTS["constants"]["coverage_limit"]["text"]
     sentence = cited.split(" (v3 §8")[0]
     assert sentence in v3_text()
@@ -488,7 +504,7 @@ def test_coverage_limit_quotes_v3_section_8() -> None:
 
 
 def test_every_constant_is_used() -> None:
-    """No constant is dead: each is named in the template or the tool."""
+    """Make sure that the template or the tool names each constant."""
     template = fb.TEMPLATE_PATH.read_text()
     source = TOOL.read_text()
     gate_json = json.dumps(CONSTANTS["gate_rows"])
@@ -504,11 +520,11 @@ def test_every_constant_is_used() -> None:
 
 
 def test_parse_td_reproduces_stored_record() -> None:
-    """``parse_td`` returns the printed strings of the stored record (A10).
+    """Make sure that ``parse_td`` returns the strings of the stored record.
 
-    Reference: the record ``WU-0003-9c-compare-R5R6.txt``: maximum z_away
-    2.26 (rossler H2b(i)), sum of z^2 15.77, 0 failing parts, 18 parts, and
-    the chua row ``H2a(i)`` with z_away 1.07. Exact string equality.
+    Reference: the record ``WU-0003-9c-compare-R5R6.txt``. It has maximum
+    z_away 2.26 (rossler H2b(i)), sum of z^2 15.77, 0 failing parts, 18
+    parts, and the chua row ``H2a(i)`` with z_away 1.07. Exact equality.
     """
     td = fb.parse_td(RECORD)
     parts = [r for s in td["parts"].values() for r in s.values()]
@@ -523,12 +539,13 @@ def test_parse_td_reproduces_stored_record() -> None:
 
 
 def test_absent_differing_count_is_never_a_number(tmp_path) -> None:
-    """An absent "verdict-type leaves differ" line is text, never "0" (R7).
+    """Make sure that an absent "leaves differ" line never reads as "0".
 
-    ``compare_runs`` prints the line only when the count is nonzero, so a TD
-    report without it says "none listed", a non-TD text says "not
-    available", and a text with no totals line is refused. A text that
-    cannot support agreement must not select the agreement sentence.
+    ``compare_runs`` prints the line "verdict-type leaves differ" only when
+    the count is not zero. Thus a TD report without it says "none listed".
+    A text that is not TD says "not available". A text with no totals line
+    is refused. A text that cannot support agreement must not select the
+    agreement sentence.
     """
     cases = {
         "td_ok": (make_td(None), fb.NONE_LISTED),
@@ -546,7 +563,8 @@ def test_absent_differing_count_is_never_a_number(tmp_path) -> None:
     text = doc_of(out)
     assert "differ between the two runs: not available" in text
     assert "differ between the two runs: 0" not in text
-    # The count is unavailable, so no sentence may call it zero or agreement.
+    # The count is not available, so no sentence can call it zero or
+    # agreement.
     assert (
         "differ between the two runs: not available (the compare_runs text"
         in text
@@ -554,7 +572,7 @@ def test_absent_differing_count_is_never_a_number(tmp_path) -> None:
 
 
 def test_fmt_is_deterministic_and_strict() -> None:
-    """Formats write the leaf exactly and refuse a wrong type."""
+    """Make sure that formats write the leaf exactly and refuse a wrong type."""
     assert [
         fb.fmt(0.123456, ".4g"),
         fb.fmt([0.1, 0.2], "ci:.1f"),
@@ -577,7 +595,7 @@ def test_fmt_is_deterministic_and_strict() -> None:
             fb.fmt(value, spec)
 
 
-# --- numerals (R2) -------------------------------------------------------
+# Tests of the scan for numerals.
 LOOPHOLES = [
     "see `0.81` here",
     "item 3.5% of states",
@@ -603,12 +621,13 @@ FINE = [
 
 
 def test_numeral_scan_catches_every_loophole() -> None:
-    """A digit hidden behind any mask is still reported (R2).
+    """Make sure that the scan reports a digit behind each mask.
 
-    The patterns are typed here, not taken from the tool: backticks, a
-    decimal after ``item``, a leading-dot decimal, a link target, a digit after
-    an underscore, a letter or a hyphen, an identifier lookalike with extra
-    digits, and a plain number. Identifier shapes of the study pass.
+    The patterns are typed here and do not come from the tool: backticks, a
+    decimal after ``item``, a decimal with a leading dot, a link target, a
+    digit after an underscore, a letter or a hyphen, an identifier lookalike
+    with extra digits, and a plain number. Identifier shapes of the study
+    pass.
     """
     for text in LOOPHOLES:
         assert fb.untraced_numbers([text], []), text
@@ -617,7 +636,7 @@ def test_numeral_scan_catches_every_loophole() -> None:
 
 
 def test_template_is_number_free() -> None:
-    """The template has no digit outside placeholders and identifiers (A2).
+    """Make sure that the template has digits only in placeholders and IDs.
 
     The identifier shapes here are written independently of the tool.
     """
@@ -640,14 +659,14 @@ def test_template_is_number_free() -> None:
         assert not re.search(r"\d", line), line
 
 
-# --- the rendered document ------------------------------------------------
+# Tests of the rendered document.
 def test_banner_lines_and_check_pass(built) -> None:
-    """Line 1 is the label as ``header_lines`` writes it; check passes (A1, A2).
+    """Make sure that line 1 is the ``header_lines`` label and check passes.
 
     Reference: the banner strings typed here from the rule of
-    ``report.header_lines`` (bold label, plus "· **UNPROMOTED**" unless the
-    label already says UNPROMOTED). The real figures are re-drawn by ``check``
-    and equal the stored PNG files.
+    ``report.header_lines``: a bold label, plus "· **UNPROMOTED**" unless
+    the label already says UNPROMOTED. ``check`` draws the real figures
+    again, and they equal the stored PNG files.
     """
     _, out = built
     lines = doc_of(out).split("\n")
@@ -659,7 +678,7 @@ def test_banner_lines_and_check_pass(built) -> None:
 
 
 def test_banner_rule_matches_report_module() -> None:
-    """The banner rule equals ``report.header_lines`` on both labels (A1)."""
+    """Make sure that the banner rule equals ``report.header_lines``."""
     sys.path.insert(0, str(ROOT))
     from lpcstudy.report import header_lines
 
@@ -669,9 +688,9 @@ def test_banner_rule_matches_report_module() -> None:
 
 
 def test_trace_quotes_every_leaf_exactly(fast) -> None:
-    """Each trace row holds the planted leaf and its text (A2).
+    """Make sure that each trace row holds the planted leaf and its text.
 
-    Reference: the planted values of ``make_results``: the estimate of the
+    Reference: the planted values of ``make_results``. The estimate of the
     first primary part on lorenz63 is ``0.1`` and prints as ``0.1``.
     """
     rows = trace_of(fast)
@@ -683,9 +702,11 @@ def test_trace_quotes_every_leaf_exactly(fast) -> None:
 
 
 def test_completeness_and_content(fast) -> None:
-    """14 identifiers, 18 primary parts, gate, V7, A4o and counters (A4, A5, R9).
+    """Make sure that the document has all identifiers, parts and counters.
 
-    Reference: the 14 keys of ``lpcstudy.identifiers`` (via
+    The document has 14 identifiers, 18 primary parts, the validation gate,
+    gate check V7 (v3 section 6), the reference allocator A4o and the
+    counters. Reference: the 14 keys of ``lpcstudy.identifiers`` (through
     ``test_constants_match_code_tables``) and the planted leaves.
     """
     text = doc_of(fast)
@@ -712,7 +733,7 @@ def test_completeness_and_content(fast) -> None:
 
 
 def test_design_levels_are_marked_and_counted(fast) -> None:
-    """A level that is a design value says so, and the cells are counted (R8)."""
+    """Make sure that a design-value level says so and its cells are counted."""
     lines = doc_of(fast).split("\n")
     note = CONSTANTS["constants"]["level_design_note"]["text"]
     primary = [x for x in lines if "LM iteration" in x]
@@ -724,7 +745,10 @@ def test_design_levels_are_marked_and_counted(fast) -> None:
 
 
 def test_language_rules(fast) -> None:
-    """No banned phrase in a PRE-REGISTERED section; required text present (A8)."""
+    """Make sure that no banned phrase is in a PRE-REGISTERED section.
+
+    The required text must also be present.
+    """
     text = doc_of(fast)
     tags = fb.section_tags(text)
     pre = "\n".join(
@@ -742,7 +766,7 @@ def test_language_rules(fast) -> None:
 
 
 def test_student_section_has_no_numbers(fast) -> None:
-    """The STUDENT section has no placeholders and no digit (A6)."""
+    """Make sure that the STUDENT section has no placeholder and no digit."""
     text = doc_of(fast)
     tags = fb.section_tags(text)
     assert not [r for r in trace_of(fast) if r["tag"] == "STUDENT"]
@@ -753,7 +777,7 @@ def test_student_section_has_no_numbers(fast) -> None:
 
 
 def test_missing_leaf_is_counted(tmp_path) -> None:
-    """A missing or null leaf reads so, and is counted in the body (R14)."""
+    """Make sure that a missing or null leaf reads so and is counted."""
     results = make_results()
     del results["systems"]["chua"]["H3a"]["n_events_per_regime"]
     first = CONSTANTS["primary_parts"][0]
@@ -770,16 +794,18 @@ def test_missing_leaf_is_counted(tmp_path) -> None:
 
 
 def _write(path: Path, text: str) -> Path:
+    """Write ``text`` to ``path`` and return the path."""
     path.write_text(text)
     return path
 
 
 def test_missing_system_fails_closed(tmp_path) -> None:
-    """A system absent from the results never shrinks a table (R3).
+    """Make sure that a system absent from the results never shrinks a table.
 
-    chua is deleted from ``systems``. The document still has all 18 primary
-    rows, a chua column, "not recorded" cells and PROVISIONAL on every chua
-    row; and a ``core_systems`` that is not the three v3 systems is refused.
+    The test deletes chua from ``systems``. The document still has all 18
+    primary rows, a chua column, "not recorded" cells and PROVISIONAL on
+    each chua row. A ``core_systems`` that is not the three v3 systems is
+    refused.
     """
     results = make_results()
     del results["systems"]["chua"]
@@ -809,11 +835,12 @@ def test_missing_system_fails_closed(tmp_path) -> None:
 
 
 def test_no_recomputation(tmp_path) -> None:
-    """The tool imports no verdict function and shows a planted verdict (A3).
+    """Make sure that the tool shows a planted verdict and does not compute it.
 
-    The planted ``H3c`` verdict of lorenz63 is "fail" although its interval
-    lies well inside the band (upper bound below 1.05): the document must
-    show the stored word, not a recomputed one.
+    The tool imports no verdict function. The planted ``H3c`` verdict of
+    lorenz63 is "fail", but its interval is well inside the band (upper
+    bound below 1.05). The document must show the stored word, not a
+    recomputed one.
     """
     source = TOOL.read_text()
     for name in ("criterion_verdict", "combine_verdicts", "overall_verdict"):
@@ -839,12 +866,13 @@ def test_no_recomputation(tmp_path) -> None:
 
 
 def test_band_edge_rounding_is_disclosed(tmp_path) -> None:
-    """A printed edge can equal a band edge the stored endpoint does not reach.
+    """Make sure that the document discloses the rounding of band edges.
 
-    Planted: the lower endpoint of the lorenz63 H1d growth row is 0.699996
-    (band edge 0.7, closed) and the stored verdict is "inconclusive". The
-    table prints 0.7 (four digits) beside the stored word, and the document
-    says endpoints are rounded (R15).
+    A printed endpoint can equal a band edge that the stored endpoint does
+    not reach. Planted: the lower endpoint of the lorenz63 H1d growth row is
+    0.699996 (band edge 0.7, closed), and the stored verdict is
+    "inconclusive". The table prints 0.7 (four digits) beside the stored
+    word, and the document says that endpoints are rounded.
     """
     results = make_results()
     leaf = next(
@@ -861,8 +889,9 @@ def test_band_edge_rounding_is_disclosed(tmp_path) -> None:
     assert "unrounded endpoints" in text
 
 
-# --- the release guard (R5, R6) ---------------------------------------------
+# Tests of the release guard.
 def conf_args(tmp: Path) -> Namespace:
+    """Make the arguments of a confirmatory render."""
     return render_args(
         tmp,
         official=make_results("confirmatory"),
@@ -871,12 +900,17 @@ def conf_args(tmp: Path) -> Namespace:
 
 
 def test_guard_refuses_unsafe_inputs(tmp_path, monkeypatch) -> None:
-    """The release guard fails closed (A9, R5).
+    """Make sure that the release guard fails closed.
 
-    Refused: a confirmatory file without a release reference or with a
-    reference that is not ``ledger-seq-<n>``; missing or wrong manifest
-    hashes; a commit that is not freeze-1. Accepted only with everything,
-    and then ``check`` verifies the recorded hashes again.
+    Refused inputs:
+
+    * a confirmatory file without a release reference, or with a reference
+      that is not ``ledger-seq-<n>``,
+    * missing or wrong manifest hashes,
+    * a commit that is not freeze-1.
+
+    Only a complete input is accepted. Then ``check`` verifies the recorded
+    hashes again.
     """
     monkeypatch.setattr(fb, "git_freeze_commit", lambda root: "c" * 40)
     args = conf_args(tmp_path / "c")
@@ -926,7 +960,7 @@ def test_guard_refuses_unsafe_inputs(tmp_path, monkeypatch) -> None:
 
 
 def test_guard_refuses_inconsistent_kind_and_development_file(tmp_path) -> None:
-    """Seed id and kind must agree; ``--development`` must be development."""
+    """Make sure that the seed ID and kind agree, as ``--development`` needs."""
     spoof = make_results("development")
     spoof["provenance"]["seed_id"] = "CONF-1"
     args = render_args(
@@ -954,7 +988,7 @@ def test_guard_refuses_inconsistent_kind_and_development_file(tmp_path) -> None:
 
 
 def test_results_md_is_hashed(fast, tmp_path) -> None:
-    """RESULTS.md is hashed in sources.json and a later edit is refused (R6)."""
+    """Make sure that sources.json hashes RESULTS.md and refuses an edit."""
     record = json.loads((fast / "doc.sources.json").read_text())
     assert set(record["sha256"]) >= {
         "official",
@@ -969,13 +1003,13 @@ def test_results_md_is_hashed(fast, tmp_path) -> None:
         fb.run_check(fast, "doc", {"official_md": str(other)})
 
 
-# --- check: free slots and the list of perturbations -----------------------
+# Tests of ``check``: the free slots and the list of perturbations.
 def test_free_slots_accept_only_their_content(fast, tmp_path) -> None:
-    """Section 11 and dated section 9 lines may change; nothing else (R1).
+    """Make sure that only section 11 and dated section 9 lines can change.
 
-    Accepted: new words in section 11; an appended ``- date: text`` line in
-    section 9. Refused: a digit in either slot, an undated extra line in
-    section 9, an edited rendered line of section 9.
+    Accepted: new words in section 11, and an appended ``- date: text`` line
+    in section 9. Refused: a digit in either slot, an extra line without a
+    date in section 9, and an edited rendered line of section 9.
     """
     student = "The student writes this section"
     appended = "- 2026-10-19: {}\n\n## 10. Limitations"
@@ -994,15 +1028,16 @@ def test_free_slots_accept_only_their_content(fast, tmp_path) -> None:
 
 
 def swap(old: str, new: str):
+    """Return an edit that replaces the first ``old`` with ``new``."""
     return lambda text: text.replace(old, new, 1)
 
 
 def test_check_fails_on_every_perturbation(fast, bad, tmp_path) -> None:
-    """Each perturbation of a built document makes ``check`` fail (R1, R2, R4).
+    """Make sure that each perturbation of a built document fails ``check``.
 
-    The list comes from the independent review of WU-0020.1 to .3 (cases
-    P7, P8, P11, Q6, Q9, G1 to G4 and others). On the clean build and on the
-    build where chua failed the gate, every edit below must give exit 1.
+    The list comes from an independent review of earlier versions of the
+    tool. On the clean build, and on the build where chua failed the gate,
+    each edit below must give exit 1.
     """
     wording = CONSTANTS["wording"]
     intro = "## 1. The question\n"
@@ -1051,10 +1086,10 @@ def test_check_fails_on_every_perturbation(fast, bad, tmp_path) -> None:
 
 
 def test_check_fails_on_edited_inputs(fast, tmp_path) -> None:
-    """An edited trace, source or malformed trace row makes ``check`` fail.
+    """Make sure that an edited trace, source or bad trace row fails ``check``.
 
     A malformed trace row (unknown source, unknown constant path, a line that
-    is not a number) gives a message and exit 1, not a traceback (R13).
+    is not a number) gives a message and exit 1, not a traceback.
     """
     out = tmp_path / "trace"
     shutil.copytree(fast, out)
@@ -1081,7 +1116,7 @@ def test_check_fails_on_edited_inputs(fast, tmp_path) -> None:
 
 
 def test_cross_tag_violation_is_refused(fast) -> None:
-    """One planted wrong-source row per tag fails the row check (A6)."""
+    """Make sure that a wrong-source row in each tag fails the row check."""
     rows = trace_of(fast)
     wrong = {
         "PRE-REGISTERED": "crosscheck",
@@ -1096,8 +1131,8 @@ def test_cross_tag_violation_is_refused(fast) -> None:
         changed[int(row["id"])]["source"] = source
         problems = fb.check_rows(changed, lines, rebuilt(fast))
         assert any("not allowed" in p for p in problems), tag
-    # ``official_words`` is the official file under a second name, allowed in
-    # [CROSS-CHECK] only: every other tag refuses it (WU-0020.8, R2).
+    # ``official_words`` is the official file under a second name. Only
+    # [CROSS-CHECK] allows it, and each other tag refuses it.
     for tag in ("PRE-REGISTERED", "DIAGNOSTIC", "DEVELOPMENT", ""):
         row = next(r for r in rows if r["tag"] == tag)
         changed = [dict(r) for r in rows]
@@ -1115,18 +1150,18 @@ def test_cross_tag_violation_is_refused(fast) -> None:
 
 
 def test_limitations_keywords_checked(fast) -> None:
-    """A removed limitation fails the check (A7)."""
+    """Make sure that a removed limitation fails the check."""
     text = doc_of(fast).replace("Doubled thinning", "Other")
     problems = fb.check_text(text.split("\n"), rebuilt(fast), trace_of(fast))
     assert any("Doubled thinning" in p for p in problems)
 
 
 def test_gate_failure_marks_system_provisional(bad) -> None:
-    """A failed gate puts PROVISIONAL on every row of that system (A5).
+    """Make sure that a failed gate marks each row of its system PROVISIONAL.
 
-    Reference: the planted ``gate_pass`` False for chua only. Every table
-    row that starts with "| chua" carries the mark, the verdict-table cells of
-    chua carry it, rossler rows do not, and the gate box says so.
+    Reference: the planted ``gate_pass`` is False for chua only. Each table
+    row that starts with "| chua" has the mark, and so do the verdict-table
+    cells of chua. The rossler rows do not, and the gate box says so.
     """
     text = doc_of(bad)
     lines = text.split("\n")
@@ -1143,13 +1178,13 @@ def test_gate_failure_marks_system_provisional(bad) -> None:
     assert CONSTANTS["wording"]["reading:H2a"] in text
 
 
-# --- figures --------------------------------------------------------------
+# Tests of the figures.
 def test_figure_arrays_equal_stored_leaves() -> None:
-    """F1 draws exactly the stored estimates and endpoints (A11).
+    """Make sure that F1 draws exactly the stored estimates and endpoints.
 
     Reference: the planted leaves of ``make_results``. Matplotlib stores
-    float64 data unchanged, so equality is exact. Each panel draws, per
-    system, one interval line then one marker line.
+    float64 data unchanged, so equality is exact. For each system, each
+    panel draws one interval line and then one marker line.
     """
     results = make_results()
     parts = CONSTANTS["primary_parts"]
@@ -1172,12 +1207,13 @@ def test_figure_arrays_equal_stored_leaves() -> None:
 
 
 def test_figure_marks_levels_status_and_reference_lines() -> None:
-    """Figure rules of the plan note and the review (A11, R10).
+    """Make sure that the figures obey the figure rules.
 
-    * A gate-failed system is named PROVISIONAL; verdicts differ by marker.
-    * Every panel states its level; the status line is in the title.
-    * Q-N panels draw dashed lines at the two reading edges and shade no band.
-    * The three H2c rows are drawn one panel per system.
+    * A system that failed the gate is named PROVISIONAL.
+    * Verdicts have different markers.
+    * Each panel states its level, and the title has the status line.
+    * Q-N panels draw dashed lines at the two reading edges and no band.
+    * The three H2c rows have one panel for each system.
     """
     results = make_results()
     parts = CONSTANTS["primary_parts"][:1]
@@ -1214,7 +1250,7 @@ def test_figure_marks_levels_status_and_reference_lines() -> None:
 
 
 def test_null_and_missing_points_are_named() -> None:
-    """A null or absent leaf is drawn as text, with the table's words (R14)."""
+    """Make sure that a null or absent leaf is drawn as the table words."""
     results = make_results()
     part = CONSTANTS["primary_parts"][0]
     set_path(results["systems"]["rossler"], part["estimate"], None)
@@ -1225,7 +1261,10 @@ def test_null_and_missing_points_are_named() -> None:
 
 
 def test_crosscheck_figure() -> None:
-    """F3 plots the TD tokens and names GPU gate failures and PROVISIONAL (R10)."""
+    """Make sure that F3 plots the TD tokens and names gate failures.
+
+    F3 names the GPU gate failures and the PROVISIONAL mark.
+    """
     td = fb.parse_td(RECORD)
     points = fb.crosscheck_points(td, CONSTANTS)
     assert len(points) == 18
@@ -1252,7 +1291,7 @@ def test_crosscheck_figure() -> None:
 
 
 def test_figure_swap_is_detected(built, tmp_path) -> None:
-    """F2 copied over F1 (or any changed PNG) fails ``check`` (R4)."""
+    """Make sure that F2 copied over F1, or any changed PNG, fails ``check``."""
     _, out = built
     copy_dir = tmp_path / "swap"
     shutil.copytree(out, copy_dir)
@@ -1262,10 +1301,10 @@ def test_figure_swap_is_detected(built, tmp_path) -> None:
 
 
 def test_captions_and_excluded_topics() -> None:
-    """Captions name an experiment, a v3 id and the interval procedure (A11).
+    """Make sure that each caption names an experiment, ID and interval method.
 
-    Also: neither the tool, the template, the constants nor a caption
-    mentions a removed experiment.
+    The ID is a v3 identifier. Also, the tool, the template, the constants
+    and the captions do not mention a removed experiment.
     """
     for name in ("F1", "F2", "F3"):
         text = CONSTANTS["constants"][f"caption_{name}"]["text"]
@@ -1280,7 +1319,7 @@ def test_captions_and_excluded_topics() -> None:
 
 
 def test_render_is_deterministic(built, tmp_path) -> None:
-    """Two renders of the same inputs are byte-identical (A12).
+    """Make sure that two renders of the same inputs are byte-identical.
 
     Reference: SHA-256 equality of the document, the trace and the three
     PNGs between the module fixture and a second render.
@@ -1299,9 +1338,9 @@ def test_render_is_deterministic(built, tmp_path) -> None:
         assert fb.sha256_of(out / name) == fb.sha256_of(second / name), name
 
 
-# --- fix round 2: provenance (R16), the compare_runs text (R17), free slots ---
+# Tests of provenance, of the compare_runs text and of the free slots.
 def conf_render(tmp: Path, monkeypatch, edit_official=None, edit_cross=None):
-    """Render a confirmatory pair with all guards satisfied, after edits."""
+    """Render a confirmatory pair after edits, with all guards satisfied."""
     monkeypatch.setattr(fb, "git_freeze_commit", lambda root: "c" * 40)
     official = make_results("confirmatory")
     cross = make_results("confirmatory", backend="gpu")
@@ -1319,12 +1358,12 @@ def conf_render(tmp: Path, monkeypatch, edit_official=None, edit_cross=None):
 
 
 def test_confirmatory_provenance_is_enforced(tmp_path, monkeypatch) -> None:
-    """The official run must be a clean, complete, 8-thread CPU run (A9, R16).
+    """Make sure that the official run is a clean, complete 8-thread CPU run.
 
-    Each edit below makes a confirmatory render refuse with a message naming
-    the field; the cross-check must be clean, complete and a GPU run, and not
-    the official file. The unedited pair renders. The same edits do not stop a
-    development build (DEV-2 recorded other values).
+    Each edit below makes a confirmatory render refuse, with a message that
+    names the field. The cross-check must be a clean, complete GPU run, and
+    not the official file. The pair without edits renders. The same edits do
+    not stop a development build, because DEV-2 recorded other values.
     """
     refused = {
         "dirty": (lambda p: p.update(dirty=True), None, "dirty"),
@@ -1353,7 +1392,7 @@ def test_confirmatory_provenance_is_enforced(tmp_path, monkeypatch) -> None:
 
 
 def test_same_file_cross_check_is_refused(tmp_path) -> None:
-    """The official file passed as its own cross-check is refused (R16)."""
+    """Make sure that the official file as its own cross-check is refused."""
     args = render_args(tmp_path)
     args.crosscheck = args.official
     with pytest.raises(fb.ToolError, match="same file|is the official"):
@@ -1371,7 +1410,7 @@ def test_same_file_cross_check_is_refused(tmp_path) -> None:
 
 
 def test_cross_check_commit_may_differ_but_is_shown(tmp_path) -> None:
-    """A later commit of the cross-check is printed and counted, not refused."""
+    """Make sure that a later cross-check commit is printed and counted."""
     other = make_results(backend="gpu")
     other["provenance"]["commit"] = "d" * 40
     text = doc_of(fast_build(tmp_path / "a", cross=other))
@@ -1389,13 +1428,14 @@ def test_cross_check_commit_may_differ_but_is_shown(tmp_path) -> None:
 
 
 def test_compare_runs_text_is_bound_to_the_two_files(tmp_path) -> None:
-    """REF and NEW must be the official and cross-check runs; leaves must match.
+    """Make sure that REF and NEW are the official and cross-check runs.
 
-    Refused: the other order (with a message saying so), paths of other runs,
-    a listed leaf that does not exist in a results file, a listed leaf whose
-    printed value differs from the stored one. Accepted: the same directories
-    under another prefix (last two path components). The z values are not
-    recomputed, so none of this detects an altered z; the docstring says so.
+    The listed leaves must also match. Refused: the other order (with a
+    message that says so), paths of other runs, a listed leaf that is not in
+    a results file, and a listed leaf whose printed value differs from the
+    stored value. Accepted: the same directories under another prefix (last
+    two path components). The z values are not computed again, so no check
+    here finds an altered z. The module docstring of the tool says so.
     """
     base = tmp_path / "base"
     render_args(base)
@@ -1407,6 +1447,7 @@ def test_compare_runs_text_is_bound_to_the_two_files(tmp_path) -> None:
     }
 
     def load(text: str):
+        """Parse a compare_runs text with the two run directories filled in."""
         paths["td"].write_text(
             text.replace("REFDIR", str(base / "official")).replace(
                 "NEWDIR", str(base / "cross")
@@ -1434,8 +1475,8 @@ def test_compare_runs_text_is_bound_to_the_two_files(tmp_path) -> None:
 
 
 BOLD_PROMOTED = "".join(chr(0x1D400 + ord(c) - 65) for c in "PROMOTED")
-# (text, what its problem message must name). None holds a digit, so only the
-# rule named can refuse it. Typed from the verification's probe, with the
+# (text, what its problem message must name). No text holds a digit, so only
+# the named rule can refuse it. Typed from a verification probe, with the
 # invisible characters written as escapes.
 HIDING = [
     ("The study is _PROMOTED_ now.", "promot"),
@@ -1491,19 +1532,19 @@ ATTACKS = [
     "the gate passed after all",
     "a [STUDENT] note",
     "Results are UNPROMOTED no more",
-    # N4: inflected forms of refused words (stems), no digit anywhere.
+    # Inflected forms of refused words (stems), with no digit.
     "the study proved it",
     "all of it was confirmed",
     "a significantly better blend",
     "two gates were passed",
     "the result is provisionally fine",
     "after the promotion we know",
-    # N4: setext headings, and a bracketed capitalized token of any text.
+    # Setext headings, and a capitalized token of any text in brackets.
     "Verdicts\n========",
     "Verdicts\n--------",
     "[CROSS CHECK] here",
     "[Note about the table] here",
-    # V2 to V5 of the verification: Markdown and Unicode disguises.
+    # Markdown and Unicode disguises from the verification probe.
     *[text for text, _ in HIDING],
 ]
 DATED_ATTACKS = [
@@ -1514,19 +1555,19 @@ DATED_ATTACKS = [
     "- 2026-10-19: see item 3",
     "- 2026-10-19: agreed to five digits and 3 more",
     "- 2026-10-19 agreed",
-    "- 2099-12-31: agreed",  # N4: after the day check runs
-    "- 2026-10-19: the study is _PROMOTED_",  # V2 in a dated line
-    "- 2026-10-19: all PRO\u200bMOTED",  # V4 in a dated line
+    "- 2099-12-31: agreed",  # after the day that check runs
+    "- 2026-10-19: the study is _PROMOTED_",  # Markdown in a dated line
+    "- 2026-10-19: all PRO\u200bMOTED",  # Unicode in a dated line
 ]
 
 
 def test_free_slot_attacks_are_refused(fast, tmp_path) -> None:
-    """Every free-slot attack of the second review fails ``check`` (R18, R19).
+    """Make sure that each attack on a free slot fails ``check``.
 
-    The strings are typed here: identifier shapes carrying digits, numerals of
+    The strings are typed here: identifier shapes with digits, numerals of
     other Unicode categories (superscript, vulgar fraction, Arabic-Indic,
     fullwidth, Roman), status claims, headings and tags, and bad dates. Each
-    goes in section 11 or as a section 9 line and must fail; a digit problem
+    goes in section 11 or as a section 9 line and must fail. A digit problem
     names the document line. Plain student words with hypothesis names pass.
     """
     student = "The student writes this section"
@@ -1558,8 +1599,8 @@ def test_free_slot_attacks_are_refused(fast, tmp_path) -> None:
     assert fb.check_free_slots(free, CONSTANTS, None)[0].startswith("line 7:")
 
 
-# (text, a word that its problem message must contain): each attack must fail
-# for the intended reason, not by accident of another rule.
+# (text, a word that its problem message must contain). Each attack must
+# fail for the intended reason, not because of a different rule.
 FREE_SLOT_REASONS = [
     ("the study proved it", "stem 'prove'"),
     ("all of it was confirmed", "stem 'confirm'"),
@@ -1588,12 +1629,12 @@ FREE_SLOT_FINE = [
 
 
 def test_free_slot_stems_and_brackets_name_their_reason() -> None:
-    """Prefix stems and bracket tokens fail for the intended reason (N4).
+    """Make sure that stems and bracket tokens fail for the intended reason.
 
-    Reference: typed here by hand. Each text holds no digit, no heading and
-    no whole-word refusal, so the only rule that can refuse it is the one
-    named in the second column. The controls must pass every rule, which
-    shows that the stems are not so broad that plain words are refused.
+    Reference: typed here by hand. No text holds a digit, a heading or a
+    refused whole word. Thus only the rule in the second column can refuse
+    it. The controls must pass each rule. This shows that the stems are not
+    so broad that they refuse plain words.
     """
     for text, reason in FREE_SLOT_REASONS + HIDING:
         lines = [(5 + k, t, False) for k, t in enumerate(text.split("\n"))]
@@ -1605,11 +1646,12 @@ def test_free_slot_stems_and_brackets_name_their_reason() -> None:
 
 
 def test_setext_heading_names_its_line() -> None:
-    """A line followed by a line of only = or - is a heading and is refused (N4).
+    """Make sure that a setext heading is refused.
 
-    Reference: CommonMark's definition of a setext heading, typed by hand.
-    The message names the document line of the text, and the underline of a
-    paragraph that is a list item or a blank line is not a heading.
+    A setext heading is a line followed by a line of only = or -. Reference:
+    the CommonMark definition, typed by hand. The message names the document
+    line of the text. An underline below a list item or a blank line is not
+    a heading.
     """
     for under in ("=", "=====", "---", "-", "  ===  "):
         free = [(8, "Verdicts", False), (9, under, False)]
@@ -1620,10 +1662,11 @@ def test_setext_heading_names_its_line() -> None:
 
 
 def test_dated_line_after_today_is_refused() -> None:
-    """A dated line later than the day ``check`` runs is refused (N4).
+    """Make sure that a line dated after the day of ``check`` is refused.
 
-    The day is passed in, so the test does not depend on the clock; the same
-    line is accepted on its own day and refused the day before.
+    The test gives the day as an argument, so it does not depend on the
+    clock. The same line is accepted on its own day and refused on the day
+    before.
     """
     free = [(7, "- 2026-10-20: agreed", True)]
     on_day = fb.check_free_slots(
@@ -1640,18 +1683,19 @@ def test_dated_line_after_today_is_refused() -> None:
     assert any(
         "after today" in p for p in fb.check_free_slots(far, CONSTANTS, None)
     )
-    # The old rule still holds: before the end of the official run.
+    # A date before the end of the official run is also refused.
     early = [(7, "- 2026-01-01: agreed", True)]
     problems = fb.check_free_slots(early, CONSTANTS, date(2026, 1, 2))
     assert any("before the run ended" in p for p in problems)
 
 
 def test_docstring_states_the_limits() -> None:
-    """The module docstring quotes the stems and states the residual limits.
+    """Make sure that the tool docstring quotes the stems and states its limits.
 
-    N1: the empty-listing residual and the rerun-and-diff step; N2: the git
-    check and that nothing more is verified; N3: the absolute-path rule; N4:
-    the stems and the limits of the free-slot rules.
+    The docstring must state: the residual risk of an empty listing and the
+    step that reruns and compares; the git check, and that nothing more is
+    verified; the rule for absolute paths; the stems and the limits of the
+    rules for the free slots.
     """
     doc = " ".join(fb.__doc__.split())
     for stem in CONSTANTS["free_slot_stems"]:
@@ -1671,16 +1715,17 @@ def test_docstring_states_the_limits() -> None:
         assert phrase in doc, phrase
 
 
-# --- the cross-check commit (N2) ---------------------------------------------
+# Tests of the commit of the cross-check run.
 def conf_with_commits(tmp: Path, monkeypatch, changed):
     """Render a confirmatory pair whose cross-check commit differs.
 
-    ``changed`` is the stubbed answer of ``git_changed_paths`` (a list), or an
-    exception to raise; the stub records its calls.
+    ``changed`` is the stub answer of ``git_changed_paths`` (a list), or an
+    exception to raise. The stub records its calls.
     """
     calls = []
 
     def stub(root, old, new):
+        """Record the call and return or raise the stub answer."""
         calls.append((old, new))
         if isinstance(changed, Exception):
             raise changed
@@ -1696,12 +1741,13 @@ def conf_with_commits(tmp: Path, monkeypatch, changed):
 def test_later_cross_check_commit_must_change_only_records(
     tmp_path, monkeypatch
 ) -> None:
-    """A differing cross-check commit is allowed only for records and the ledger (N2).
+    """Make sure that a new cross-check commit changes only records.
 
-    The git call is stubbed (the answer is typed here). Accepted: a diff of
-    records files and the ledger only (and an empty diff). Refused: a diff that
-    touches ``lpcstudy/`` or any path that only looks like a record path
-    (a sibling directory, a suffix of the ledger name), and a failing git.
+    The commit can change only the records and the ledger. The git call is a
+    stub, with its answer typed here. Accepted: a diff of only records files
+    and the ledger, and an empty diff. Refused: a diff that touches
+    ``lpcstudy/``, a path that only looks like a record path (a sibling
+    directory, a suffix of the ledger name), and a failing git.
     """
     (args, code), calls = conf_with_commits(
         tmp_path / "ok",
@@ -1739,6 +1785,7 @@ def test_later_cross_check_commit_must_change_only_records(
 
     # The same commit needs no git call at all.
     def never(root, old, new):
+        """Fail, because one commit needs no git call."""
         raise AssertionError("git must not be called for one commit")
 
     monkeypatch.setattr(fb, "git_changed_paths", never)
@@ -1750,12 +1797,12 @@ def test_later_cross_check_commit_must_change_only_records(
 def test_changed_paths_helper_refuses_when_git_cannot_answer(
     tmp_path, monkeypatch
 ) -> None:
-    """The git helper turns every failure into ``ToolError`` (N2).
+    """Make sure that the git helper changes each failure to ``ToolError``.
 
     Reference: real git on this repository. An empty diff of a commit with
-    itself lists nothing; an unknown commit, a failing subprocess, a missing
-    git program and a commit string that is not 40 hex digits (which could
-    be read as an option) are all refused.
+    itself lists nothing. These are refused: an unknown commit, a failing
+    subprocess, a missing git program, and a commit string that is not 40
+    hex digits (git can read it as an option).
     """
     head = subprocess.run(
         ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
@@ -1776,6 +1823,7 @@ def test_changed_paths_helper_refuses_when_git_cannot_answer(
             fb.check_later_commit(ROOT, head, bad)
 
     def missing(*a, **k):
+        """Raise as if the git program is missing."""
         raise FileNotFoundError("git")
 
     monkeypatch.setattr(fb.subprocess, "run", missing)
@@ -1783,18 +1831,18 @@ def test_changed_paths_helper_refuses_when_git_cannot_answer(
         fb.git_changed_paths(ROOT, head, head)
 
 
-# --- the working directory (N3) ----------------------------------------------
+# Tests of the effect of the working directory.
 def test_check_does_not_depend_on_the_working_directory(
     tmp_path, monkeypatch
 ) -> None:
-    """An unaltered document passes ``check`` from any directory (N3).
+    """Make sure that a document without edits passes ``check`` anywhere.
 
     The committed dry-run text prints its REF and NEW lines relative to the
-    directory it was made in. Here the fixture does the same: it is built
-    from inside ``tmp_path`` with relative REF and NEW paths, then checked from
-    a different directory. The recorded ``cwd`` is what the relative paths are
-    read against, so the answer is the same. Without the record the paths
-    would be read against the new directory and fail to bind.
+    directory where it was made. The fixture does the same: it is built in
+    ``tmp_path`` with relative REF and NEW paths, then checked from a
+    different directory. The tool reads relative paths against the recorded
+    ``cwd``, so the answer is the same. Without the record, the tool reads
+    the paths against the new directory, and they do not bind.
     """
     text = make_td().replace("REFDIR", "official").replace("NEWDIR", "cross")
     args = render_args(tmp_path, td=text)
@@ -1824,20 +1872,25 @@ def test_check_does_not_depend_on_the_working_directory(
 
 
 def test_confirmatory_build_needs_absolute_paths(tmp_path, monkeypatch) -> None:
-    """A confirmatory build refuses relative paths and binds by realpath only (N3).
+    """Make sure that a confirmatory build binds absolute real paths only.
 
-    Refused: a relative ``--official``, ``--crosscheck`` or ``--td``; REF and
-    NEW lines that are relative; REF and NEW under another prefix with the
-    same last two path components (the development fallback); a REF that is
-    a symbolic link or has a ``..`` component (it must be its own realpath).
-    Accepted: the real paths, and then ``check`` passes from other
-    directories.
+    Refused:
+
+    * a relative ``--official``, ``--crosscheck`` or ``--td``,
+    * relative REF and NEW lines,
+    * REF and NEW under another prefix with the same last two path
+      components (the development fallback),
+    * a REF that is a symbolic link or has a ``..`` component. It must be
+      its own realpath.
+
+    Accepted: the real paths. Then ``check`` passes from other directories.
     """
     monkeypatch.setattr(fb, "git_freeze_commit", lambda root: "c" * 40)
     official = make_results("confirmatory")
     cross = make_results("confirmatory", backend="gpu")
 
     def args_for(name: str, td: str | None = None) -> Namespace:
+        """Make the arguments of a confirmatory render in a named directory."""
         base = tmp_path / name
         args = render_args(base, official=official, cross=cross, td=td)
         args.release_ref = "ledger-seq-3"
@@ -1902,12 +1955,13 @@ def test_confirmatory_build_needs_absolute_paths(tmp_path, monkeypatch) -> None:
             fb.run_check(out, "doc", {"td": "td.txt"})
 
 
-# --- V1, V6, V7: the changed-path check against real git ------------------------
+# Tests of the changed-path check with real git.
 def git_repo(tmp: Path):
-    """Make a throwaway repository; return a function that runs git in it."""
+    """Make a temporary repository and return a function that runs git in it."""
     tmp.mkdir(parents=True)
 
     def git(*args: str) -> str:
+        """Run git in the temporary repository and return its stdout."""
         return subprocess.run(
             [
                 "git",
@@ -1930,7 +1984,10 @@ def git_repo(tmp: Path):
 
 
 def commit_files(git, root: Path, files: dict[str, str], message: str) -> str:
-    """Write files (a ``None`` content removes one), commit, return the hash."""
+    """Write files, commit them and return the commit hash.
+
+    A ``None`` content removes the file.
+    """
     for name, text in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1941,14 +1998,14 @@ def commit_files(git, root: Path, files: dict[str, str], message: str) -> str:
 
 
 def test_renames_out_of_code_are_refused_with_real_git(tmp_path) -> None:
-    """A move into the records lists the old path too and is refused (V1).
+    """Make sure that a move of code into the records is refused.
 
-    Reference: real git in a throwaway repository, with git's default rename
-    detection on. ``git mv`` of a file out of ``lpcstudy/``, ``seeds/`` or
-    ``tools/`` into ``docs/agent/records/`` is refused, with and without an
-    edit of the content (a rename with a small edit is still detected as a
-    rename), while a records edit, a ledger edit and a move inside the
-    records pass.
+    The tool also lists the old path of the move. Reference: real git in a
+    temporary repository, with the default rename detection of git. A
+    ``git mv`` of a file out of ``lpcstudy/``, ``seeds/`` or ``tools/`` into
+    ``docs/agent/records/`` is refused, with and without an edit of the
+    content. Git still detects a rename with a small edit as a rename. A
+    records edit, a ledger edit and a move inside the records pass.
     """
     root = tmp_path / "repo"
     git = git_repo(root)
@@ -1981,7 +2038,7 @@ def test_renames_out_of_code_are_refused_with_real_git(tmp_path) -> None:
             git("add", "-A")
             git("commit", "-q", "-m", "move")
             head = git("rev-parse", "HEAD")
-            # git's own rename detection sees one rename ...
+            # The rename detection of git sees one rename ...
             assert git("diff", "--name-status", f"{base}..{head}").startswith(
                 "R"
             )
@@ -2010,10 +2067,10 @@ def test_renames_out_of_code_are_refused_with_real_git(tmp_path) -> None:
 
 
 def test_path_that_is_not_utf8_is_a_reported_refusal(tmp_path) -> None:
-    """A changed path of invalid UTF-8 gives ``ToolError``, not a traceback (V6).
+    """Make sure that a path that is not UTF-8 gives ``ToolError``.
 
-    Reference: real git; the file name holds the byte 0xff, written through a
-    bytes path.
+    It must not give a traceback. Reference: real git. The file name holds
+    the byte 0xff, written through a bytes path.
     """
     root = tmp_path / "repo"
     git = git_repo(root)
@@ -2033,10 +2090,11 @@ def test_path_that_is_not_utf8_is_a_reported_refusal(tmp_path) -> None:
 def test_dotdot_paths_and_trailing_newline_commits_are_refused(
     monkeypatch,
 ) -> None:
-    """A ``..`` component is refused and a commit needs a full match (V7).
+    """Make sure that a ``..`` component is refused.
 
-    The helper is stubbed to print a path that real git never prints, so the
-    guard is tested on its own.
+    A commit also needs a full match, with no trailing newline. The helper
+    stub prints a path that real git never prints, so the test checks the
+    guard alone.
     """
     monkeypatch.setattr(
         fb,
@@ -2050,7 +2108,7 @@ def test_dotdot_paths_and_trailing_newline_commits_are_refused(
     assert not fb.FULL_COMMIT.fullmatch("a" * 40 + "\n")
 
 
-# --- WU-0020.8 fix round 1 (R1 to R10 of the review of the sealed document) --
+# Tests of the corrections after the review of the sealed document.
 DECISIONS = ROOT / "docs/agent/records/decisions.md"
 DEFECTS = ROOT / "docs/agent/records/defects.md"
 LM_REPORT = ROOT / "docs/study/lm_doubling_dev0_report_v3.md"
@@ -2064,13 +2122,13 @@ def line_of(text: str, start: str) -> str:
 def test_q_n_row_shows_both_readings_and_labels_the_stored_word(
     tmp_path,
 ) -> None:
-    """R1: the overall Q-N row has both stored readings per system.
+    """Make sure that the overall Q-N row has both stored readings by system.
 
-    Planted (not computed): the logit reading is "reduces" on lorenz63 and
-    "substantial" on rossler, and the indicator reading is "substantial" on
-    lorenz63 and "reduces" on rossler; the stored per-system words of
+    Planted, not computed: the logit reading is "reduces" on lorenz63 and
+    "substantial" on rossler. The indicator reading is "substantial" on
+    lorenz63 and "reduces" on rossler. The stored words of each system in
     ``verdicts.Q-N`` are planted as "reduces". Reference: the planted leaves
-    and the v3 text, which says Q-N is read separately for its two parts.
+    and the v3 text, which reads the two parts of Q-N separately.
     """
     results = make_results()
     logit, indicator = CONSTANTS["qn_parts"][:2]
@@ -2112,10 +2170,10 @@ def test_q_n_row_shows_both_readings_and_labels_the_stored_word(
 
 
 def test_is_word_key_equals_the_compare_runs_rule() -> None:
-    """The verdict-word key rule is the one of ``tools/compare_runs.py``.
+    """Make sure that the verdict-word key rule equals that of compare_runs.
 
-    Reference: ``compare_runs.is_verdict_str`` on keys typed here, both the
-    ones that count and ones that look alike.
+    Reference: ``compare_runs.is_verdict_str`` in ``tools/compare_runs.py``,
+    on keys typed here. Some keys count, and some only look alike.
     """
     spec = importlib.util.spec_from_file_location(
         "compare_runs_ref", ROOT / "tools" / "compare_runs.py"
@@ -2133,16 +2191,16 @@ def test_is_word_key_equals_the_compare_runs_rule() -> None:
 
 
 def test_cross_check_lists_every_differing_verdict_word(tmp_path) -> None:
-    """R2: a table of the stored words that differ, in the stated order.
+    """Make sure that a table lists each differing stored word in order.
 
-    Planted: overall H2c, a primary by-system word (H2a rossler) and a
-    secondary one (H1a chua) differ; lorenz63 has a primary part word (H3c),
-    a clip-sensitivity word (generic key ``verdict_2L``) that differ;
-    chua has a word that exists in the cross-check only and an H2d word.
-    Expected order, typed by hand from the rule "overall first, primary
+    Planted differences: overall H2c, a primary word of one system (H2a
+    rossler) and a secondary one (H1a chua). On lorenz63, a primary part
+    word (H3c) and a clip-sensitivity word (generic key ``verdict_2L``)
+    differ. Chua has a word only in the cross-check, and an H2d word. The
+    expected order is typed by hand from the rule "overall first, primary
     hypotheses first; then each system, primary parts first, then the rest".
-    Words equal in the two files must not be listed. The words are shown as
-    stored (the intervals contradict some of them on purpose).
+    Words that are equal in the two files must not be listed. The words are
+    shown as stored. The intervals contradict some of them on purpose.
     """
     official, cross = make_results(), make_results(backend="gpu")
     h3c = CONSTANTS["primary_parts"][5]["verdict"]
@@ -2200,7 +2258,7 @@ def test_cross_check_lists_every_differing_verdict_word(tmp_path) -> None:
 
 
 def test_no_differing_word_is_said_plainly(fast) -> None:
-    """With identical words in both files the document says none differs."""
+    """Make sure that with equal words the document says that none differs."""
     text = doc_of(fast)
     assert "No overall stored verdict word differs." in text
     assert "No stored verdict word of a system differs." in text
@@ -2208,11 +2266,11 @@ def test_no_differing_word_is_said_plainly(fast) -> None:
 
 
 def test_decision_sentence_is_quoted_from_decisions_md() -> None:
-    """The DEC-0028 item 4 sentence is the one in the decision record.
+    """Make sure that the TD sentence is the one in the decision record.
 
-    Reference: ``docs/agent/records/decisions.md``, DEC-0028 item 4: "What a
-    TD pass does not mean. It does not reproduce verdicts or the gate
-    outcome."
+    Reference: DEC-0028 (reproducibility tolerance), item 4, in
+    docs/agent/records/decisions.md: "What a TD pass does not mean. It does
+    not reproduce verdicts or the gate outcome."
     """
     record = DECISIONS.read_text()
     start = record.index("## DEC-0028")
@@ -2228,11 +2286,15 @@ def test_decision_sentence_is_quoted_from_decisions_md() -> None:
 
 
 def test_cross_check_sentences_follow_the_tokens(tmp_path) -> None:
-    """R3: one sentence per condition, each as stored; no fixed disjunction.
+    """Make sure that each condition gets one sentence, as stored.
 
-    Conditions: (a) the failing-part token "0" or not, (b) the differing
-    count (a number, "none listed" or "not available"), (c) the GPU gate of
-    each system. Reference: the planted tokens of ``make_td`` and the planted
+    No sentence is a fixed disjunction. The conditions are:
+
+    * the failing-part token is "0" or not,
+    * the differing count is a number, "none listed" or "not available",
+    * the GPU gate of each system.
+
+    Reference: the planted tokens of ``make_td`` and the planted
     ``gate_pass`` flags.
     """
     fast_text = doc_of(fast_build(tmp_path / "ok"))
@@ -2269,11 +2331,13 @@ def test_cross_check_sentences_follow_the_tokens(tmp_path) -> None:
 
 
 def test_lm_limitation_states_the_corrected_count() -> None:
-    """R4: the DEF-0027 limitation reads as RESULTS.md and the record do.
+    """Make sure that the iteration-budget limitation agrees with the record.
 
-    Reference: the DEF-0027 correction of 2026-10-18 in ``defects.md`` and
-    ``docs/study/lm_doubling_dev0_report_v3.md``: N 5 / X 6 / U 7; the LM-row
-    flag (class N) is yes for 5 of 18 parts and no for 13.
+    The limitation is DEF-0027 (15 Levenberg-Marquardt iterations leave a
+    large iterative error) in docs/agent/records/defects.md. Reference: its
+    correction of 2026-10-18 and ``docs/study/lm_doubling_dev0_report_v3.md``.
+    The class counts are N 5, X 6 and U 7. The LM-row flag (class N) is yes
+    for 5 of 18 parts and no for 13. RESULTS.md says the same.
     """
     defects, report = DEFECTS.read_text(), LM_REPORT.read_text()
     assert "total N 5 / X 6 / U 7" in defects
@@ -2293,7 +2357,10 @@ def test_lm_limitation_states_the_corrected_count() -> None:
 
 
 def test_lm_limitation_and_pointer_are_in_the_document(fast) -> None:
-    """R4: the limitation and the pointer are in §10 and under the primary table."""
+    """Make sure that the limitation and its pointer are in the document.
+
+    They are in section 10 and under the primary table.
+    """
     text = doc_of(fast)
     pointer = CONSTANTS["constants"]["lm_report_pointer"]["text"]
     limits = text.split("## 10.")[1].split("## 11.")[0]
@@ -2303,8 +2370,8 @@ def test_lm_limitation_and_pointer_are_in_the_document(fast) -> None:
     assert len([x for x in text.split("\n") if "LM iteration" in x]) == 18
 
 
-# Typed from the Handling section of the real RESULTS.md (table of result
-# counts of one system), not built from the constants.
+# Typed from the Handling section of the real RESULTS.md (the table of the
+# result counts of one system). Not built from the constants.
 RESULT_COUNT_LEAVES = [
     "H1b/CP/n_floored",
     "H2a/n_excluded_states",
@@ -2318,11 +2385,12 @@ RESULT_COUNT_LEAVES = [
 
 
 def test_handling_section_names_its_scope_and_lists_result_counts(fast) -> None:
-    """R5: the heading sentence is not complete and the counts are traced.
+    """Make sure that the Handling section names its scope and traces counts.
 
-    Planted values: ``100 * system_index + position`` (the first count is 0,
-    100, 200, so a zero is printed). Reference: the typed leaf list above and
-    the planted values.
+    The heading sentence does not claim to be complete. Planted values:
+    ``100 * system_index + position``. The first counts are 0, 100 and 200,
+    so a zero is printed. Reference: the typed leaf list above and the
+    planted values.
     """
     assert [
         i["leaf"] for i in CONSTANTS["result_counts"]
@@ -2342,7 +2410,7 @@ def test_handling_section_names_its_scope_and_lists_result_counts(fast) -> None:
     assert "systems/chua/H1b/CP/n_floored" in paths
 
 
-# Typed from the real results.json (leaf names printed by walking it).
+# Typed from the leaf names of the real results.json, as a walk printed them.
 REPORTED_LEAVES = [
     ("H2a/n_excluded_states", None),
     ("H2a/n_eligible_states", None),
@@ -2363,11 +2431,12 @@ REPORTED_LEAVES = [
 
 
 def test_reported_quantities_table_and_h2c_label(fast) -> None:
-    """R6: reported quantities with no verdict, traced; the H2c label explained.
+    """Make sure that quantities with no verdict are traced and H2c explained.
 
-    Reference: the typed leaf list above; planted values ``7 * system_index +
-    position`` for counts that are not also result counts and ``0.25 + 0.01 * position`` for the others, with
-    the interval [0.125, 0.375 + 0.01 * position].
+    Reference: the typed leaf list above, and planted values. A count that is
+    not also a result count has the value ``7 * system_index + position``.
+    Each other quantity has ``0.25 + 0.01 * position``, with the interval
+    [0.125, 0.375 + 0.01 * position].
     """
     mine = [(q["leaf"], q.get("ci")) for q in CONSTANTS["reported_quantities"]]
     assert mine == REPORTED_LEAVES
@@ -2398,11 +2467,12 @@ def test_reported_quantities_table_and_h2c_label(fast) -> None:
 def test_h2a_bullet_names_failed_parts_and_the_precision_statement(
     tmp_path,
 ) -> None:
-    """R7: which H2a parts failed per system; the v3 precision sentence.
+    """Make sure that the H2a bullet names the failed parts of each system.
 
-    Planted words: lorenz63 fails only H2a(ii) interior, rossler only H2a(i),
-    chua nothing. In a build where chua failed the gate the chua entry carries
-    PROVISIONAL. Reference: the planted words and v3 section 7 (Precision).
+    The bullet also has the v3 precision sentence. Planted words: lorenz63
+    fails only H2a(ii) interior, rossler only H2a(i), and chua nothing. In a
+    build where chua failed the gate, the chua entry has PROVISIONAL.
+    Reference: the planted words and v3, section 7 (Precision).
     """
     official = make_results(gate={"chua": False})
     by_part = {
@@ -2430,7 +2500,7 @@ def test_h2a_bullet_names_failed_parts_and_the_precision_statement(
 
 
 def test_secondary_rows_have_their_own_labelled_block(fast) -> None:
-    """R8: H2c is labelled secondary and H2e has a bullet (and H3a)."""
+    """Make sure that H2c is labeled secondary and H2e and H3a have bullets."""
     text = doc_of(fast)
     primary = text.split("Primary hypotheses, stored overall words:")[1]
     primary = primary.split("Secondary rows (v3 §2;")[0]
@@ -2446,13 +2516,14 @@ def test_secondary_rows_have_their_own_labelled_block(fast) -> None:
 
 
 def test_figure_square_is_named_and_tick_labels_do_not_overlap() -> None:
-    """R9: the caption names the square for both uses; no x labels collide.
+    """Make sure that the caption names the square and x labels do not overlap.
 
-    Reference: the rendered geometry. Two panels of the kind that overlapped
-    in the sealed figure (a range of about 1e-2 and one of about 1e-3, bands
-    at zero) are drawn at the real panel width; the bounding boxes of
-    neighbouring x tick labels must not intersect. The values are planted
-    here, of the same magnitude only.
+    The caption names the square for both of its uses. Reference: the
+    rendered geometry. Two panels of the kind that overlapped in the sealed
+    figure are drawn at the real panel width. One has a range of about 1e-2,
+    one about 1e-3, with bands at zero. The bounding boxes of adjacent x
+    tick labels must not intersect. The planted values have only the same
+    magnitude as the real values.
     """
     caption = CONSTANTS["constants"]["caption_F2"]["text"]
     assert (
@@ -2508,11 +2579,12 @@ def test_figure_square_is_named_and_tick_labels_do_not_overlap() -> None:
 
 
 def test_hw_ratio_column_is_explained() -> None:
-    """R10: the hw ratio is GPU half-width over CPU half-width.
+    """Make sure that the document explains the hw ratio column.
 
-    Reference: ``tools/compare_runs.py``: ``hw0`` is the half-width of the
-    reference (first) interval, ``hw1`` of the new one, and the printed
-    column is ``hw1 / hw0``; the builder binds REF to the official run and
+    The hw ratio is the GPU half-width over the CPU half-width. Reference:
+    ``tools/compare_runs.py``. There ``hw0`` is the half-width of the
+    reference (first) interval, ``hw1`` that of the new one, and the printed
+    column is ``hw1 / hw0``. The builder binds REF to the official run and
     NEW to the cross-check (``bind_td``).
     """
     source = " ".join((ROOT / "tools/compare_runs.py").read_text().split())
@@ -2528,10 +2600,10 @@ def test_hw_ratio_column_is_explained() -> None:
     assert "wider" in note
 
 
-# --- WU-0033: promoted copy --------------------------------------------------
-# Reference: a small preliminary document and its promoted copy, both typed by
-# hand from the label list of the unit plan (docs/agent/records/work/
-# WU-0033-promoted-copy.md); nothing is computed by the code under test.
+# Tests of the promoted copy.
+# Reference: a small preliminary document and its promoted copy, both typed
+# by hand from the label list in docs/agent/records/work/
+# WU-0033-promoted-copy.md. The code under test computes nothing.
 # Tolerance: byte-exact string equality (no numbers are involved).
 PRE_DOC = (
     "**CONFIRMATORY: UNPROMOTED**\n"
@@ -2571,7 +2643,7 @@ PROMOTED_DOC = (
 
 
 def test_promote_text_equals_the_hand_written_copy() -> None:
-    """The promoted text is exactly the hand-written expected text."""
+    """Make sure that the promoted text equals the expected text exactly."""
     assert fb.promote_text(PRE_DOC) == PROMOTED_DOC
     assert fb.verify_label_diff(PRE_DOC, PROMOTED_DOC) == []
 
@@ -2598,27 +2670,30 @@ def test_promote_text_equals_the_hand_written_copy() -> None:
     ],
 )
 def test_any_extra_change_fails_the_label_diff(edit) -> None:
-    """A change outside the label rules is reported as a problem."""
+    """Make sure that a change outside the label rules is a problem."""
     bad = edit(PROMOTED_DOC)
     assert bad != PROMOTED_DOC
     assert fb.verify_label_diff(PRE_DOC, bad) != []
 
 
 def test_promote_refuses_an_unknown_residual_label() -> None:
-    """A label the list does not know makes the promotion fail (no copy)."""
+    """Make sure that an unknown label makes the promotion fail with no copy."""
     text = PRE_DOC.replace("Next sentence.", "The run is unpromoted.")
     with pytest.raises(fb.ToolError, match="residual"):
         fb.promote_text(text)
 
 
 def test_promote_refuses_a_document_without_the_header() -> None:
-    """The three header lines must be there."""
+    """Make sure that promotion refuses a document without the header lines."""
     with pytest.raises(fb.ToolError, match="header"):
         fb.promote_text(PRE_DOC.split("\n", 3)[3])
 
 
 def test_promote_command_leaves_the_input_unchanged(tmp_path: Path) -> None:
-    """The command writes only the new path; the input bytes are unchanged."""
+    """Make sure that the command writes only the new path.
+
+    The input bytes stay unchanged.
+    """
     src = tmp_path / "pre.md"
     src.write_text(PRE_DOC)
     before = src.read_bytes()
@@ -2630,7 +2705,7 @@ def test_promote_command_leaves_the_input_unchanged(tmp_path: Path) -> None:
         "pre.md",
         "promoted.md",
     ]
-    # an existing output and the input itself are refused, nothing is written
+    # An existing output and the input itself are refused. Nothing is written.
     assert fb.main(["promote", "--document", str(src), "--out", str(out)]) == 2
     assert fb.main(["promote", "--document", str(src), "--out", str(src)]) == 2
     assert src.read_bytes() == before and out.read_text() == PROMOTED_DOC
@@ -2639,7 +2714,7 @@ def test_promote_command_leaves_the_input_unchanged(tmp_path: Path) -> None:
 def test_promote_command_prints_the_diff_summary(
     tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
-    """The summary names the deleted header lines and the rule counts."""
+    """Make sure that the summary names the deleted headers and rule counts."""
     src = tmp_path / "pre.md"
     src.write_text(PRE_DOC)
     fb.main(["promote", "--document", str(src), "--out", str(tmp_path / "o.md")])
@@ -2654,14 +2729,15 @@ def test_promote_command_prints_the_diff_summary(
 def test_promote_command_fails_and_leaves_no_file_on_an_extra_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R1: the command's own check catches a change the rules do not allow.
+    """Make sure that the command check finds a change the rules do not allow.
 
-    The substitution is patched to change one digit as well; the check on the
-    bytes read back must fail (exit 1) and the output must be deleted.
+    A patch makes the substitution also change one digit. The check on the
+    bytes read back must fail (exit 1), and the output must be deleted.
     """
     real = fb.promote_lines
 
     def tampered(text: str, *stems):
+        """Run the real substitution, then change one digit as well."""
         lines, counts = real(text, *stems)
         return [ln.replace("0.2437", "0.2438") for ln in lines], counts
 
@@ -2675,6 +2751,7 @@ def test_promote_command_fails_and_leaves_no_file_on_an_extra_change(
 
 
 def _promote_refused(tmp_path: Path, text: str, code: int) -> None:
+    """Make sure that the promote command refuses with ``code``."""
     src = tmp_path / "pre.md"
     src.write_text(text)
     out = tmp_path / "o.md"
@@ -2686,7 +2763,11 @@ def _promote_refused(tmp_path: Path, text: str, code: int) -> None:
 
 
 def test_promote_command_refusals_write_nothing(tmp_path: Path) -> None:
-    """R4: header, unmatched-rule and residual-label refusals (exit 2)."""
+    """Make sure that each refusal exits 2 and writes nothing.
+
+    The refusals are: no header, a rule that matches nothing, and a residual
+    label.
+    """
     _promote_refused(tmp_path, PRE_DOC.split("\n", 3)[3], 2)  # no header
     _promote_refused(
         tmp_path,
@@ -2699,7 +2780,7 @@ def test_promote_command_refusals_write_nothing(tmp_path: Path) -> None:
 
 
 def test_promote_refuses_a_dangling_symlink_output(tmp_path: Path) -> None:
-    """R5: the output is opened exclusively; a link is never followed."""
+    """Make sure that the output opens exclusively and never follows a link."""
     src = tmp_path / "pre.md"
     src.write_text(PRE_DOC)
     target = tmp_path / "elsewhere.md"
@@ -2709,12 +2790,14 @@ def test_promote_refuses_a_dangling_symlink_output(tmp_path: Path) -> None:
     assert not target.exists()
 
 
-# --- WU-0034: promoted figures and pointers ---------------------------------
-# References: (1) the committed-style PNGs themselves: the figures of the
-# preliminary build are the originals; (2) hand-typed expected texts for the
-# two pointer edits; (3) a pixel comparison done here with numpy on arrays read
-# by matplotlib's imread, with its own band rule (rows of the first two runs of
-# ink rows = the two title lines). Tolerance for pixels: zero (exact equality).
+# Tests of the promoted figures and pointers.
+# References:
+# * The PNG files of the preliminary build. They are the originals.
+# * Expected texts for the two pointer edits, typed by hand.
+# * A pixel comparison here with NumPy, on arrays that matplotlib imread
+#   reads. It has its own band rule: the first two runs of rows with ink are
+#   the two title lines.
+# Tolerance for pixels: zero (exact equality).
 FIG_PRE = (
     PRE_DOC
     + "\n![F1](doc.figures/F1_primary.png)\n\n"
@@ -2736,10 +2819,10 @@ FIG_PROMOTED = (
 
 
 def test_pointer_edits_equal_the_hand_written_copy() -> None:
-    """The figure link and the appendix C sentence are rewritten exactly."""
+    """Make sure that the figure link and appendix C sentence change exactly."""
     assert fb.promote_text(FIG_PRE, "doc", "out") == FIG_PROMOTED
     assert fb.verify_label_diff(FIG_PRE, FIG_PROMOTED, "doc", "out") == []
-    # an extra change, or a pointer left behind, is a problem
+    # An extra change, or a pointer left behind, is a problem.
     assert fb.verify_label_diff(
         FIG_PRE, FIG_PROMOTED.replace("out.figures", "other.figures"), "doc", "out"
     )
@@ -2754,7 +2837,7 @@ def test_pointer_edits_equal_the_hand_written_copy() -> None:
 
 @pytest.fixture(scope="module")
 def conf_built(tmp_path_factory):
-    """A confirmatory build with the real figures (original title)."""
+    """Make a confirmatory build with the real figures (original title)."""
     tmp = tmp_path_factory.mktemp("confbuilt")
     mp = pytest.MonkeyPatch()
     mp.setattr(fb, "git_freeze_commit", lambda root: "c" * 40)
@@ -2770,25 +2853,26 @@ def conf_built(tmp_path_factory):
 
 
 def _hashes(out: Path) -> dict:
+    """Map each file of a build to its SHA-256."""
     files = [p for p in sorted(out.rglob("*")) if p.is_file()]
     return {str(p): fb.sha256_of(p) for p in files}
 
 
 def _title_rows(image) -> int:
-    """Own band rule: end row of the second run of rows that have ink."""
+    """Return the end row of the second run of rows with ink (title band)."""
     import numpy as np
 
     ink = ~(image[..., :3] == 1.0).all(axis=-1).all(axis=-1)
     edges = np.flatnonzero(np.diff(np.concatenate(([0], ink.astype(int), [0]))))
-    return int(edges[3])  # stop of the second run
+    return int(edges[3])  # end of the second run
 
 
 def test_original_title_reproduces_the_committed_png_bytes(conf_built) -> None:
-    """(i) Re-rendering with the original title gives the same PNG bytes.
+    """Make sure that a render with the original title gives the same PNG.
 
-    The committed figures were written by the build; ``load_sources`` and a
-    Builder with no title override draw them again, and the bytes are equal,
-    so the title is the only thing a promoted figure can change.
+    The build wrote the committed figures. ``load_sources`` and a Builder
+    with no title override draw them again, and the bytes are equal. Thus
+    the title is the only thing that a promoted figure can change.
     """
     _, constants, sources = fb.load_sources(conf_built, "doc", {})
     with pytest.MonkeyPatch.context() as mp:
@@ -2809,7 +2893,11 @@ def test_original_title_reproduces_the_committed_png_bytes(conf_built) -> None:
 def test_promote_figures_differ_only_in_the_title_band(
     conf_built, tmp_path
 ) -> None:
-    """(ii), (iii), (v): pixels, words and untouched sources."""
+    """Make sure that promoted figures differ only in the title band.
+
+    The test checks the pixels, the words, and that the sources stay
+    unchanged.
+    """
     import numpy as np
     from matplotlib import image as mpimg
     from PIL import Image
@@ -2817,7 +2905,7 @@ def test_promote_figures_differ_only_in_the_title_band(
     before = _hashes(conf_built)
     out = tmp_path / "report.md"
     assert fb.main(["promote", "--document", str(conf_built / "doc.md"), "--out", str(out)]) == 0
-    assert _hashes(conf_built) == before  # (v) nothing of the build changed
+    assert _hashes(conf_built) == before  # no file of the build changed
     figures = tmp_path / "report.figures"
     assert sorted(p.name for p in figures.iterdir()) == [
         f"{s}.png" for s in fb.FIGURE_FILES
@@ -2842,13 +2930,14 @@ def test_promote_figures_differ_only_in_the_title_band(
 
 
 def test_promoted_figure_texts_hold_no_pre_promotion_word(conf_built) -> None:
-    """(iii): every text object of the promoted figures, and the title."""
+    """Make sure that no figure text or title has a pre-promotion word."""
     banned = re.compile(r"unpromoted|preliminary|confirmatory", re.I)
     assert not banned.search(fb.promoted_title("CONF-1"))
     seen: list[str] = []
     real = fb.save_figure
 
     def spy(fig, path):
+        """Record each text of a figure, then save it."""
         from matplotlib.text import Text
 
         seen.extend(t.get_text() for t in fig.findobj(Text))
@@ -2879,11 +2968,12 @@ def test_promoted_figure_texts_hold_no_pre_promotion_word(conf_built) -> None:
 def test_promote_fails_closed_on_a_figure_problem(
     conf_built, tmp_path, monkeypatch, how
 ) -> None:
-    """(iv): no promoted file and no figures directory are left behind."""
+    """Make sure that a figure problem leaves no promoted file or directory."""
     real = fb.draw_panels
     if how == "raise":
 
         def bad_draw(*a, **k):
+            """Raise a render failure."""
             raise RuntimeError("render failure")
 
         monkeypatch.setattr(fb, "draw_panels", bad_draw)
@@ -2892,6 +2982,7 @@ def test_promote_fails_closed_on_a_figure_problem(
     else:
 
         def moved(*a, **k):
+            """Draw the real panels, then move the first panel."""
             fig = real(*a, **k)
             fig.axes[0].set_xlim(-5, 5)  # changes pixels outside the title
             return fig
@@ -2903,7 +2994,7 @@ def test_promote_fails_closed_on_a_figure_problem(
     if how == "raise":
         with pytest.raises(RuntimeError):
             fb.main(argv)
-    else:  # a banned word and a moved panel are failed checks (exit 1)
+    else:  # a banned word and a moved panel fail the checks (exit 1)
         assert fb.main(argv) == 1
     assert list(tmp_path.iterdir()) == []  # nothing left behind
     assert _hashes(conf_built) == before
@@ -2912,9 +3003,10 @@ def test_promote_fails_closed_on_a_figure_problem(
 def test_promote_leaves_nothing_when_the_final_move_fails(
     conf_built, tmp_path, monkeypatch
 ) -> None:
-    """R2: a move that fails midway leaves no copy and no partial folder."""
+    """Make sure that a failed final move leaves no copy or partial folder."""
 
     def half_move(src: str, dst: str) -> None:
+        """Leave a partial folder, then fail like a full disk."""
         Path(dst).mkdir()
         (Path(dst) / "F1_primary.png").write_bytes(b"partial")
         raise OSError("disk full")
@@ -2931,14 +3023,14 @@ def test_promote_leaves_nothing_when_the_final_move_fails(
 
 
 def test_promote_reads_the_pointer_edits_from_its_own_table() -> None:
-    """R4: the check table holds the two pointer sentences as literals."""
+    """Make sure that the check table holds the pointer sentences literally."""
     old, new = fb.allowed_edits("doc", "out")[-1]
     assert old != fb.trace_sentence_old("zzz") and "doc.trace.csv" in old
     assert new == fb.TRACE_SENTENCE_NEW and not re.search(r"\d", new)
 
 
 def test_promote_needs_the_sources_file_for_the_figures(tmp_path) -> None:
-    """A document with image links and no sources file is refused (exit 2)."""
+    """Make sure that image links with no sources file are refused (exit 2)."""
     src = tmp_path / "doc.md"
     src.write_text(FIG_PRE)
     out = tmp_path / "out.md"
@@ -2948,12 +3040,13 @@ def test_promote_needs_the_sources_file_for_the_figures(tmp_path) -> None:
     assert "(doc.figures/F1_primary.png)" in out.read_text()
 
 
-# --- WU-0025.1: appendix A from several development runs and extension runs ---
-# References. Every expected string below is typed from the values planted by
-# ``make_dev`` and ``make_ext`` (hand-chosen numbers and words), never read
-# back from the tool. Every comparison is exact, so no tolerance is involved.
-# Two regression guards (named ``test_regression_*``) compare the new tool
-# with older code: the base commit's tool and the committed promoted copy.
+# Tests of appendix A, built from several development and extension runs.
+# References: each expected string below is typed from the values that
+# ``make_dev`` and ``make_ext`` plant (numbers and words chosen by hand). No
+# expected string is read back from the tool. Each comparison is exact, so
+# there is no tolerance. Two regression guards (``test_regression_*``)
+# compare the tool with older output: the tool at the base commit and the
+# committed promoted copy.
 BASE_COMMIT = "a3b0b65"
 APP_LABEL = "Development context: not a hypothesis test."
 APP_WORDS = "development seeds, exploratory, not confirmatory"
@@ -2967,11 +3060,11 @@ WORDS = ["pass", "fail", "inconclusive"]
 
 
 def make_dev(seed: str, shift: int, gate: dict | None = None) -> dict:
-    """A development run of the three v3 systems with planted, distinct values.
+    """Make a development run of the three v3 systems with planted values.
 
-    Seed ``DEV-k`` has shift k. Verdict words rotate with k, ``lambda_max`` of
-    system n is ``0.5 + 0.1 n + 0.01 k`` and the CP median VPT is
-    ``2 + n + 0.25 k``.
+    Each value is distinct. Seed ``DEV-k`` has shift k. Verdict words rotate
+    with k. The ``lambda_max`` of system n is ``0.5 + 0.1 n + 0.01 k``. The
+    median valid prediction time (VPT) of CP is ``2 + n + 0.25 k``.
     """
     out = make_results(gate=gate)
     out["provenance"].update(
@@ -3001,10 +3094,10 @@ def make_dev(seed: str, shift: int, gate: dict | None = None) -> dict:
 def make_ext(
     system: str, shift: int = 0, flags: dict | None = None
 ) -> dict:
-    """An extension run (one system outside v3) with planted values.
+    """Make an extension run (one system outside v3) with planted values.
 
-    ``flags`` overrides stored gate flags, for example ``{"V7": False}``
-    (gate_pass is then written False as well). The stored overall word is
+    ``flags`` overrides stored gate flags, for example ``{"V7": False}``.
+    Then gate_pass is also written as False. The stored overall word is
     "per-system only", as the real runs store it.
     """
     out = make_results()
@@ -3041,10 +3134,10 @@ def app_args(
     ext: dict | None = None,
     **extra,
 ) -> Namespace:
-    """Arguments of ``render`` with several development and extension runs.
+    """Make the arguments of ``render`` for development and extension runs.
 
-    ``dev`` maps a seed id to its results, ``ext`` maps a name to its results;
-    the order of the dicts is the order on the command line.
+    ``dev`` maps a seed ID to its results. ``ext`` maps a name to its
+    results. The order of the dicts is the order on the command line.
     """
     dev = {"DEV-1": make_dev("DEV-1", 1)} if dev is None else dev
     ext = {} if ext is None else ext
@@ -3060,7 +3153,10 @@ def app_args(
 
 
 def app_runs(provisional: bool = True) -> tuple[dict, dict]:
-    """The ensemble DEV-1, DEV-3, DEV-4 (chua of DEV-3 fails V7) and two ext runs."""
+    """Return the DEV-1, DEV-3 and DEV-4 runs and two extension runs.
+
+    Chua of DEV-3 fails gate check V7.
+    """
     dev = {
         "DEV-1": make_dev("DEV-1", 1),
         "DEV-3": make_dev("DEV-3", 3),
@@ -3078,20 +3174,21 @@ def app_runs(provisional: bool = True) -> tuple[dict, dict]:
 
 @pytest.fixture(scope="module")
 def appendix(tmp_path_factory):
-    """One build with the ensemble and two extension runs (stub figures)."""
+    """Build once with the ensemble and two extension runs (stub figures)."""
     tmp = tmp_path_factory.mktemp("appendix")
     dev, ext = app_runs()
     return tmp, fast_build_args(app_args(tmp, dev, ext))
 
 
 def fast_build_args(args: Namespace) -> Path:
+    """Render with stub figures and return the output directory."""
     with stub_figures():
         assert fb.render(args) == 0
     return Path(args.out)
 
 
 def appendix_lines(out: Path) -> list[str]:
-    """The lines of the document from the heading of appendix A to B."""
+    """Return the document lines from the heading of appendix A to B."""
     lines = doc_of(out).split("\n")
     start = next(k for k, x in enumerate(lines) if x.startswith("## A."))
     end = next(k for k, x in enumerate(lines) if x.startswith("## B."))
@@ -3099,7 +3196,7 @@ def appendix_lines(out: Path) -> list[str]:
 
 
 def row_line(out: Path, source: str, path: str) -> str:
-    """The document line of the first trace row of a source and path."""
+    """Return the document line of the first trace row of a source and path."""
     lines = doc_of(out).split("\n")
     row = next(
         r for r in trace_of(out) if r["source"] == source and r["path"] == path
@@ -3108,10 +3205,10 @@ def row_line(out: Path, source: str, path: str) -> str:
 
 
 def test_arguments_repeat_and_order_does_not_matter(tmp_path) -> None:
-    """The command line takes ``--development`` and ``--extension`` repeatedly.
+    """Make sure that ``--development`` and ``--extension`` can repeat.
 
-    Reference: the command-line parser itself plus byte equality of two
-    builds whose arguments are in opposite orders (E-6).
+    Their order has no effect. Reference: the command-line parser, plus byte
+    equality of two builds whose arguments are in opposite orders.
     """
     dev, ext = app_runs()
     first = app_args(tmp_path / "a", dev, ext)
@@ -3128,7 +3225,7 @@ def test_arguments_repeat_and_order_does_not_matter(tmp_path) -> None:
     one = json.loads((outs[0] / "doc.sources.json").read_text())
     two = json.loads((outs[1] / "doc.sources.json").read_text())
     assert one["meta"] == two["meta"]
-    # the compare_runs text names the two build directories, so it differs
+    # The compare_runs text names the two build directories, so it differs.
     for key in one["sha256"]:
         if key != "td":
             assert one["sha256"][key] == two["sha256"][key], key
@@ -3140,7 +3237,7 @@ def test_arguments_repeat_and_order_does_not_matter(tmp_path) -> None:
         "ext:hyper_zeta",
         "ext:lorenz63_r166",
     }
-    # the command line itself
+    # The command line.
     argv = ["render", "--official", first.official, "--crosscheck",
             first.crosscheck, "--td", first.td, "--out",
             str(tmp_path / "cli"), "--stem", "doc"]
@@ -3153,11 +3250,14 @@ def test_arguments_repeat_and_order_does_not_matter(tmp_path) -> None:
 
 
 def test_appendix_shows_the_planted_values_side_by_side(appendix) -> None:
-    """Gate flags, lambda_max, VPT and verdict words are the planted ones (E-2)."""
+    """Make sure that the appendix shows the planted values side by side.
+
+    The values are the gate flags, lambda_max, VPT and verdict words.
+    """
     _, out = appendix
     lines = appendix_lines(out)
     text = "\n".join(lines)
-    # system-major order: the three seeds of a system are adjacent rows
+    # System-major order: the three seeds of a system are adjacent rows.
     for n, system in enumerate(SYSTEMS):
         found = [
             k for k, x in enumerate(lines)
@@ -3182,7 +3282,7 @@ def test_appendix_shows_the_planted_values_side_by_side(appendix) -> None:
                 )
                 word = WORDS[(shift + n + k) % 3]
                 assert f"| {system}" in v and f"| {word}" in v
-    # the stored flags, as yes and no
+    # The stored flags, as yes and no.
     chua = row_line(out, "dev:DEV-3", "systems/chua/validation/gate/V7")
     cells = [c.strip() for c in chua.strip().strip("|").split("|")]
     assert "PROVISIONAL" in cells[0] and cells[7:9] == ["no", "no"]  # V7, gate_pass
@@ -3193,7 +3293,7 @@ def test_appendix_shows_the_planted_values_side_by_side(appendix) -> None:
     assert f"{0.07 + 0.01 * 1:.4g}" in row_line(
         out, "ext:lorenz63_r166", "systems/lorenz63_r166/context/lambda_max"
     )
-    # the 18 primary parts per seed: estimate and interval as planted
+    # The 18 primary parts of each seed: estimate and interval as planted.
     for seed, shift in (("DEV-1", 1), ("DEV-3", 3), ("DEV-4", 4)):
         for n, system in enumerate(SYSTEMS):
             est = row_line(
@@ -3205,7 +3305,7 @@ def test_appendix_shows_the_planted_values_side_by_side(appendix) -> None:
 
 
 def test_labels_head_every_appendix_table(appendix) -> None:
-    """Every table is preceded by the development label naming the seeds (E-7)."""
+    """Make sure that the development label with the seeds heads each table."""
     _, out = appendix
     lines = appendix_lines(out)
     in_ext = False
@@ -3229,7 +3329,7 @@ def test_labels_head_every_appendix_table(appendix) -> None:
 
 
 def test_no_overall_verdict_and_no_aggregate(appendix) -> None:
-    """The stored overall word is never quoted, and nothing is pooled (E-8)."""
+    """Make sure that the overall word is never quoted and nothing is pooled."""
     _, out = appendix
     rows = trace_of(out)
     app = [r for r in rows if r["source"].startswith(("dev:", "ext:"))]
@@ -3240,13 +3340,13 @@ def test_no_overall_verdict_and_no_aggregate(appendix) -> None:
     lines = appendix_lines(out)
     assert any(PER_SYSTEM in x for x in lines)  # the label, from the tool
     for line in lines:
-        if line.startswith("|"):  # a table row holds stored values only
+        if line.startswith("|"):  # a table row holds only stored values
             for word in ("mean", "average", "pooled", "overall"):
                 assert word not in line, line
 
 
 def test_provisional_marks_follow_the_stored_flags(appendix) -> None:
-    """A failed stored gate marks every line of that run and system (E-9)."""
+    """Make sure that a failed stored gate marks each line of its system."""
     _, out = appendix
     rows = trace_of(out)
     lines = doc_of(out).split("\n")
@@ -3277,7 +3377,10 @@ def test_provisional_marks_follow_the_stored_flags(appendix) -> None:
 
 
 def test_all_flags_true_but_gate_pass_false_is_shown_as_stored(tmp_path) -> None:
-    """The tool reads gate_pass and does not recompute it from V1 to V7 (E-3)."""
+    """Make sure that the tool reads gate_pass and does not compute it.
+
+    The tool does not compute gate_pass from the gate checks V1 to V7.
+    """
     ext = make_ext("odd_sys")
     ext["systems"]["odd_sys"]["validation"]["gate"]["gate_pass"] = False
     out = fast_build_args(app_args(tmp_path, {}, {"odd": ext}))
@@ -3288,13 +3391,13 @@ def test_all_flags_true_but_gate_pass_false_is_shown_as_stored(tmp_path) -> None
     assert "PROVISIONAL" in cells[0] and cells[2:8] == ["yes"] * 6
     assert cells[8] == "no"
     assert "odd_sys (seed DEV-3: gate_pass not true)" in doc_of(out)
-    # a word that disagrees with its estimate is copied as stored
+    # A word that disagrees with its estimate is copied as stored.
     word = row_line(out, "ext:odd_sys", "verdicts/H2a/by_system/odd_sys")
     assert f"| {WORDS[(0 + 5) % 3]}" in word  # H2a is identifier index 5
 
 
 def test_equal_hash_under_another_name_is_refused(appendix) -> None:
-    """``make_meta`` refuses an appendix file with the hash of another (E-5)."""
+    """Make sure that ``make_meta`` refuses a file with the hash of another."""
     _, out = appendix
     record = json.loads((out / "doc.sources.json").read_text())
     shas = dict(record["sha256"])
@@ -3306,10 +3409,10 @@ def test_equal_hash_under_another_name_is_refused(appendix) -> None:
 
 
 def test_new_code_does_not_recompute_anything() -> None:
-    """The appendix code reads and formats; it has no statistic or verdict (E-3).
+    """Make sure that the appendix code computes no statistic or verdict.
 
-    Reference: a scan of the source text of the new functions for the tokens
-    of a computation.
+    The code only reads and formats. Reference: a scan of the source text of
+    the appendix functions for the tokens of a computation.
     """
     import ast
     import inspect
@@ -3339,7 +3442,10 @@ def test_new_code_does_not_recompute_anything() -> None:
 
 
 def test_new_sources_are_valid_only_in_the_development_section(appendix) -> None:
-    """One planted wrong-source row per new kind fails the row check (E-4)."""
+    """Make sure that a wrong-source row of each new kind fails the check.
+
+    The new kinds are valid only in the development section.
+    """
     _, out = appendix
     rows = trace_of(out)
     lines = doc_of(out).split("\n")
@@ -3364,32 +3470,36 @@ def test_new_sources_are_valid_only_in_the_development_section(appendix) -> None
 
 
 def test_independent_appendix_checks_fail_on_planted_defects(appendix) -> None:
-    """Label, overall verdict, PROVISIONAL and wording are checked on the text (E-7 to E-10)."""
+    """Make sure that the text checks find each planted appendix defect.
+
+    The checks cover the label, the overall verdict, PROVISIONAL and the
+    wording.
+    """
     _, out = appendix
     rows = trace_of(out)
     lines = doc_of(out).split("\n")
     sources = rebuilt(out)
     assert fb.check_appendix(lines, sources, rows) == []
-    # a label line removed
+    # A label line removed.
     k = next(k for k, x in enumerate(lines) if x.startswith(APP_LABEL) and k > 0
              and lines[k + 2].startswith("| System"))
     cut = lines[:k] + ["Some other line."] + lines[k + 1 :]
     assert any("label" in p for p in fb.check_appendix(cut, sources, rows))
-    # the ext words removed from an A.2 label
+    # The extension words removed from an A.2 label.
     k2 = max(k2 for k2, x in enumerate(lines)
              if x.startswith(APP_LABEL) and PER_SYSTEM in x)
     weak = list(lines)
     weak[k2] = weak[k2].replace(PER_SYSTEM, "")
     assert any("label" in p for p in fb.check_appendix(weak, sources, rows))
-    # an overall verdict row
+    # An overall verdict row.
     extra = [dict(r) for r in rows]
     extra.append(dict(extra[-1], source="ext:hyper_zeta", path="verdicts/H2a/verdict",
                       tag="DEVELOPMENT"))
     assert any("overall" in p for p in fb.check_appendix(lines, sources, extra))
-    # a mark blanked
+    # A mark blanked.
     bad = [x.replace(" PROVISIONAL", "") if x.startswith("| chua") else x for x in lines]
     assert any("PROVISIONAL" in p for p in fb.check_appendix(bad, sources, rows))
-    # banned wording inside the development section (all modes)
+    # Banned wording in the development section (all modes).
     k3 = next(k for k, x in enumerate(lines) if x.startswith("### A.1"))
     said = list(lines)
     said[k3 + 2] = said[k3 + 2] + " This shows that the method works."
@@ -3398,7 +3508,7 @@ def test_independent_appendix_checks_fail_on_planted_defects(appendix) -> None:
 
 
 def test_edited_development_file_fails_check(appendix, tmp_path) -> None:
-    """The SHA-256 of every development file is recorded and re-checked (E-2)."""
+    """Make sure that the SHA-256 of each development file is checked again."""
     _, out = appendix
     record = json.loads((out / "doc.sources.json").read_text())
     assert set(record["sha256"]) >= {"dev:DEV-1", "ext:hyper_zeta"}
@@ -3413,7 +3523,11 @@ def test_edited_development_file_fails_check(appendix, tmp_path) -> None:
 
 
 def test_appendix_mode_changes_only_the_development_section(tmp_path) -> None:
-    """Sealed sections and their trace rows are the same with and without (E-11)."""
+    """Make sure that the appendix mode changes only the development section.
+
+    The sealed sections and their trace rows are the same with and without
+    the appendix.
+    """
     dev, ext = app_runs()
     plain = fast_build_args(render_args(tmp_path / "p"))
     full = fast_build_args(app_args(tmp_path / "f", dev, ext))
@@ -3427,7 +3541,7 @@ def test_appendix_mode_changes_only_the_development_section(tmp_path) -> None:
     n = next(k for k, r in enumerate(rows_a) if r["tag"] == "DEVELOPMENT" or k > 0 and rows_a[k]["line"] and int(rows_a[k]["line"]) > a[: a.index("## A. ")].count("\n"))
     assert [dict(r) for r in rows_a[:n]] == [dict(r) for r in rows_b[:n]]
     assert not [r for r in rows_b[:n] if ":" in r["source"]]
-    # the figures of the sealed part are the same bytes
+    # The figures of the sealed part are the same bytes.
     for name in ("F1_primary", "F2_secondary", "F3_crosscheck"):
         assert (plain / "doc.figures" / f"{name}.png").read_bytes() == (
             full / "doc.figures" / f"{name}.png"
@@ -3435,6 +3549,7 @@ def test_appendix_mode_changes_only_the_development_section(tmp_path) -> None:
 
 
 def refused(tmp: Path, match: str, dev=None, ext=None, edit=None) -> None:
+    """Make sure that a render with these runs refuses with ``match``."""
     args = app_args(tmp, dev, ext)
     if edit:
         edit(args)
@@ -3445,7 +3560,7 @@ def refused(tmp: Path, match: str, dev=None, ext=None, edit=None) -> None:
 
 
 def test_refusals(tmp_path) -> None:
-    """Each refusal exits with a ToolError and writes nothing (E-5)."""
+    """Make sure that each refusal exits with a ToolError and writes nothing."""
     dev, ext = app_runs(provisional=False)
     conf = make_results("confirmatory")
     refused(tmp_path / "a", "must be a development run", {**dev, "DEV-9x": conf}, ext)
@@ -3457,7 +3572,7 @@ def test_refusals(tmp_path) -> None:
     other = make_ext("fresh_sys", 1)
     other["provenance"]["complete"] = False
     refused(tmp_path / "d", "is not complete", dev, {**ext, "z": other})
-    # a duplicate: the same SHA-256 under another name, and the same path
+    # A duplicate: the same SHA-256 under another name, and the same path.
     same = make_dev("DEV-1", 1)
     refused(tmp_path / "e", "same seed id", {"DEV-1": dev["DEV-1"], "DEV-1b": same}, ext)
     twin = copy.deepcopy(dev["DEV-3"])
@@ -3465,16 +3580,19 @@ def test_refusals(tmp_path) -> None:
     refused(tmp_path / "f", "same seed id|duplicate", {**dev, "twin": twin}, ext)
 
     def repeat_path(args: Namespace) -> None:
+        """Give the first development run twice."""
         args.development = [args.development[0], args.development[0]]
 
     refused(tmp_path / "g", "duplicate", dev, ext, repeat_path)
 
     def official_again(args: Namespace) -> None:
+        """Give the official run as a development run too."""
         args.development = [*args.development, args.official]
 
     refused(tmp_path / "h", "duplicate|same seed id|must be", dev, ext, official_again)
-    # the same bytes at another path
+    # The same bytes at another path.
     def copy_bytes(args: Namespace) -> None:
+        """Add a copy of a development file at another path."""
         clone = Path(args.development[1]).parent / "clone"
         clone.mkdir()
         shutil.copy(Path(args.development[1]) / "results.json", clone / "results.json")
@@ -3495,12 +3613,12 @@ def test_refusals(tmp_path) -> None:
 
 
 def test_regression_no_new_arguments_equals_the_base_tool(tmp_path) -> None:
-    """Without the new arguments the tool writes what the base tool wrote (R-1).
+    """Make sure that without the new arguments the output equals the base tool.
 
-    This is a regression guard, not correctness evidence: the reference is
+    This is a regression guard, not correctness evidence. The reference is
     the tool at the base commit (``git show``), run on the same inputs with
-    the same stub figures. The document, trace, ``sources.json`` and the
-    figure files must be byte-identical, with no development run and with
+    the same stub figures. The document, trace, ``sources.json`` and figure
+    files must be byte-identical. The test uses no development run, and
     exactly one (the legacy appendix, source name ``dev``).
     """
     shown = subprocess.run(
@@ -3542,8 +3660,9 @@ def test_regression_no_new_arguments_equals_the_base_tool(tmp_path) -> None:
         for rel in files:
             one, two = (outs[0] / rel).read_bytes(), (outs[1] / rel).read_bytes()
             if rel.name == "doc.sources.json":
-                # the two runs sit in different folders: the paths, and the
-                # hash of the compare_runs text that names them, differ
+                # The two runs are in different folders. Thus the paths
+                # differ, and so does the hash of the compare_runs text that
+                # names them.
                 one, two = (
                     json.loads(
                         x.decode().replace(str(tmp_path / f"{name}-{lab}"), "T")
@@ -3557,11 +3676,13 @@ def test_regression_no_new_arguments_equals_the_base_tool(tmp_path) -> None:
 
 
 def test_regression_promoted_copy_equals_the_committed_report() -> None:
-    """``promote_text`` of the committed findings document gives the committed copy (R-4).
+    """Make sure that ``promote_text`` gives the committed promoted copy.
 
-    A regression guard on the text path of ``promote`` (no sealed result is
-    read: the figures are not re-rendered here). Reference: the committed
-    ``promoted/CONF-1/report.md``, whose SHA-256 is in ``promoted/CONF-1.sha256``.
+    The input is the committed findings document. This is a regression guard
+    on the text path of ``promote``. It reads no sealed result, because it
+    does not render the figures again. Reference: the committed
+    ``promoted/CONF-1/report.md``. Its SHA-256 is in
+    ``promoted/CONF-1.sha256``.
     """
     src = ROOT / "docs/agent/notes/2026-10-20-prelim-findings-conf1.md"
     copy_ = ROOT / "promoted/CONF-1/report.md"
@@ -3575,14 +3696,14 @@ def test_regression_promoted_copy_equals_the_committed_report() -> None:
     assert f"{fb.sha256_of(copy_)}  promoted/CONF-1/report.md" in listed
 
 
-# --- WU-0025.1 fix round 1 (R1, R4, R5) and WU-0025.7 (standalone appendix) ---
+# Tests of the appendix text, and of the standalone appendix.
 def test_opening_paragraph_is_true_for_any_host(appendix) -> None:
-    """The opening sentences name no "official result" (review R1).
+    """Make sure that the opening sentences name no "official result".
 
-    The host of the fixture is a development run (DEV-9), so a sentence that
-    compares nothing "with the official result" or says the numbers appear
-    "only here" next to development sections would be false. Reference: the
-    text of the document, read by the test.
+    The host of the fixture is a development run (DEV-9). Thus a sentence
+    that compares nothing "with the official result", or says that the
+    numbers appear "only here" next to development sections, is false.
+    Reference: the text of the document, read by the test.
     """
     _, out = appendix
     lines = appendix_lines(out)
@@ -3594,7 +3715,11 @@ def test_opening_paragraph_is_true_for_any_host(appendix) -> None:
 
 
 def test_part_and_seed_ids_are_checked_from_the_trace(appendix) -> None:
-    """A wrong seed id, or a removed A.2 heading, fails ``check_appendix`` (R4)."""
+    """Make sure that a wrong seed ID or no A.2 heading fails the check.
+
+    The check is ``check_appendix``. It reads the part and seed IDs from the
+    trace.
+    """
     _, out = appendix
     rows = trace_of(out)
     lines = doc_of(out).split("\n")
@@ -3611,13 +3736,14 @@ def test_part_and_seed_ids_are_checked_from_the_trace(appendix) -> None:
     short = list(lines)
     short[dev_lead] = short[dev_lead].replace("DEV-1, DEV-3, DEV-4", "DEV-1, DEV-3")
     assert any("seed ids" in p for p in fb.check_appendix(short, sources, rows))
-    # the A.2 heading removed and the extension words cut from every A.2 lead
+    # The A.2 heading removed, and the extension words cut from each A.2
+    # lead.
     bare = [x for x in lines if not x.startswith("### A.2")]
     bare = [
         x.replace(f"; {EXT_WORDS}; {PER_SYSTEM}", "") if x.startswith(APP_LABEL) else x
         for x in bare
     ]
-    # the rows moved up by one line: shift the trace the same way
+    # The rows moved up by one line: shift the trace the same way.
     cut = next(k for k, x in enumerate(lines) if x.startswith("### A.2"))
     moved = [
         dict(r, line=str(int(r["line"]) - (1 if int(r["line"]) > cut + 1 else 0)))
@@ -3627,7 +3753,7 @@ def test_part_and_seed_ids_are_checked_from_the_trace(appendix) -> None:
 
 
 def test_run_table_names_carry_the_provisional_mark(appendix) -> None:
-    """The mark follows each failing system name in the run table (R5, E-9)."""
+    """Make sure that the mark follows each failing system in the run table."""
     _, out = appendix
     rows = trace_of(out)
     lines = doc_of(out).split("\n")
@@ -3654,7 +3780,7 @@ def test_run_table_names_carry_the_provisional_mark(appendix) -> None:
 
 
 def standalone_args(tmp: Path, dev=None, ext=None, **extra) -> Namespace:
-    """Arguments of ``appendix`` over synthetic runs written under ``tmp``."""
+    """Make the arguments of ``appendix`` for synthetic runs under ``tmp``."""
     if dev is None and ext is None:
         dev, ext = app_runs()
     dev, ext = dev or {}, ext or {}
@@ -3669,6 +3795,7 @@ def standalone_args(tmp: Path, dev=None, ext=None, **extra) -> Namespace:
 
 @pytest.fixture(scope="module")
 def standalone(tmp_path_factory):
+    """Build one standalone appendix and return its directories."""
     tmp = tmp_path_factory.mktemp("standalone")
     args = standalone_args(tmp)
     assert fb.appendix(args) == 0
@@ -3676,7 +3803,7 @@ def standalone(tmp_path_factory):
 
 
 def test_standalone_document_has_no_host_content(standalone) -> None:
-    """The standalone appendix has no findings-document content (S-1)."""
+    """Make sure that the standalone appendix has no findings content."""
     _, out = standalone
     text = (out / "app.md").read_text()
     lines = text.split("\n")
@@ -3700,19 +3827,23 @@ def test_standalone_document_has_no_host_content(standalone) -> None:
     assert set(record["files"]) == {
         "dev:DEV-1", "dev:DEV-3", "dev:DEV-4", "ext:hyper_zeta", "ext:lorenz63_r166"
     }
-    # the A.1 and A.2 text equals the hosted appendix text built from the same runs
+    # The A.1 and A.2 text equals the hosted appendix text from the same runs.
     assert "chua (seed DEV-3: V7)" in text
 
 
 def test_standalone_check_passes_and_fails_on_planted_defects(
     standalone, tmp_path
 ) -> None:
-    """``check`` is detected from sources.json and fails each planted defect (S-2)."""
+    """Make sure that ``check`` passes and fails on each planted defect.
+
+    ``check`` finds the standalone mode from sources.json.
+    """
     _, out = standalone
     assert fb.run_check(out, "app", {}) == 0
     assert fb.main(["check", str(out), "--stem", "app"]) == 0
 
     def edited(name: str, edit) -> int:
+        """Copy the build, edit the appendix and return the check code."""
         copy_dir = tmp_path / name
         shutil.copytree(out, copy_dir)
         path = copy_dir / "app.md"
@@ -3731,13 +3862,13 @@ def test_standalone_check_passes_and_fails_on_planted_defects(
     assert edited("host", lambda t: t.replace(
         "## B. Trace", "## 4. Overall verdicts [PRE-REGISTERED]\n\n## B. Trace", 1)) == 1
     assert edited("number", lambda t: t.replace("Every value", "Every 7 value", 1)) == 1
-    # an edited development file: the hash is re-checked
+    # An edited development file: the hash is checked again.
     record = json.loads((out / "app.sources.json").read_text())
     changed = tmp_path / "results.json"
     changed.write_bytes(Path(record["files"]["ext:hyper_zeta"]).read_bytes() + b" ")
     with pytest.raises(fb.ToolError, match="changed since the build"):
         fb.run_check(out, "app", {"ext:hyper_zeta": str(changed)})
-    # planted rows on the independent text check
+    # Planted rows on the independent text check.
     rows = list(csv.DictReader((out / "app.trace.csv").open(newline="")))
     lines = (out / "app.md").read_text().split("\n")
     sources, _ = fb.load_appendix_sources(out, "app", {})
@@ -3753,7 +3884,10 @@ def test_standalone_check_passes_and_fails_on_planted_defects(
 
 
 def test_standalone_refusals_and_determinism(tmp_path) -> None:
-    """The standalone command shares the refusals and is deterministic (S-3, S-4)."""
+    """Make sure that the standalone command refuses and is deterministic.
+
+    It has the same refusals as the hosted build.
+    """
     dev, ext = app_runs()
     first = standalone_args(tmp_path / "a", dev, ext)
     second = standalone_args(
@@ -3768,7 +3902,7 @@ def test_standalone_refusals_and_determinism(tmp_path) -> None:
     one = json.loads((Path(first.out) / "app.sources.json").read_text())
     two = json.loads((Path(second.out) / "app.sources.json").read_text())
     assert one["meta"] == two["meta"]
-    # one run alone is enough; none is refused
+    # One run alone is enough. No run is refused.
     only = standalone_args(tmp_path / "c", {}, {"x": make_ext("solo_sys")})
     assert fb.appendix(only) == 0
     with pytest.raises(fb.ToolError, match="no --development or --extension"):
@@ -3788,7 +3922,7 @@ def test_standalone_refusals_and_determinism(tmp_path) -> None:
     args = standalone_args(tmp_path / "g", {**dev, "DEV-5": incomplete}, ext)
     with pytest.raises(fb.ToolError, match="is not complete"):
         fb.appendix(args)
-    # the command line
+    # The command line.
     argv = ["appendix", "--out", str(tmp_path / "cli"), "--stem", "app"]
     for path in first.development:
         argv += ["--development", path]

@@ -1,45 +1,50 @@
-"""Reference numbers for the WU-0006 simulation studies, written down before the
-results.
+"""Hold the reference numbers of the simulation studies, fixed in advance.
 
-The slow tests in ``tests/slow`` check how often the study's confidence
-intervals and verdicts are right, by simulation. To judge a simulated count, a
-test needs the value that correct code should give. This module holds those
-values as plain data tables: the expected coverage (the fraction of intervals
-that contain the truth), the expected error rates, and for each a range in which
-the simulated count must fall. They were computed by an independent simulation
-and fixed before any test result was seen (VV.3), so they cannot be tuned to
-make a test pass. The harness module ``wu0006_harness.py`` and the test modules
-read these tables; nothing here runs code. The detailed provenance follows.
+The slow tests in ``tests/slow`` check by simulation how often the
+confidence intervals and verdicts of the study are right. To judge a
+simulated count, a test needs the value that correct code gives. This module
+holds those values as plain data tables: the expected *coverage* (the
+fraction of intervals that contain the truth), the expected error rates,
+and for each a *consistency range* in which the simulated count must fall.
+An independent simulation computed them, and they were fixed before any
+test result was seen. Thus nobody can tune them to make a test pass. The
+harness module ``wu0006_harness.py`` and the test modules read these
+tables. Nothing here runs code. The case names (C1 to C9) and the row names
+are those of the simulation plan,
+docs/agent/records/work/WU-0006-simstudies.md.
 
-Transcribed by script from ``docs/agent/notes/2026-10-11-math-wu0006.md``
-(applied-mathematician, 2026-10-11; reference simulations with an independent
-implementation, scratch seed 20261011, none a DEV or CONF seed).
+A script copied the numbers from the review note
+``docs/agent/notes/2026-10-11-math-wu0006.md`` (2026-10-11). The reference
+simulations use an independent implementation and the scratch seed
+20261011, which is not a DEV or CONF seed.
 ``COVERAGE_REFERENCE[(case, phi)][level]`` is ``(coverage, SE of the reference,
 P(the ROADMAP-bound assertion fails | correct code), (low, high) consistency
 range of the count out of 1000)``; the range is the central 1 - 0.0005 interval
-of ``Bin(1000, p)`` mixed over the reference's own Monte Carlo error.
+of ``Bin(1000, p)``, mixed over the Monte Carlo error of the reference.
 ``A3_REFERENCE[(case, phi)]`` is ``{"pass": (rate, P(fail), range), "fail":
-(...)}`` at the criterion's own level ``A3_LEVEL[case]``. The ranges hold only
-for the generators of ``wu0006_harness``, which follow the note's M3 (a)
-specification.
+(...)}`` at the level ``A3_LEVEL[case]`` of the criterion. The ranges hold
+only for the generators of ``wu0006_harness``, which follow section M3 (a)
+of the review note.
 
-**Correction of 2026-10-11 (WU-0006.4, applied-mathematician; DEF-0022; made
-AFTER test run 2 showed the failure, VV.3).** The C7 ``"pass"`` entries were
-wrong: the reference took P(pass) at the edge to be the one-sided miss P(0.1 >
-hi), but H2a(ii-b) passes only if the interval lies inside the open band (-0.1,
-0.1), i.e. also lo > -0.1. They are recomputed with the production verdict rule
+**Correction of 2026-10-11, made AFTER test run 2 showed the failure.** The
+C7 ``"pass"`` entries were wrong. The reference took P(pass) at the edge to
+be the one-sided miss P(0.1 > hi). But H2a(ii-b) passes only if the
+interval is inside the open band (-0.1, 0.1), that is also lo > -0.1. The
+entries were computed again with the production verdict rule
 on the same design and procedure (reference replications only, no test-run
-count): R_ref = 60 000 per phi (20 000 of seed 20261011 plus 40 000 of seed
+count): R_ref = 60 000 for each phi (20 000 of seed 20261011 plus 40 000 of seed
 20261012, scripts ``c7_extend.py`` and ``c7_verdict_ranges.py`` next to the
 note), same range rule as every other range. The C7 ``"fail"`` entries are
 unchanged: their definition (lo >= 0.1 or hi <= -0.1) matches the reference
-exactly (hi <= -0.1 occurred in 0 of 60 000 replications per phi). No other
-entry is touched. ``C7_INCONCLUSIVE_REFERENCE`` is new and is not asserted by
-the harness.
+exactly (hi <= -0.1 occurred in 0 of 60 000 replications for each phi). No
+other entry changed. The correction added ``C7_INCONCLUSIVE_REFERENCE``, and
+the harness does not assert it.
 """
 
 from __future__ import annotations
 
+# Coverage reference of each (case, phi) and level, in the form that the
+# module docstring gives.
 COVERAGE_REFERENCE: dict[
     tuple[str, str], dict[str, tuple[float, float, float, tuple[int, int]]]
 ] = {
@@ -117,6 +122,7 @@ COVERAGE_REFERENCE: dict[
     },
 }
 
+# Level (in percent) of the verdict criterion of each case of row A3.
 A3_LEVEL: dict[str, str] = {
     "C2": "95",
     "C4": "98.3",
@@ -127,6 +133,8 @@ A3_LEVEL: dict[str, str] = {
     "C9": "95",
 }
 
+# Verdict rates of row A3 for each (case, phi), in the form that the module
+# docstring gives.
 A3_REFERENCE: dict[
     tuple[str, str], dict[str, tuple[float, float, tuple[int, int]]]
 ] = {
@@ -146,8 +154,8 @@ A3_REFERENCE: dict[
         "pass": (0.0268, 0.01, (10, 47)),
         "fail": (0.0262, 0.01, (10, 47)),
     },
-    # 2026-10-11 correction (DEF-0022, after run 2): was 'pass': (0.01, 0.03,
-    # (1, 23)).
+    # Before the correction of 2026-10-11 (after run 2), this entry was
+    # 'pass': (0.01, 0.03, (1, 23)).
     ("C7", "0"): {
         "pass": (0.00103, 0.0, (0, 6)),
         "fail": (0.0106, 0.05, (1, 24)),
@@ -176,8 +184,8 @@ A3_REFERENCE: dict[
         "pass": (0.0274, 0.02, (11, 48)),
         "fail": (0.0287, 0.03, (12, 50)),
     },
-    # 2026-10-11 correction (DEF-0022, after run 2): was 'pass': (0.0126, 0.14,
-    # (2, 27)).
+    # Before the correction of 2026-10-11 (after run 2), this entry was
+    # 'pass': (0.0126, 0.14, (2, 27)).
     ("C7", "0.3"): {
         "pass": (0.00025, 0.0, (0, 3)),
         "fail": (0.0112, 0.07, (2, 25)),
@@ -192,10 +200,10 @@ A3_REFERENCE: dict[
     },
 }
 
-# 2026-10-11 (WU-0006.4, DEF-0022): C7 "inconclusive" at the edge, (rate, range
-# of the count out of 1000), same rule and R_ref = 60 000 as the corrected C7
-# "pass". Reported for the owner; the harness asserts only the "pass" and "fail"
-# ranges.
+# C7 "inconclusive" at the edge: (rate, range of the count out of 1000), with
+# the same rule and R_ref = 60 000 as the corrected C7 "pass" (2026-10-11).
+# The table is reported for the owner. The harness asserts only the "pass"
+# and "fail" ranges.
 C7_INCONCLUSIVE_REFERENCE: dict[
     tuple[str, str], tuple[float, tuple[int, int]]
 ] = {
@@ -203,8 +211,8 @@ C7_INCONCLUSIVE_REFERENCE: dict[
     ("C7", "0.3"): (0.98803, (974, 998)),
 }
 
-# --- Log-rank (note M5; production h3a_logrank; 600 states, 3 terciles of 200;
-# R_ref = 40 000) ---
+# Log-rank rows (review note, section M5; production h3a_logrank; 600 states,
+# 3 terciles of 200; R_ref = 40 000).
 # (row, phi) -> {"fwer": (rate, range of the count out of 2000) or None,
 #                "pass": (rate, range),
 #                "inflation": mean chi-square of the null pair(s),
@@ -236,8 +244,8 @@ LOGRANK_REFERENCE: dict[tuple[str, str], dict[str, object]] = {
     },
 }
 
-# --- Characterization rows (note M2, R_ref = 20 000; phi = 0 except C1s):
-# (95%, 98.3%) coverage ---
+# Characterization rows (review note, section M2; R_ref = 20 000; phi = 0
+# except C1s): the (95%, 98.3%) coverage.
 CHARACTERIZATION_REFERENCE: dict[str, tuple[float, float]] = {
     "C1s0.1": (0.9398, 0.9794),
     "C1s0.2": (0.9328, 0.9740),
@@ -246,14 +254,15 @@ CHARACTERIZATION_REFERENCE: dict[str, tuple[float, float]] = {
     "C4h1.5": (0.9331, 0.9744),
     "C4h2": (0.9227, 0.9669),
 }
+# Reference replications of the characterization rows.
 CHARACTERIZATION_R_REF = 20_000
 
-# --- Null delta R^2 (addendum A9; production qn_profile_block; 3000 / 1000
-# states) ---
-# 2026-10-11 replacement (applied-mathematician, addendum A9; a documented
-# correction made AFTER test run 2, VV.3; the derivation does not use the run-2
-# counts). The first version of this table was the R_ref = 200 run of the
-# review's M4 (phi = 0 only, seed 20261011, indicative), kept here:
+# Null delta R^2 rows (review note, addendum A9; production
+# qn_profile_block; 3000 / 1000 states).
+# This table replaced the first one on 2026-10-11, as a documented correction
+# made AFTER test run 2. The derivation does not use the run-2 counts. The
+# first version was the R_ref = 200 run of section M4 of the review (phi = 0
+# only, seed 20261011, indicative). It is kept here:
 #   logit_w_interior: mean_gain -0.0023, sd 0.0024, P(gain > 0) 0.15,
 #                     half_width 0.0155,
 #                     N1 0.925, N2 0.020, N3 0.960, P("reduces") 0.980
@@ -261,13 +270,15 @@ CHARACTERIZATION_R_REF = 20_000
 #                     half_width 0.0253,
 #                     N1 0.890, N2 0.035, N3 0.925, P("reduces") 0.960
 # Its failure probabilities (N2 0.25, N3 0.42 for the indicator) came from tail
-# draws of that small run and are retracted (A9).
+# draws of that small run and are withdrawn (addendum A9).
 # New table: R_ref = 1000 per phi (scratch seed 20261014, 8 single-thread
 # workers). For each (phi, target): the reference rates of the three rows with
 # their standard errors, the probability that the slow test's bound fails at
 # R = 500 (N1 and N3 >= 461, N2 <= 22) for correct code, and the consistency
 # range of the count out of 500 (central 1 - 0.0005 of Bin(500, p) mixed over
-# the reference's error; the always-asserted defect test).
+# the error of the reference). This range is the defect test, which is
+# always asserted.
+# Reference replications of the null delta R^2 table, for each phi.
 DELTA_R2_REFERENCE_R = 1000
 DELTA_R2_REFERENCE: dict[tuple[str, str], dict[str, object]] = {
     ("0", "logit_w_interior"): {

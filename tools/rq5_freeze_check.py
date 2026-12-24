@@ -1,16 +1,34 @@
 #!/usr/bin/env python3
-"""Check the RQ5 joint freeze (AM-2, P1 to P3). Reads files and git only.
+"""Check the RQ5 joint freeze. The tool reads only files and git.
 
-DEVELOPMENT tool. It never runs an analysis and never touches a seed.
+The *joint freeze* fixes every rule, constant and model of the RQ5 tests
+before a run on the held-out seeds DEV-10 to DEV-14. The *frozen spec*
+``rq5-frozen.json`` records these values, and the git tag ``rq5-freeze``
+marks the code. See AM-2 (joint freeze) in
+docs/agent/notes/rq5/plan-master.md.
 
-``--write`` writes ``rq5-frozen.json`` from the code constants and the NGRC
-structure draft (it refuses to overwrite). ``--phase`` picks the checks:
+This is a development tool. It never runs an analysis, and it never reads a
+seed.
 
-* ``before``: before the tag. The spec file is complete, equals the code, and
-  the held-out manifests equal ``rq5.sweep.build_manifest``.
-* ``run``: at a held-out run or analysis. Adds P1, P2 and P3.
+``--write`` writes the frozen spec from the code constants and from the
+draft of the next-generation reservoir computer (NGRC) structure. It
+refuses to overwrite the file. ``--refresh-digests`` rewrites the section
+"heldout" of the frozen spec before the tag. ``--phase`` selects the
+checks:
 
-Exit codes: 0 every check passes; 1 a check fails; 64 a refused argument.
+* ``before``: before the tag. The spec file is complete and equal to the
+  code. The held-out manifests come from ``rq5.sweep.build_manifest``.
+* ``run``: at a held-out run or analysis. The tool also does these checks:
+
+  - P1: the tag exists, holds the frozen spec, and is older than each
+    held-out output.
+  - P2: the code, the RQ5 tools and the frozen files are equal to the code
+    reference.
+  - P3: each held-out seed holds its manifest and ran once, and each
+    analysis stage started once.
+
+Exit codes: 0 if every check passes, 1 if a check fails, and 64 if the tool
+refuses an argument.
 """
 
 from __future__ import annotations
@@ -30,11 +48,17 @@ if str(REPO / "tools") not in sys.path:
 from lpcstudy.rq5 import guard  # noqa: E402
 from lpcstudy.rq5.guard import CODE_PATHS, DRAFT_RELATIVE, FROZEN_RELATIVE  # noqa: E402
 
+# Git tag of the first freeze.
 TAG = guard.FREEZE_TAG
+# Held-out seed ids.
 HELD_OUT = tuple(f"DEV-{n}" for n in range(10, 15))
+# Date on which the values of the frozen spec were fixed.
 FIXED_DATE = "2026-11-15"
+# Development label of the frozen spec.
 LABEL = "DEVELOPMENT (held-out development seeds): exploratory, not a hypothesis test; provisional thresholds"
+# Schema id of the frozen spec.
 SCHEMA = "lpcstudy.rq5-frozen/1"
+# Top-level keys that a complete frozen spec has.
 REQUIRED = (
     "schema", "label", "fixed_on", "code_commit", "thresholds", "seeds",
     "t5a", "t5b", "t5c", "t5d", "t5e", "t5f", "ngrc", "plp", "theta",
@@ -43,6 +67,7 @@ REQUIRED = (
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    """Run git with the arguments in ``repo`` and return the result."""
     return subprocess.run(
         ["git", *args], cwd=repo, capture_output=True, text=True, check=False
     )
@@ -56,11 +81,13 @@ def _plain(value: object) -> object:
 def spec_from_code(repo: Path = REPO) -> dict[str, object]:
     """Return the frozen spec as the code constants define it.
 
-    The code commit is left empty; the main session fills it in before the
-    tag. The held-out manifests come from ``rq5.sweep.build_manifest`` on a
-    development id with the seed id replaced (the guard refuses the held-out
-    ids before the freeze, and the cells do not depend on the seed).
+    The code commit is empty. It is filled in before the tag. Each held-out
+    manifest is ``rq5.sweep.build_manifest("DEV-1")`` with its seed id
+    replaced. Before the freeze, the guard refuses the held-out seed ids.
+    The cells do not depend on the seed.
     """
+    # Import here: rq5_heldout imports this module (circular import). The
+    # other imports load the analysis modules only for this function.
     from lpcstudy import contribution as ctb
     from lpcstudy.config import PRESETS
     from lpcstudy.rq5 import (
@@ -277,7 +304,7 @@ def spec_from_code(repo: Path = REPO) -> dict[str, object]:
 
 
 def write_spec(repo: Path = REPO) -> Path:
-    """Write the frozen spec file; refuse to overwrite it.
+    """Write the frozen spec file and return its path.
 
     Raises
     ------
@@ -292,10 +319,10 @@ def write_spec(repo: Path = REPO) -> Path:
 
 
 def refresh_digests(repo: Path = REPO) -> Path:
-    """Rewrite the ``heldout`` section of the frozen file from the tool (before the tag only).
+    """Rewrite the section "heldout" of the frozen spec from the tool.
 
-    Use after retraining a training stage before the tag. Refuses if the tag
-    exists.
+    Use this function after a training stage is trained again, before the
+    tag. It returns the path of the frozen spec.
 
     Raises
     ------
@@ -304,6 +331,7 @@ def refresh_digests(repo: Path = REPO) -> Path:
     """
     if _git(repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{TAG}").returncode == 0:
         raise RuntimeError("the tag exists; the frozen file is not edited")
+    # Import here: rq5_heldout imports this module (circular import).
     import rq5_heldout as heldout
 
     target = repo / FROZEN_RELATIVE
@@ -314,7 +342,22 @@ def refresh_digests(repo: Path = REPO) -> Path:
 
 
 def check_spec(repo: Path = REPO, code: dict | None = None) -> dict[str, object]:
-    """Check that the frozen file is complete and equals the code."""
+    """Check that the frozen spec is complete and equal to the code.
+
+    The field ``code_commit`` is not compared.
+
+    Parameters
+    ----------
+    repo : Path
+        Repository root.
+    code : dict or None
+        Spec from the code. If None, the function calls ``spec_from_code``.
+
+    Returns
+    -------
+    dict
+        Check record with the keys ``id``, ``pass`` and ``detail``.
+    """
     path = repo / FROZEN_RELATIVE
     if not path.is_file():
         return {"id": "spec", "pass": False, "detail": "frozen file missing"}
@@ -337,7 +380,12 @@ def check_spec(repo: Path = REPO, code: dict | None = None) -> dict[str, object]
 
 
 def check_p1(repo: Path, root: Path) -> dict[str, object]:
-    """P1: the tag exists, holds the frozen file, names its code commit, precedes every held-out output."""
+    """Check P1: the tag is in place before each held-out output.
+
+    The check passes if and only if the tag exists, holds the frozen spec,
+    has a correct code commit (``guard.code_commit_problem``), and no file
+    of a held-out seed under ``root`` is older than the tag commit.
+    """
     tag = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{TAG}^{{commit}}")
     held = [p for s in HELD_OUT for p in (root / s,) if p.exists()]
     if tag.returncode != 0:
@@ -358,11 +406,14 @@ def check_p1(repo: Path, root: Path) -> dict[str, object]:
 
 
 def check_p2(repo: Path) -> dict[str, object]:
-    """P2: no difference from the code reference in code, rq5 tools, the NGRC structure and the frozen files.
+    """Check P2: the code paths are equal to the code reference.
 
-    The reference is ``rq5-freeze-2`` once that tag exists (AM-44), with the
-    report tools excluded and the tags' own difference limited to
-    ``guard.ALLOWED_2``; before that it is ``rq5-freeze``.
+    The code paths are ``guard.CODE_PATHS``: the package, the RQ5 tools, the
+    NGRC structure draft and the frozen files. If the tag ``rq5-freeze-2``
+    exists, it is the reference. Then the report tools are not compared,
+    and only the files of ``guard.ALLOWED_2`` can differ between the two
+    tags. Otherwise the reference is ``rq5-freeze``. See AM-44 (second code
+    reference) in docs/agent/notes/rq5/plan-master.md.
     """
     reference = TAG
     tag_two = guard._git(repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{guard.FREEZE_TAG_2}")
@@ -379,17 +430,24 @@ def check_p2(repo: Path) -> dict[str, object]:
 
 
 def _stage_records(root: Path) -> list[dict]:
+    """Return the records of the held-out stage log, or an empty list."""
     path = root / "heldout" / "stages.jsonl"
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text().splitlines() if line]
 
 
+# Name pattern of the file in which the owner authorizes a restart.
 RESTART_FILE = "restart-authorization-{stage}.json"
 
 
 def _authorized_restarts(root: Path, problems: list[str]) -> dict[str, int]:
-    """Return the restarts the owner authorized (AM-44): only t5f, once, naming a ledger note."""
+    """Return the number of restarts that the owner authorized, per stage.
+
+    Only one restart of t5f can be authorized. The authorization file names
+    the stage, one restart, and a ledger note. If the file is malformed, the
+    function appends a problem to ``problems`` and returns no restart.
+    """
     path = root / "heldout" / RESTART_FILE.format(stage="t5f")
     if not path.is_file():
         return {}
@@ -408,11 +466,15 @@ def _authorized_restarts(root: Path, problems: list[str]) -> dict[str, int]:
 
 
 def check_p3(repo: Path, root: Path, frozen: dict) -> dict[str, object]:
-    """P3: each held-out seed holds exactly its manifest, run once; each analysis stage started once.
+    """Check P3: each held-out seed and each analysis stage ran once.
 
-    The stage records are those of ``tools/rq5_heldout.py`` (a per-seed T5c
-    file is one output of a seed, not a repeat). A stage with a start and no
-    end is reported. Overwrites are refused by the writers themselves."""
+    Each held-out seed holds exactly the cells of its manifest, from the
+    tagged code, with one run in its driver log. The stage records are
+    those of ``tools/rq5_heldout.py``. A T5c file of one seed is an output
+    of that seed, not a repeat. Each stage has at most one start, plus the
+    authorized restarts. The check reports a stage with a start and no end.
+    The writers themselves refuse to overwrite an output.
+    """
     problems, aborted = [], 0
     tag = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{TAG}^{{commit}}")
     for seed in HELD_OUT:
@@ -455,7 +517,7 @@ def check_p3(repo: Path, root: Path, frozen: dict) -> dict[str, object]:
         elif events[-1] == "end":
             continue
         elif events[-1] == "error" and starts <= restarts.get(stage, 0):
-            continue  # one authorized restart is still unused (AM-44)
+            continue  # One authorized restart is still unused.
         else:
             problems.append(f"stage {stage} has a start and no end")
     return {"id": "P3", "pass": not problems,
@@ -463,7 +525,11 @@ def check_p3(repo: Path, root: Path, frozen: dict) -> dict[str, object]:
 
 
 def run_checks(phase: str, repo: Path = REPO, root: Path | None = None) -> list[dict]:
-    """Run the checks of one phase and return their records."""
+    """Run the checks of one phase and return their records.
+
+    Phase ``before`` runs the spec check. Phase ``run`` also runs P1 and P2,
+    and P3 if the frozen spec has manifests.
+    """
     root = root or repo / "runs/dev/rq5"
     results = [check_spec(repo)]
     if phase == "run":
@@ -476,7 +542,7 @@ def run_checks(phase: str, repo: Path = REPO, root: Path | None = None) -> list[
 
 
 def main(argv: list[str]) -> int:
-    """Command line entry point."""
+    """Parse the arguments, run the action, and return the exit code."""
     if any("confirmatory" in a.lower() for a in argv):
         print("refused: the confirmatory path is not available", file=sys.stderr)
         return 64

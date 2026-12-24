@@ -1,11 +1,17 @@
-"""Tests for the command line of ``python -m lpcstudy`` (WU-0001.1, .3).
+"""Test the command line of ``python -m lpcstudy``.
 
-The command line is the front door of the study, and it is where the seed guard
-(LPC.PC.7) acts: a raw integer seed, a mistyped flag, or a confirmatory request
-on uncommitted code must be refused before anything is computed or written.
-Everything is exact (exit codes, strings). The study is never run here: only
-refusals, seed resolution and faked runs are exercised, and the confirmatory
-seed is never used (LPC.PC.7).
+The command line is the entry point of the study. The *seed guard* acts
+there: the rule that only development seeds run, and that the sealed
+confirmatory seed is never drawn or read outside a sealed run (LPC.PC.7 in
+docs/agent/governance/). The command line must refuse a raw integer seed, a
+mistyped flag, or a confirmatory request on uncommitted code before it
+computes or writes anything.
+
+Every check is exact (exit codes, strings). The tests never run the study.
+They test only refusals, seed resolution and runs with a fake study. They
+never use the confirmatory seed. The *sealed flag* is the command-line flag
+that requests a confirmatory run. The tests give it only synthetic seeds and
+a throwaway ledger.
 """
 
 from __future__ import annotations
@@ -43,11 +49,12 @@ REAL_GIT_STATE = (
 
 
 def own_git_env() -> dict[str, str]:
-    """Return the environment for the tests' own git calls.
+    """Return the environment for the git calls of the tests.
 
-    The variables that redirect git are removed. A suite started from a git hook
-    has ``GIT_DIR`` or ``GIT_INDEX_FILE`` set; without this the ``add`` and
-    ``commit`` of a throwaway repository would act on the real repository.
+    The function removes the variables that redirect git. A suite started
+    from a git hook has ``GIT_DIR`` or ``GIT_INDEX_FILE`` set. Without this
+    step, the ``add`` and ``commit`` of a throwaway repository would act on
+    the real repository.
     """
     return {
         k: v
@@ -58,20 +65,19 @@ def own_git_env() -> dict[str, str]:
 
 @pytest.fixture(autouse=True)
 def _clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep each test away from a confirmatory seed or salt (LPC.PC.7)."""
+    """Keep each test away from a confirmatory seed or salt."""
     monkeypatch.delenv("LPC_CONF_SEED", raising=False)
     monkeypatch.delenv("LPC_CONF_SALT", raising=False)
 
 
 @pytest.fixture(autouse=True)
 def _clean_tree(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make every test see a clean tree at a known commit, unless it sets its
-    own (WU-0004a).
+    """Show every test a clean tree at a known commit, unless it sets its own.
 
-    The sealed-flag guard reads the repository state, so without this the tests
-    that pass the sealed flag (all with synthetic seeds and a throwaway ledger)
-    would depend on whether the checkout the suite runs in is clean. Tests of
-    the guard itself replace this state.
+    The guard of the sealed flag reads the repository state. Without this
+    fixture, the tests that pass the sealed flag would depend on whether the
+    checkout of the suite is clean. These tests use only synthetic seeds and
+    a throwaway ledger. Tests of the guard itself replace this state.
     """
     monkeypatch.setattr(
         provenance, "git_state", lambda root: (CLEAN_COMMIT, False, None)
@@ -79,16 +85,15 @@ def _clean_tree(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def resolve(argv: list[str]) -> tuple[str, int]:
-    """Parse ``argv`` and resolve the seed against the real development
-    registry.
-    """
+    """Parse ``argv`` and resolve the seed in the real development registry."""
     args, extras = build_parser().parse_known_args(argv)
     return choose_seed(args, extras, REGISTRY_PATH)
 
 
 def test_default_and_explicit_ids_resolve() -> None:
-    """No flag gives DEV-0 (20261005); ``--seed-id DEV-1`` gives the registry
-    value.
+    """Check that no flag gives DEV-0 and ``--seed-id DEV-1`` its value.
+
+    DEV-0 is 20261005. DEV-1 gives the value in the registry.
 
     Reference: the literal 20261005 and ``json.load`` of the registry.
     Tolerance: none (exact).
@@ -103,9 +108,9 @@ def test_default_and_explicit_ids_resolve() -> None:
 
 
 def test_abbreviations_are_off() -> None:
-    """``allow_abbrev`` is false, so ``--conf`` cannot stand for a longer flag.
+    """Check that ``--conf`` cannot stand for a longer flag.
 
-    Reference: the plan (parser built with ``allow_abbrev=False``). Tolerance:
+    Reference: the parser is built with ``allow_abbrev=False``. Tolerance:
     none (exact).
     """
     assert build_parser().allow_abbrev is False
@@ -135,11 +140,12 @@ def test_refusal_is_one_line_exit_64_and_creates_nothing(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Each refused request returns 64 with one stderr line naming LPC.PC.7 and
-    writes nothing.
+    """Check that each refused request gives 64, one line, and no file.
 
-    Reference: the refusal contract of the plan (exit 64; exactly one stderr
-    line ``lpcstudy: refused (LPC.PC.7): <reason>``; nothing created before it).
+    The stderr line names the seed guard, LPC.PC.7.
+
+    Reference: the *refusal contract*: exit 64, exactly one stderr line
+    ``lpcstudy: refused (LPC.PC.7): <reason>``, and nothing created before it.
     The seed values in ``argv`` (5, 20261005, 123) must not be echoed.
     Tolerance: none (exact string and integer checks).
     """
@@ -164,11 +170,12 @@ def test_unrecognized_token_is_never_echoed(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """An unrecognized dash token (a seed-like number or an abbreviation) is not
-    echoed.
+    """Make sure that an unrecognized dash token is not echoed.
 
-    Reference: the refusal contract (values never echoed; review R2 probe
-    ``-424242424242``). The stderr line must contain no part of the token:
+    The token is a number like a seed, or an abbreviation.
+
+    Reference: the refusal contract (values never echoed), with the probe
+    ``-424242424242``. The stderr line must contain no part of the token:
     neither the token, nor its text after the dashes, nor its value after ``=``.
     Tolerance: none (exact substring checks).
     """
@@ -186,11 +193,12 @@ def test_removed_skip_transfer_option_is_refused(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """``--skip-transfer`` no longer exists: exit 64 and one stderr line,
-    nothing created.
+    """Check that the removed ``--skip-transfer`` is refused as unknown.
+
+    The result is exit 64 and one stderr line, and nothing is created.
 
     Reference: the refusal contract of ``choose_seed`` (an unrecognized option
-    is refused, WU-0002.1). Tolerance: none (exact integer and string checks).
+    is refused). Tolerance: none (exact integer and string checks).
     """
     out = tmp_path / "out"
     assert main(["--skip-transfer", "--out", str(out)]) == 64
@@ -206,11 +214,10 @@ def test_removed_skip_transfer_option_is_refused(
 
 
 def test_refusal_does_not_set_up_logging(tmp_path: Path) -> None:
-    """A refusal adds no logging handler (refusals come before logging is set
-    up).
+    """Check that a refusal adds no logging handler.
 
-    Reference: the plan's order (refuse before ``out_dir.mkdir``, logging and
-    ``Study``).
+    Reference: the order of ``main``. The refusal comes before
+    ``out_dir.mkdir``, the logging setup and ``Study``.
     """
     before = list(logging.getLogger().handlers)
     assert main(["--seed", "5", "--out", str(tmp_path / "o")]) == 64
@@ -218,7 +225,7 @@ def test_refusal_does_not_set_up_logging(tmp_path: Path) -> None:
 
 
 def test_registry_path_is_a_python_parameter_only() -> None:
-    """No flag redirects the registry or the ledger (Q8).
+    """Check that no flag redirects the registry or the ledger.
 
     Reference: the parser's option strings. Tolerance: none (exact).
     """
@@ -228,8 +235,8 @@ def test_registry_path_is_a_python_parameter_only() -> None:
     assert not {o for o in options if "ledger" in o or "registry" in o}
 
 
-# WU-0001.3: the confirmatory flag.  In-process only, with a throwaway ledger in
-# tmp_path and synthetic seeds (LPC.PC.7).
+# The confirmatory (sealed) flag. These tests run in the process only, with a
+# throwaway ledger in tmp_path and synthetic seeds.
 
 SEED = 123456789012345
 SALT = "0f" * 16
@@ -237,8 +244,9 @@ FLAG = "--confirmatory"
 
 
 def ledger_with(path: Path, seed: int) -> Path:
-    """Write a one-entry hash-chained ledger holding the ``CONF-1`` commitment
-    of ``seed``.
+    """Write a ledger of one hash-chained entry: the ``CONF-1`` seed commitment.
+
+    The commitment is that of ``seed``.
     """
     digest = hashlib.sha256(f"{seed}:{SALT}".encode()).hexdigest()
     record = {
@@ -261,8 +269,9 @@ def test_confirmatory_flag_returns_the_verified_seed_under_conf_1(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """With matching synthetic variables the flag resolves to ``("CONF-1",
-    seed)``.
+    """Check that the flag resolves to ``("CONF-1", seed)``.
+
+    The synthetic variables match the commitment.
 
     Reference: the synthetic seed literal; the ledger is built in the test with
     ``hashlib``. Tolerance: none (exact). The study is not run.
@@ -296,8 +305,10 @@ def test_confirmatory_refusals_in_process(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The flag with ``--seed-id`` or a raw seed, or without variables, is
-    refused (64).
+    """Check that the flag is refused (64) in three cases.
+
+    The cases are: with ``--seed-id``, with a raw seed, or without the
+    variables.
 
     Reference: the refusal contract. One stderr line, nothing created, no seed
     or salt echoed.
@@ -332,9 +343,7 @@ def run_with_fakes(
     monkeypatch: pytest.MonkeyPatch,
     **kwargs: Path,
 ) -> list[dict]:
-    """Run ``main`` with the study replaced by fakes; return a deep copy of
-    every save.
-    """
+    """Run ``main`` with a fake study, and return a deep copy of every save."""
     saves: list[dict] = []
     monkeypatch.setattr(cli, "Study", _FakeStudy)
     monkeypatch.setattr(
@@ -368,12 +377,14 @@ def test_provenance_is_saved_incomplete_first_and_complete_last(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The first incremental save holds the block with ``complete`` false, the
-    last true.
+    """Check the provenance block in the first and the last save.
 
-    Reference: the plan (written from the first incremental ``save_json``,
-    finished before the final save). The study is faked; the seed the study saw
-    is the DEV-0 literal 20261005.
+    The first incremental save holds the block with ``complete`` False, and
+    the last save with True.
+
+    Reference: the block is written from the first incremental
+    ``save_json``, and finished before the final save. The study is a fake.
+    The seed that the study gets is the DEV-0 literal 20261005.
     """
     saves = run_with_fakes(["--preset", "smoke"], tmp_path, monkeypatch)
     first, last = saves[0]["provenance"], saves[-1]["provenance"]
@@ -394,7 +405,7 @@ def test_provenance_is_saved_incomplete_first_and_complete_last(
     assert last["argv"][:2] == ["--preset", "smoke"]
     assert saves[-1]["handling"] == {
         "schema": "fake"
-    }  # the run-level handling is saved (DEF-0001)
+    }  # the run-level handling counts are saved
     assert "handling" not in saves[0]
 
 
@@ -403,16 +414,12 @@ def test_failed_platform_probe_is_logged_as_one_warning(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A failed platform probe is recorded in the block and logged as one
-    WARNING with a count.
+    """Check that a failed platform probe is recorded and logged with a count.
 
-    This is the wording asked for in review R2.
-
-    Reference: the plan (the caller counts and logs a failed probe; WU-0001.6).
-    ``blas_record`` is replaced by a failure; the faked study runs; the saved
-    block keeps the error text and the log has exactly one warning naming 1
-    probe.
-    Tolerance: none (exact).
+    Reference: the caller counts and logs a failed probe as one WARNING.
+    ``blas_record`` is replaced by a failure, and the fake study runs. The
+    saved block keeps the error text, and the log has exactly one warning
+    that names 1 probe. Tolerance: none (exact).
     """
     monkeypatch.setattr(
         provenance,
@@ -437,11 +444,11 @@ def test_confirmatory_run_writes_no_seed_value(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A faked confirmatory run uses the synthetic seed but saves it nowhere.
+    """Check that a fake confirmatory run uses the seed and saves it nowhere.
 
-    Reference: the synthetic literal; the fake study records the seed it
-    received (so the run did use it), while the ``results.json`` text and every
-    save omit it. Tolerance: none (exact).
+    Reference: the synthetic literal. The fake study records the seed that it
+    gets, so the run did use it. The ``results.json`` text and every save
+    omit it. Tolerance: none (exact).
     """
     monkeypatch.setenv("LPC_CONF_SEED", str(SEED))
     monkeypatch.setenv("LPC_CONF_SALT", SALT)
@@ -470,7 +477,7 @@ def test_mismatched_commitment_in_process(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A seed that differs from the commitment is refused (64), in one line."""
+    """Check that a seed that differs from the commitment is refused (64)."""
     monkeypatch.setenv("LPC_CONF_SEED", str(SEED + 1))
     monkeypatch.setenv("LPC_CONF_SALT", SALT)
     out = tmp_path / "out"
@@ -490,8 +497,9 @@ BASELINE_SMOKE = Path(
 
 
 def _stale_results(tmp_path: Path) -> Path:
-    """Write a synthetic pre-WU-0002.2 results file (v1 keys) at
-    ``tmp_path/out/smoke``.
+    """Write a synthetic results file with the old v1 keys.
+
+    The file is at ``tmp_path/out/smoke``.
     """
     path = tmp_path / "out" / "smoke" / "results.json"
     path.parent.mkdir(parents=True)
@@ -549,14 +557,14 @@ def test_report_only_refuses_a_pre_v3_results_file_and_writes_nothing(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A results file with v1 keys is refused (exit 64, one line); the bytes
-    stay identical.
+    """Check that a results file with v1 keys is refused and stays identical.
 
-    Reference: the decision-log correction table (the v1 keys H1e, H1f, H3d no
-    longer exist, and the keys H1a to H1d, H3b, H3c changed meaning), and the
-    CLI's refusal contract (exit 64, one stderr line, nothing created). The file
-    is a synthetic stale dict; the comparison is of bytes before and after and
-    of the directory listing. Tolerance: none (exact).
+    Reference: the correction table of the decision log in docs/study/. The
+    v1 keys H1e, H1f and H3d no longer exist, and the keys H1a to H1d, H3b and
+    H3c changed meaning. Also the refusal contract of the command line (exit
+    64, one stderr line, nothing created). The file is a synthetic stale
+    dict. The test compares the bytes before and after, and the directory
+    listing. Tolerance: none (exact).
     """
     _assert_stale_refused(_stale_results(tmp_path), tmp_path, capsys)
 
@@ -569,11 +577,11 @@ def test_report_only_refuses_the_v1_baseline_smoke_copy(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A copy of the v1 baseline smoke ``results.json`` is refused and left
-    identical.
+    """Check that a copy of the v1 baseline smoke results is refused.
 
-    Reference: as above; the baseline (read-only, copied, never written) is a
-    real v1 file with the keys H1e, H1f and H3d. Tolerance: none (exact bytes).
+    The copy stays identical. Reference: as above. The baseline is a real v1
+    file with the keys H1e, H1f and H3d. The test copies it and never writes
+    it. Tolerance: none (exact bytes).
     """
     path = tmp_path / "out" / "smoke" / "results.json"
     path.parent.mkdir(parents=True)
@@ -585,13 +593,14 @@ def test_report_only_refuses_a_results_file_with_pass_flags_and_no_verdict(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A file from before WU-0002.9 (boolean ``pass``, no ``verdict``) is
-    refused, nothing written.
+    """Check that a file with a boolean ``pass`` and no ``verdict`` is refused.
 
-    Reference (plan R3): the CLI's refusal contract (exit 64, one stderr line,
-    no file created or changed) and v3 section 7 (a boolean cannot say
-    inconclusive, so it is not relabeled). The file has v3 keys (so it passes
-    the identifier check) with only ``pass``. Tolerance: none (exact bytes).
+    Nothing is written. Reference: the refusal contract of the command line
+    (exit 64, one stderr line, no file created or changed), and v3 section 7
+    of docs/study/proposal_and_methods_v3.md. A boolean cannot say
+    inconclusive, so it is not given a new label. The file has v3 keys, so it
+    passes the identifier check, with only ``pass``. Tolerance: none (exact
+    bytes).
     """
     path = tmp_path / "out" / "smoke" / "results.json"
     path.parent.mkdir(parents=True)
@@ -631,15 +640,14 @@ def test_report_only_accepts_a_current_results_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A results file with v3 keys and verdicts gets its verdicts rewritten and
-    the report built.
+    """Check that a current results file gets new verdicts and a report.
 
-    Reference: the identifier table (H1a, H2a are v3 keys) and v3 section 7. The
-    report writers are replaced by recorders, so only the check and the verdict
-    step are exercised. The file carries ``verdict`` keys (a plan-listed edit of
-    this test, which carried ``pass`` only). The smoke config runs one system,
-    so a pass reads "inconclusive" with the other two v3 systems missing, and a
-    fail reads "not supported". Tolerance: none (exact).
+    Reference: the identifier table (H1a and H2a are v3 keys) and v3 section
+    7. Recorders replace the report writers, so the test runs only the check
+    and the verdict step. The file carries ``verdict`` keys. The smoke
+    configuration runs one system. So a pass reads "inconclusive", because
+    the other two v3 systems are missing, and a fail reads "not supported".
+    Tolerance: none (exact).
     """
     path = tmp_path / "out" / "smoke" / "results.json"
     path.parent.mkdir(parents=True)
@@ -682,13 +690,15 @@ def test_report_only_accepts_a_current_results_file(
     assert built == ["md", "fig"]
 
 
-# WU-0005.6a: --estimator-refine-steps (K1).  Reference for every test below:
-# the contract of the plan and its Mathematics check, written before the code:
-# the flag is an integer of at least 1 (canonical decimal), absent means the
-# preset's value (15, the design), the sealed flag refuses it before the sealed
-# seed is read, and --report-only refuses a value that differs from the stored
-# one. Exact: exit codes, strings, dict equality. The study is faked
-# (``run_with_fakes``) and never run.
+# The flag --estimator-refine-steps, the number of LM refinement steps of the
+# estimator (the *knob*; test names "k1_*"). The reference for every test
+# below is the contract written before the code:
+# - the flag is an integer of at least 1, in canonical decimal form;
+# - absent means the value of the preset (15, the design);
+# - the sealed flag refuses it before the sealed seed is read;
+# - --report-only refuses a value that differs from the stored one.
+# Every check is exact: exit codes, strings, dict equality. The study is a
+# fake (``run_with_fakes``) and never runs.
 STEPS_FLAG = "--estimator-refine-steps"
 
 
@@ -716,8 +726,10 @@ def test_k1_bad_refine_value_is_refused_without_echo(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """K1: 0, -1, 1.5, x, "" and the other non-canonical forms give 64, one
-    line, nothing created.
+    """Check that a bad refine value is refused without an echo.
+
+    0, -1, 1.5, x, "" and the other non-canonical forms give 64, one line,
+    and nothing created.
 
     The value is not echoed (a refusal line names the flag, never the value).
     Both the separate and the ``=`` form are covered.
@@ -745,10 +757,10 @@ def test_k1_refine_with_the_sealed_flag_is_refused_before_the_sealed_seed(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """K1: the sealed flag with the knob gives 64 in either order, and the
-    ledger is never read.
+    """Check that the sealed flag with the knob gives 64 in either order.
 
-    Reference: the plan ("refused together with the sealed flag"). The ledger
+    The ledger is never read. Reference: the contract ("refused together
+    with the sealed flag"). The ledger
     path does not exist and valid-looking variables are set: if the sealed seed
     were read, the refusal would be about the ledger and not about the knob (the
     line must name the knob), and the seed and the salt must not appear in the
@@ -773,8 +785,9 @@ def test_k1_refine_with_the_sealed_flag_is_refused_before_the_sealed_seed(
 
 
 def test_k1_choose_refine_steps_values() -> None:
-    """``choose_refine_steps``: absent gives None; 15, 30 and 60 give the
-    integers; 1 is allowed.
+    """Check ``choose_refine_steps`` on absent, 1, 15, 30 and 60.
+
+    Absent gives None. 15, 30 and 60 give the integers. 1 is allowed.
     """
     parse = lambda argv: choose_refine_steps(build_parser().parse_args(argv))
     assert parse([]) is None
@@ -798,12 +811,13 @@ def test_k1_flag_sets_only_the_budget(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """K1: absent is the preset's 15; ``15`` changes nothing; ``30`` changes
-    that one key only.
+    """Check that the knob changes only the refine budget of the configuration.
 
-    Reference: the preset (``PRESETS["smoke"]``, 15 by the design of v3 section
-    4) and the ``dataclasses.asdict`` of the config; dict equality is exact, and
-    the provenance argv carries the flag so the run is self-describing.
+    Absent gives the preset value 15, ``15`` changes nothing, and ``30``
+    changes that one key only. Reference: the preset (``PRESETS["smoke"]``,
+    15 by the design of v3 section 4) and the ``dataclasses.asdict`` of the
+    configuration. Dict equality is exact. The provenance argv carries the
+    flag, so the run describes itself.
     """
     absent = _fake_config(["--preset", "smoke"], tmp_path / "a", monkeypatch)
     assert (
@@ -843,8 +857,9 @@ def test_k1_flag_reaches_the_study_and_keeps_the_systems_option(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The ``Study`` receives the replaced config, whatever the order of
-    ``--systems``.
+    """Check that ``Study`` gets the new configuration in any flag order.
+
+    The order of the knob and ``--systems`` does not matter.
     """
     seen: list = []
 
@@ -881,8 +896,9 @@ def test_k1_flag_reaches_the_study_and_keeps_the_systems_option(
 
 
 def _stored_results(tmp_path: Path, steps: int | None) -> Path:
-    """Write a current-schema results file whose config stores ``steps`` (no key
-    if ``None``).
+    """Write a current results file whose configuration stores ``steps``.
+
+    If ``steps`` is None, the file has no such key.
     """
     path = tmp_path / "out" / "smoke" / "results.json"
     path.parent.mkdir(parents=True)
@@ -921,16 +937,16 @@ def test_k1_report_only_needs_the_stored_budget(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """K1: ``--report-only`` accepts the stored budget and refuses a different
-    one (exit 64).
+    """Check that ``--report-only`` accepts only the stored budget.
 
-    Reference: the plan ("must equal results[config][estimator_refine_steps], a
-    mismatch is refused") and, for the rows with the flag absent and a stored
-    30, the report's label: it prints the budget from the config
-    (``iterative_label``), so a stored 30 under the preset's 15 would be
-    mislabeled, and is refused too. A file with no stored budget (older) and no
-    flag passes as before. Refusals: one line, the file's bytes unchanged, no
-    other file written.
+    A different budget gives exit 64. Reference: the contract ("must equal
+    results[config][estimator_refine_steps], a mismatch is refused"). For the
+    rows with the flag absent and a stored 30, the reference is the label of
+    the report. The report prints the budget from the configuration
+    (``iterative_label``), so a stored 30 under the preset value 15 would get
+    a wrong label. So it is refused too. An older file with no stored budget
+    and no flag passes. A refusal gives one line, leaves the bytes of the
+    file unchanged, and writes no other file.
     """
     path = _stored_results(tmp_path, stored)
     built: list[str] = []
@@ -962,11 +978,11 @@ def test_k1_report_only_needs_the_stored_budget(
         assert sorted(p.name for p in path.parent.iterdir()) == ["results.json"]
 
 
-# WU-0003.7b: --states-dump.  Reference: the contract of the plan (B2 row .7b)
-# and the owner's ruling O6 (ledger seq 51, phase J DC-3, WU-0054): opt-in,
-# accepted with the sealed flag, refused with --report-only, one provenance
-# leaf and nothing else when on. Exact (exit codes, strings, dict equality);
-# the study is faked.
+# The flag --states-dump writes the per-state arrays. Reference: the contract
+# and the owner ruling recorded in the ledger (seq 51). The dump is opt-in,
+# accepted with the sealed flag and refused with --report-only. When it is
+# on, it adds one provenance leaf and nothing else. Every check is exact
+# (exit codes, strings, dict equality). The study is a fake.
 DUMP_FLAG = "--states-dump"
 
 
@@ -976,14 +992,15 @@ def test_states_dump_with_the_sealed_flag_is_accepted_and_writes_no_seed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """O6 (DC-3): the sealed flag with the dump runs, in either order.
+    """Check that the sealed flag with the dump runs, in either order.
 
-    Reference: the ruling (a sealed run may write the dump) and the synthetic
-    seed literal with a throwaway ledger built by ``ledger_with``. The faked
-    run completes (``run_with_fakes`` asserts exit 0), the study is handed a
-    ``StateDump``, the one provenance leaf ``states_dump`` is set, git is read
-    before the seed, and the seed and salt appear in no save apart from the
-    fake's own ``seed_seen`` echo. Tolerance: none (exact).
+    Reference: the owner ruling (a sealed run is permitted to write the dump),
+    and the synthetic seed literal with a throwaway ledger from
+    ``ledger_with``. The fake run completes (``run_with_fakes`` asserts exit
+    0), and the study gets a ``StateDump``. The one provenance leaf
+    ``states_dump`` is set, and git is read before the seed. The seed and
+    salt appear in no save, except the own ``seed_seen`` echo of the fake.
+    Tolerance: none (exact).
     """
     monkeypatch.setenv("LPC_CONF_SEED", str(SEED))
     monkeypatch.setenv("LPC_CONF_SALT", SALT)
@@ -1026,10 +1043,10 @@ def test_states_dump_with_the_sealed_flag_on_a_dirty_tree_meets_the_tree_guard(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """With the dump accepted, a sealed request on a dirty tree is refused by
-    the clean-tree guard (B8): exit 64, its exact line, the seed never read.
+    """Check that the clean-tree guard refuses a sealed dump on a dirty tree.
 
-    Reference: the hand-written ``DIRTY_LINE`` of the B8 tests below.
+    The result is exit 64 with the exact line, and the seed is never read.
+    Reference: the hand-written ``DIRTY_LINE`` of the clean-tree tests below.
     """
     monkeypatch.setenv("LPC_CONF_SEED", str(SEED))
     monkeypatch.setenv("LPC_CONF_SALT", SALT)
@@ -1055,8 +1072,9 @@ def test_states_dump_with_report_only_is_refused(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """``--report-only`` recomputes nothing, so the dump flag is refused (not
-    silently ignored).
+    """Check that ``--report-only`` refuses the dump flag.
+
+    It recomputes nothing, so the flag is refused, not silently ignored.
     """
     out = tmp_path / "out"
     code = main(
@@ -1073,7 +1091,7 @@ def test_states_dump_with_report_only_is_refused(
 
 
 def test_choose_states_dump_values() -> None:
-    """Absent gives False, present gives True; the flag takes no value."""
+    """Check that absent gives False and present gives True, with no value."""
     parse = lambda argv: choose_states_dump(build_parser().parse_args(argv))
     assert parse([]) is False and parse([DUMP_FLAG]) is True
     with pytest.raises(SystemExit):
@@ -1084,12 +1102,13 @@ def test_states_dump_on_adds_one_provenance_leaf_and_hands_the_study_a_dump(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Dump on: ``provenance.states_dump`` is True and ``study.dump`` is a
-    ``StateDump``; off: neither.
+    """Check the one provenance leaf and the dump object of the dump flag.
 
-    The study is faked and its ``dump`` attribute is read after the run. The
-    saved results of the two runs are equal except for that one provenance leaf
-    (the dump off adds no leaf at all, b1).
+    With the dump on, ``provenance.states_dump`` is True and ``study.dump``
+    is a ``StateDump``. With the dump off, neither is. The study is a fake,
+    and the test reads its ``dump`` attribute after the run. The saved
+    results of the two runs are equal except for that one provenance leaf.
+    With the dump off, no leaf is added.
     """
     created: list[_FakeStudy] = []
     original = _FakeStudy.__init__
@@ -1129,8 +1148,8 @@ def test_states_dump_on_adds_one_provenance_leaf_and_hands_the_study_a_dump(
     assert (
         drop(on[-1]["provenance"]).keys() == drop(off[-1]["provenance"]).keys()
     )
-    # wall-clock "seconds" differs between any two runs; everything else outside
-    # provenance is equal
+    # The wall-clock "seconds" differs between any two runs. Everything else
+    # outside provenance is equal.
     assert {
         k: v for k, v in on[-1].items() if k not in ("provenance", "seconds")
     } == {
@@ -1138,11 +1157,12 @@ def test_states_dump_on_adds_one_provenance_leaf_and_hands_the_study_a_dump(
     }
 
 
-# WU-0004a: no sealed run on a dirty tree or an unknown commit (owner ruling B8,
-# 2026-10-18). Needs owner review before freeze (LPC.PC.11). In-process,
-# synthetic seed and throwaway ledger only; the sealed seed is never drawn or
-# read, and the tests prove the guard fires before the seed function is called.
-# The references are the hand-written messages and call orders below,
+# The *clean-tree guard*: no sealed run on a dirty tree or an unknown commit.
+# See DEC-0032 B8 (sealed run on a clean tree) in
+# docs/agent/records/decisions.md. The tests run in the process with a
+# synthetic seed and a throwaway ledger only. The sealed seed is never drawn or
+# read, and the tests show that the guard acts before the seed function is
+# called. The references are the hand-written messages and call orders below,
 # independent of the code under test.
 
 DIRTY_LINE = (
@@ -1181,12 +1201,13 @@ REFUSED_STATES = [
 
 
 def spy_calls(monkeypatch: pytest.MonkeyPatch) -> list:
-    """Record, in order, the git reads, the sealed-seed reads and the provenance
-    collections.
+    """Record the git reads, sealed-seed reads and provenance collections.
 
-    Each wrapper records and then calls through, so an unexpected call is both
-    visible in the list and carried out (the tests use only synthetic seeds and
-    a throwaway ledger).
+    The record keeps the order of the calls.
+
+    Each wrapper records the call and then makes it, so an unexpected call is
+    visible in the list and also done. The tests use only synthetic seeds and
+    a throwaway ledger.
     """
     calls: list = []
     real_git, real_seed, real_collect = (
@@ -1227,8 +1248,9 @@ def test_sealed_flag_refused_on_dirty_tree_or_unknown_commit(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A1: seven repository states, two argument shapes: exit 64, one exact
-    line, nothing read.
+    """Check the refusal for seven repository states and two argument shapes.
+
+    Each case gives exit 64 and one exact line, and reads nothing.
 
     Reference: the ruling (refuse unless the tree is clean and the commit known)
     with hand-written expected strings. Valid-looking synthetic variables and a
@@ -1263,8 +1285,9 @@ def test_sealed_flag_on_a_clean_known_commit_reads_git_first_then_the_seed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A2, A3: clean and known: the faked run completes; git is read before the
-    seed.
+    """Check that a clean tree at a known commit runs, with git read first.
+
+    The fake run completes, and git is read before the seed.
 
     Reference: the call order by construction of ``main``: the guard (git read),
     the seed read inside ``choose_seed``, then ``collect`` (which reads git
@@ -1290,12 +1313,12 @@ def test_development_run_on_a_dirty_tree_is_unchanged(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A4: a DEV run is not refused on a dirty tree; the block records ``dirty``
-    true.
+    """Check that a development run on a dirty tree runs and records ``dirty``.
 
-    Reference: the ruling concerns the sealed run only. Expected ``calls``: just
-    the provenance block's own git read (the guard does not read git for a
-    development seed). The seed is the DEV-0 literal 20261005.
+    The block records ``dirty`` True. Reference: the ruling is about the
+    sealed run only. Expected ``calls``: only the git read of the provenance
+    block, because the guard does not read git for a development seed. The
+    seed is the DEV-0 literal 20261005.
     """
     dirty = (CLEAN_COMMIT, True, None)
     calls = spy_calls(monkeypatch)
@@ -1314,9 +1337,9 @@ def test_development_run_on_a_dirty_tree_is_unchanged(
     ("flags", "named"),
     [
         (["--estimator-refine-steps", "30"], "--estimator-refine-steps"),
-        # The --states-dump case left this list with the owner's ruling O6
-        # (DC-3, WU-0054): the dump is accepted with the sealed flag, and its
-        # dirty-tree case is tested above.
+        # The --states-dump case is not in this list: the owner ruling
+        # accepts the dump with the sealed flag, and a test above covers its
+        # dirty-tree case.
     ],
 )
 def test_existing_sealed_guards_still_come_first_on_a_dirty_tree(
@@ -1326,9 +1349,9 @@ def test_existing_sealed_guards_still_come_first_on_a_dirty_tree(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A5: the knob refusal keeps its own line; git is not even read.
+    """Check that the knob refusal keeps its own line, and git is not read.
 
-    Reference: the existing contract (their guards run before the seed guard).
+    Reference: the earlier contract (those guards run before the seed guard).
     On a dirty tree the line must still name the flag and say "confirmatory
     flag", not the dirty-tree line.
     """
@@ -1360,13 +1383,13 @@ def test_existing_sealed_guards_still_come_first_on_a_dirty_tree(
 def test_choose_clean_tree_function_level(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A6: ``choose_clean_tree`` returns the checked commit when clean and
-    ignores a development run.
+    """Check that ``choose_clean_tree`` returns the checked commit when clean.
 
-    Reference: the plan. With the flag absent, git must not be read at all (the
-    spy raises). With the flag and a clean state, it returns the checked commit.
-    With a dirty state it raises ``SeedRefusal`` whose reason is the
-    hand-written text after the shared prefix.
+    It ignores a development run. Reference: the contract. With the flag
+    absent, git must not be read at all (the spy raises). With the flag and
+    a clean state, it returns the checked commit. With a dirty state, it
+    raises ``SeedRefusal`` whose reason is the hand-written text after the
+    shared prefix.
     """
 
     def parse(argv: list[str]):
@@ -1383,7 +1406,7 @@ def test_choose_clean_tree_function_level(
     )
     assert (
         choose_clean_tree(parse([FLAG])) == CLEAN_COMMIT
-    )  # returns the commit it checked (R1)
+    )  # returns the commit that it checked
     monkeypatch.setattr(
         provenance, "git_state", lambda root: (CLEAN_COMMIT, True, None)
     )
@@ -1408,8 +1431,9 @@ def test_guard_with_the_real_git_reader_on_a_throwaway_repository(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The guard works against the real ``git_state`` (not a stub), on
-    repositories built here.
+    """Check the guard with the real ``git_state`` on throwaway repositories.
+
+    The reader is not a stub, and the test builds the repositories.
 
     Reference: the repository state is constructed by the test with the git
     command line, so the expected state is known by construction. A committed
@@ -1469,11 +1493,11 @@ def test_guard_with_the_real_git_reader_on_a_throwaway_repository(
         assert PREFIX + caught.value.reason == line
 
 
-# WU-0004a fix round 1, R1: the second git read (the one ``provenance.collect``
-# takes for the block) must equal the guard's read. The sealed seed has been
-# read by then (the one-time draw is not undone; that is why the first guard
-# exists); what is refused is a run whose own block would say another commit or
-# ``dirty: true``.
+# The second git read, which ``provenance.collect`` does for the block, must
+# equal the read of the guard. The sealed seed has been read by then, and the
+# one-time draw cannot be undone. That is the reason for the first guard. The
+# second check refuses a run whose own block would give a different commit
+# or ``dirty: true``.
 
 CHANGED_LINE = (
     PREFIX
@@ -1507,11 +1531,13 @@ def test_sealed_run_is_refused_when_the_second_git_read_differs(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """R1: clean first read, a different second read: exit 64, one exact line,
-    nothing created.
+    """Check the refusal when the second git read differs from the first.
 
-    Reference: the plan of the fix (compare the block's commit and ``dirty``
-    with the checked commit after ``collect`` and before ``mkdir``), with
+    The first read is clean. The result is exit 64 and one exact line, and
+    nothing is created.
+
+    Reference: the rule that the commit and ``dirty`` of the block must
+    equal the checked commit, after ``collect`` and before ``mkdir``, with
     hand-written expectations. The stub returns a clean state at
     ``CLEAN_COMMIT`` on its first call and ``second`` on every later one.
 
@@ -1553,8 +1579,9 @@ def test_sealed_run_is_refused_when_the_second_git_read_differs(
 
 
 def test_check_tree_unchanged_function_level() -> None:
-    """R1: ``check_tree_unchanged`` accepts only the same commit with ``dirty``
-    exactly false.
+    """Check that ``check_tree_unchanged`` accepts only the same, clean commit.
+
+    The commit must be the same, and ``dirty`` must be exactly False.
 
     Reference: the definition (hand-worked truth table). A development run
     (``checked`` None) is never refused, whatever the second read says.
@@ -1578,9 +1605,10 @@ def test_rq5hd_preset_is_selectable_and_sets_the_gate(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``--preset rq5hd`` runs rossler_hyper alone at D = 10 (RQ5-09).
+    """Check that ``--preset rq5hd`` runs rossler_hyper alone at D = 10.
 
-    Reference: the plan row RQ5-09, written out here: embedding_dim 10, core
+    The preset is the hyperchaotic Rossler run of the RQ5 campaign.
+    Reference: the plan of the preset, written out here: embedding_dim 10, core
     systems ``["rossler_hyper"]``, name ``rq5hd``. Exact equality of the
     ``config`` record of the run.
     """

@@ -1,30 +1,29 @@
-"""Randomness hygiene of ``lpcstudy/`` (WU-0002.14, P4 and P5; DEF-0011).
+"""Test the randomness hygiene of the ``lpcstudy/`` source code.
 
-Needs owner review before freeze. Every random number in the study must come
-from ``make_rng(seed, *labels)``, which gives one reproducible stream per
-purpose. If some code drew numbers another way (for example ``seed + 1``, or
-NumPy's global generator), two parts of the study could share a stream or a run
-could not be repeated. These tests scan the source code of the package for such
-bypasses.
+Every random number in the study must come from ``make_rng(seed, *labels)``,
+which gives one reproducible stream for each purpose. Code that draws numbers
+another way (for example ``seed + 1``, or the global NumPy generator) can make
+two parts of the study share a stream, or make a run impossible to repeat.
+These tests scan the source code of the package for such bypasses.
 
-Two static scans of the package are used. Each is first tested on hand-written
-source strings whose verdict is known by construction (the pattern of
-``test_data.py``, ``_scan_random_state``), and then run on the repository:
+The tests use two static scans of the package. Each scan is first tested on
+hand-written source strings with a verdict known by construction (the
+pattern of ``_scan_random_state`` in ``test_data.py``). Then it runs on the
+repository:
 
-* P4 (no bypass): ``default_rng(`` occurs only at the four allowlisted sites;
-  no ``seed +`` arithmetic; no use of ``np.random`` other than ``Generator``
-  and ``default_rng``; every ``PRNGKey(`` argument is a draw
-  ``int(<generator>.integers(...))``, directly or through a name assigned from
-  one in the same function.
-* P5 (label hygiene): no literal label tuple of ``make_rng`` is used at two
-  call sites, except the pairings that the design keeps on purpose (M4 of the
-  mathematics check). Also, the crc32 of every label string of the full preset
-  is distinct, because a crc collision would make two ``make_rng`` streams
-  identical.
+* No bypass: ``default_rng(`` occurs only at the four allowed sites, and
+  the code has no ``seed +`` arithmetic. It uses no part of ``np.random``
+  other than ``Generator`` and ``default_rng``. Every ``PRNGKey(`` argument
+  is a draw ``int(<generator>.integers(...))``, directly or through a name
+  assigned from one in the same function.
+* Label hygiene: no literal label tuple of ``make_rng`` occurs at two call
+  sites, except the pairings that the design keeps on purpose. Also, the
+  crc32 of each label string of the full preset is distinct, because a crc
+  collision would make two ``make_rng`` streams identical.
 
-References are the allowlists written below, from the plan and its mathematics
-check, and the independent ``zlib.crc32``. Tolerance: none (exact set
-equalities).
+The references are the allowed-site lists written below, from the plan
+and its mathematics check, and the independent ``zlib.crc32``. Tolerance:
+none (exact set equalities).
 """
 
 from __future__ import annotations
@@ -49,10 +48,12 @@ DEFAULT_RNG_ALLOWLIST = {
         "statistics.py",
         "block_resample_indices",
     ),  # the integer path, kept for fixtures
-    ("validation.py", "check_cramer_rao"),  # V2 fixture, DEC-0017 Q7
-    ("validation.py", "check_kaplan_meier"),  # V5 fixture, DEC-0017 Q7
+    # The V2 and V5 fixtures: see DEC-0017 Q7 (fixed seeds of the V2 and V5
+    # checks) in docs/agent/records/decisions.md.
+    ("validation.py", "check_cramer_rao"),
+    ("validation.py", "check_kaplan_meier"),
 }
-"""The four ``default_rng(`` sites of the plan (P4)."""
+"""The four ``default_rng(`` sites that the plan allows."""
 
 PAIRINGS = {
     ("bootstrap", "H1b"): {
@@ -79,25 +80,29 @@ PAIRINGS = {
         ("analysis.py", "qn_noise_redundancy"),
         ("ablation.py", "profile_ablation"),
         ("contribution.py", "qn_cross_check"),
-    },  # WU-0039b: the profile ablation draws Q-N's resamples (drop-N is Q-N);
-    # WU-0048 test (g) recomputes those rows from the dump with the same draws
+    },  # the profile ablation draws the Q-N resamples (its drop-N row is
+    # Q-N), and a dump test recomputes those rows with the same draws
 }
 """Literal label tuples that two or more ``make_rng`` sites share on purpose.
 
-These are the pairings of M4 of the mathematics check, extended in review R1 to
-the clip-sensitivity recomputation. That recomputation must draw the SAME
-resamples as the verdict it re-reads, otherwise its flags measure resampling
-noise. The pairings are: the H1b CP and PLP resamples; the three H2c
-differences; H2a(ii) with its Lambda_fin variant and its clip recomputation;
-H2b(i) and H2b(ii) with their clip recomputations; and Q-N with the profile
-ablation of WU-0039b, whose drop-N row must reproduce Q-N bitwise and whose
-other rows share Q-N's resamples (pre-registration draft section 7.1).
+These are the pairings of the mathematics check, and the clip-sensitivity
+recomputation. That recomputation must draw the SAME resamples as the
+verdict that it reads again. Otherwise its flags measure resampling noise.
+The pairings are:
 
-Every other pairing (H1c, Q-N, the directions across scales, the oracle pool,
-the estimator and allocator streams) shares by calling ONE site more than once,
-which this scan cannot see. ``test_analysis.py`` and ``test_experiments.py``
-pin those (P9), and ``test_clip_sensitivity.py`` (T6) pins the recomputation:
-no clipped entry gives a delta of exactly 0.0."""
+* the H1b CP and PLP resamples;
+* the three H2c differences;
+* H2a(ii) with its Lambda_fin variant and its clip recomputation;
+* H2b(i) and H2b(ii) with their clip recomputations;
+* Q-N with the profile ablation. The drop-N row of the ablation must
+  reproduce Q-N bitwise, and its other rows share the Q-N resamples
+  (pre-registration draft, section 7.1).
+
+Every other pairing (H1c, Q-N, the directions across scales, the oracle
+pool, the estimator and allocator streams) calls ONE site more than once.
+This scan cannot see such a pairing. ``test_analysis.py`` and
+``test_experiments.py`` pin those. ``test_clip_sensitivity.py`` pins the
+recomputation: no clipped entry gives a delta of exactly 0.0."""
 
 
 def _enclosing(tree: ast.AST) -> dict[ast.AST, str]:
@@ -108,6 +113,7 @@ def _enclosing(tree: ast.AST) -> dict[ast.AST, str]:
     owner: dict[ast.AST, str] = {}
 
     def visit(node: ast.AST, name: str) -> None:
+        """Record the enclosing function of each child node, recursively."""
         for child in ast.iter_child_nodes(node):
             child_name = (
                 child.name
@@ -134,7 +140,7 @@ SEED_CONSUMERS = frozenset(
         "_h3b_trees",
         "fit_regime_tree",
         "qn_regressor",
-        "make_estimator",  # WU-0048: the phase J learner, like qn_regressor
+        "make_estimator",  # the phase J learner, like qn_regressor
         "qn_profile_block",
         "profile_ablation_block",
         "with_seed",
@@ -144,11 +150,11 @@ SEED_CONSUMERS = frozenset(
         "type",
     }
 )
-"""Callees that may receive a master seed (an integer) directly.
+"""Callees that can receive a master seed (an integer) directly.
 
-They are the labeled-generator factory, the scikit-learn seed derivation, and
-the functions whose parameter is the master seed by design (WU-0002.14).
-Anything else that receives a seed-named value is a finding."""
+They are the labeled-generator factory, the scikit-learn seed derivation,
+and the functions whose parameter is the master seed by design. Any other
+callee that receives a seed-named value is a finding."""
 
 PASS_THROUGH = frozenset(
     {
@@ -161,12 +167,12 @@ PASS_THROUGH = frozenset(
 )
 """Functions whose ``seed``/``boot_seed`` parameter is forwarded.
 
-``contribution.analyze_system`` (WU-0048) forwards the master seed to its
+``contribution.analyze_system`` forwards the master seed to its
 ``Learner`` (which only calls ``sklearn_seed``) and to
 ``bootstrap_generator`` (which only calls ``make_rng``).
 
-The parameter is a Generator (or the master seed of ``qn_regressor``); callers
-pass a ``make_rng(...)`` generator (checked below)."""
+The parameter is a Generator (or the master seed of ``qn_regressor``).
+Callers pass a ``make_rng(...)`` generator, which a test below checks."""
 
 BOOTSTRAP_SEED_ARGUMENT = {
     "block_resample_indices": (3, "seed"),
@@ -184,7 +190,7 @@ BOOTSTRAP_SEED_ARGUMENT = {
 
 A production caller must pass a ``make_rng(...)`` call or a generator-valued
 name, never an integer or a seed-named value. The integer path of
-``block_resample_indices`` has no production caller (plan, P4)."""
+``block_resample_indices`` has no production caller (from the plan)."""
 
 
 def _is_seed(node: ast.AST) -> bool:
@@ -242,8 +248,8 @@ def _taints(tree: ast.AST, owner: dict) -> dict[str, frozenset]:
     """Find, per function, the names that hold a seed.
 
     A name is tainted if it is assigned (to a fixed point) from a seed-valued
-    expression or from a lambda whose body is seed-valued. Tuple assignments are
-    read pairwise.
+    expression or from a lambda whose body is seed-valued. Tuple assignments
+    are read pairwise.
     """
     taint: dict[str, set] = {}
     for _ in range(4):
@@ -299,7 +305,7 @@ def _is_generator_draw(node: ast.expr) -> bool:
 
 
 def _callee(call: ast.Call) -> str | None:
-    """Return the name of the function a call invokes (or ``None``)."""
+    """Return the name of the function that a call invokes, or None."""
     func = call.func
     return (
         func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
@@ -330,10 +336,9 @@ def _aliases(tree: ast.AST) -> dict[str, str]:
 
 
 def _resolve(node: ast.AST, roots: dict[str, str]) -> str | None:
-    """Return the dotted name of an attribute chain rooted at a numpy or jax
-    alias.
+    """Return the dotted name of an attribute chain from a numpy or jax alias.
 
-    The result is ``None`` if the chain has another root.
+    The result is None if the chain has another root.
     """
     parts = []
     while isinstance(node, ast.Attribute):
@@ -367,10 +372,9 @@ def scan_bypass(
       np.random``, ``P = jax.random.PRNGKey``);
     * ``getattr`` on a numpy or jax name or with the attribute
       ``seed``/``random``/``default_rng``/``key``;
-    * ``import random``, ``import numpy.random``, ``from numpy.random import``,
-      ``from numpy import random``, ``from jax import random``, ``from
-      jax.random
-      import``;
+    * ``import random``, ``import numpy.random``,
+      ``from numpy.random import``, ``from numpy import random``,
+      ``from jax import random``, ``from jax.random import``;
     * ``jax.random.key`` (also through ``import jax.random as jr``);
     * ``PRNGKey`` arguments that are not Generator draws;
     * a ``random_state=`` that is not a ``sklearn_seed`` call.
@@ -584,8 +588,8 @@ def label_templates(
     """List every ``make_rng`` call and every ``_paired_change`` label tuple.
 
     Each entry is ``(module, function, line, label expressions)``. The label
-    expressions after the seed are AST nodes. A ``*labels`` call is skipped (its
-    callers are read).
+    expressions after the seed are AST nodes. A ``*labels`` call is skipped
+    (its callers are read).
     """
     out = []
     for module, source in sources.items():
@@ -663,23 +667,21 @@ def _package_sources() -> dict[str, str]:
 
 
 def test_bypass_scan_flags_every_bypass_and_passes_the_good_forms() -> None:
-    """The scanner flags what it should on hand-written sources (P4 scanner
-    check, review R2).
+    """Make sure that the bypass scanner gives the known verdicts.
 
     Reference: source strings with a known verdict, one per form.
 
     Flagged:
 
-    * seed arithmetic of any shape (``seed + 1``, ``config.seed + 5``, ``seed *
-      2
-      + 1``, ``config.seed - 1``, a seed deep in an expression, ``-seed``);
+    * seed arithmetic of any shape (``seed + 1``, ``config.seed + 5``,
+      ``seed * 2 + 1``, ``config.seed - 1``, a seed deep in an expression,
+      ``-seed``);
     * ``np.random.seed``, ``numpy.random.rand``, ``getattr(np.random, ...)``;
     * ``import random``, ``import numpy.random``, ``from numpy.random import
       ...``, ``from numpy import random``, ``from jax import random``;
     * ``jax.random.key`` and ``wrap_key_data``;
     * ``PRNGKey(seed)``, ``PRNGKey(7)``, ``PRNGKey(x)``, a name that is not
-      always
-      a draw;
+      always a draw;
     * an integer or seed-named value in the generator position of a bootstrap
       helper (positional or keyword), a bootstrap helper without one, a seed
       passed to any other callee;
@@ -704,8 +706,7 @@ def test_bypass_scan_flags_every_bypass_and_passes_the_good_forms() -> None:
             "def f(rng):\n    a = int(rng.integers(0, 4))\n    a = 3\n"
             "    return PRNGKey(a)"
         ),
-        # review R2 (WU-0002.14): forms the first version of the scan let
-        # through
+        # Forms that the first version of the scan did not detect.
         "int_seed_to_bootstrap": (
             "def f(c):\n    return block_bootstrap_counted(s, 5, 10, 5, "
             "c.seed, .95)"
@@ -744,7 +745,7 @@ def test_bypass_scan_flags_every_bypass_and_passes_the_good_forms() -> None:
         "seed_negated": "x = -seed",
         "random_state_const": "M(random_state=0)",
         "random_state_seed": "M(random_state=config.seed)",
-        # re-review R9: indirect forms
+        # Indirect forms.
         "seed_via_name": (
             "def f(c):\n    base = c.seed\n"
             "    return block_bootstrap_counted(s, 5, 10, 5, "
@@ -802,7 +803,7 @@ def test_bypass_scan_flags_every_bypass_and_passes_the_good_forms() -> None:
         "    k = PRNGKey(a)\n"
         "    return PRNGKey(int(rng.integers(0, 2**32)))\n"
         "def make():\n    return np.random.default_rng(1)\n"
-        # forms that must stay legal
+        # Forms that must stay legal.
         "def legal(config, seed, system):\n"
         "    rng = make_rng(config.seed, system, 'x')\n"
         "    ok = not isinstance(seed, int)\n"
@@ -827,16 +828,17 @@ def test_bypass_scan_flags_every_bypass_and_passes_the_good_forms() -> None:
 
 
 def test_no_bypass_of_make_rng_in_the_package() -> None:
-    """P4: ``default_rng(`` occurs only at the four allowed sites, and nothing
-    else bypasses ``make_rng``.
+    """Make sure that nothing in the package bypasses ``make_rng``.
 
+    ``default_rng(`` occurs only at the four allowed sites.
     Also: no seed arithmetic, and every key is a draw.
 
-    Reference: the exact allowlist of the plan (``make_rng``, the integer path
-    of ``block_resample_indices``, and the two ``validation.py`` fixtures of
-    DEC-0017 Q7), read from the ``ast`` of the package. Tolerance: none (set
-    equality, so a new site and a lost site both fail). At least one ``PRNGKey``
-    is scanned, so the key check cannot pass vacuously.
+    Reference: the exact list of allowed sites in the plan, against the ``ast``
+    of the package. The sites are ``make_rng``, the integer path of
+    ``block_resample_indices``, and the two ``validation.py`` fixtures of
+    DEC-0017 Q7 (fixed seeds of the V2 and V5 checks). Tolerance: none. The
+    test uses set equality, so a new site and a lost site both fail. At least
+    one ``PRNGKey`` is scanned, so the key check cannot pass vacuously.
     """
     sources = _package_sources()
     sites, problems = scan_bypass(sources)
@@ -846,13 +848,12 @@ def test_no_bypass_of_make_rng_in_the_package() -> None:
 
 
 def test_label_scan_reads_make_rng_and_paired_change_calls() -> None:
-    """The label scanner lists literal labels and groups the sites that share
-    them (P5 scanner).
+    """Make sure that the label scanner lists labels and groups shared sites.
 
-    Reference: hand-written sources. A shared tuple is reported with both sites;
-    a call with different labels is not; the tuple of ``_paired_change`` is read
-    as a label; a call with a ``*labels`` argument is not listed (its callers
-    are).
+    Reference: hand-written sources. A shared tuple is reported with both
+    sites, and a call with different labels is not. The tuple of
+    ``_paired_change`` is read as a label. A call with a ``*labels``
+    argument is not listed, but its callers are.
     """
     source = (
         "def a(s):\n    return make_rng(s, 'sys', 'x', 'y')\n"
@@ -873,10 +874,10 @@ def test_label_scan_reads_make_rng_and_paired_change_calls() -> None:
 
 
 def test_labels_are_shared_only_by_the_documented_pairings() -> None:
-    """P5: only the documented pairings share a literal label tuple between two
-    ``make_rng`` sites.
+    """Make sure that only the documented pairings share a label tuple.
 
-    Reference: the pairing list ``PAIRINGS`` (M4 of the mathematics check),
+    A shared tuple is a literal label tuple at two ``make_rng`` sites.
+    Reference: the pairing list ``PAIRINGS`` from the mathematics check,
     written above. The observed shared tuples must equal the list exactly, with
     the same sites, so adding a pairing and losing one both fail. Tolerance:
     none.
@@ -889,8 +890,9 @@ def test_labels_are_shared_only_by_the_documented_pairings() -> None:
 
 
 def _label(*keys: object) -> str:
-    """Build the string that ``make_rng`` hashes (written again here,
-    independent of the code).
+    """Build the string that ``make_rng`` hashes.
+
+    The function is written again here, independent of the code.
     """
     return "|".join(str(k) for k in keys)
 
@@ -900,8 +902,9 @@ def string_arguments(
     callee: str,
     index: int,
 ) -> set[str]:
-    """Collect the string literals at argument ``index`` of every call of
-    ``callee``.
+    """Collect the string literals at argument ``index`` of each call.
+
+    The calls are those of ``callee``.
     """
     found = set()
     for source in sources.values():
@@ -918,7 +921,7 @@ def string_arguments(
 
 
 def label_domains(sources: dict[str, str]) -> dict[str, list]:
-    """Give the values each variable part of a label takes in a full-preset run.
+    """Give the values of each variable part of a label in a full-preset run.
 
     The values come from the configuration and from the literals at the call
     sites (the purposes of ``unit_noise`` and the labels of ``sklearn_seed``).
@@ -1018,11 +1021,9 @@ def _expand(parts: list[ast.expr], domains: dict[str, list]) -> list[str]:
 
 
 def _full_preset_labels() -> list[str]:
-    """List every label string that the call sites can produce in a full-preset
-    run.
+    """List each label string that the call sites can make in a full preset.
 
-    The list is derived from the scan of the sources (review R3), not from a
-    hand list.
+    The list comes from the scan of the sources, not from a hand list.
     """
     sources = _package_sources()
     domains = label_domains(sources)
@@ -1033,10 +1034,9 @@ def _full_preset_labels() -> list[str]:
 
 
 def test_crc32_of_every_full_preset_label_is_distinct() -> None:
-    """P5 (tightened by the mathematics check, review R3): distinct labels give
-    distinct crc32.
+    """Make sure that distinct labels give distinct crc32 values.
 
-    Why: a crc32 collision would give two ``make_rng`` calls the same stream
+    A crc32 collision would give two ``make_rng`` calls the same stream
     (the seed enters the generator key next to the crc).
 
     Reference: ``zlib.crc32`` on the strings (independent of ``make_rng``). The
@@ -1045,11 +1045,10 @@ def test_crc32_of_every_full_preset_label_is_distinct() -> None:
     over its domain in the full preset (systems, embedding dimensions {5, 7,
     10}, delays 1 to 30, splits, widths, noise levels, the H1d names), the
     purposes of ``unit_noise`` and the ``sklearn_seed`` labels read from the
-    call sites. So a new purpose, label or site is included by construction, and
-    an expression with no domain fails the test. With about 2500 strings in a
-    space of 2^32 the chance of a collision is about 7e-4, so a failure would be
-    a real finding.
-    Tolerance: none.
+    call sites. So a new purpose, label or site is included by construction,
+    and an expression with no domain fails the test. With about 2500 strings in
+    a space of 2^32 the chance of a collision is about 7e-4, so a failure would
+    be a real finding. Tolerance: none.
     """
     labels = _full_preset_labels()
     assert len(labels) > 2400, len(labels)
@@ -1077,9 +1076,9 @@ def test_crc32_of_every_full_preset_label_is_distinct() -> None:
 
 
 def test_label_expansion_flags_an_unknown_part_and_expands_f_strings() -> None:
-    """The label enumeration fails loudly on an unknown part and expands
-    f-strings.
+    """Make sure that the label list fails on an unknown part.
 
+    The test also makes sure that the list expands f-strings.
     It never skips a part it has no domain for, and it expands a ``{rho:g}``
     f-string over the noise levels. Reference: hand-written calls.
     """
@@ -1122,11 +1121,11 @@ def test_label_expansion_flags_an_unknown_part_and_expands_f_strings() -> None:
 
 
 def test_the_start_label_belongs_to_draw_starts_alone() -> None:
-    """The label ``"start"`` is used by ``draw_starts`` only, so no other stream
-    shares it.
+    """Make sure that only ``draw_starts`` uses the label ``"start"``.
 
-    Reference: the ``make_rng`` call sites found by the scanner (tested above on
-    hand sources). Tolerance: none (exact list).
+    So no other stream shares it. Reference: the ``make_rng`` call sites found
+    by the scanner (tested above on hand sources). Tolerance: none (exact
+    list).
     """
     sites = [
         (m, f)

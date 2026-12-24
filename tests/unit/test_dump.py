@@ -1,18 +1,21 @@
-"""Tests for ``lpcstudy.dump``, the opt-in dump of per-state arrays.
+"""Test ``lpcstudy.dump``, the optional dump of the arrays of each state.
 
-The dump (WU-0003.7b; plan B1 item 8, B2 row .7b) writes, for each system, a
-file of arrays that the rehearsal diagnostics read. It must only copy or
-rearrange numbers the run already computed, never change them.
+For each system, the dump writes a file of arrays that the rehearsal
+diagnostics read. It must only copy or rearrange numbers that the run
+already computed, and never change them. The allocation rules A0 to A5,
+A4o and A* are those of docs/study/proposal_and_methods_v3.md (v3),
+section 6. A0 is CP alone (w = 1), and A1 is PLP alone (w = 0).
 
-References (none is the output of the code under test): small hand-built
-"worlds" whose every dumped array is decided by hand or by a formula written in
-the test. The formulas are the oracle weight ``(E_P - C) / (E_C + E_P - 2 C)``
-clipped to [0, 1], the squared error of a blend, and the leaf of a stump (a
-decision tree with one split) at 0.5. The other references are the arrays the
-test itself put in, and ``np.load`` of the file that was written.
+References, none of them an output of the code under test: small "worlds"
+made by hand. A hand decision or a formula in the test fixes each dumped
+array. The formulas are the oracle weight ``(E_P - C) / (E_C + E_P - 2 C)``
+clipped to [0, 1] (Theorem P1, proposal_and_methods_v3.md), the squared
+error of a blend, and the leaf of a stump (a decision tree with one split)
+at 0.5. The other references are the arrays that the test put in, and
+``np.load`` of the written file.
 
-Tolerance: none. A dump array is a copy or a pure elementwise function of a
-stored array, so equality is exact, except where a test says otherwise and
+Tolerance: none. A dump array is a copy, or a pure elementwise function of
+a stored array, so equality is exact. A test that differs says so and
 justifies it.
 """
 
@@ -38,7 +41,7 @@ from unit_helpers import moments_from_triples
 
 N, E, M, N_CAL, N_SWEEP = 4, 2, 6, 3, 3
 N_CON, D, TAU, K_KEPT = 5, 3, 2, 2
-GRID = np.array([1, 8, 30, 120])  # the hand-built A3 grid (nG = 4)
+GRID = np.array([1, 8, 30, 120])  # the A3 grid, made by hand (nG = 4)
 TIMES = {  # time indices of the splits, each >= (D - 1) TAU
     "construction": np.arange(10, 10 + N_CON),
     "calibration": np.array([20, 23, 26]),
@@ -59,15 +62,14 @@ RULES = ("A0", "A1", "A2", "A3", "A4", "A5", "A4o", "A*")
 
 
 def test_clean_copies_and_refuses_what_is_not_float64_int_bool_or_str() -> None:
-    """``clean`` returns an independent copy and refuses unsupported types.
+    """Make sure that ``clean`` returns a copy and refuses other types.
 
-    Allowed types are float64, int64, bool and str.
-
-    Reference: the contract in its docstring (PRIME.4: nothing is converted
-    silently). A float64 array is copied (writing to the copy leaves the
-    source), an int32 array becomes int64 with the same values, a bool and a
-    str stay; float32, an object array (``None``), complex and unsigned
-    integers raise ``TypeError`` naming the key.
+    The allowed types are float64, int64, bool and str. Reference: the
+    contract in its docstring, which converts nothing silently. A float64
+    array is copied, so a write to the copy leaves the source unchanged. An
+    int32 array becomes int64 with the same values. A bool and a str stay.
+    float32, an object array (``None``), complex and unsigned integers raise
+    ``TypeError`` with the key.
 
     Tolerance: exact.
     """
@@ -96,10 +98,10 @@ def test_clean_copies_and_refuses_what_is_not_float64_int_bool_or_str() -> None:
 def _stump_map(split: float = 0.5) -> RegimeMap:
     """Return a 2-leaf tree on profile coordinate 2, split at ``split``.
 
-    Coordinate 2 is ``Lambda_hat / lambda_max``. The tree is fitted on the two
-    points 0 and ``2 * split`` (so the one split is their midpoint). The map
-    under K = 3 of ``_world`` is a decoy with another split (0.1): a dump that
-    read the wrong fitted K would give other leaves.
+    Coordinate 2 is ``Lambda_hat / lambda_max``. The tree is fitted on the
+    two points 0 and ``2 * split``, so the one split is their midpoint. The
+    map under K = 3 of ``_world`` is a decoy with another split (0.1). A
+    dump that reads the wrong fitted K gives other leaves.
     """
     fit = np.zeros((2, 4))
     fit[:, 2] = [0.0, 2.0 * split]
@@ -175,7 +177,7 @@ def _halves(
 
 
 def _world():
-    """Return a hand-built system and its dump.
+    """Return a system made by hand and its dump.
 
     The system has a core cell, rules, weights, scores, and sweep cells.
     """
@@ -200,8 +202,9 @@ def _world():
         "error_clips_plp": 3,
         "error_clips_nonfinite": int(rng.integers(0, 4)),
     }
-    # construction and calibration (schema /3 reads their moments and
-    # oracles): full-grid moments, and for construction the A3 kept arrays
+    # Construction and calibration: schema version /3 reads their moments
+    # and oracles. Full-grid moments, and for construction the A3 kept
+    # arrays.
     con_m = _moments(rng, N_CON, n_hor, np.arange(1, n_hor + 1))
     con_m.clip_entries = entries()
     con_m.kept = {
@@ -241,7 +244,8 @@ def _world():
             embed_dim=D,
         ),
     )
-    # the clip entry totals of the real computations (dicts), distinct per part
+    # The clip entry totals of the real computations (dicts), distinct for
+    # each part.
     m.clip_entries = {
         "error_clips_cp": 1,
         "error_clips_plp": 2,
@@ -285,8 +289,8 @@ def _world():
     dump.record_halves(
         "lorenz63", 0.01, 10_000, True, core.horizons, core_halves
     )
-    # sweep cells: the core view (rho 1%, n_lib 1e4: no record of its own), a
-    # noise cell and a library cell, three states, the five evaluation horizons
+    # Sweep cells: the core view (rho 1%, n_lib 1e4, no record of its own), a
+    # noise cell and a library cell. Three states, five evaluation horizons.
     sweep = {}
     for key in ((0.02, 10_000), (0.01, 1_000)):
         sm = _moments(rng, N_SWEEP, 5, HORIZONS)
@@ -332,7 +336,7 @@ def _world():
     )
 
 
-# The schema /2 groups, as `run_system` hands them over (WU-0003.7c).
+# The groups of schema version /2, as `run_system` gives them.
 EXTRA = {
     "h1c/thresholds": np.array([0.1, 0.2, 0.3, 0.5]),
     "h1c/PLP/ratio": np.array([1.0, np.nan, 0.9, np.inf]),
@@ -349,31 +353,30 @@ EXTRA = {
 
 
 def oracle_w(e_c: np.ndarray, e_p: np.ndarray, cross: np.ndarray) -> np.ndarray:
-    """Return the clipped oracle weight from FW Proposition 3.
+    """Return the clipped oracle weight of Theorem P1.
 
-    It is written here from the formula, not taken from the library.
+    The test writes it from the formula and does not take it from the
+    library. The same formula is Proposition 3 of Mathematical Framework v2.
     """
     return np.clip((e_p - cross) / (e_c + e_p - 2.0 * cross), 0.0, 1.0)
 
 
 def test_collect_dumps_every_core_array_as_the_hand_formula_says() -> None:
-    """``collect`` puts hand-checkable values in the ``core/`` group.
+    """Make sure that ``collect`` puts hand-checkable values in ``core/``.
 
-    The schema and the dtypes must be as documented.
+    The schema and the dtypes must be as documented. Reference: formulas
+    in the test. ``E_C``, ``E_P`` and ``C`` at the five evaluation horizons
+    are the stored moments at columns h - 1. ``w_star`` and its halves are
+    ``clip((E_P - C) / (E_C + E_P - 2 C), 0, 1)`` of them (Theorem P1). The
+    A5 leaf of each (state, draw) is decided by hand from the manufactured
+    stump, split at 0.5 on ``growth * 30``. The values 0.0, 0.3, 0.6 and
+    1.2 are far from the split. The state MSE of each rule is
+    ``mean_e ((w e_C + (1 - w) e_P)^2)`` at each evaluation horizon. The
+    rule weights at ``H_ref`` are the stored column 29. The dtypes are
+    float64, int64, bool or str, and ``meta/schema`` is ``SCHEMA``.
 
-    Reference: formulas written in the test. ``E_C``, ``E_P``, ``C`` at the
-    five evaluation horizons are the stored moments at columns h - 1.
-    ``w_star`` and its halves are ``clip((E_P - C) / (E_C + E_P - 2 C), 0, 1)``
-    of them (the weight of Proposition 3, written here). The A5 leaf of every
-    (state, draw) is decided by hand from the manufactured stump split at 0.5
-    on ``growth * 30`` (the values 0.0, 0.3, 0.6, 1.2 are far from it). The
-    per-rule state MSE is ``mean_e ((w e_C + (1 - w) e_P)^2)`` at each
-    evaluation horizon. The rule weights at ``H_ref`` are the stored column
-    29. The dtypes are float64, int64, bool or str, and ``meta/schema`` is
-    ``SCHEMA``.
-
-    Tolerance: exact (elementwise formulas on identical inputs; the mean over
-    two draws is a sum of two terms halved, the same operation in both).
+    Tolerance: exact. The formulas are elementwise on identical inputs. The
+    mean over two draws is the halved sum of two terms in both.
     """
     (
         dump,
@@ -438,8 +441,8 @@ def test_collect_dumps_every_core_array_as_the_hand_formula_says() -> None:
         arrays["core/g_H_ref"], core.oracles["test"].gains[:, REF - 1]
     )
     assert arrays["core/profile"].shape == (N, E, 4)
-    # A5 leaves by hand: coordinate 2 is growth * 30 = 0.0, 0.3, 0.6, 1.2 (...),
-    # split at 0.5
+    # A5 leaves by hand: coordinate 2 is growth * 30 = 0.0, 0.3, 0.6, 1.2
+    # (...), split at 0.5.
     hand = lambda g: np.where(g * 30 <= 0.5, 1, 2)
     assert np.array_equal(arrays["core/a5_leaf"], hand(ev.growth_proxy))
     assert np.array_equal(
@@ -461,7 +464,7 @@ def test_collect_dumps_every_core_array_as_the_hand_formula_says() -> None:
             arrays[f"core/state_mse/{rule}"], (err**2).mean(axis=1)
         ), rule
     assert np.array_equal(arrays["core/abs_C"], halves["abs_cross"][:, COLS])
-    # every split: the LM summaries of the run pool them
+    # Each split: the LM summaries of the run pool them.
     for split, part in core.splits.items():
         for kind, source in (("oracle", part.moments), ("eval", part.evals)):
             for name in ("residual", "accepted", "late"):
@@ -471,7 +474,7 @@ def test_collect_dumps_every_core_array_as_the_hand_formula_says() -> None:
                 ), (split, kind, name)
     names = ["error_clips_cp", "error_clips_plp", "error_clips_nonfinite"]
     assert arrays["meta/clip_entry_names"].tolist() == names
-    # b3: the counts of the splits sum to the cell record's counts
+    # The counts of the splits add up to the counts of the cell record.
     for split, part in core.splits.items():
         for kind, source in (("oracle", part.moments), ("eval", part.evals)):
             assert np.array_equal(
@@ -488,7 +491,7 @@ def test_collect_dumps_every_core_array_as_the_hand_formula_says() -> None:
         7,
         7,
     ]
-    # schema /2: stored as given, with the dtype kept
+    # Schema version /2: stored as given, with the same dtype.
     for key, value in EXTRA.items():
         assert np.array_equal(
             arrays[key], value, equal_nan=value.dtype.kind == "f"
@@ -507,18 +510,17 @@ def test_collect_dumps_every_core_array_as_the_hand_formula_says() -> None:
 def test_collect_dumps_the_sweep_cells_with_the_core_view_taken_from_the_core_halves() -> (
     None
 ):
-    """``sweep/rho=<g>|n_lib=<n>/`` holds ``w*(H_ref)`` and the moments.
+    """Make sure that ``sweep/rho=<g>|n_lib=<n>/`` holds w* and the moments.
 
-    It also holds the error correlation and the half-draw moments at ``H_ref``.
-
-    Reference: formulas written in the test. There are three distinct cells
-    (the core view, the 2% noise cell, the 1e3 library cell; the core view
-    appears in both dicts and once in the file). The core view has no record
-    of its own, so its half moments are the first three states of the core
-    cell at column ``H_ref - 1``; the other two use their own records at the
-    ``H_ref`` position of the evaluation horizons (index 2). ``w*`` is the
-    weight formula of Proposition 3 on the sweep moments at ``H_ref``;
-    ``err_corr_href`` is the stored column.
+    The group also holds the error correlation and the half-draw moments at
+    ``H_ref``. Reference: formulas in the test. There are three distinct
+    cells: the core view, the 2% noise cell and the 1e3 library cell. The
+    core view is in both dicts and once in the file. The core view has no
+    record of its own. Thus its half moments are the first three states of
+    the core cell at column ``H_ref - 1``. The other two cells use their own
+    records at the ``H_ref`` position of the evaluation horizons (index 2).
+    ``w*`` is the weight formula of Theorem P1 on the sweep moments at
+    ``H_ref``. ``err_corr_href`` is the stored column.
 
     Tolerance: exact.
     """
@@ -572,7 +574,7 @@ def test_collect_dumps_the_sweep_cells_with_the_core_view_taken_from_the_core_ha
                 arrays[f"{group}/{name}"], getattr(sm, stem)[:, 2]
             ), name
         assert arrays[f"{group}/half_n_draws"].tolist() == [3, 3]
-    # own records: abs_C at the H_ref position
+    # Own records: abs_C at the H_ref position.
     for key in (("0.02", 10_000), ("0.01", 1_000)):
         record = records[("lorenz63", float(key[0]), key[1], False)]
         assert np.array_equal(
@@ -594,17 +596,19 @@ def test_collect_dumps_the_sweep_cells_with_the_core_view_taken_from_the_core_ha
 def test_collect_and_write_round_trip_and_the_schema_is_documented(
     tmp_path: Path,
 ) -> None:
-    """The file reads back bitwise; every key is documented.
+    """Make sure that the file reads back bitwise and each key is documented.
 
-    Pending records are dropped.
+    Pending records are dropped. References:
 
-    Reference: ``np.load`` of the written file (``allow_pickle`` false, so no
-    object array can hide), the arrays the test put into the V4 and Q-N
-    records, and the module docstring as the schema text: each key component
-    (except a cell group, a rule label and a target name) must appear in it.
-    After ``collect`` the half-draw, V4 and Q-N records of the system are gone,
-    so a second ``collect`` raises ``KeyError`` (one file per system, never
-    two).
+    * ``np.load`` of the written file, with ``allow_pickle`` False, so no
+      object array can hide,
+    * the arrays that the test put into the V4 and Q-N records,
+    * the module docstring as the schema text. Each key component, except a
+      cell group, a rule label and a target name, must be in it.
+
+    After ``collect``, the half-draw, V4 and Q-N records of the system are
+    gone. Thus a second ``collect`` raises ``KeyError``: one file for each
+    system, never two.
 
     Tolerance: exact.
     """
@@ -627,7 +631,7 @@ def test_collect_and_write_round_trip_and_the_schema_is_documented(
     with np.load(path, allow_pickle=False) as loaded:
         assert sorted(loaded.files) == sorted(arrays)
         for key in arrays:
-            # bitwise: NaN arrays too
+            # Bitwise, also for NaN arrays.
             assert (
                 loaded[key].dtype == arrays[key].dtype
                 and loaded[key].shape == arrays[key].shape
@@ -635,8 +639,8 @@ def test_collect_and_write_round_trip_and_the_schema_is_documented(
             ), key
     assert arrays["v4/w_hat"].shape == (2, 5, 3)
     assert arrays["qn/oracle/x_test"].shape == (N, 4)
-    # R10: no key is also the "/" prefix of another (a tree built from the keys
-    # must not collide)
+    # No key is also the "/" prefix of another key, so a tree built from the
+    # keys cannot collide.
     assert not any(
         other.startswith(key + "/") for key in arrays for other in arrays
     )
@@ -663,13 +667,14 @@ def test_collect_and_write_round_trip_and_the_schema_is_documented(
 def test_collect_refuses_a_missing_half_record_and_a_state_mse_that_disagrees() -> (
     None
 ):
-    """A missing half-draw record raises ``KeyError``; a wrong state MSE raises.
+    """Make sure that a missing half record or a wrong state MSE raises.
 
-    Reference: the contract (a dump never writes a partial or inconsistent
-    file, PRIME.4). The first case is a sweep cell with no record anywhere;
-    the second perturbs one score at ``H_ref`` by one ulp (the smallest float
-    step), which the bitwise cross-check against ``RuleScores.state_mse_ref``
-    must catch.
+    A missing half-draw record raises ``KeyError``. Reference: the contract,
+    by which a dump never writes a partial or inconsistent file. The first
+    case is a sweep cell with no record. The second changes one score at
+    ``H_ref`` by one unit in the last place (ulp, the smallest float step).
+    The bitwise cross-check against ``RuleScores.state_mse_ref`` must find
+    it.
 
     Tolerance: exact.
     """
@@ -710,16 +715,13 @@ def test_collect_refuses_a_missing_half_record_and_a_state_mse_that_disagrees() 
 
 
 def test_the_a5_leaf_arrays_digest_to_the_fitted_leaf() -> None:
-    """The dumped A5 leaf arrays hash to the fitted digest.
+    """Make sure that the dumped A5 leaf arrays hash to the fitted digest.
 
-    The arrays are ``a5_leaf_calibration`` then ``a5_leaf``.
-
-    The digest is the leaf ``fitted/a5_leaf_digest``.
-
-    Reference: ``hashlib.sha256`` of the int64 values of the two arrays packed
-    with ``struct``, calibration first, C order (the definition of the .7a
-    leaf), compared with ``experiments.fitted_record`` on the same hand-built
-    world.
+    The arrays are ``a5_leaf_calibration`` then ``a5_leaf``. The digest is
+    the leaf ``fitted/a5_leaf_digest``. Reference: ``hashlib.sha256`` of
+    the int64 values of the two arrays, packed with ``struct``, calibration
+    first, C order. This is the definition of the digest leaf. It is
+    compared with ``experiments.fitted_record`` on the same world.
 
     Tolerance: exact.
     """
@@ -755,18 +757,17 @@ def test_the_a5_leaf_arrays_digest_to_the_fitted_leaf() -> None:
 
 
 def test_the_a5_leaf_arrays_follow_the_chosen_k_not_another_fitted_k() -> None:
-    """The A5 leaf arrays are the leaves of the map under ``chosen_regimes``.
+    """Make sure that the A5 leaves are those of the map of ``chosen_regimes``.
 
     This covers ``core/a5_leaf`` and ``core/a5_leaf_calibration``.
-
-    Reference: the manufactured stumps decided by hand (``_world`` holds K = 2
-    split at 0.5 and a decoy K = 3 split at 0.1, on ``growth * 30``; the
-    values 0.0, 0.3, 0.6, 0.9, 1.2 are on the two sides of the split of the
-    decoy but not of the other: 0.3 and 0.6 and 0.9 give leaf 2 under 0.1 and
-    0.3 gives leaf 1 under 0.5). With K = 2 chosen the leaves are the 0.5 ones
-    (and differ from those of the decoy); with K = 3 chosen they are the 0.1
-    ones. A dump that read the first, the largest or a fixed K would fail one
-    of the two.
+    Reference: the manufactured stumps, decided by hand. ``_world`` holds
+    K = 2 split at 0.5 and a decoy K = 3 split at 0.1, on ``growth * 30``.
+    The values 0.0, 0.3, 0.6, 0.9 and 1.2 are on the two sides of the decoy
+    split, and not of the other. 0.3, 0.6 and 0.9 give leaf 2 under 0.1,
+    and 0.3 gives leaf 1 under 0.5. With K = 2 chosen, the leaves are the
+    0.5 leaves, which differ from those of the decoy. With K = 3 chosen,
+    they are the 0.1 leaves. A dump that reads the first, the largest or a
+    fixed K fails one of the two.
 
     Tolerance: exact.
     """
@@ -800,17 +801,16 @@ def test_the_a5_leaf_arrays_follow_the_chosen_k_not_another_fitted_k() -> None:
 def test_record_extra_refuses_keys_outside_h1a_h1c_and_a_key_recorded_twice() -> (
     None
 ):
-    """``record_extra`` takes only ``h1a/`` and ``h1c/`` keys, once each (R2).
+    """Make sure that ``record_extra`` takes ``h1a/`` and ``h1c/`` keys once.
 
-    A refusal records nothing.
-
-    Reference: the contract (a key of schema /1 is never silently replaced,
-    PRIME.4), decided by hand. A ``core/`` key, a ``meta/`` key, a ``qn/`` key
-    and a bare name are refused with ``ValueError`` naming the key. An
-    ``h1c/`` key given twice, in one call or two, is refused. A call that
-    mixes a good key and a bad one records neither (so the system has no
-    pending record and ``collect`` still raises ``KeyError`` for the missing
-    extras, not a half-filled dict).
+    A refusal records nothing. Reference: the contract, by which a key of
+    schema version /1 is never replaced silently, decided by hand. A
+    ``core/`` key, a ``meta/`` key, a ``qn/`` key and a bare name are
+    refused with a ``ValueError`` that names the key. An ``h1c/`` key given
+    twice, in one call or two, is refused. A call that mixes a good key and
+    a bad key records neither. Thus the system has no pending record, and
+    ``collect`` still raises ``KeyError`` for the missing extras. It does
+    not give a half-filled dict.
 
     Tolerance: exact.
     """
@@ -834,11 +834,11 @@ def test_record_extra_refuses_keys_outside_h1a_h1c_and_a_key_recorded_twice() ->
         )
     assert list(dump._extra["lorenz63"]) == ["h1c/thresholds"]
     assert dump._extra["lorenz63"]["h1c/thresholds"].tolist() == [0.1, 0.2]
-    # another system: its own record
+    # Another system: its own record.
     dump.record_extra("rossler", {"h1c/thresholds": np.zeros(1)})
 
 
-# ------------------------------------------------------------ schema /3 (WU-0046)
+# Tests of the ``split/`` group of schema version /3.
 SPLIT_SIZES = {"construction": N_CON, "calibration": N_CAL, "test": N}
 
 
@@ -860,16 +860,21 @@ def _collect_world(world=None) -> tuple[dict[str, np.ndarray], tuple]:
 
 
 def test_split_group_has_every_array_with_its_shape_dtype_and_source() -> None:
-    """``split/<s>/`` holds the documented arrays, as copies of their sources.
+    """Make sure that ``split/<s>/`` holds copies of the documented arrays.
 
-    Reference: the arrays put into the hand-built world, and the shapes and
-    dtypes of the schema in ``lpcstudy/dump.py`` (typed here). The moments are
-    the full-grid ``sq_cp``, ``sq_plp``, ``cross`` of every split (``(n_s,
-    H_max)``); ``state_index`` is the time index of each state; ``delay_eval``
-    the evaluation inputs; ``a3_weight`` the A3 weight at the evaluation
-    columns ``h - 1``; ``a3_train/`` the construction ``kept`` arrays. The
-    deployable profile of the test split equals ``core/profile`` (the /2 key).
-    The six ``meta/`` keys of /3 are the configuration values.
+    Reference: the arrays put into the world, and the shapes and dtypes of
+    the schema in ``lpcstudy/dump.py``, typed here. Here ``n_s`` is the
+    number of states of a split, and ``H_max`` the number of grid steps.
+
+    * The moments are the full-grid ``sq_cp``, ``sq_plp`` and ``cross`` of
+      each split, shape ``(n_s, H_max)``.
+    * ``state_index`` is the time index of each state.
+    * ``delay_eval`` holds the evaluation inputs.
+    * ``a3_weight`` is the A3 weight at the evaluation columns ``h - 1``.
+    * ``a3_train/`` holds the construction ``kept`` arrays.
+
+    The deployable profile of the test split equals ``core/profile`` (the
+    /2 key). The six ``meta/`` keys of /3 are the configuration values.
 
     Tolerance: exact (copies and slices).
     """
@@ -950,7 +955,7 @@ def test_split_group_has_every_array_with_its_shape_dtype_and_source() -> None:
         assert value.dtype == np.float64 and value.shape == shape, name
         assert np.array_equal(value, kept[name]), name
         assert not np.shares_memory(value, kept[name]), name
-    # only the test split carries a3_weight; only construction a3_train
+    # Only the test split has a3_weight, and only construction has a3_train.
     assert not any(
         k.startswith(("split/construction/a3_weight", "split/calibration/a3"))
         or k.startswith(("split/test/a3_train", "split/calibration/a3_train"))
@@ -959,10 +964,11 @@ def test_split_group_has_every_array_with_its_shape_dtype_and_source() -> None:
 
 
 def test_split_delay_clean_is_the_hand_stacked_delay_vector() -> None:
-    """``delay_clean`` row ``i`` is ``(x_t, x_{t-tau}, ..., x_{t-(D-1) tau})``.
+    """Make sure that each row of ``delay_clean`` is the delay vector.
 
-    Reference: the stored normalized series ``ctx.eval_clean`` indexed by hand
-    at ``t_i - j tau`` for ``j = 0..D-1`` (independent of ``delay_vectors``).
+    Row ``i`` is ``(x_t, x_{t-tau}, ..., x_{t-(D-1) tau})``. Reference: the
+    stored normalized series ``ctx.eval_clean``, indexed by hand at
+    ``t_i - j tau`` for ``j = 0..D-1``, independent of ``delay_vectors``.
 
     Tolerance: exact (a gather).
     """
@@ -978,16 +984,17 @@ def test_split_delay_clean_is_the_hand_stacked_delay_vector() -> None:
 def test_split_oracle_profile_is_the_formula_of_its_own_dumped_columns() -> (
     None
 ):
-    """``profile_oracle`` is ``(ln eps_s/rho, ln delta/rho, Lambda_bar x 30,
-    ln(N + 0.01))`` of the dumped columns, per split.
+    """Make sure that ``profile_oracle`` is the formula of the dumped columns.
 
-    Reference: the formula of the plan (section 3.1, "exactly as Q-N builds
-    it") written here from the dumped ``eps_s``, ``delta``, ``Lambda_bar``,
-    ``N``, ``meta/core_noise`` and ``meta/steps_per_lyapunov``, not from
-    ``records.oracle_profile``.
+    For each split, ``profile_oracle`` is ``(ln eps_s/rho, ln delta/rho,
+    Lambda_bar x 30, ln(N + 0.01))``. Reference: the formula of the plan
+    (section 3.1, "exactly as Q-N builds it"), written here from the dumped
+    ``eps_s``, ``delta``, ``Lambda_bar``, ``N``, ``meta/core_noise`` and
+    ``meta/steps_per_lyapunov``. It is not ``records.oracle_profile``.
 
-    Tolerance: exact (the same four elementwise IEEE operations on the same
-    float64 values; ``0.01`` is the double of ``NOISE_SENS_FLOOR = 1e-2``).
+    Tolerance: exact. The four elementwise IEEE operations are the same, on
+    the same float64 values. ``0.01`` is the double of
+    ``NOISE_SENS_FLOOR = 1e-2``.
     """
     arrays, _ = _collect_world()
     rho = float(arrays["meta/core_noise"])
@@ -1006,17 +1013,18 @@ def test_split_oracle_profile_is_the_formula_of_its_own_dumped_columns() -> (
 
 
 def test_split_horizon_and_censoring_on_manufactured_moments() -> None:
-    """``T`` and ``T_censored`` follow the manufactured calibration moments.
+    """Make sure that ``T`` and ``T_censored`` follow manufactured moments.
 
-    Reference (manufactured): ``E_C = E_P = a_i h / 120`` and ``C = 0``, so
-    ``w* = 1/2`` and the oracle hybrid's error is ``a_i h / 240``. With
-    ``rho = 0.01`` and ``theta = 0.2`` the first horizon with
-    ``sqrt(a_i h / 240 + rho^2) > theta`` is the smallest integer
-    ``h > 240 (theta^2 - rho^2) / a_i``: 9.576 for ``a = 1`` (``T = 10``),
-    19.152 for ``a = 0.5`` (``T = 20``); ``a = 0.01`` never exceeds it within
-    120 steps (``T = 120``, censored). A loop over horizons written here
-    gives the same three numbers. No bound is within 0.15 of an integer, so
-    round-off cannot move a crossing.
+    Reference (manufactured calibration moments): ``E_C = E_P = a_i h / 120``
+    and ``C = 0``, so ``w* = 1/2`` and the error of the oracle hybrid is
+    ``a_i h / 240``. With ``rho = 0.01`` and ``theta = 0.2``, the first
+    horizon with ``sqrt(a_i h / 240 + rho^2) > theta`` is the smallest
+    integer ``h > 240 (theta^2 - rho^2) / a_i``. This bound is 9.576 for
+    ``a = 1`` (``T = 10``) and 19.152 for ``a = 0.5`` (``T = 20``). For
+    ``a = 0.01`` the error stays below theta for 120 steps (``T = 120``,
+    *censored*: still accurate at the cutoff). A loop over horizons in the
+    test gives the same three numbers. No bound is within 0.15 of an
+    integer, so round-off cannot move a crossing.
 
     Tolerance: exact (integers and flags).
     """
@@ -1044,10 +1052,10 @@ def test_split_horizon_and_censoring_on_manufactured_moments() -> None:
 
 
 def test_split_group_refuses_a_construction_split_without_a3_arrays() -> None:
-    """A construction split with no ``kept`` arrays raises ``ValueError``.
+    """Make sure that a construction split with no ``kept`` arrays raises.
 
-    Reference: the contract (the dump never writes a partial ``split/`` group,
-    PRIME.4), decided by hand.
+    The error is ``ValueError``. Reference: the contract, by which the dump
+    never writes a partial ``split/`` group, decided by hand.
 
     Tolerance: exact.
     """
@@ -1060,17 +1068,22 @@ def test_split_group_refuses_a_construction_split_without_a3_arrays() -> None:
 def test_split_per_draw_errors_weights_and_halves_are_copies_of_their_sources() -> (
     None
 ):
-    """The WU-0046b keys of ``split/`` are copies of the run's arrays.
+    """Make sure that the draw keys of ``split/`` copy the run arrays.
 
-    Reference: the arrays put into the hand-built world, sliced here at the
-    evaluation columns ``h - 1``: the CP and PLP errors of the test and
-    calibration evaluation draws (``(n_s, E, k)``) and of the test split on
-    the full grid (``(n, E, H_max)``); the A2, A3 and A4 weights of the test
-    draws (``(n, E, k)``); the full-grid half-draw moments of the core record
-    (``(n, H_max)``), whose evaluation columns are ``core/E_C_A`` and the
-    others. Only the documented splits carry them.
+    The keys hold errors, weights and half moments of each draw. Reference:
+    the arrays put into the world, sliced here at the evaluation columns
+    ``h - 1``. Here ``n`` and ``n_s`` are state counts, ``E`` the number of
+    draws, ``k`` the number of evaluation horizons, and ``H_max`` the grid.
 
-    Tolerance: exact (copies and slices).
+    * the CP and PLP errors of the test and calibration evaluation draws,
+      shape ``(n_s, E, k)``, and of the test split on the full grid, shape
+      ``(n, E, H_max)``,
+    * the A2, A3 and A4 weights of the test draws, shape ``(n, E, k)``,
+    * the full-grid half-draw moments of the core record, shape
+      ``(n, H_max)``. Their evaluation columns are ``core/E_C_A`` and the
+      others.
+
+    Only the documented splits have them. Tolerance: exact (copies, slices).
     """
     arrays, world = _collect_world()
     _, core, _, weights, *_, core_halves, _ = world
@@ -1117,15 +1130,15 @@ def test_split_per_draw_errors_weights_and_halves_are_copies_of_their_sources() 
 
 
 def _dyadic_world():
-    """Return ``_world()`` with dyadic per-draw errors and rule weights.
+    """Return ``_world()`` with dyadic errors and rule weights for each draw.
 
-    The errors are ``i / 8`` with integer ``|i| <= 64`` and the weights
-    ``j / 8`` with ``0 <= j <= 8``, so every blend, square and mean over the
-    two draws is exact in float64. A0 is 1 and A1 is 0 on every draw (as
-    ``rule_weights`` builds them); A2 is one weight per horizon for all
-    states and draws; A4 is one weight per (state, draw) for all horizons;
-    A3, A5, A4o and A* vary freely. The scores at ``H_ref`` follow the
-    weights, so ``collect`` accepts the world.
+    The errors are ``i / 8`` with integer ``|i| <= 64``, and the weights
+    ``j / 8`` with ``0 <= j <= 8``. Thus each blend, square and mean over
+    the two draws is exact in float64. A0 is 1 and A1 is 0 on each draw, as
+    ``rule_weights`` builds them. A2 is one weight for each horizon, for all
+    states and draws. A4 is one weight for each (state, draw), for all
+    horizons. A3, A5, A4o and A* vary freely. The scores at ``H_ref``
+    follow the weights, so ``collect`` accepts the world.
     """
     world = list(_world())
     core, weights, scores = world[1], world[3], world[4]
@@ -1159,24 +1172,24 @@ def _dyadic_world():
 def test_state_mse_is_recomputed_from_the_dumped_per_draw_errors_and_weights() -> (
     None
 ):
-    """Criterion (vi) of WU-0046b, on manufactured arrays.
+    """Make sure that the dumped arrays reproduce the state MSE.
 
-    ``core/state_mse/<rule>`` is recomputed from the dumped per-draw errors
-    ``split/test/cp_err`` and ``plp_err`` and the dumped weights: A0 (weight
-    1), A1 (weight 0), A2, A3 and A4 (``split/test/<rule>_weight``) at every
-    evaluation horizon, and A5 at ``H_ref`` (``core/weight_href/A5``, column
-    ``core/ref_index``).
+    The test computes ``core/state_mse/<rule>`` again from the dumped errors
+    ``split/test/cp_err`` and ``plp_err`` of each draw, and the dumped
+    weights. These are A0 (weight 1), A1 (weight 0), A2, A3 and A4
+    (``split/test/<rule>_weight``) at each evaluation horizon, and A5 at
+    ``H_ref`` (``core/weight_href/A5``, column ``core/ref_index``).
 
     Reference (manufactured, independent of the code): dyadic errors and
     weights (``_dyadic_world``), and the state MSE
-    ``(1/E) sum_j (w e_C + (1 - w) e_P)^2`` evaluated in exact rational
-    arithmetic (``fractions.Fraction``) from the world's own arrays. The
-    dumped ``state_mse`` must equal it exactly (every float operation on these
-    values is exact). The recomputation from the dumped arrays, in float64,
-    must match the dumped ``state_mse`` to ``1e-12`` relative: the criterion
-    of the plan. Its round-off is at most a few ulps (a blend, a square and a
-    mean of ``E = 2`` terms, about ``4 x 2**-53 = 4e-16`` relative), far
-    below the criterion.
+    ``(1/E) sum_j (w e_C + (1 - w) e_P)^2`` in exact rational arithmetic
+    (``fractions.Fraction``) from the arrays of the world. The dumped
+    ``state_mse`` must equal it exactly, because each float operation on
+    these values is exact. The float64 result from the dumped arrays must
+    match the dumped ``state_mse`` to ``1e-12`` relative, the criterion of
+    the plan. Its round-off is at most a few ulps: a blend, a square and a
+    mean of ``E = 2`` terms give about ``4 x 2**-53 = 4e-16`` relative.
+    This is far below the criterion.
     """
     from fractions import Fraction
 
@@ -1186,6 +1199,7 @@ def test_state_mse_is_recomputed_from_the_dumped_per_draw_errors_and_weights() -
     ev = core.splits["test"].evals
 
     def exact(rule: str, col: int) -> list[float]:
+        """Return the exact state MSE of a rule at a column."""
         w, c, p = weights[rule], ev.cp_err, ev.plp_err
         out = []
         for i in range(N):
@@ -1235,12 +1249,12 @@ def test_state_mse_is_recomputed_from_the_dumped_per_draw_errors_and_weights() -
 
 
 def test_split_group_refuses_half_moments_off_the_full_grid() -> None:
-    """Half-draw moments recorded on another grid raise ``ValueError``.
+    """Make sure that half-draw moments on another grid raise ``ValueError``.
 
-    Reference: the contract (the full-grid half moments are copied only if
-    their columns are ``1..H_max``; nothing is relabelled, PRIME.4), decided
-    by hand: the core record is replaced by one whose horizons are shifted by
-    one step.
+    Reference: the contract, decided by hand. The dump copies the full-grid
+    half moments only if their columns are ``1..H_max``, and it never
+    relabels them. The test replaces the core record with one whose horizons
+    move by one step.
 
     Tolerance: exact.
     """
@@ -1254,11 +1268,12 @@ def test_split_group_refuses_half_moments_off_the_full_grid() -> None:
 
 
 def test_split_verify_noise_is_a_copy_of_the_test_evaluation_draws() -> None:
-    """``split/test/verify_noise`` is a copy of the test draws' verification
-    noise on the full grid, and only the test split carries it.
+    """Make sure that ``split/test/verify_noise`` copies the test draw noise.
 
-    Reference: random values put into the hand-built world here (its default
-    verification noise is zero, which would not show a wrong source).
+    It is the verification noise of the test draws on the full grid, and
+    only the test split has it. Reference: random values put into the world
+    here. Its default verification noise is zero, which cannot show a wrong
+    source.
 
     Tolerance: exact (a copy).
     """

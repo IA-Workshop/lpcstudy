@@ -1,26 +1,32 @@
-"""Tests of the phase J contribution library (WU-0048, ``lpcstudy/contribution.py``).
+"""Tests of ``lpcstudy/contribution.py``, the LPC contribution library.
 
-The acceptance list of the plan as amended by the mathematics specification
-(M-1 to M-8) and the main session's design decisions of 2026-10-26:
+The library measures how much each local predictability condition (LPC)
+contributes to the allocation of the blend weight and to the horizon.
+The tests follow the acceptance list, items (a) to (g), of the phase J
+plan, docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md. The
+*math spec* docs/agent/notes/2026-10-26-phase-j-math-spec.md (sections M-1
+to M-8, and the rulings R1 to R3 of its addendum) amends that list:
 
-* (a) the kappa-form excess equals ``V(w) - V(w*)`` within 1e-12 relative,
-  against exact rational arithmetic;
-* (a') the weighted learner's initial prediction is ``sum kappa u / sum
-  kappa`` within 1e-12 relative (also with one row per draw);
-* (b) the Shapley shares sum to ``L(empty) - L(F)`` within 1e-12 and equal the
-  average over all 24 orderings (an independent algorithm);
-* (c) is a slow test (``tests/slow/test_contribution_interactions.py``): it
-  fits the B models with the production learner (inner CV over ``GRID``);
-* (d) coverage of the true conditional quantiles of a synthetic ``T`` with
-  fixed censoring is within ``4 sqrt(tau (1 - tau) / n)`` of ``tau``, and a
-  planted set above the cap exercises the cap rule and the bracket;
-* (e) Harrell's C equals a brute-force double loop under the M-4 tie rules;
-* the crossing time ``T_c`` is exact on a log-linear error curve;
-* the inner cross-validation reads training states only, and its folds are
-  contiguous in time.
+* (a) The kappa-form excess equals ``V(w) - V(w*)`` within 1e-12 relative,
+  against exact rational arithmetic.
+* (a') The initial prediction of the weighted learner is ``sum kappa u /
+  sum kappa`` within 1e-12 relative (also with one row for each draw).
+* (b) The Shapley shares sum to ``L(empty) - L(F)`` within 1e-12, and equal
+  the mean over all 24 orderings (an independent algorithm).
+* (c) A slow test, ``tests/slow/test_contribution_interactions.py``. It fits
+  the B models with the production learner (inner CV over ``GRID``).
+* (d) The coverage of the true conditional quantiles of a synthetic ``T``
+  with fixed censoring is within ``4 sqrt(tau (1 - tau) / n)`` of ``tau``.
+  A planted set above the cap tests the cap rule and the bracket.
+* (e) Harrell's C equals a brute-force double loop under the tie rules of
+  the math spec, section M-4.
+* The crossing time ``T_c`` is exact on a log-linear error curve.
+* The inner cross-validation (CV) reads training states only, and its
+  folds are contiguous in time.
 
-(f1) and (g) need a dump and are in ``tests/integration/test_contribution_dump.py``.
-Every random input comes from a fixed ``np.random.default_rng(<int>)``.
+Items (f1) and (g) need a dump and are in
+``tests/integration/test_contribution_dump.py``. Each random input comes
+from a fixed ``np.random.default_rng(<int>)``.
 """
 
 from __future__ import annotations
@@ -37,9 +43,9 @@ from lpcstudy.ablation import CONDITIONS, SUBSETS
 from lpcstudy.oracle import characteristic_horizon
 
 
-# --------------------------------------------------------------------- (a)
+# Kappa-form excess, item (a)
 def _moments(rng: np.random.Generator, n: int) -> tuple[np.ndarray, ...]:
-    """Sample moments of correlated errors (a valid Gram matrix per state)."""
+    """Return sample moments of correlated errors (a valid Gram matrix each)."""
     draws = 40
     scale_c = rng.uniform(0.01, 1.0, n)[:, None]
     scale_p = rng.uniform(0.01, 1.0, n)[:, None]
@@ -53,13 +59,14 @@ def _moments(rng: np.random.Generator, n: int) -> tuple[np.ndarray, ...]:
 
 
 def test_a_kappa_form_excess_equals_the_exact_quadratic_difference() -> None:
-    """(a): ``kappa [(w - u)^2 - (w* - u)^2] = V(w) - V(w*)`` within 1e-12.
+    """``kappa [(w - u)^2 - (w* - u)^2] = V(w) - V(w*)`` within 1e-12.
 
     Reference: ``V(w) - V(w*)`` evaluated in exact rational arithmetic
     (``fractions.Fraction``) from the same float inputs, with ``w*`` the
     exact clipped minimizer. Tolerance: 1e-12 relative. The float form
-    loses at most about ``eps (w - u)^2 / |(w - u)^2 - (w* - u)^2|``; with
-    ``|w - w*| >= 0.05`` and ``|u| <= 2`` that is below ``1600 eps = 3.6e-13``.
+    loses at most about ``eps (w - u)^2 / |(w - u)^2 - (w* - u)^2|``. With
+    ``|w - w*| >= 0.05`` and ``|u| <= 2``, that is below ``1600 eps =
+    3.6e-13``.
     """
     rng = np.random.default_rng(48001)
     e_c, e_p, cross = _moments(rng, 300)
@@ -77,6 +84,7 @@ def test_a_kappa_form_excess_equals_the_exact_quadratic_difference() -> None:
         ws = min(max(u, Fraction(0)), Fraction(1))
 
         def v(x: Fraction) -> Fraction:
+            """Return the quadratic V at weight ``x`` (exact)."""
             return x * x * ec + (1 - x) ** 2 * ep + 2 * x * (1 - x) * cc
 
         exact = float(v(wi) - v(ws))
@@ -130,18 +138,18 @@ def test_a_oracle_scores_use_the_kappa_form_and_deployable_the_draws() -> None:
     )
 
 
-# -------------------------------------------------------------------- (a')
+# Weighted learner, item (a')
 @pytest.mark.parametrize("rows", [1, 4])
 def test_a_prime_weighted_learner_starts_at_the_kappa_weighted_mean(
     rows: int,
 ) -> None:
-    """(a'): the initial prediction of the kappa-weighted fit is ``sum kappa u
-    / sum kappa``, so the empty subset is A2 refit on the training rows.
+    """The kappa-weighted fit starts at ``sum kappa u / sum kappa``.
 
+    Thus the empty subset is the A2 rule, refitted on the training rows.
     Reference: ``math.fsum`` of the products over ``math.fsum`` of the
     weights (independent of the learner and of ``kappa_baseline``).
-    Tolerance: 1e-12 relative: the learner's weighted mean is a sum of 600
-    (or 2400) terms, error about ``n eps`` = 5e-13 at worst.
+    Tolerance: 1e-12 relative. The weighted mean of the learner is a sum of
+    600 (or 2400) terms, with an error of about ``n eps`` = 5e-13 at worst.
     """
     rng = np.random.default_rng(48003)
     n = 600
@@ -179,14 +187,14 @@ def test_deployable_leaf_size_counts_states() -> None:
         assert one.l2_regularization == setting.l2
 
 
-# --------------------------------------------------------------------- (b)
+# Shapley shares, item (b)
 def test_b_shapley_shares_sum_to_the_total_and_match_all_orderings() -> None:
-    """(b): ``sum phi = L(empty) - L(F)`` within 1e-12, and each ``phi_X``
-    equals the mean marginal contribution over the 24 orderings.
+    """``sum phi = L(empty) - L(F)``, and each share matches all orderings.
 
-    Reference: the permutation definition of the Shapley value (an
-    independent algorithm) with value ``v(S) = -L(S)``. Tolerance: 1e-12
-    absolute on losses of order 1 (sums of 8 or 24 terms).
+    Each ``phi_X`` equals the mean marginal contribution over the 24
+    orderings. Reference: the permutation definition of the Shapley value
+    (an independent algorithm) with value ``v(S) = -L(S)``. Tolerance:
+    1e-12 absolute on losses of order 1 (sums of 8 or 24 terms).
     """
     rng = np.random.default_rng(48004)
     for _ in range(5):
@@ -206,18 +214,19 @@ def test_b_shapley_shares_sum_to_the_total_and_match_all_orderings() -> None:
     )
 
 
-# --------------------------------------------------------------------- (d)
+# Quantile coverage, item (d)
 def test_d_true_quantiles_cover_at_their_level_with_fixed_censoring() -> None:
-    """(d): the true conditional quantiles of ``min(T, H_max)`` cover at
-    ``tau`` below the cap; the cap rule and the bracket are exact.
+    """True conditional quantiles cover at ``tau`` below the cap.
 
-    Synthetic ``ln T = mu(x) + 0.4 z`` with ``mu = ln 30 + 1.5 x``, ``x ~ U(0,
-    2)`` for 4000 states, plus a planted set of 300 states with ``mu = ln 240
-    + 0.3`` (their 0.5 and 0.9 quantiles lie above the cap); censoring is fixed
-    at ``H_max = 240``. Reference: the true quantile ``mu + 0.4 z_tau``,
-    whose conditional coverage is exactly ``tau`` for any selection on ``x``;
-    the cap counts and the bracket are recounted by hand. Tolerance: ``4
-    sqrt(tau (1 - tau) / n_below)`` (math spec, WU-0048 (d)).
+    The cap rule and the bracket are exact. The quantiles are those of
+    ``min(T, H_max)``. Synthetic ``ln T = mu(x) + 0.4 z`` with ``mu = ln 30
+    + 1.5 x``, ``x ~ U(0, 2)`` for 4000 states, plus a planted set of 300
+    states with ``mu = ln 240 + 0.3`` (their 0.5 and 0.9 quantiles are above
+    the cap). The censoring is fixed at ``H_max = 240``. Reference: the true
+    quantile ``mu + 0.4 z_tau``, whose conditional coverage is exactly
+    ``tau`` for any selection on ``x``. The cap counts and the bracket are
+    counted again by hand. Tolerance: ``4 sqrt(tau (1 - tau) / n_below)``
+    (math spec, item (d)).
     """
     from scipy.stats import norm
 
@@ -258,8 +267,11 @@ def test_d_true_quantiles_cover_at_their_level_with_fixed_censoring() -> None:
 
 
 def test_quantile_rearrangement_and_pinball_are_counted_and_exact() -> None:
-    """Crossed quantile triples are sorted and counted; the pinball loss
-    equals its definition (reference: written out by cases)."""
+    """Crossed quantile triples are sorted and counted, pinball is exact.
+
+    The pinball loss equals its definition (reference: written out by
+    cases).
+    """
     q = np.array([[[0.0, 1.0, 2.0]], [[1.0, 0.5, 2.0]], [[3.0, 2.0, 1.0]]])
     ordered, crossed = cb.rearrange(q)
     assert crossed == 2
@@ -271,9 +283,9 @@ def test_quantile_rearrangement_and_pinball_are_counted_and_exact() -> None:
     )
 
 
-# --------------------------------------------------------------------- (e)
+# Harrell's C, item (e)
 def _harrell_brute(time, event, score) -> float:
-    """Double loop of the M-4 rule (reference)."""
+    """Return Harrell's C by a double loop of the math spec M-4 rule."""
     num = den = 0.0
     for i in range(len(time)):
         for j in range(len(time)):
@@ -292,11 +304,12 @@ def _harrell_brute(time, event, score) -> float:
 
 
 def test_e_harrell_c_equals_the_brute_force_count_with_ties() -> None:
-    """(e): Harrell's C equals a double loop to 1e-12 under the M-4 rules:
-    tied event times excluded, tied predictions 1/2, an event at ``H_max``
-    against a censored state at ``H_max`` comparable.
+    """Harrell's C equals a double loop to 1e-12 under the tie rules.
 
-    Reference: the brute-force loop. Tolerance: 1e-12 (a ratio of counts).
+    The tie rules are those of the math spec, section M-4: tied event times
+    are excluded, tied predictions count 1/2, and an event at ``H_max`` is
+    comparable with a censored state at ``H_max``. Reference: the
+    brute-force loop. Tolerance: 1e-12 (a ratio of counts).
     """
     rng = np.random.default_rng(48008)
     h_max = 20.0
@@ -320,7 +333,7 @@ def test_e_harrell_c_equals_the_brute_force_count_with_ties() -> None:
     assert abs(c3 - _harrell_brute(time, event, score_inf)) <= 1e-12
 
 
-# ------------------------------------------------------------- crossing time
+# Crossing time
 def test_crossing_time_is_exact_on_a_log_linear_error_curve() -> None:
     """``T_c`` on ``e_H = a e^{lambda H}`` is ``ln(theta / a) / lambda``.
 
@@ -354,7 +367,7 @@ def test_crossing_time_is_exact_on_a_log_linear_error_curve() -> None:
 
 
 def test_lyapunov_form_is_undefined_where_the_rate_is_not_positive() -> None:
-    """M-5: ``T0`` from the hand formula, ``inf`` where ``I <= 0``."""
+    """``T0`` from the hand formula, inf where ``I <= 0`` (math spec M-5)."""
     profile = np.array([[0.5, 1.0, 2.0, 0.0], [0.5, 1.0, -0.1, 0.0]])
     t0, ok = cb.lyapunov_horizon(profile, 0.01, 0.2, 30)
     seed = -0.5 * np.log(np.exp(-1.0) + np.exp(-2.0))
@@ -364,15 +377,15 @@ def test_lyapunov_form_is_undefined_where_the_rate_is_not_positive() -> None:
     assert np.isinf(t0[1])
 
 
-# ------------------------------------------------------------ inner CV
+# Inner cross-validation
 def test_inner_cv_reads_training_states_only() -> None:
-    """The setting is chosen on the training states: changing the test inputs
-    does not change it, while a planted leak of test rows into training does.
+    """The inner CV chooses the setting on the training states only.
 
-    Reference: the choice itself (a structural property). The leak is a
-    positive control: 2000 states of a strong interaction signal appended to
-    150 states of a weak linear one, so a more complex setting wins once the
-    leaked rows are in the folds.
+    A change of the test inputs does not change the choice, while a planted
+    leak of test rows into training does. Reference: the choice itself (a
+    structural property). The leak is a positive control: 2000 states of a
+    strong interaction signal appended to 150 states of a weak linear one.
+    Thus a more complex setting wins once the leaked rows are in the folds.
     """
     rng = np.random.default_rng(48009)
     n, n_leak = 150, 2000
@@ -383,6 +396,7 @@ def test_inner_cv_reads_training_states_only() -> None:
     learner = cb.Learner(seed=13)
 
     def job(xs, ys, x_test) -> cb.FitJob:
+        """Return a regression fit job on the given training and test inputs."""
         return cb.FitJob(
             "regression",
             xs,
@@ -419,10 +433,12 @@ def test_folds_are_contiguous_blocks_in_time_order() -> None:
         assert np.all(np.diff(r) == 1)
 
 
-# ------------------------------------------------------------ the readings
+# Readings
 def test_ratio_rows_guard_effective_size_and_count_failures() -> None:
-    """A ratio reads "undetermined (n_eff < 50)" below the guard; a resample
-    whose denominator mean is not positive is failed and counted."""
+    """A ratio below the guard reads "undetermined (n_eff < 50)".
+
+    A resample whose denominator mean is not positive fails and is counted.
+    """
     rng = np.random.default_rng(48011)
     n = 200
     den = rng.uniform(1, 2, n)
@@ -440,8 +456,11 @@ def test_ratio_rows_guard_effective_size_and_count_failures() -> None:
 
 
 def test_pair_constraints_cover_every_pair_once() -> None:
-    """``interaction_cst``: singletons for the additive model, one group of
-    two for each pair (the other two singletons), none for the full model."""
+    """``interaction_cst`` gives one constraint group for each pair.
+
+    The additive model has singletons. Each pair model has one group of two
+    and the other two singletons. The full model has none.
+    """
     cst = cb.pair_constraints()
     assert cst["add"] == [[0], [1], [2], [3]]
     assert cst["full"] is None
@@ -451,16 +470,17 @@ def test_pair_constraints_cover_every_pair_once() -> None:
         assert sorted(sum(groups, [])) == [0, 1, 2, 3]
 
 
-# ------------------------------------------------------- rulings R1 to R3
+# Rulings R1 to R3 of the math spec addendum
 def test_r3_dependence_terms_sum_to_the_paired_difference() -> None:
-    """R3: ``T0 + T1 + T2`` equals the paired difference per state, to 1e-9.
+    """``T0 + T1 + T2`` equals the paired difference of each state, to 1e-9.
 
-    Reference: ``(S - S_A1) - (Q - Q_A1)`` written out draw by draw (the
-    realized blend squared, minus ``e_P^2``, minus the quadratic ``V`` at
-    each draw's weight, plus ``E_P``). Tolerance: 1e-9 relative to the
-    state's largest term (the identity is algebraic; round-off is a few ulps
-    of terms of that size). Weights that vary over draws, and one state with
-    a constant weight (``d = 0``, so ``T1 = T2 = 0`` exactly).
+    This is the dependence decomposition of ruling R3. Reference: ``(S -
+    S_A1) - (Q - Q_A1)`` written out draw by draw (the realized blend
+    squared, minus ``e_P^2``, minus the quadratic ``V`` at the weight of
+    each draw, plus ``E_P``). Tolerance: 1e-9 relative to the largest term of
+    the state. The identity is algebraic, and round-off is a few ulps of
+    terms of that size. The weights vary over draws, and one state has a
+    constant weight (``d = 0``, so ``T1 = T2 = 0`` exactly).
     """
     rng = np.random.default_rng(48013)
     n, draws = 40, 4
@@ -503,9 +523,11 @@ def test_r3_dependence_terms_sum_to_the_paired_difference() -> None:
 
 
 def test_r3_constant_weight_rule_has_no_dependence_part() -> None:
-    """A rule whose weight does not vary over draws has ``T1 + T2 = 0``, so
-    its (f2) interval is ``[0, 0]`` and it reads "no detectable dependence
-    bias" whatever its ``z`` (a constant rule is the A2 case)."""
+    """A rule with a weight constant over draws has ``T1 + T2 = 0``.
+
+    Thus its (f2) interval is ``[0, 0]``, and it reads "no detectable
+    dependence bias" whatever its ``z``. A constant rule is the A2 case.
+    """
     rng = np.random.default_rng(48014)
     n, draws = 60, 4
     mom = _moments(rng, n)
@@ -522,11 +544,12 @@ def test_r3_constant_weight_rule_has_no_dependence_part() -> None:
 
 
 def test_r2_guard_uses_the_moment_form_excess_not_the_realized_one() -> None:
-    """R2: the guard's second size is Kish of the substituted excess.
+    """The second size of the guard is the Kish size of the substituted excess.
 
-    A realized excess with mean near 0 and large draw noise has a tiny Kish
-    size (signal to noise); its moment-form counterpart, positive and spread
-    evenly, has Kish near n. Reference: Kish computed by hand.
+    This is ruling R2. A realized excess with mean near 0 and large draw
+    noise has a very small Kish size (signal to noise). Its moment-form
+    counterpart, positive and spread evenly, has a Kish size near n.
+    Reference: the Kish size computed by hand.
     """
     n = 400
     kappa = np.ones(n)
@@ -539,12 +562,14 @@ def test_r2_guard_uses_the_moment_form_excess_not_the_realized_one() -> None:
 
 
 def test_r1_pair_that_fits_worse_reads_no_gain() -> None:
-    """R1: a pair whose ``Delta`` upper bound is below 0 reads "no interaction
-    gain; the pair model fits worse" (also its loss ratio); a clear gain is
-    "interaction gain detected"; otherwise "no interaction gain detected".
+    """A pair whose ``Delta`` upper bound is below 0 reads "fits worse".
 
-    Reference: hand-built per-state losses (the pair losses are the additive
-    ones scaled by 1.3, by 0.5, or equal plus noise).
+    This is ruling R1. The full reading is "no interaction gain; the pair
+    model fits worse", also for its loss ratio. A clear gain reads
+    "interaction gain detected". Otherwise the reading is "no interaction
+    gain detected". Reference: per-state losses built by hand (the pair
+    losses are the additive ones scaled by 1.3, by 0.5, or equal plus
+    noise).
     """
     rng = np.random.default_rng(48017)
     n = 300

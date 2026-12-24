@@ -1,19 +1,41 @@
-"""Tests of the clip-sensitivity report (WU-0002.11e).
+"""Test the clip-sensitivity report of ``lpcstudy/clip_sensitivity.py``.
 
-The forecast errors of the study are clipped at 10 sigma_x.
-``lpcstudy/clip_sensitivity.py`` asks how much each verdict would move if every
-clipped PLP error at the reference horizon were pushed out to 20 sigma_x, and
-flags the verdict if it moves by more than a tenth of its interval half-width or
-changes its verdict. These tests check that recomputation.
+The study design is docs/study/proposal_and_methods_v3.md (v3). The study
+clips each forecast error at L = 10 sigma_x, with sigma_x the standard
+deviation of the x-coordinate. The *doubling* P2 moves every clipped PLP
+error at the primary horizon H_ref out to 2L = 20 sigma_x. The report
+recomputes each verdict statistic under P2. A *part* of the report is
+*flagged* if and only if its statistic moves by more than a tenth of its
+interval half-width hw, or its verdict changes.
 
-Every reference is deterministic and independent of the code under test: hand
-arithmetic on dyadic numbers (numbers like 0.25 and 0.5 that float64 stores
-exactly; tests T1, T3, T5, T7, T12), exact rational arithmetic with
-``fractions.Fraction`` (T4), the production ``clip_errors`` at the doubled level
-(T2), and the production verdict functions run on a miniature world whose errors
-were clipped at 20 sigma_x from the raw values (the brute-force world of the
-T-world tests). The tolerance of each test is stated in its docstring and was
-fixed before the first run.
+Symbols and names used in this module:
+
+- M and E are the numbers of oracle draws and evaluation draws of a state.
+- q is the count of clipped draws of a state, and chi = (1/M) sum sign e_C
+  over those draws.
+- A0 to A5 are the allocation rules of v3, section 5: A0 is CP alone
+  (w = 1), A1 is PLP alone (w = 0), A2 is one global weight, A3 is a
+  learned allocator, A4 is the closed form and A5 is the regime lookup.
+- H1b to H3c are the hypotheses of v3, section 2.
+- *H-CP* is the hypothesis that no CP error clips. A clipped CP error means
+  that the clip sentinel failed.
+- *H-M1* and *H-M2* are the hypotheses L^2 / M > max(threshold^2, r_lin^2).
+  They make the H1c and H2a(i) verdicts invariant under P2.
+- Tier A parts recompute a verdict interval, tier B gives a bound (the
+  median bound of H2e), tier C gives counts and tier D gives invariance
+  statements.
+
+The references are deterministic and independent of the code under test:
+
+- hand arithmetic on dyadic numbers, which float64 stores exactly;
+- exact rational arithmetic with ``fractions.Fraction``;
+- the production ``clip_errors`` at the doubled level;
+- the production verdict functions on a miniature *brute-force world*, with
+  errors clipped at 20 sigma_x from the same raw values.
+
+Each test docstring states its tolerance, which was fixed before the first
+run. The test names T1 to T15 are those of the acceptance tests in sections
+7 and A1.5 of the plan, docs/agent/records/work/WU-0002.11e-clip-sensitivity.md.
 """
 
 from __future__ import annotations
@@ -59,11 +81,10 @@ from lpcstudy.records import FittedRules, SplitData
 LEVEL = 10.0
 
 
-# --- Helpers ---
 def _moments(sq_cp, sq_plp, cross, handled=None, chi=None) -> EnsembleMoments:
     """Build hand-made moments for one horizon.
 
-    The second moments have shape ``(n, 1)``.
+    The second moments have the shape ``(n, 1)`` for ``n`` states.
     """
     n = len(sq_cp)
     col = lambda x: np.asarray(x, dtype=float).reshape(n, 1)
@@ -93,7 +114,7 @@ def _handled(plp_href, nonfinite_href) -> np.ndarray:
 def _planned_batch(cp_err, plp_err, sign, handled) -> DrawBatch:
     """Build a ``DrawBatch`` with planned errors, signs and counts.
 
-    The other fields are dummies.
+    The other fields hold placeholder values.
     """
     n, m = cp_err.shape[:2]
     return DrawBatch(
@@ -133,9 +154,10 @@ def _fake_world(
 ):
     """Build a miniature deterministic world for the real ``forecast_draws``.
 
-    The estimator and the PLP path are stubbed. The PLP path is the truth plus
-    the planned error ``plp_diff`` (flat, state-major, shape ``(n_states *
-    n_draws, nH)``). CP errors are differences of unit normals (far below 10).
+    The estimator and the PLP path are stubs. The PLP path is the truth plus
+    the planned error ``plp_diff``, flat and state-major, with the shape
+    ``(n_states * n_draws, nH)`` for nH horizons. The CP errors are
+    differences of unit normals, far below 10.
     """
     from scipy.spatial import cKDTree
 
@@ -191,11 +213,11 @@ def _fake_world(
     return setup, library, noise, np.arange(n_states), truth
 
 
-# --- T1, T11: the stored arrays ---
+# The stored arrays: moments, clip signs and clip cross terms.
 def test_t1_moments_and_increments_to_the_doubled_clip_by_hand(
     monkeypatch,
 ) -> None:
-    """T1: the moments of two states at clip L, and their increments to 2L.
+    """Check the moments of two states at clip L and their increments to 2L.
 
     There are two states, M = 4 draws and one horizon. The test checks the
     second moments, the correlation sum chi and the count q of clipped draws,
@@ -208,12 +230,12 @@ def test_t1_moments_and_increments_to_the_doubled_clip_by_hand(
     0.5) / 4 = 0.125, q = 1 (non-finite). State 1: e_C = 0.25, raw e_P = [-0.5,
     -0.5, -0.5, -64], stored [..., -10]: E e_P^2 = (3 * 0.25 + 100) / 4 =
     25.1875, E e_C e_P = (3 * (-0.125) + (-2.5)) / 4 = -0.71875, chi = (-1 *
-    0.25) / 4 = -0.0625, q = 1 (finite clip). At 2L = 20: state 0 E e_P^2 =
+    0.25) / 4 = -0.0625, q = 1 (finite clip). At 2L = 20, state 0 has E e_P^2 =
     (0.1875 + 400) / 4 = 100.046875 (= 25.046875 + 3 * 100 / 4) and E e_C e_P =
-    (0.375 + 10) / 4 = 2.59375 (= 1.34375 + 10 * 0.125); state 1: 100.1875 and
-    -1.34375. The signs and counts are planned inputs of a stubbed
-    ``forecast_draws``; ``ensemble_moments`` forms the moments and chi (the code
-    under test). Exact (``==``).
+    (0.375 + 10) / 4 = 2.59375 (= 1.34375 + 10 * 0.125). State 1 has 100.1875
+    and -1.34375. The signs and counts are planned inputs of a stub
+    ``forecast_draws``. The code under test, ``ensemble_moments``, forms the
+    moments and chi. Tolerance: exact (``==``).
     """
     cp_raw = np.array([[[0.5]] * 4, [[0.25]] * 4])
     plp_raw = np.array(
@@ -274,21 +296,20 @@ def test_t1_moments_and_increments_to_the_doubled_clip_by_hand(
 
 
 def test_t2_increment_path_equals_a_direct_clip_at_twice_the_level() -> None:
-    """T2: the increment path equals a direct clip at twice the level.
-
-    The data are 10^4 random entries with injected non-finite and |raw| > 2L
-    values.
+    """Check that the increment path equals a direct clip at twice the level.
 
     Reference: ``clip_errors(..., clip=20)`` of the planned raw errors (the
-    production function at the doubled level), then fresh moments, at the H_ref
-    column. Data: 100 states x 50 draws x 2 horizons (10^4 entries), PLP error 2
-    N(0, 1) with 300 injected entries from {+inf, -inf, NaN, 37, -25, 1e9, -1e9,
-    22, -41} (none in (10, 20), asserted). The real ``forecast_draws`` runs on a
-    stubbed estimator and path. Tolerance: rtol 1e-13, atol 1e-14. The two paths
-    differ in the summation order of at most M = 50 terms (bound M u = 5.5e-15
-    relative) and in the round trip ``(truth + diff) - truth`` of the unclipped
-    entries (at most 2 u |truth| <= 1e-15 absolute per entry, averaged); the
-    stored CP errors are the same in both.
+    production function at the doubled level), then fresh moments, at the
+    H_ref column. Data: 100 states x 50 draws x 2 horizons (10^4 entries).
+    The PLP error is 2 N(0, 1) with 300 injected entries from {+inf, -inf,
+    NaN, 37, -25, 1e9, -1e9, 22, -41}. None is in (10, 20), and the test
+    asserts this. The real ``forecast_draws`` runs on a stub estimator and
+    path. Tolerance: rtol 1e-13, atol 1e-14. The two paths differ in the
+    summation order of at most M = 50 terms (bound M u = 5.5e-15 relative,
+    with u the unit round-off). They also differ in the round trip
+    ``(truth + diff) - truth`` of the unclipped entries (at most
+    2 u |truth| <= 1e-15 absolute for each entry, averaged). The stored CP
+    errors are the same in both paths.
     """
     n_states, n_draws, horizons, ref = 100, 50, np.array([1, 2]), 2
     rng = np.random.default_rng(2002)
@@ -338,21 +359,21 @@ def test_t2_increment_path_equals_a_direct_clip_at_twice_the_level() -> None:
 def test_t11_forecast_draws_signs_and_chi_are_consistent_with_the_counts() -> (
     None
 ):
-    """T11: the clip signs and cross terms agree with the clip counts.
+    """Check that the clip signs and cross terms agree with the clip counts.
 
-    The check uses ``clip_sign_ref`` and ``clip_cross_ref`` on the WU-0002.11a
+    The check uses ``clip_sign_ref`` and ``clip_cross_ref`` on the planned
     ``forecast_draws`` fixture.
 
     Reference: the plan of that fixture, read off by hand. 4 states x 3 draws,
-    horizons (1, 2, 3), H_ref = 2; PLP error plan (flat row = 3 state + draw):
+    horizons (1, 2, 3), H_ref = 2. PLP error plan (flat row = 3 state + draw):
     row 0 col 1 = +inf (state 0, draw 0, sign +1), row 1 col 1 = -25 (state 0,
     draw 1, sign -1), row 1 col 0 = NaN (not at H_ref), row 5 col 2 = 12 (not at
     H_ref), row 9 col 1 = -10.0 exactly (not a clip), row 10 col 1 = 11 (state
     3, draw 1, sign +1). So ``clip_sign_ref`` = [[1, -1, 0], [0, 0, 0], [0, 0,
     0], [0, 1, 0]] (int8) and sum |sign| per state = the two ``handled`` H_ref
     columns = [2, 0, 0, 1]. chi_i = (1/3) sum sign e_C over the clipped draws,
-    with e_C the returned CP errors at H_ref. Exact (``==``): at most two
-    nonzero terms are added in the same order as the loop.
+    with e_C the returned CP errors at H_ref. Tolerance: exact (``==``),
+    because at most two nonzero terms are added in the same order as the loop.
     """
     n_states, n_draws, horizons = 4, 3, np.array([1, 2, 3])
     diff = np.zeros((12, 3))
@@ -409,14 +430,14 @@ def test_t11_forecast_draws_signs_and_chi_are_consistent_with_the_counts() -> (
 def test_t11_evaluation_draws_carry_and_subset_the_sign_array(
     monkeypatch,
 ) -> None:
-    """T11 (evaluation kind): the sign array is stacked, subset, or ``None``.
+    """Check the sign array of the evaluation draws.
 
     ``clip_sign_ref`` is stacked for any chunking, sliced by ``subset``, and
-    ``None`` when the batches carry none.
+    None when the batches carry none.
 
     Reference: planned signs (random ints from ``np.random.default_rng(91)``
-    mapped to -1, 0, 1) returned by a stubbed ``forecast_draws``; the expected
-    array is the plan itself. Exact.
+    mapped to -1, 0, 1) that a stub ``forecast_draws`` returns. The expected
+    array is the plan itself. Tolerance: exact.
     """
     import lpcstudy.ensemble as ensemble
 
@@ -492,17 +513,17 @@ def test_t11_evaluation_draws_carry_and_subset_the_sign_array(
     assert evaluation_draws(*args, reference_horizon=3).clip_sign_ref is None
 
 
-# --- T3, T4, T5: the formulas ---
+# The increment formulas.
 def test_t3_hybrid_squared_error_is_not_bounded_by_three_h_squared() -> None:
-    """T3: one hybrid draw gains 50, which is more than 3 h^2 allows.
+    """Check that one hybrid draw gains 50, more than a bound of 3 h^2 allows.
 
-    For w = 1/2, e_C = -5 and raw e_P = +inf, the squared error h^2 goes from
-    6.25 to 56.25, a change of 50.
+    For w = 1/2, e_C = -5 and raw e_P = +inf, the squared hybrid error h^2
+    goes from 6.25 to 56.25, a change of 50.
 
-    Reference: hand arithmetic and the closed form of the plan, 3 (1 - w)^2 L^2
-    + 2 w (1 - w) sigma L e_C = 3 (0.25) 100 + 2 (0.25) 10 (-5) = 75 - 25 = 50,
-    which is 8 h^2 (so ``3 s`` is not a bound for a hybrid). All values dyadic,
-    exact.
+    Reference: hand arithmetic and the closed form of the plan,
+    3 (1 - w)^2 L^2 + 2 w (1 - w) sigma L e_C = 3 (0.25) 100 + 2 (0.25) 10 (-5)
+    = 75 - 25 = 50. This is 8 h^2, so ``3 s`` is not a bound for a hybrid.
+    Tolerance: exact, because all values are dyadic.
     """
     cp, plp = np.array([[-5.0]]), np.array(
         [[LEVEL]]
@@ -521,19 +542,20 @@ def test_t3_hybrid_squared_error_is_not_bounded_by_three_h_squared() -> None:
 
 
 def test_t4_global_and_regime_weights_equal_exact_rationals() -> None:
-    """T4: the A2' and A5' weights after the increment equal exact rationals.
+    """Check that the A2 and A5 weights under P2 equal exact rationals.
 
-    The check runs on the T1 pool plus a third state, against
-    ``fractions.Fraction``.
+    A prime (A2', A5') marks a weight under P2. The check runs on the two
+    states of the moment test (test_t1) plus a third state.
 
     Reference: the raw entries clipped at 2L by hand, every moment as an exact
     rational (``Fraction`` of dyadic floats), then ``clip(sum b / sum c, 0, 1)``
-    with ``b = E e_P^2 - E e_C e_P`` and ``c = E e_C^2 + E e_P^2 - 2 E e_C e_P``
-    (the definition of the pooled weight, P3(a)), exactly. States 0 and 1 are
-    those of T1 (E e_C^2 = 0.25, 0.0625); state 2 has e_C = 8, e_P = 0.5 four
-    times (E e_C^2 = 64, E e_P^2 = 0.25, E e_C e_P = 4, no clip). Tolerance: 2
-    ulp. Every moment is dyadic, so the sums are exact in float64 and only the
-    one division rounds (0.5 ulp).
+    with ``b = E e_P^2 - E e_C e_P`` and
+    ``c = E e_C^2 + E e_P^2 - 2 E e_C e_P``. This is the definition of the
+    pooled weight, Theorem P3(a), proposal_and_methods_v3.md. States 0 and 1
+    are those of test_t1 (E e_C^2 = 0.25, 0.0625). State 2 has e_C = 8 and
+    e_P = 0.5 four times (E e_C^2 = 64, E e_P^2 = 0.25, E e_C e_P = 4, no
+    clip). Tolerance: 2 ulp. Every moment is dyadic, so the sums are exact in
+    float64 and only the one division rounds (0.5 ulp).
     """
     e_c = [[0.5] * 4, [0.25] * 4, [8.0] * 4]
     e_p = [[0.25, 0.25, 0.25, LEVEL], [-0.5, -0.5, -0.5, -LEVEL], [0.5] * 4]
@@ -556,7 +578,7 @@ def test_t4_global_and_regime_weights_equal_exact_rationals() -> None:
         return float(min(max(num / den, Fraction(0)), Fraction(1)))
 
     sq_cp = [0.25, 0.0625, 64.0]
-    sq_plp = [25.046875, 25.1875, 0.25]  # at L, by hand (T1)
+    sq_plp = [25.046875, 25.1875, 0.25]  # at L, by hand (test_t1)
     cross = [1.34375, -0.71875, 4.0]
     moments = _moments(
         sq_cp,
@@ -584,21 +606,20 @@ def test_t4_global_and_regime_weights_equal_exact_rationals() -> None:
     )  # interior cases, not both at a clip
     assert (
         pool[2][1] == 1.0
-    )  # the T1 pool alone: sum b / sum c = 198.984375 / 198.046875 > 1
+    )  # test_t1 states alone: sum b / sum c = 198.984375 / 198.046875 > 1
 
 
 def test_t5_h1b_increment_for_one_clipped_draw_at_m_200_is_one_and_a_half() -> (
     None
 ):
-    """T5: one clipped draw at M = 200 adds exactly 1.5 to E e_P^2.
+    """Check that one clipped draw at M = 200 adds exactly 1.5 to E e_P^2.
 
-    This is the H1b path. The increment is 3 L^2 q / M with q = 1.
+    This is the H1b path, "PLP error = seed x amplifier" (v3, section 2). The
+    increment is 3 L^2 q / M with q = 1.
 
-    The increment is 3 L^2 q / M with q = 1.
-
-    Reference: 3 * 100 * 1 / 200 = 1.5 by hand. E e_P^2 = 4.0 -> 5.5, exact in
-    binary; a state with q = 0 gets + 0.0 (bitwise unchanged); the first moment
-    and the other column are not touched.
+    Reference: 3 * 100 * 1 / 200 = 1.5 by hand. E e_P^2 goes from 4.0 to 5.5,
+    exact in binary. A state with q = 0 gets + 0.0 (bitwise unchanged). The
+    first moment and the other column do not change.
     """
     moments = _moments(
         [1.0, 1.0], [4.0, 4.0], [0.0, 0.0], _handled([0, 1], [0, 0]), [0.0, 0.0]
@@ -610,12 +631,10 @@ def test_t5_h1b_increment_for_one_clipped_draw_at_m_200_is_one_and_a_half() -> (
 
 
 def test_perturb_moments_refuses_moments_without_the_arrays() -> None:
-    """Moments without the clip arrays raise instead of passing as "no clip".
+    """Make sure that moments without the clip arrays raise an error.
 
-    The arrays are ``handled`` and ``clip_cross_ref``; the moments are
-    hand-built.
-
-    The arrays are ``handled`` and ``clip_cross_ref``.
+    Such moments must not pass as "no clip". The arrays are ``handled`` and
+    ``clip_cross_ref``. The moments are built by hand.
     """
     with pytest.raises(ValueError, match="clip_cross_ref"):
         cs.perturb_moments(
@@ -625,19 +644,23 @@ def test_perturb_moments_refuses_moments_without_the_arrays() -> None:
         cs.perturb_moments(_moments([1.0], [1.0], [0.0], None, [0.0]), 0, 4)
 
 
-# --- T7, T12: the rule and the bound ---
+# The flag rule and the median bound.
 def test_t7_flag_edge_is_exact_and_degenerate_intervals_are_handled() -> None:
-    """T7: the flag rule at its edge and for degenerate intervals.
+    """Check the flag rule at its edge and for degenerate intervals.
 
     The cases are a changed verdict, hw = 0 and an infinite bound.
 
-    Reference: hand arithmetic. (delta, lo, hi) = (0.0625, -0.625, 0.625): hw =
-    0.625 and 10 * 0.0625 = 0.625 exactly, so the strict inequality is False;
-    with ``nextafter(0.0625, 1)`` it is True; -delta behaves as +delta; hw = 0
-    and delta != 0 gives True (10 |delta| > 0), delta = 0 gives False; hi = +inf
-    leaves only the verdict clause and no ratio; a changed verdict flags with
-    delta = 0. The ratio is |delta| / hw (None when hw is 0 or not finite).
-    Exact.
+    Reference: hand arithmetic.
+
+    - (delta, lo, hi) = (0.0625, -0.625, 0.625): hw = 0.625 and
+      10 * 0.0625 = 0.625 exactly, so the strict inequality is False.
+    - With ``nextafter(0.0625, 1)``, it is True. -delta behaves as +delta.
+    - hw = 0 and delta != 0 gives True (10 |delta| > 0). delta = 0 gives False.
+    - hi = +inf leaves only the verdict clause and no ratio.
+    - A changed verdict flags with delta = 0.
+
+    The ratio is |delta| / hw, None when hw is 0 or not finite. Tolerance:
+    exact.
     """
     edge = (-0.625, 0.625)
     assert cs.flag_rule(0.0625, *edge, "pass", "pass") == (False, 0.1)
@@ -659,16 +682,15 @@ def test_t7_flag_edge_is_exact_and_degenerate_intervals_are_handled() -> None:
 
 
 def test_part_entry_reports_what_cannot_be_computed() -> None:
-    """``part_entry`` reports an uncomputable part, never a false flag.
+    """Check that ``part_entry`` reports a part that it cannot compute.
 
-    An absent or non-finite T or T2 gives ``not_computed`` with a reason and no
-    flag.
+    It never gives a False flag for such a part. T and T2 are the statistic
+    at L and under P2. If one of them is absent or not finite, the entry is
+    ``not_computed`` with a reason and no flag.
 
-    An absent or non-finite T or T2 gives ``not_computed`` with a reason and no
-    flag.
-
-    Reference: the plan's section 4 ("T or T2 not finite, or the part is not
-    computable: status = not_computed, flag absent: visible, not False"). Exact.
+    Reference: section 4 of the plan ("T or T2 not finite, or the part is not
+    computable: status = not_computed, flag absent: visible, not False").
+    Tolerance: exact.
     """
     good = cs.part_entry(1.0, [0.5, 1.5], "pass", 1.25, [0.6, 1.6], "pass", 3)
     assert good == {
@@ -705,21 +727,27 @@ def test_part_entry_reports_what_cannot_be_computed() -> None:
 
 
 def test_t12_median_bound_by_hand_and_by_brute_force() -> None:
-    """T12: the bound on the median, by hand and by enumeration.
+    """Check the bound on the median by hand and by enumeration.
 
-    The bound is for the case where a states change.
+    The bound is for the case where ``a`` of the ``n`` values ``d`` change.
 
-    Reference: (a) d = [-1, 0, 1, 2, 3], a = 1: median d(3) = 1, limits d(2) = 0
-    and d(4) = 2, so the bound is 1. (b) even n = 6: d = [0, 1, 2, 4, 7, 11], a
-    = 1: median (2 + 4) / 2 = 3, limits (1 + 2) / 2 = 1.5 and (4 + 7) / 2 = 5.5,
-    so the bound is max(1.5, 2.5) = 2.5. (c) a > m with the range limits +-2: d
-    = [-1.5, -1, -0.5], a = 2: median -1, the lower index 0 is the limit -2, the
-    upper index 4 is the limit +2, so the bound is 2 - (-1) = 3; a = 0 gives 0.
-    (d) enumeration: for random d in [-2, 2] with n <= 7 and a <= 3, the largest
-    |median change| over every choice of at most a positions replaced by -2 or
-    +2 (the extremes suffice, the median is monotone in each value) equals the
-    bound. Exact (the arithmetic is on short dyadic or random floats and the
-    same order statistics, no rounding differences).
+    Reference:
+
+    - (a) d = [-1, 0, 1, 2, 3], a = 1: median d(3) = 1, limits d(2) = 0 and
+      d(4) = 2, so the bound is 1.
+    - (b) even n = 6: d = [0, 1, 2, 4, 7, 11], a = 1: median (2 + 4) / 2 = 3,
+      limits (1 + 2) / 2 = 1.5 and (4 + 7) / 2 = 5.5, so the bound is
+      max(1.5, 2.5) = 2.5.
+    - (c) a > m with the range limits +-2: d = [-1.5, -1, -0.5], a = 2:
+      median -1. The lower index 0 is the limit -2 and the upper index 4 is
+      the limit +2, so the bound is 2 - (-1) = 3. a = 0 gives 0.
+    - (d) enumeration: for random d in [-2, 2] with n <= 7 and a <= 3, the
+      bound equals the largest |median change| over every choice of at most
+      a positions replaced by -2 or +2. The extremes are sufficient, because
+      the median is monotone in each value.
+
+    Tolerance: exact. The arithmetic is on short dyadic or random floats with
+    the same order statistics, so there is no rounding difference.
     """
     assert cs.median_bound(np.array([-1.0, 0.0, 1.0, 2.0, 3.0]), 1) == 1.0
     assert cs.median_bound(np.array([11.0, 0.0, 7.0, 1.0, 4.0, 2.0]), 1) == 2.5
@@ -753,14 +781,15 @@ def test_t12_median_bound_by_hand_and_by_brute_force() -> None:
 
 
 def test_bound_entry_flags_ten_times_the_bound_and_refuses_infinite() -> None:
-    """``bound_entry`` flags when 10 * bound > hw, with no second clause.
+    """Check that ``bound_entry`` flags if and only if 10 * bound > hw.
 
-    The inequality is strict and multiplied out.
+    The rule has no verdict clause. The inequality is strict and multiplied
+    out.
 
-    Reference: hw = 0.625 from the interval [-0.625, 0.625]: bound 0.0625 gives
-    False (10 * 0.0625 == 0.625), the next float gives True; an infinite
-    half-width gives ``not_computed`` (a bound has no verdict to compare), never
-    False. Exact.
+    Reference: hw = 0.625 from the interval [-0.625, 0.625]. The bound 0.0625
+    gives False (10 * 0.0625 == 0.625), and the next float gives True. An
+    infinite half-width gives ``not_computed``, never False, because a bound
+    has no verdict to compare. Tolerance: exact.
     """
     assert cs.bound_entry([-0.625, 0.625], 0.0625, 2)["flag"] is False
     assert (
@@ -773,7 +802,7 @@ def test_bound_entry_flags_ten_times_the_bound_and_refuses_infinite() -> None:
     assert cs.bound_entry(None, 0.1, 0)["status"] == "not_computed"
 
 
-# --- T8, T9: recomputed verdicts ---
+# Recomputed verdicts.
 def _config(**changes):
     """Return the smoke configuration with a short bootstrap.
 
@@ -785,10 +814,11 @@ def _config(**changes):
 
 
 def test_t8_h3c_flips_when_one_clipped_draw_doubles() -> None:
-    """T8: H3c flips from pass to fail when one clipped draw doubles.
+    """Check that H3c changes from pass to fail when one clipped draw doubles.
 
-    There are 60 identical states and E = 2 draws. The ratio 41 / 42.25 (pass)
-    becomes 116 / 61 (fail).
+    H3c is "a few regimes cost almost nothing against the closed form" (v3,
+    section 2). There are 60 identical states and E = 2 draws. The ratio
+    41 / 42.25 (pass) becomes 116 / 61 (fail).
 
     Reference: hand arithmetic. Draw 0: e_C = 0, e_P = +10 (clipped, sign +1);
     draw 1: e_C = 8, e_P = 0. A5 has w = 1/2: draw 0 h = 5 -> 25, draw 1 h = 4
@@ -796,9 +826,9 @@ def test_t8_h3c_flips_when_one_clipped_draw_doubles() -> None:
     36, mean 21.125; ratio 20.5 / 21.125 = 41 / 42.25 = 0.9704 (<= 1.05, pass).
     At 20: A5 h = 10 -> 100, mean 58; A4 h = 5 -> 25, mean 30.5; ratio 58 / 30.5
     = 116 / 61 = 1.9016 (fail). The 60 states are identical, so every resample
-    equals the estimate and the intervals are degenerate (hw = 0): the first
-    clause reads delta != 0. Tolerance 2 ulp (one division of exact dyadic
-    sums).
+    equals the estimate and the intervals are degenerate (hw = 0). The first
+    clause then reads delta != 0. Tolerance: 2 ulp, for one division of exact
+    dyadic sums.
     """
     n = 60
     cp = np.tile([0.0, 8.0], (n, 1))
@@ -859,9 +889,12 @@ def _h2c_fixture(n: int, cal_cp: np.ndarray, cal_plp: np.ndarray, config):
 
 
 def test_t9_h2c_best_single_changes_at_twice_the_level() -> None:
-    """T9: the better single forecaster of the calibration split changes at 2L.
+    """Check the H2c part when the better single forecaster changes at 2L.
 
-    The H2c part then says so, instead of comparing different rules.
+    H2c is "the closed-form allocator beats a global weight and the better
+    single forecaster" (v3, section 2). The better single forecaster is
+    chosen on the calibration split. When it changes, the part says so and
+    does not compare different rules.
 
     Reference: hand arithmetic. Calibration split, 60 states x 2 draws at H_ref:
     e_C = 1.7 everywhere, so A0 has MSE 1.7^2 = 2.89; e_P = 0.9 except one
@@ -869,11 +902,12 @@ def test_t9_h2c_best_single_changes_at_twice_the_level() -> None:
     1.6366 < 2.89 and the better single forecaster is A1. At 20 the clipped draw
     adds 3 * 100 / 120 = 2.5 to A1: 4.1366 > 2.89, so the better single
     forecaster becomes A0 (the two MSEs are closer than the increment). Part 2
-    then has delta None, flag True and reason "best single changes at 2L"; the
-    first part is computed as usual (its test errors are the same, so delta is
-    0.0); ``best_single_2L`` is "A0" and the criterion's flag is True. With no
-    clipped calibration draw the best single does not change and the second part
-    is an ordinary entry with delta 0.0. Exact (strings, booleans, 0.0).
+    then has delta None, flag True and reason "best single changes at 2L". The
+    first part is computed as usual, with delta 0.0 because its test errors
+    are the same. ``best_single_2L`` is "A0" and the flag of the criterion is
+    True. With no clipped calibration draw, the better single forecaster does
+    not change, and the second part is an ordinary entry with delta 0.0.
+    Tolerance: exact (strings, booleans, 0.0).
     """
     n, config = 60, _config()
     cal_cp = np.full((n, 2), 1.7)
@@ -918,7 +952,7 @@ def test_t9_h2c_best_single_changes_at_twice_the_level() -> None:
     )
 
 
-# --- The brute-force world ---
+# The brute-force world.
 # Horizons 1..16, H_ref = 4 steps (steps_per_lyapunov 4), oracle draws M,
 # evaluation draws E, states.
 H, REF_STEP, M, E, N, LT = 16, 4, 20, 2, 60, 4
@@ -961,7 +995,8 @@ def _raw(rng, n_draws: int, inject: int, extra: int = 0, cp_inject: int = 0):
     0), a tenth have a PLP error 1.6 times the CP error (w* = 1), and the rest
     have an interior optimum. ``inject`` states get 1 or 2 special PLP entries
     at H_ref. ``extra`` states get one special entry at horizon 10 (clipped,
-    away from H_ref). ``cp_inject`` states get a CP error of 12 (the sentinel).
+    away from H_ref). ``cp_inject`` states get a CP error of 12, which trips
+    the CP clip sentinel.
     """
     scale = 0.3 + 0.05 * np.arange(H)
     cp = 0.7 * scale * rng.standard_normal((N, n_draws, H))
@@ -989,8 +1024,8 @@ def _clip_arrays(masks, plp_err, ref: int = REF_STEP - 1):
     The arrays are ``handled`` (the two H_ref columns), the signs and the entry
     totals.
 
-    This is the fixture builder; the production derivation is tested in T1 and
-    T11.
+    This is the fixture builder. The tests test_t1 and test_t11 test the
+    production derivation.
     """
     n = len(plp_err)
     handled = np.zeros((n, len(DRAW_COUNTERS)), dtype=np.int64)
@@ -1071,26 +1106,25 @@ def _world(
     with_reference: bool = True,
     oracle_only: bool = False,
 ):
-    """Build a miniature core cell, and the 20 sigma_x reference world.
+    """Build a miniature core cell and the 20 sigma_x reference world.
 
-    The cell uses the production fitting steps.
-
-    The cell has three splits of 60 states (oracle draws M = 20, evaluation
-    draws E = 2, horizons 1 to 16, H_ref = 4 steps). A regime tree is fitted
-    once on the construction states of the world at L. The cell has an A3
-    allocator (fixed random weights) and the production ``global_weight``,
-    ``calibrate_regimes``, ``rule_weights`` and ``score_rules`` at L. It also
-    has the production analysis function of every criterion and six sweep cells
-    for H2b and H2e. With ``with_reference``, the same assembly is made on
-    errors clipped at 20 from the raw values, with the tree, proxies, A3
-    weights, seeds and bootstrap seeds held fixed (the brute-force world).
+    The cell uses the production fitting steps. It has three splits of 60
+    states (oracle draws M = 20, evaluation draws E = 2, horizons 1 to 16,
+    H_ref = 4 steps). A regime tree is fitted once on the construction states
+    of the world at L. The cell has an A3 allocator with fixed random weights,
+    and the production ``global_weight``, ``calibrate_regimes``,
+    ``rule_weights`` and ``score_rules`` at L. It also has the production
+    analysis function of every criterion, and six sweep cells for H2b and
+    H2e. With ``with_reference``, the function builds the same cell on errors
+    clipped at 20 from the raw values. The tree, proxies, A3 weights, seeds
+    and bootstrap seeds stay fixed. This is the brute-force world.
     """
     rng = np.random.default_rng(seed)
     config = _world_config()
     n_inject = 6 if inject else 0
     splits = ("construction", "calibration", "test")
     # oracle_only: clips in the construction and calibration oracles and
-    # nowhere else (T15)
+    # nowhere else (see test_t15)
     raw = {
         s: _raw(
             rng,
@@ -1267,9 +1301,9 @@ def _run(world):
 def _expected_part(
     old_estimate, old_ci, old_verdict, new_estimate, new_verdict
 ):
-    """Return the entry a part must have, by the restated flag rule.
+    """Return the entry that a part must have under the flag rule.
 
-    The rule is restated here; the code under test is not called.
+    The rule is written again here, so the code under test is not called.
     """
     delta = new_estimate - old_estimate
     half = (old_ci[1] - old_ci[0]) / 2.0
@@ -1277,30 +1311,32 @@ def _expected_part(
 
 
 def test_world_flags_equal_production_functions_at_twenty() -> None:
-    """The brute-force test (T-world): parts against a world clipped at 20.
+    """Check the parts against the brute-force world, clipped at 20.
 
-    It covers every tier-A part, the A2 and A5 shifts and the H2e bound.
+    The test covers every tier-A part, the A2 and A5 shifts and the H2e bound.
 
-    It covers every tier-A part, the A2 and A5 shifts and the H2e bound.
-
-    Reference (independent algorithm, QA/NVVUQ): the production functions
+    Reference (an independent algorithm): the production functions
     ``global_weight``, ``calibrate_regimes``, ``rule_weights``, ``score_rules``,
     ``h1b_seed_amplifier``, ``h2a_separation``, ``h2b_knob_response``,
     ``h2c_state_dependence``, ``h2d_empirical_comparison``, ``h3c_ratio`` run on
-    a world whose errors were clipped at 20 sigma_x from the same raw values (no
-    raw error lies in (10, 20), so the doubling P2 and a clip at 20 coincide),
-    with the tree, proxies, A3 weights, seeds and bootstrap indices held fixed.
-    The flag is restated here as ``10 |delta| > hw`` or a changed verdict.
-    Mini-world: 3 splits x 60 states, M = 20, E = 2, H_ref = 4, 6 states with 1
-    to 2 clipped H_ref draws per oracle split, 5 per evaluation split, 3 with a
-    clip at a later horizon; five sweep cells with 4 clipped states each.
-    Tolerance on delta: rtol 1e-9, atol 1e-12. The increment path and the direct
-    path differ in summation orders (about M u = 2e-15 relative per moment,
-    TIMES the condition number of the weight ratio (curvature of a state with a
-    clipped draw is >= L^2 / M = 5, so <= 1e2), then a mean over states and a
-    bootstrap quantile: well below 1e-11); 1e-9 leaves two orders of margin.
-    Verdict strings and flags: exact. At least four parts must fire and at least
-    one verdict must change (premises, asserted).
+    a world whose errors were clipped at 20 sigma_x from the same raw values.
+    No raw error lies in (10, 20), so the doubling P2 and a clip at 20 agree.
+    The tree, proxies, A3 weights, seeds and bootstrap indices stay fixed. The
+    flag is written again here as ``10 |delta| > hw`` or a changed verdict.
+
+    Mini-world: 3 splits x 60 states, M = 20, E = 2, H_ref = 4. Each oracle
+    split has 6 states with 1 to 2 clipped H_ref draws, each evaluation split
+    has 5, and 3 states have a clip at a later horizon. Five sweep cells have
+    4 clipped states each.
+
+    Tolerance on delta: rtol 1e-9, atol 1e-12. The increment path and the
+    direct path differ in summation order, about M u = 2e-15 relative for
+    each moment. The condition number of the weight ratio multiplies this.
+    It is at most 1e2, because the curvature of a state with a clipped draw
+    is >= L^2 / M = 5. A mean over states and a bootstrap quantile follow,
+    so the error is well below 1e-11, and 1e-9 leaves two orders of margin.
+    Verdict strings and flags: exact. At least four parts must fire and at
+    least one verdict must change. The test asserts these premises.
     """
     world = _world(1101)
     block = _run(world)
@@ -1447,24 +1483,30 @@ def test_world_flags_equal_production_functions_at_twenty() -> None:
 
 
 def test_world_counts_shares_and_invariance_from_stored_arrays() -> None:
-    """The count leaves equal counts read off the stored arrays.
+    """Check that the count leaves equal counts read off the stored arrays.
 
     The leaves are ``href_clipped_draws``, ``held_fixed_entries`` and
     ``share_test``, and the tier-C and tier-D statements.
 
-    Reference: Python loops over the stored arrays (independent of the
-    vectorized code): the clipped evaluation draws are the entries of
-    ``clip_sign_ref`` that are nonzero and whose stored error is +-10 (both
-    asserted to agree); the oracle counts are the sums of the two ``handled``
-    H_ref columns; ``held_fixed_entries`` is the entry totals of the
-    construction and calibration oracles and of the calibration evaluation
-    draws; the A1 share (w = 0) is the clipped part of the pooled E e_P^2 (an
-    exact identity with ``3 s M`` of the plan) and the A0 share (w = 1) the
-    clipped part of the pooled CP error (a descriptor of where the CP error
-    lies, not a change of A0); L^2 / M = 5 > 0.25, so the tier-D statements are
-    'exact' for H1c and H2a(i), and the test evaluation draws hold clipped
-    entries, so H3a is 'not guaranteed'. Counts exact; the share rtol 1e-12 (the
-    same terms summed in two orders).
+    Reference: Python loops over the stored arrays, independent of the
+    vectorized code.
+
+    - The clipped evaluation draws are the nonzero entries of
+      ``clip_sign_ref`` whose stored error is +-10. The test asserts that
+      both conditions agree.
+    - The oracle counts are the sums of the two ``handled`` H_ref columns.
+    - ``held_fixed_entries`` is the entry totals of the construction and
+      calibration oracles and of the calibration evaluation draws.
+    - The A1 share (w = 0) is the clipped part of the pooled E e_P^2, an
+      exact identity with ``3 s M`` of the plan.
+    - The A0 share (w = 1) is the clipped part of the pooled CP error. It
+      describes where the CP error lies. It is not a change of A0.
+    - L^2 / M = 5 > 0.25, so the tier-D statements are "exact" for H1c and
+      H2a(i). The test evaluation draws hold clipped entries, so H3a is "not
+      guaranteed".
+
+    Tolerance: counts exact, share rtol 1e-12 (the same terms summed in two
+    orders).
     """
     world = _world(1101, with_reference=False)
     block = _run(world)
@@ -1542,11 +1584,11 @@ def test_world_counts_shares_and_invariance_from_stored_arrays() -> None:
     assert block["share_test"]["A0"] == pytest.approx(
         cp_clipped / cp_squares.sum(), rel=1e-12
     )
-    # H3a (Amendment 1 A1.1): the cause names every source that holds a
-    # clipped entry, in the order test evaluation, calibration evaluation,
-    # calibration oracle (with the A5_max shift), then the construction
-    # oracle only if some test draw lies in a regime with no calibration
-    # member
+    # H3a, "regimes separate forecast horizons": the cause names every source
+    # that holds a clipped entry. The order is test evaluation, calibration
+    # evaluation, calibration oracle (with the A5_max shift), then the
+    # construction oracle only if some test draw lies in a regime with no
+    # calibration member. See section A1.1 (H3a rule) of the plan.
     totals = {
         k: (
             c.clip_entries["error_clips_plp"]
@@ -1578,18 +1620,18 @@ def test_world_counts_shares_and_invariance_from_stored_arrays() -> None:
 
 
 def test_world_without_a_clipped_entry_is_bitwise_unchanged() -> None:
-    """T6: with no clipped entry anywhere, nothing changes, bit for bit.
+    """Check that nothing changes, bit for bit, with no clipped entry.
 
     Every delta is 0.0 exactly, every ``verdict_2L`` equals the verdict, every
     flag is False, ``best_single_2L`` equals ``best_single``, and H3a is
     "exact".
 
-    Reference: the definition (the same operations on the same arrays): the
-    increments are + 0.0, the perturbed errors are the stored ones, and the
-    verdict code rebuilds each bootstrap from the same generator and labels (the
-    system included). Bitwise (``==`` on floats, strings and booleans); nothing
-    is skipped: the mini-world has all seven criteria and the two sweep
-    verdicts.
+    Reference: the definition, with the same operations on the same arrays.
+    The increments are + 0.0, the perturbed errors are the stored ones, and
+    the verdict code builds each bootstrap again from the same generator and
+    labels (the system included). Tolerance: bitwise (``==`` on floats,
+    strings and booleans). The test skips nothing: the mini-world has all
+    seven criteria and the two sweep verdicts.
     """
     world = _world(1102, inject=False, with_reference=False)
     block = _run(world)
@@ -1647,19 +1689,16 @@ def test_world_without_a_clipped_entry_is_bitwise_unchanged() -> None:
 def test_world_with_a_clipped_cp_error_is_not_computed_and_says_why(
     caplog,
 ) -> None:
-    """H-CP: a clipped CP error makes every part not computed.
+    """Check that a clipped CP error makes every part not computed.
 
-    A nonzero ``error_clips_cp`` means the clip sentinel failed. The reason is
-    given, and no part is ever reported False.
+    A nonzero ``error_clips_cp`` means that H-CP fails. The block gives the
+    reason, and no part is ever reported False.
 
-    A nonzero ``error_clips_cp`` means the clip sentinel failed. No part is ever
-    reported False.
-
-    Reference: the plan (section 1: 'If H-CP fails, the clip sensitivity is not
-    computed: status = "not_computed", with reason = "CP clip sentinel
+    Reference: section 1 of the plan ('If H-CP fails, the clip sensitivity is
+    not computed: status = "not_computed", with reason = "CP clip sentinel
     nonzero"'). The world has one CP error of 12 in a test-split oracle state.
-    Exact strings; every part's flag is None, the block's ``affected_states``
-    are None, and one WARNING line says so.
+    Tolerance: exact strings. The flag of every part is None, the
+    ``affected_states`` of the block are None, and one WARNING line says so.
     """
     world = _world(1103, cp_inject=1, with_reference=False)
     assert world.cell.splits["test"].moments.clip_entries["error_clips_cp"] == 1
@@ -1679,15 +1718,15 @@ def test_world_with_a_clipped_cp_error_is_not_computed_and_says_why(
 
 
 def test_missing_arrays_and_unreproduced_baseline_are_reported() -> None:
-    """Missing clip arrays, or a baseline that is not reproduced, are reported.
+    """Check the report of missing clip arrays or a baseline not reproduced.
 
     The block is ``not_computed`` with the reason, never a number. This covers
-    moments without the clip arrays and stored MSEs that the recomputation does
-    not reproduce.
+    moments without the clip arrays, and stored MSEs that the recomputation
+    does not reproduce.
 
-    Reference: construction. (a) ``clip_cross_ref = None`` on the test moments;
-    (b) a stored A4 per-state MSE changed by one ulp in one state. Exact
-    strings.
+    Reference: construction. (a) ``clip_cross_ref = None`` on the test
+    moments. (b) A stored A4 MSE of one state, changed by one ulp. Tolerance:
+    exact strings.
     """
     world = _world(1104, with_reference=False)
     world.cell.splits["test"].moments.clip_cross_ref = None
@@ -1709,16 +1748,15 @@ def test_missing_arrays_and_unreproduced_baseline_are_reported() -> None:
 
 
 def test_world_log_flags_writes_one_warning_per_fired_flag(caplog) -> None:
-    """``log_flags`` writes one WARNING per fired flag.
+    """Check that ``log_flags`` writes one WARNING for each fired flag.
 
-    It adds one line for the held-fixed entries and one for H3a.
+    It also writes two block-level lines: one for the held-fixed entries and
+    one for H3a.
 
-    The block-level lines are one for the held-fixed entries and one for H3a.
-
-    Reference: the plan (section 4: 'One logging WARNING line is written per
-    fired flag'; section 5: H3a 'not guaranteed'; section 4: held_fixed_entries
-    note). The count of lines is read off the block by a loop over its parts
-    (independent of ``log_flags``). Exact.
+    Reference: the plan. Section 4 says 'One logging WARNING line is written
+    per fired flag' and gives the held_fixed_entries note. Section 5 gives
+    H3a 'not guaranteed'. A loop over the parts of the block counts the
+    lines, independent of ``log_flags``. Tolerance: exact.
     """
     world = _world(1101, with_reference=False)
     block = _run(world)
@@ -1746,18 +1784,18 @@ def test_world_log_flags_writes_one_warning_per_fired_flag(caplog) -> None:
 def test_invariance_outside_the_hypothesis_when_l_squared_over_m_is_small() -> (
     None
 ):
-    """H-M1 and H-M2: the invariance of H1c and H2a(i) is asserted at run time.
+    """Check the run-time test of H-M1 and H-M2 for H1c and H2a(i).
 
-    The assertion uses L^2 / M, the least mean square of a draw that was
-    clipped.
+    The test uses L^2 / M, the least mean square of a draw that was clipped.
 
-    Reference: the plan (section 5): ``L**2 / M > max(max(thresholds)**2,
-    linear_regime_rms**2)``, with thresholds (0.1, 0.2, 0.3, 0.5) and r_lin =
-    0.5, so the bound is 0.25: M = 399 gives 100 / 399 = 0.2506 (holds) and M =
-    400 gives exactly 0.25 (does not hold, the inequality is strict: 100 / 400
-    is exact). H3a: "exact" with no clipped entry, else "not guaranteed: " plus
-    the cause (Amendment 1 A1.1; a construction-oracle entry counts only if a
-    test draw lies in an empty regime). Exact.
+    Reference: section 5 of the plan, ``L**2 / M > max(max(thresholds)**2,
+    linear_regime_rms**2)``, with thresholds (0.1, 0.2, 0.3, 0.5) and
+    r_lin = 0.5, so the bound is 0.25. M = 399 gives 100 / 399 = 0.2506
+    (holds). M = 400 gives exactly 0.25 (does not hold, because the
+    inequality is strict and 100 / 400 is exact). H3a is "exact" with no
+    clipped entry, else "not guaranteed: " plus the cause. A
+    construction-oracle entry counts only if a test draw lies in an empty
+    regime (section A1.1 (H3a rule) of the plan). Tolerance: exact.
     """
     zero = {
         k: (0, 0)
@@ -1781,7 +1819,8 @@ def test_invariance_outside_the_hypothesis_when_l_squared_over_m_is_small() -> (
     }
 
 
-# --- Amendment 1: H3a (T13, T15), H3c (T14), R3 ---
+# The amended H3a and H3c rules, and the failure of the block (section A1
+# of the plan).
 def _tiny_world(config, raws, growth, level, masked, tree=None):
     """Build a hand-sized core cell with the production fitting steps.
 
@@ -1909,7 +1948,7 @@ def _tiny_block(world, results=None):
 
 
 def _t13_raws(fourth_error: float):
-    """Return the calibration oracle of the plan's T13.
+    """Return the calibration oracle of test T13 of the plan.
 
     State A has e_C = 0 and raw e_P = (0, 0, 0, x) at H_ref. State B has e_C = 4
     and e_P = 0. M = 4. One test state has e_C = (0, 1, 0) and e_P = (0, -1, 0).
@@ -1945,13 +1984,11 @@ T13_GROWTH = {
 def test_t13_a_calibration_oracle_clip_moves_a5_and_h3a_is_not_guaranteed() -> (
     None
 ):
-    """T13 (R1): a calibration-oracle clip moves A5 and a first passage.
+    """Check that a calibration-oracle clip moves A5 and a first passage.
 
-    H3a is then labeled "not guaranteed".
+    H3a then has the label "not guaranteed".
 
-    H3a is then labeled "not guaranteed".
-
-    Reference: the mathematician's hand world (Amendment 1, A1.5), M = 4,
+    Reference: the hand world of section A1.5 of the plan, M = 4,
     horizons 1..3, H_ref = 2, theta = 0.5, one regime. Calibration state A has
     e_C = 0 and raw e_P = (0, 0, 0, +inf) at H_ref, state B e_C = 4, e_P = 0:
     b_A = c_A = 25, b_B = 0, c_B = 16, so w5 = 25/41; at 20, b_A = c_A = 100, so
@@ -1959,14 +1996,15 @@ def test_t13_a_calibration_oracle_clip_moves_a5_and_h3a_is_not_guaranteed() -> (
     e_C = (0, 1, 0) and e_P = (0, -1, 0), no clipped entry in any evaluation
     draw: the hybrid at H_ref is 2 w5 - 1 = 9/41 = 0.2195 <= theta at L and
     21/29 = 0.7241 > theta at 20, so (duration, event) (3, False) -> (2, True).
-    The label is 'not guaranteed' with the cause string of A1.1. The independent
-    reference is the 20 sigma_x world (``clip_errors(clip=20)``, production
-    ``calibrate_regimes``, ``rule_weights`` and ``score_rules`` rerun, tree held
-    fixed). Tolerances: weights against ``Fraction`` <= 2 ulp (exact dyadic
-    sums, one rounded division); the shift and the squared hybrid errors <= 4
-    ulp of 25/29 (differences of rounded values); durations, events, labels,
-    counts and the cause string exact. The margins |h| - theta = -0.28 and +0.22
-    exceed rounding by about 1e15.
+    The label is 'not guaranteed' with the cause string of section A1.1. The
+    independent reference is the 20 sigma_x world: ``clip_errors(clip=20)``,
+    then the production ``calibrate_regimes``, ``rule_weights`` and
+    ``score_rules`` again, with the tree fixed. Tolerances: weights against
+    ``Fraction`` <= 2 ulp (exact dyadic sums, one rounded division). The
+    shift and the squared hybrid errors <= 4 ulp of 25/29 (differences of
+    rounded values). Durations, events, labels, counts and the cause string
+    exact. The margins |h| - theta = -0.28 and +0.22 exceed rounding by
+    about 1e15.
     """
     config, raws = _tiny_config(), _t13_raws(np.inf)
     world = _tiny_world(config, raws, T13_GROWTH, LEVEL, True)
@@ -2003,14 +2041,14 @@ def test_t13_a_calibration_oracle_clip_moves_a5_and_h3a_is_not_guaranteed() -> (
 
 
 def test_t13b_control_without_a_clip_h3a_is_exact() -> None:
-    """T13b: the control world has no clip, so H3a is exact and durations stay.
+    """Check the control world: no clip, so H3a is exact and durations stay.
 
-    It is the same world with state A's fourth raw e_P set to 0: no clipped
-    entry anywhere.
+    It is the same world, with the fourth raw e_P of state A set to 0. No
+    entry is clipped.
 
-    Reference: the plan (A1.5): the A5 weights at H_ref are bitwise unchanged
-    under P2, the 20 sigma_x world gives the same durations and events, and the
-    label is 'exact'. Bitwise / exact.
+    Reference: section A1.5 of the plan. The A5 weights at H_ref are bitwise
+    unchanged under P2, the 20 sigma_x world gives the same durations and
+    events, and the label is 'exact'. Tolerance: bitwise and exact.
     """
     config, raws = _tiny_config(), _t13_raws(0.0)
     world = _tiny_world(config, raws, T13_GROWTH, LEVEL, True)
@@ -2037,7 +2075,7 @@ def test_t13b_control_without_a_clip_h3a_is_exact() -> None:
 
 
 def _t14_world(test_growth: float):
-    """Build the T14 world: regime 1 has no calibration member.
+    """Build the world of test T14: regime 1 has no calibration member.
 
     There are two regimes, and regime 1 has high growth.
 
@@ -2088,26 +2126,28 @@ def _t14_world(test_growth: float):
 
 
 def test_t14_h3c_counts_construction_oracle_for_empty_regime() -> None:
-    """T14 (R2): an empty regime's fallback A2' reads the construction oracle.
+    """Check that an empty regime falls back to A2 from the construction oracle.
 
     H3c counts the construction oracle only when a test draw is in an empty
     regime.
 
-    H3c counts the construction oracle only when a test draw is in an empty
-    regime.
+    Reference: sections A1.3 and A1.5 of the plan. There are two regimes, and
+    regime 1 has no calibration member (``rmap.empty`` agrees). The
+    construction oracle holds one clipped H_ref draw. The calibration oracle
+    and every evaluation split hold none.
 
-    Reference: the plan (Amendment 1, A1.3 and A1.5). Two regimes, regime 1 has
-    no calibration member (``rmap.empty`` agrees); the construction oracle holds
-    one clipped H_ref draw, the calibration oracle and every evaluation split
-    none. (i) A test draw in regime 1: ``n_clipped_inputs`` of H3c is 1 (= 0
-    test evaluation + 0 calibration oracle + 1 construction oracle), A5' of that
-    draw is A2' (the 20 sigma_x world's regime-1 weight equals its A2, and the
-    block's A5_max equals the A2 shift), and H3a's condition (d) fails with the
-    cause 'construction oracle: 1 clipped entries (1 at H_ref; A2 fallback of an
-    empty regime)'. (ii) A test draw in regime 0: ``n_clipped_inputs`` is 0, (d)
-    does not apply and H3a is 'exact' (the empty regime's A5 row differs and is
-    not read). Integers and strings exact; the shift against the reference world
-    rtol 1e-12.
+    - (i) A test draw in regime 1: ``n_clipped_inputs`` of H3c is 1 (= 0 test
+      evaluation + 0 calibration oracle + 1 construction oracle). A5' of that
+      draw is A2': the regime-1 weight of the 20 sigma_x world equals its A2,
+      and A5_max of the block equals the A2 shift. Condition (d) of H3a fails
+      with the cause 'construction oracle: 1 clipped entries (1 at H_ref; A2
+      fallback of an empty regime)'.
+    - (ii) A test draw in regime 0: ``n_clipped_inputs`` is 0, (d) does not
+      apply and H3a is 'exact'. The A5 row of the empty regime differs, but
+      nothing reads it.
+
+    Tolerance: integers and strings exact, the shift against the reference
+    world rtol 1e-12.
     """
     world, reference, results = _t14_world(1.0)
     rmap = world.rules.regimes[2]
@@ -2141,26 +2181,24 @@ def test_t14_h3c_counts_construction_oracle_for_empty_regime() -> None:
 def test_every_tier_a_recomputation_draws_the_resamples_of_its_verdict(
     monkeypatch,
 ) -> None:
-    """P9 (R1, WU-0002.14): on unchanged inputs each interval is the verdict's.
+    """Check that each interval equals the verdict interval on unchanged inputs.
 
-    Each recomputed bootstrap interval must equal the interval of the verdict it
-    re-reads.
-
-    Each recomputed bootstrap interval must equal the interval of the verdict it
-    re-reads.
+    Each recomputed bootstrap interval must equal the interval of the verdict
+    that it reads again.
 
     Reference: the verdicts of the mini-world, computed by the production
     functions (``h3c_ratio``, ``h2d_empirical_comparison``,
     ``h2c_state_dependence``, ``h1b_seed_amplifier``, ``h2a_separation``,
     ``h2b_knob_response``), against the interval that each clip recomputation
-    hands to ``part_entry`` for the perturbed arrays. With no clipped entry the
-    perturbed arrays are the stored ones, so the intervals are bitwise equal if
-    and only if the recomputation uses the same generator, labels, indices and
-    level as the verdict. ``delta == 0.0`` (T6) cannot see this: the point
-    estimate does not depend on the resamples. All eight tier-A parts are
-    checked (H3c, H2d, the two H2c parts, H1b PLP, the H2a(ii) parts, H2b(i),
-    H2b(ii)). Non-vacuity: the same H3c recomputation under another system label
-    gives a different interval. Tolerance: none (``==`` on the floats).
+    gives to ``part_entry`` for the perturbed arrays. With no clipped entry,
+    the perturbed arrays are the stored ones. So the intervals are bitwise
+    equal if and only if the recomputation uses the same generator, labels,
+    indices and level as the verdict. The check ``delta == 0.0`` of the
+    no-clip test cannot see this, because the point estimate does not depend
+    on the resamples. The test checks all eight tier-A parts (H3c, H2d, the
+    two H2c parts, H1b PLP, the H2a(ii) parts, H2b(i), H2b(ii)). To show that
+    the test can fail, the same H3c recomputation under a different system
+    label gives a different interval. Tolerance: none (``==`` on the floats).
     """
     seen: list[tuple] = []
     real = cs.part_entry
@@ -2207,20 +2245,20 @@ def test_every_tier_a_recomputation_draws_the_resamples_of_its_verdict(
 
 
 def test_t15_h1c_and_h2a_part_i_are_bitwise_unchanged_at_twenty_sigma() -> None:
-    """T15 (A1.2): H1c and H2a(i) are bitwise unchanged at 20 sigma_x.
+    """Check that H1c and H2a(i) are bitwise unchanged at 20 sigma_x.
 
-    They do not read a fitted weight, so they are invariant.
+    H1c is the "horizon law" and H2a is "separation" (v3, section 2). They do
+    not read a fitted weight, so they are invariant.
 
-    They do not read a fitted weight, so they are invariant.
-
-    Reference: the 20 sigma_x mini-world (production ``h1c_horizon_law`` and
-    ``h2a_separation`` on errors clipped at 20), compared with the original
-    results bitwise (JSON text, so a NaN equals a NaN) for H1c (whole result)
-    and the part (i) keys of H2a. Two worlds: clips only in the construction and
-    calibration oracles (the plan's T15; the labels are 'exact' and H3a is 'not
-    guaranteed' by the calibration oracle), and the world with clips everywhere,
-    including the test oracle at H_ref and at a later horizon (the theorem H-M1,
-    H-M2 at work: L^2 / M = 5 > 0.25).
+    Reference: the 20 sigma_x mini-world (the production ``h1c_horizon_law``
+    and ``h2a_separation`` on errors clipped at 20). The test compares it
+    with the original results bitwise, as JSON text so that NaN equals NaN,
+    for H1c (whole result) and the part (i) keys of H2a. There are two
+    worlds. The first has clips only in the construction and calibration
+    oracles (test T15 of the plan). Its labels are 'exact', and the
+    calibration oracle makes H3a 'not guaranteed'. The second has clips
+    everywhere, also in the test oracle at H_ref and at a later horizon.
+    There H-M1 and H-M2 hold: L^2 / M = 5 > 0.25.
     """
     import json
 
@@ -2263,18 +2301,23 @@ def test_t15_h1c_and_h2a_part_i_are_bitwise_unchanged_at_twenty_sigma() -> None:
 def test_an_exception_inside_the_block_is_recorded_not_raised(
     monkeypatch, caplog
 ) -> None:
-    """R3: an exception in the report-only block is recorded, never raised.
+    """Check that an exception in the block is recorded, never raised.
 
-    Any exception gives ``not_computed`` with the error.
+    The block only reports and never changes a verdict. Any exception gives
+    ``not_computed`` with the error.
 
-    Reference: the plan's OD6 reading (the flag is report-only) and
-    ``run_robustness`` (a failed variant is reported, not fatal). Three
-    injections: ``_compute`` raising ``RuntimeError``, a cell without splits (a
-    ``KeyError`` before ``_compute``), and malformed results (``_part_names``
-    raising inside the fallback itself). Each returns a block with status
-    'not_computed', the reason 'error: <repr>', no flag, the invariance
-    'not_computed', one ERROR traceback in the log, and ``log_flags`` writes one
-    WARNING. Exact strings.
+    Reference: the owner decision that the flag only reports (OD6 in section
+    9 of the plan), and ``run_robustness``, where a failed variant is
+    reported and is not fatal. There are three injections:
+
+    - ``_compute`` raises ``RuntimeError``;
+    - a cell without splits (a ``KeyError`` before ``_compute``);
+    - malformed results (``_part_names`` raises in the fallback itself).
+
+    Each gives a block with status 'not_computed', the reason
+    'error: <repr>', no flag, the invariance 'not_computed', and one ERROR
+    traceback in the log. ``log_flags`` writes one WARNING. Tolerance: exact
+    strings.
     """
     world = _world(1101, with_reference=False)
 
@@ -2336,8 +2379,9 @@ def test_an_exception_inside_the_block_is_recorded_not_raised(
     assert worse["status"] == "not_computed" and worse["by_hypothesis"] == {}
 
 
-# --- WU-0004f: the DEF-0001 residues of this module ---
-# These are the H1b floor and the swallowed exceptions.
+# Counts of silent handling in this module: the H1b floor of 1e-12 on the
+# squared PLP error, and the exceptions that a broad except clause catches.
+# New result keys of these counts:
 _NEW_PART_KEYS = {"n_floored", "n_floored_2L"}
 _NEW_COMPUTED_KEYS = _NEW_PART_KEYS | {
     "n_failed_resamples"
@@ -2352,8 +2396,8 @@ def _h1b_hand_inputs():
     ``sq`` has two states at 0.0 and two at 5e-13 (the floor binds), one at
     exactly 1e-12 (it does not: the test is ``<``), one NaN (out of the
     regression, so not counted), and the rest ordinary. States 5 and 6 are
-    floored in the original and carry one clipped draw, which lifts them by 3
-    L^2 q / M = 15 under P2.
+    floored in the original and carry one clipped draw. P2 lifts them by
+    3 L^2 q / M = 15.
     """
     sq = np.array(
         [0.0, 5e-13, 1e-12, 2.0, np.nan, 0.0, 5e-13, 3.0, 1.5, 0.7, 2.5, 1.1]
@@ -2373,12 +2417,10 @@ def _h1b_original() -> dict:
 def _floor_counts_by_loop(sq, sq_2, gain, seed_err, dim) -> tuple[int, int]:
     """Count the floored regression states with an explicit loop.
 
-    The loop is the independent reference.
-
-    It counts the regression states where ``sq < 1e-12`` and where ``sq_2 <
-    1e-12``. A state is in the regression if its x and its floored y are finite
-    (a NaN squared error is out). The loop uses no array expression of the code
-    under test.
+    The loop is the independent reference. It counts the regression states
+    where ``sq < 1e-12`` and where ``sq_2 < 1e-12``. A state is in the
+    regression if its x and its floored y are finite, so a NaN squared error
+    is out. The loop uses no array expression of the code under test.
     """
     n_orig = n_p2 = 0
     for s, s2, g, e in zip(sq, sq_2, gain, seed_err):
@@ -2391,16 +2433,17 @@ def _floor_counts_by_loop(sq, sq_2, gain, seed_err, dim) -> tuple[int, int]:
 
 
 def test_h1b_part_counts_the_floor_exactly_a1() -> None:
-    """A1 (WU-0004f): the two counts equal the number of floored states.
+    """Check that the two floor counts equal the number of floored states.
 
     ``n_floored`` and ``n_floored_2L`` count the states where the 1e-12 floor
     binds.
 
-    Reference: an explicit loop (``_floor_counts_by_loop``) and the hand count:
-    states 0, 1, 5, 6 are floored in the original (0.0, 5e-13, 0.0, 5e-13);
-    1e-12 itself is not (strict ``<``); the NaN is out of the regression. Under
-    P2 states 5 and 6 are lifted by 15 (q = 1, M = 20) and states 0 and 1 stay,
-    so 4 and 2. Exact integers. Also: ``n_floored_2L <= n_floored``.
+    Reference: an explicit loop (``_floor_counts_by_loop``) and the hand
+    count. States 0, 1, 5, 6 are floored in the original (0.0, 5e-13, 0.0,
+    5e-13). 1e-12 itself is not floored (strict ``<``). The NaN is out of the
+    regression. P2 lifts states 5 and 6 by 15 (q = 1, M = 20), and states 0
+    and 1 stay, so the counts are 4 and 2. Tolerance: exact integers. The
+    test also checks ``n_floored_2L <= n_floored``.
     """
     sq, q, sq_2, gain, seed_err = _h1b_hand_inputs()
     part = cs.h1b_part(
@@ -2438,11 +2481,9 @@ def test_h1b_part_counts_the_floor_exactly_a1() -> None:
 def _h1b_before(
     original, sq_plp, sq_plp_2, gain, seed_err, dim, config, system, n_clipped
 ):
-    """Return ``h1b_part`` as it was before WU-0004f.
+    """Return ``h1b_part`` as it was before the floor counters.
 
-    It was copied from commit c89ebe5 and is the regression reference.
-
-    It is the regression reference.
+    It is a copy from commit c89ebe5, and it is the regression reference.
     """
     from lpcstudy.data import make_rng
     from lpcstudy.statistics import (
@@ -2487,20 +2528,23 @@ def _h1b_before(
 
 
 def test_regression_h1b_part_values_are_unchanged_by_the_counters_a3() -> None:
-    """A3 (WU-0004f): ``h1b_part`` values are unchanged by the counters.
+    """Check that the floor counters do not change the ``h1b_part`` values.
 
-    Every key returned before the counters is bitwise the same.
+    Every key that the function returned before the counters is bitwise the
+    same. This is a regression guard, not value evidence. Its reference is
+    the copy of the earlier function above. The value evidence is a smoke
+    comparison on the DEV-0 seed. There are three paths:
 
-    Every key it returned before the counters is bitwise the same.
+    - computed;
+    - not computed, because the regression set changes under P2 (a finite
+      squared error becomes NaN);
+    - not computed, because no state is in the regression (an infinite seed
+      error).
 
-    A regression guard (the reference is the pre-change function copied above),
-    not value evidence: the value evidence is the DEV-0 smoke comparison of the
-    unit. Three paths: computed; not computed because the regression set changes
-    under P2 (a finite squared error becomes NaN); not computed because no state
-    is in the regression (an infinite seed error). The comparison is of the JSON
-    text of the entries (``repr`` of a float round-trips exactly), restricted to
-    the old keys; the new keys are exactly ``n_floored`` and ``n_floored_2L``,
-    plus ``n_failed_resamples`` (WU-0004f O-1) when the bootstrap ran.
+    The test compares the JSON text of the entries (``repr`` of a float
+    round-trips exactly), restricted to the old keys. The new keys are
+    exactly ``n_floored`` and ``n_floored_2L``, plus ``n_failed_resamples``
+    when the bootstrap ran.
     """
     import json
 
@@ -2533,13 +2577,14 @@ def test_regression_h1b_part_values_are_unchanged_by_the_counters_a3() -> None:
 
 
 def test_h1b_part_counts_survive_a_part_that_is_not_computed_a4() -> None:
-    """A4 (WU-0004f): a ``not_computed`` H1b part still carries the two counts.
+    """Check that a ``not_computed`` H1b part still carries the two counts.
 
-    Reference: hand counts of the inputs of A1. When the regression set changes
-    under P2 (state 2's squared error becomes NaN) the original count is still 4
-    (the original regression states) and the P2 count is taken over those same
-    states (2 here: the lifted states 5 and 6 are not floored, and state 2 is
-    not below 1e-12 under NaN). With no regression state both are 0.
+    Reference: hand counts of the inputs of the floor-count test above. P2
+    can change the regression set, here because the squared error of state 2
+    becomes NaN. Then the original count is still 4 (the original regression
+    states), and the P2 count is over those same states. It is 2 here: the
+    lifted states 5 and 6 are not floored, and state 2 is not below 1e-12 as
+    NaN. With no regression state, both counts are 0.
     """
     sq, q, sq_2, gain, seed_err = _h1b_hand_inputs()
     changing = sq_2.copy()
@@ -2570,13 +2615,12 @@ def test_h1b_part_counts_survive_a_part_that_is_not_computed_a4() -> None:
 def _world_with_floored_h1b(seed: int, floored: bool):
     """Build a miniature world whose test oracle has floored PLP errors.
 
-    The world has no reference world. The floored errors are squared PLP errors
-    at H_ref.
-
-    It returns ``(world, cell, moments, column, indices)``. With ``floored``,
-    the first state with a clipped H_ref draw gets ``sq_plp = 0`` and two states
-    with none get 5e-13 and 0.0. The moments object is replaced in a copy of the
-    cell; nothing else in the world changes.
+    The world has no reference world. The floored values are squared PLP
+    errors at H_ref. The function returns ``(world, cell, moments, column,
+    indices)``. With ``floored``, the first state with a clipped H_ref draw
+    gets ``sq_plp = 0``, and two states with no clipped draw get 5e-13 and
+    0.0. The moments object is replaced in a copy of the cell. Nothing else
+    in the world changes.
     """
     world = _world(seed, with_reference=False)
     split = world.cell.splits["test"]
@@ -2604,18 +2648,17 @@ def _world_with_floored_h1b(seed: int, floored: bool):
 
 
 def test_n_floored_equals_the_h1b_verdict_count_a2() -> None:
-    """A2 (WU-0004f): ``n_floored`` equals the H1b verdict count (row N4).
+    """Check that ``n_floored`` equals the floor count of the H1b verdict.
 
-    The count is ``results["H1b"]["PLP"]["n_floored"]``, also at 0.
-
-    The count is ``results["H1b"]["PLP"]["n_floored"]``, also at 0.
+    The verdict count is ``results["H1b"]["PLP"]["n_floored"]``. The test
+    also checks the case where both are 0.
 
     Reference: the production ``analysis.h1b_seed_amplifier`` run on the same
     moments (its count is ``((sq - 0) < 1e-12)[keep].sum()``, a different code
     path), on a world with three floored states (one with a clipped draw) and on
-    the world as built (no floored state). With the floored states the answers
-    are 3 and 2: the state with the clipped draw is lifted by 15 under P2 and
-    leaves the count. Exact integers.
+    the world as built (no floored state). With the floored states, the counts
+    are 3 and 2: P2 lifts the state with the clipped draw by 15, and it leaves
+    the count. Tolerance: exact integers.
     """
     for floored, expected in ((True, (3, 2)), (False, (0, 0))):
         world, cell, moments, col, _ = _world_with_floored_h1b(2024, floored)
@@ -2639,29 +2682,28 @@ def test_n_floored_equals_the_h1b_verdict_count_a2() -> None:
 
 
 def test_block_counts_caught_exceptions_a5(monkeypatch, caplog) -> None:
-    """A5 (WU-0004f): ``n_caught_exceptions`` counts swallowed exceptions.
+    """Check that ``n_caught_exceptions`` counts the caught exceptions.
 
-    It counts what the three broad ``except`` clauses swallow.
+    It counts the exceptions that the three broad ``except`` clauses of the
+    module catch.
 
-    There are three broad ``except`` clauses in the module.
-
-    Reference: hand counts of injected failures (each injection raises exactly
-    where stated).
+    Reference: hand counts of injected failures. Each injection raises
+    exactly where stated.
     * no injection: 0, and the H1b part carries ints equal to the production
       count;
     * ``_compute`` raising: the block-level clause, 1;
-    * a cell without splits and malformed results (``_part_names`` raises inside
-      ``_failed``): the block-level clause and the clause of the listing, 2, and
-      the listing failure now writes a traceback (it wrote nothing before);
-    * ``h2d_part`` raising: one criterion clause, 1, the block still computed,
-      its parts read ``not_computed`` with the error; with ``h3c_part`` as well,
-      2;
-    * criteria raising followed by a forced P-c failure (a
-      ``_BaselineMismatch``, which carries its reason and is not itself
-      counted): the block is not computed and the count is kept. The count is 2,
-      not the plan's 1: ``h2d_part`` and ``h3c_part`` are both still patched to
-      raise at that point (the patches of the previous bullet are in the same
-      ``with`` block).
+    * a cell without splits and malformed results (``_part_names`` raises in
+      ``_failed``): the block-level clause and the clause of the listing, 2.
+      The listing failure writes a traceback;
+    * ``h2d_part`` raising: one criterion clause, 1. The block is still
+      computed, and its parts read ``not_computed`` with the error. With
+      ``h3c_part`` as well, 2;
+    * criteria raising, then a forced failure of the baseline check (a
+      ``_BaselineMismatch``, which carries its reason and is not counted):
+      the block is not computed and the count stays. The count is 2, not the
+      1 of the plan, because ``h2d_part`` and ``h3c_part`` are both still
+      patched to raise at that point. The patches of the previous bullet are
+      in the same ``with`` block.
     """
     world = _world(1101, with_reference=False)
     block = _run(world)
@@ -2740,10 +2782,11 @@ def test_block_counts_caught_exceptions_a5(monkeypatch, caplog) -> None:
 
 
 def test_failed_blocks_without_an_exception_count_zero() -> None:
-    """A5: a refusal with its own reason is not an exception (count 0).
+    """Check that a refusal with its own reason is not a caught exception.
 
-    Reference: hand. A world whose test moments lack ``handled`` gives ``status
-    = "not_computed"`` with the reason, and the count is present and 0.
+    Reference: hand count. A world whose test moments have no ``handled``
+    gives ``status = "not_computed"`` with the reason. The count is present
+    and 0.
     """
     world = _world(1103, with_reference=False)
     test = world.cell.splits["test"]
@@ -2775,16 +2818,17 @@ def test_failed_blocks_without_an_exception_count_zero() -> None:
 
 
 def test_p2_parts_report_the_counts_they_recompute_o1() -> None:
-    """O-1 (WU-0004f): the P2 part entries carry ``n_failed_resamples``.
+    """Check that the P2 part entries carry ``n_failed_resamples``.
 
     Entries of the H2b noise part also carry ``n_constant_states``.
 
-    Reference: hand counts. H1b: a well-posed regression has 0 failed resamples;
-    one whose ``x`` is constant (zero variance, the slope is 0/0) fails on every
-    resample, so the count equals ``bootstrap_resamples``. The mini-world block:
-    every computed tier-A part has an int ``n_failed_resamples``, the H2b noise
-    part an int ``n_constant_states``, and H3c (a ratio of means of positive
-    per-state MSEs, finite on every resample) has 0. Exact integers.
+    Reference: hand counts. For H1b, a well-posed regression has 0 failed
+    resamples. A regression with a constant ``x`` (zero variance, so the
+    slope is 0/0) fails on every resample, so the count equals
+    ``bootstrap_resamples``. In the mini-world block, every computed tier-A
+    part has an int ``n_failed_resamples``, and the H2b noise part has an int
+    ``n_constant_states``. H3c, a ratio of means of positive MSEs, is finite
+    on every resample, so its count is 0. Tolerance: exact integers.
     """
     config = _config()
     sq, q, sq_2, gain, _ = _h1b_hand_inputs()

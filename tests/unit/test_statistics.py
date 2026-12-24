@@ -1,14 +1,20 @@
-"""Tests for ``lpcstudy.statistics``, the study's statistics toolbox.
+"""Tests of ``lpcstudy.statistics``, the statistics toolbox of the study.
 
-The module under test turns raw forecast results into the study's answers:
-survival curves (Kaplan-Meier), a test that compares two groups (log-rank),
-a multiple-testing adjustment (Holm), bootstrap confidence intervals that
-count their own failures, and the pass/fail/inconclusive verdicts.
+The module under test turns raw forecast results into the answers of the
+study: survival curves (Kaplan-Meier), a test that compares two groups
+(log-rank), a multiple-testing adjustment (Holm), bootstrap confidence
+intervals that count their own failures, and the verdicts. A *verdict* is
+"pass", "fail" or "inconclusive", from an interval and a target band. The
+study design is docs/study/proposal_and_methods_v3.md (v3).
+
+The *failure rule*: a resample *fails* if its value is not finite. Each
+failure goes to the unfavorable tail: ``-inf`` for the lower bound, ``+inf``
+for the upper bound.
 
 Each test names an independent reference (a closed-form answer, a hand
 calculation, exact fractions or a second implementation such as SciPy) and
 explains its tolerance in plain words. Tests named ``test_regression_*`` only
-guard against changes in behavior; they are not evidence of correctness.
+guard against changes in behavior. They are not evidence of correctness.
 """
 
 from __future__ import annotations
@@ -195,7 +201,7 @@ def test_logrank_parts_hand_values_and_zero_variance_cases() -> None:
     of ``scipy.stats.chi2``), with chi2 = (O - E)^2 / V from the parts. It
     equals ``logrank_test`` to 1e-15 (the same arithmetic).
 
-    Zero-variance cases, in which ``logrank_test`` returns 1.0 (DEF-0001):
+    Zero-variance cases, in which ``logrank_test`` returns 1.0:
     no event at all (O - E = V = 0 exactly), and one empty group (every risk
     set has n_A = 0, so each term is exactly 0).
 
@@ -320,10 +326,9 @@ def test_partial_correlation_nonzero_closed_form() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# Moving-block bootstrap, failed resamples and verdicts (WU-0002.4-.5 phase 1,
-# DEC-0012).
-# ---------------------------------------------------------------------------
+# Moving-block bootstrap, failed resamples and verdicts. The helpers follow
+# one contract: DEC-0012 (shared bootstrap and verdict helpers) in
+# docs/agent/records/decisions.md.
 
 
 def _pre_refactor_block_bootstrap(
@@ -439,7 +444,8 @@ def test_regression_block_bootstrap_drops_nan_as_before() -> None:
     It uses ``np.nanquantile``, which ignores NaN values.
 
     Reference: the verbatim pre-refactor copy. The refactor must not change
-    the behavior that A3 replaces later (WU-0002.9/.11).
+    this behavior. The verdicts use the failure rule instead, through
+    ``block_bootstrap_counted``.
 
     Tolerance: bitwise.
     """
@@ -587,8 +593,8 @@ def test_percentile_interval_no_failure_is_np_quantile_bitwise() -> None:
     Reference: ``np.quantile`` at alpha and 1 - alpha, and the bounds
     returned by the pre-refactor ``block_bootstrap``.
 
-    Tolerance: bitwise (the same linear method on the same data). No
-    RuntimeWarning (an inf-inf interpolation) may be raised.
+    Tolerance: bitwise (the same linear method on the same data). The call
+    must not raise a RuntimeWarning (an inf-inf interpolation).
     """
     values = np.random.default_rng(5).standard_normal(500)
     for level in (0.95, 0.9, 0.99):
@@ -668,7 +674,7 @@ def test_percentile_interval_failure_edge_matches_exact_index_rule(
 
 
 def test_percentile_interval_float_threshold_is_conservative_at_b21() -> None:
-    """Pins the documented float rounding of the failure threshold (review R2).
+    """Pins the documented float rounding of the failure threshold.
 
     Reference: exact arithmetic gives (B - 1) a = 20 * 0.1 = 2 for B = 21 and
     level 0.8, so F* = 3 and F = 2 would leave a finite lower bound (the third
@@ -691,7 +697,7 @@ def test_percentile_interval_float_threshold_is_conservative_at_b21() -> None:
 
 
 def test_percentile_interval_rejects_bad_input() -> None:
-    """Empty or 2-D values and a level outside (0, 1) raise (PRIME.4).
+    """Empty or 2-D values and a level outside (0, 1) raise an error.
 
     Reference: the documented contract.
 
@@ -708,7 +714,7 @@ def test_percentile_interval_rejects_bad_input() -> None:
 def test_block_bootstrap_counted_equals_block_bootstrap_without_failures() -> (
     None
 ):
-    """T7(i): with no failed resample the counted interval equals the old one.
+    """With no failed resample, the counted interval equals the old one.
 
     Reference: the verbatim pre-refactor function at the same integer seed.
 
@@ -734,18 +740,18 @@ def test_block_bootstrap_counted_equals_block_bootstrap_without_failures() -> (
 def test_block_bootstrap_counted_injected_failures_follow_exact_rule(
     n_failed: int,
 ) -> None:
-    """T7(ii)-(iii): injected failures are counted, at the unfavorable tails.
+    """Injected failures are counted, at the unfavorable tails.
 
     Reference: a recorder of the values of the statistic, the hand count of
-    injected failures, and ``_reference_bound`` (the exact index rule; the
-    planned +-1e300 reference is wrong because at B = 200 and 95% the failed
-    order statistic carries weight 0.025, giving -2.5e298 under
-    ``np.quantile``). With B = 200 and level 0.95, F* = floor(199 * 0.025) + 1
-    = 5. F = 4: both bounds finite; F = 5, 6: both infinite. The failures are
+    injected failures, and ``_reference_bound`` (the exact index rule). A
+    reference with failures at +-1e300 is wrong: at B = 200 and 95% the failed
+    order statistic has weight 0.025, so ``np.quantile`` gives -2.5e298. With
+    B = 200 and level 0.95, F* = floor(199 * 0.025) + 1 = 5. F = 4 gives two
+    finite bounds, and F = 5 or 6 gives two infinite bounds. The failures are
     NaN or +inf at calls 3, 17, 40, 41, 100, 150 (the first ``n_failed`` of
-    them); the point call is finite.
+    them). The point call is finite.
 
-    Tolerance: finite bounds ``rel`` 1e-13; counts exact.
+    Tolerance: finite bounds ``rel`` 1e-13, counts exact.
     """
     x_values = np.random.default_rng(31).standard_normal(80)
     bad_calls = {
@@ -779,10 +785,11 @@ def test_block_bootstrap_counted_injected_failures_follow_exact_rule(
         assert math.isfinite(got.lower) and math.isfinite(got.upper)
 
 
-# Each case is (band, closed, lower, upper, expected). Classified by hand from
-# A1: pass iff the interval is inside the band, fail iff it is disjoint from
-# the band, else inconclusive; a closed edge belongs to the band, an open one
-# does not.
+# Each case is (band, closed, lower, upper, expected), classified by hand
+# from DEC-0008 A1 (boundary convention) in docs/agent/records/decisions.md.
+# The verdict is pass if and only if the interval is inside the band, fail if
+# and only if it is disjoint from the band, else inconclusive. A closed edge
+# belongs to the band, an open edge does not.
 VERDICT_CASES = [
     # H1a closed band [0.75, 1.25]
     ((0.75, 1.25), (True, True), 0.8, 1.2, "pass"),
@@ -811,7 +818,8 @@ VERDICT_CASES = [
     ((0.75, 1.25), (True, True), -math.inf, math.inf, "inconclusive"),
     ((0.75, 1.25), (True, True), math.nan, 1.0, "inconclusive"),
     ((0.75, 1.25), (True, True), 1.0, math.nan, "inconclusive"),
-    # A bound that cannot be computed never reads as a fail (A3), even when
+    # A bound that cannot be computed never reads as a fail (DEC-0008 A3,
+    # verdict guards), even when
     # the other bound is disjoint from the band on its own side.
     ((0.75, 1.25), (True, True), math.nan, 0.5, "inconclusive"),
     ((0.75, 1.25), (True, True), 1.3, math.nan, "inconclusive"),
@@ -871,12 +879,13 @@ def test_interval_verdict_hand_classified_cases(
     upper: float,
     expected: str,
 ) -> None:
-    """T5 and the open-band cases: a hand-classified table of verdicts.
+    """The verdicts, open bands included, match a hand-classified table.
 
-    Reference: the A1 definition applied by hand to each (band, closed,
-    interval): pass iff the interval lies in the band, fail iff it is disjoint
-    from it, else inconclusive, with a closed edge in the band and an open
-    edge out of it (v3 bands of the contract). The ``nextafter`` cases (the
+    Reference: DEC-0008 A1 (boundary convention), applied by hand to each
+    (band, closed, interval). The verdict is pass if and only if the interval
+    lies in the band, fail if and only if it is disjoint from it, else
+    inconclusive. A closed edge is in the band and an open edge is out of it
+    (the v3 bands of the helper contract). The ``nextafter`` cases (the
     next float after an edge) show that unrounded float64 values are compared.
 
     Tolerance: exact.
@@ -891,7 +900,8 @@ def test_interval_verdict_infinite_edge_ignores_closed_flag_and_bad_input_raises
 
     Bad input raises.
 
-    Reference: the contract (item 5): ``closed`` applies to finite edges only.
+    Reference: item 5 of the helper contract. ``closed`` applies to finite
+    edges only.
     A band with a >= b, or an interval with lower > upper, raises ValueError.
 
     Tolerance: exact.
@@ -907,7 +917,7 @@ def test_interval_verdict_infinite_edge_ignores_closed_flag_and_bad_input_raises
 
 
 def test_combine_verdicts_all_two_and_three_part_cases() -> None:
-    """A fail beats everything; a pass needs all parts to pass.
+    """A fail beats everything, and a pass needs all parts to pass.
 
     Otherwise the combined verdict is inconclusive.
 
@@ -948,9 +958,10 @@ def test_overall_verdict_all_27_cases_over_the_three_systems() -> None:
     A fail on any system gives "not supported".
 
     Reference: v3 section 7 ("supported: pass on all three systems; not
-    supported: fail on at least one system; inconclusive: otherwise";
-    DEC-0016 O1), listed as a hand table over 3^3 = 27 combinations and
-    classified by counting the labels (not by calling the function). Nothing
+    supported: fail on at least one system; inconclusive: otherwise", and
+    DEC-0016 O1 (overall verdict) in docs/agent/records/decisions.md). The
+    test lists the 3^3 = 27 combinations as a hand table, classified by
+    counting the labels (not by calling the function). Nothing
     is missing, so the missing list is empty.
 
     Tolerance: exact.
@@ -974,16 +985,16 @@ def test_overall_verdict_all_27_cases_over_the_three_systems() -> None:
 
 
 def test_overall_verdict_with_absent_systems_the_63_cases() -> None:
-    """An absent system is never a pass; a fail on a present one still fails.
+    """An absent system is never a pass. A fail on a present system fails.
 
     Reference: the same rule by counting, over
     {pass, fail, inconclusive, absent}^3 minus the all-absent case
-    (4^3 - 1 = 63): any fail gives "not supported" whatever is absent; else
-    all present and all pass gives "supported"; else "inconclusive".
+    (4^3 - 1 = 63). Any fail gives "not supported", whatever is absent.
+    Else, all present and all pass gives "supported". Else, "inconclusive".
     ``missing`` is the absent names in the order of ``required``. The
     all-absent input, a system outside ``required`` (also when it fails: it
-    must not decide "not supported"), and an unknown verdict string raise
-    (PRIME.4). A custom ``required`` is honored.
+    must not decide "not supported"), and an unknown verdict string raise an
+    error. A custom ``required`` is honored.
 
     Tolerance: exact.
     """
@@ -1022,17 +1033,18 @@ def test_overall_verdict_with_absent_systems_the_63_cases() -> None:
 
 
 def test_criterion_verdict_guard_order_and_reasons() -> None:
-    """``criterion_verdict`` applies the A3 guards in order.
+    """``criterion_verdict`` applies the verdict guards in order.
 
     The order is: number of states, then computability, then the band.
 
-    Reference: DEC-0008 A3 and the contract (item 7) by hand. ``MIN_STATES``
-    is 50 (10 blocks of 5). (i) 49 states beats everything, including a
+    Reference: DEC-0008 A3 (verdict guards) in docs/agent/records/decisions.md
+    and item 7 of the helper contract, by hand. ``MIN_STATES`` is 50 (10
+    blocks of 5). (i) 49 states beats everything, including a
     non-finite estimate and a perfect interval; 50 states does not. (ii) A
     non-finite estimate (NaN or inf) or a NaN bound gives "not computable"
     even if the interval would pass. (iii) Infinite bounds that cannot pass
-    give "failed resamples >= threshold"; a bound on the band edge gives
-    "interval meets band edge"; pass and fail have reason None. (iv) A
+    give "failed resamples >= threshold". A bound on the band edge gives
+    "interval meets band edge". Pass and fail have the reason None. (iv) A
     one-sided band can pass with an infinite far bound (reason None).
 
     Tolerance: exact.
@@ -1099,10 +1111,8 @@ def test_criterion_verdict_guard_order_and_reasons() -> None:
     ) == ("pass", None)
 
 
-# ---------------------------------------------------------------------------
-# WU-0002.11b: the dropped resamples of block_bootstrap are counted; the
-# Kaplan-Meier hazard-0 branch (inventory row T1) is justified.
-# ---------------------------------------------------------------------------
+# The dropped resamples of block_bootstrap are counted, and the Kaplan-Meier
+# branch for a hazard of 0 is justified.
 
 
 def _nan_on_calls(
@@ -1126,7 +1136,7 @@ def _nan_on_calls(
 def test_block_bootstrap_dropped_counts_nan_resamples_and_keeps_the_numbers() -> (
     None
 ):
-    """B1: ``n_dropped`` counts the NaN resamples; the numbers are unchanged.
+    """``n_dropped`` counts the NaN resamples, and the numbers do not change.
 
     The estimate and bounds must be the old values, bitwise.
 
@@ -1137,9 +1147,9 @@ def test_block_bootstrap_dropped_counts_nan_resamples_and_keeps_the_numbers() ->
 
     Tolerance: none, ``==`` on the tuples (same draws, same expressions).
     Also: all resamples NaN gives ``n_dropped == B`` and NaN bounds (the
-    All-NaN slice, whose RuntimeWarning is expected and checked); a +inf
+    All-NaN slice, whose RuntimeWarning is expected and checked). A +inf
     resample is not dropped by ``np.nanquantile`` (it can turn a bound into
-    inf or NaN) and so is not counted; no failure counts 0.
+    inf or NaN), so it is not counted. With no failure, the count is 0.
     """
     x_values = np.random.default_rng(5).standard_normal(60)
     inject = {4, 11, 25}
@@ -1205,7 +1215,7 @@ def _exact_km(
 def test_kaplan_meier_all_events_before_h_max_gives_exact_zero_after_the_last_event() -> (
     None
 ):
-    """B4 (a), T1: with all events before H_max, S = 0 exactly after the last.
+    """With all events before H_max, S = 0 exactly after the last event.
 
     Before the last event the curve equals the exact product-limit estimate.
 
@@ -1213,7 +1223,7 @@ def test_kaplan_meier_all_events_before_h_max_gives_exact_zero_after_the_last_ev
     (``_exact_km``, ``fractions.Fraction``), independent of the NumPy
     implementation. At the last event time ``t_L`` everyone still at risk has
     an event, so ``deaths / at_risk = d / d = 1`` in IEEE arithmetic and
-    ``1 - 1 = 0`` exactly: S(t_L) is exactly 0 and the cumulative product
+    ``1 - 1 = 0`` exactly. So S(t_L) is exactly 0 and the cumulative product
     stays 0. Hand values for the first case: S = (1, 3/4, 1/4, 1/4, 0, 0, 0,
     0), median 3, restricted mean 1 + 2.25 = 3.25.
 
@@ -1244,14 +1254,14 @@ def test_kaplan_meier_all_events_before_h_max_gives_exact_zero_after_the_last_ev
 
 
 def test_kaplan_meier_empty_input_is_all_ones_with_nan_median() -> None:
-    """B4 (b), T1 hypothesis (ii): no subjects gives S = 1 and a NaN median.
+    """No subjects gives S = 1 and a NaN median.
 
     With n = 0 the survival is 1 at every horizon, the median is NaN and the
     restricted mean is H_max.
 
     Reference: the product-limit definition with an empty risk set at every
     time (the hazard is 0 by convention, so the product is empty and equals
-    1); the restricted mean is ``1 + sum_{H < H_max} 1 = H_max``.
+    1). The restricted mean is ``1 + sum_{H < H_max} 1 = H_max``.
 
     Tolerance: exact equalities. The integer dtype of the empty ``durations``
     is required (``np.bincount`` rejects floats), as the docstring of
@@ -1265,9 +1275,7 @@ def test_kaplan_meier_empty_input_is_all_ones_with_nan_median() -> None:
     assert curve.restricted_mean() == 6.0
 
 
-# --------------------------------------------------------------------------
-# WU-0008.2a: endpoint_mc_error (E1 to E3)
-# --------------------------------------------------------------------------
+# endpoint_mc_error: the Monte Carlo error of a bootstrap interval endpoint
 
 PRIMARY_LEVEL = 1.0 - 0.05 / 3.0  # v3 section 7, written out again here
 
@@ -1275,7 +1283,7 @@ PRIMARY_LEVEL = 1.0 - 0.05 / 3.0  # v3 section 7, written out again here
 def test_endpoint_mc_error_on_the_deterministic_normal_grid_within_2_percent() -> (
     None
 ):
-    """E1: on a fixed normal grid the error equals the textbook formula (2%).
+    """On a fixed normal grid, the error equals the textbook formula (2%).
 
     The grid is the values Phi^-1((i - 1/2)/B) with B = 2000, so the
     bootstrap distribution is as close to normal as B points can be. The
@@ -1288,8 +1296,8 @@ def test_endpoint_mc_error_on_the_deterministic_normal_grid_within_2_percent() -
 
     Tolerance: 2% relative. The curvature term of the central difference
     (+0.52% at 95%, +1.72% at 1 - 0.05/3) is partly cancelled by the
-    discreteness of the grid, leaving -0.33% and -0.91% (applied
-    mathematician's calculation, WU-0008 M2), so 2% is 2.2 times the larger
+    discreteness of the grid, leaving -0.33% and -0.91% (a separate
+    calculation for the budget design). So 2% is 2.2 times the larger
     deviation. A formula error (a missing /2, n for B, a wrong q) is at least
     29% off.
     """
@@ -1319,7 +1327,7 @@ def test_endpoint_mc_error_on_the_deterministic_normal_grid_within_2_percent() -
 def test_endpoint_mc_error_median_over_100_bootstraps_matches_the_endpoint_sd() -> (
     None
 ):
-    """E2 (DEC-0024): the helper matches the spread of the endpoints.
+    """The helper matches the spread of the endpoints.
 
     The median error from the helper must lie within a factor of 1.4 of the
     true spread of each endpoint.
@@ -1334,11 +1342,12 @@ def test_endpoint_mc_error_median_over_100_bootstraps_matches_the_endpoint_sd() 
     error.
 
     Tolerance: factor 1.4. The log of the median ratio has mean -0.02 and
-    standard deviation 0.08 over simulated data sets (WU-0008 M2), so a
+    standard deviation 0.08 over simulated data sets (the same calculation),
+    so a
     correct helper fails with probability about 2e-4 (none of 1000 simulated
     sets failed). The seeds are fixed here and not changed. A single
     first-bootstrap ratio is NOT asserted (a correct helper fails that with
-    probability 0.13); it is printed in the message.
+    probability 0.13). The message prints it.
     """
     from lpcstudy.data import make_rng
 
@@ -1376,10 +1385,10 @@ def test_endpoint_mc_error_median_over_100_bootstraps_matches_the_endpoint_sd() 
 def test_endpoint_mc_error_is_none_when_failures_reach_the_window_or_the_window_leaves_0_1() -> (
     None
 ):
-    """E3: the None rules of DEC-0024, and the finite case just below them.
+    """The None rules of the helper, and the finite case just below them.
 
     The helper returns ``None`` instead of a number when failed resamples
-    could make a bound infinite, or when the window around a quantile leaves
+    can make a bound infinite, or when the window around a quantile leaves
     (0, 1).
 
     Reference: hand thresholds at B = 2000, level 1 - 0.05/3 (a = 0.008333,
@@ -1390,7 +1399,7 @@ def test_endpoint_mc_error_is_none_when_failures_reach_the_window_or_the_window_
     formula on the array with the failures replaced by the finite minimum
     (lower) and maximum (upper), wherever the failures sit. That expected
     value re-evaluates the formula of the helper itself, so it is not an
-    independent check of the formula (E1 and E2 are); what it checks is the
+    independent check of the formula (the two tests above are). It checks the
     boundary (12 finite, 13 None) and the replacement rule (the position of
     the failures does not matter). At B = 50 and 1 - 0.05/3 the window leaves
     (0, 1) (q - d < 0), at 95% it does not. All failed gives None. A constant

@@ -25,7 +25,15 @@ from .oracle import StateOracles
 
 @dataclass
 class SplitData:
-    """Oracle moments and evaluation draws of one split in one cell."""
+    """Hold the oracle moments and evaluation draws of one split of a cell.
+
+    Attributes
+    ----------
+    moments : EnsembleMoments
+        Oracle moments of the states of the split.
+    evals : EvaluationDraws or None
+        Evaluation draws, or None if the cell has no evaluation draws.
+    """
 
     moments: EnsembleMoments
     evals: EvaluationDraws | None
@@ -33,27 +41,29 @@ class SplitData:
 
 @dataclass
 class Cell:
-    """The results of one cell (one forecast experiment).
+    """Hold the results of one cell.
 
     Attributes
     ----------
     system : str
         System name.
     noise : float
-        Noise level.
+        Noise level rho, as a fraction of sigma_x (dimensionless).
     library_size : int
-        Library size.
+        Number of points in the analog library.
     label : str
-        Variant label (``"base"`` unless a robustness variant).
+        Variant label. It is ``"base"`` for a cell that is not a robustness
+        variant.
     setup : ForecastSetup
         The two forecasters.
     splits : dict[str, SplitData]
-        Data per split (core cells: all three; sweep cells: ``"test"`` only,
-        restricted to the test-sweep states).
+        Data for each split. A core cell has all three splits. A sweep cell
+        has only ``"test"``, with only the test-sweep states.
     oracles : dict[str, StateOracles]
-        Oracle state quantities per split (same restriction).
+        Oracle quantities of the states for each split, with the same
+        restriction.
     horizons : np.ndarray
-        Horizons at which moments and evaluations are stored.
+        Horizons of the stored moments and evaluations (steps).
     """
 
     system: str
@@ -67,13 +77,31 @@ class Cell:
 
     @property
     def ctx(self) -> SystemContext:
-        """The system context (trajectory, embedding and splits)."""
+        """Return the system context (trajectory, embedding and splits)."""
         return self.setup.ctx
 
 
 @dataclass
 class FittedRules:
-    """The allocation rules fitted on construction and calibration data."""
+    """Hold the allocation rules fitted on construction and calibration data.
+
+    Attributes
+    ----------
+    proxies : ProfileProxies
+        Fitted deployable proxies of the seeds and of the observability.
+    global_weights : np.ndarray
+        Rule A2 weight for each horizon 1..H_max, shape ``(H_max,)``
+        (dimensionless).
+    predictor : ErrorPredictor
+        Rule A3 error predictor.
+    regimes : dict[int, RegimeMap]
+        Calibrated rule A5 regime maps, by the number of regimes ``K``.
+    chosen_regimes : int
+        The chosen ``K``.
+    handled : dict[str, object]
+        Counters of the fit (``fit_counters``). Empty if the rules do not
+        come from ``fit_rules``.
+    """
 
     proxies: ProfileProxies
     global_weights: np.ndarray
@@ -85,27 +113,31 @@ class FittedRules:
 
 @dataclass
 class RuleScores:
-    """The scores of one rule on one split.
+    """Hold the scores of one rule on one split.
+
+    Shapes use ``n`` states, ``E`` draws and ``nH`` horizons.
 
     Attributes
     ----------
     mse : np.ndarray
-        Realized mean squared error per horizon ``(nH,)`` (noise-free truth).
+        Realized mean squared error against the noise-free truth for each
+        horizon, shape ``(nH,)`` (squared error units).
     state_mse_ref : np.ndarray
-        Per-state realized squared error at ``H_ref`` averaged over draws
-        ``(n,)``.
+        Realized squared error of each state at ``H_ref``, averaged over the
+        draws, shape ``(n,)`` (squared error units).
     regret : np.ndarray
-        Mean exact excess error ``V(w) - V(w*)`` per horizon ``(nH,)``
-        (Theorem P1(a)).
+        Mean exact excess error ``V(w) - V(w*)`` for each horizon, shape
+        ``(nH,)`` (Theorem P1(a)) (squared error units).
     agreement : float
-        Fraction of decisive states at ``H_ref`` where the rule weights the
-        better forecaster more (NaN when no state is decisive: visible, not
-        replaced; DEF-0001, J).
+        Fraction of the decisive states at ``H_ref`` where the rule gives
+        more weight to the better forecaster. It is NaN if no state is
+        decisive. The NaN stays visible and is not replaced.
     km_median, rmst : float
-        Kaplan-Meier median and restricted mean of realized horizons
-        (Lyapunov times; ``nan`` if horizons are not contiguous).
+        Kaplan-Meier median and restricted mean of the realized horizons
+        (Lyapunov times). NaN if the horizons are not contiguous.
     durations, events : np.ndarray
-        Realized horizons and event flags ``(n, E)`` (empty if not contiguous).
+        Realized horizons and event flags, shape ``(n, E)``. Empty if the
+        horizons are not contiguous.
     """
 
     mse: np.ndarray

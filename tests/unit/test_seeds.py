@@ -1,12 +1,17 @@
-"""Tests for ``lpcstudy.seeds``: the seed registry and the guard (WU-0001.1,
-.2).
+"""Test ``lpcstudy.seeds``: the seed registry and the seed guard.
 
-The references are LPC.PC.7 and NVVUQ.18. ``seeds`` decides which master seed a
-run may use. A development run names a registered id (``DEV-n``); a confirmatory
-run must present a seed and salt whose SHA-256 hash matches the commitment in
-the ledger. Every check here is exact (integers, strings, identical decisions),
-so no numerical tolerance applies. The real confirmatory seed is never used: the
-seeds below are synthetic, and every ledger is built in ``tmp_path`` (LPC.PC.7).
+``seeds`` decides which master seed a run can use. A development run names
+a registered ID (``DEV-n``). A confirmatory run must give a seed and salt
+whose SHA-256 hash matches the *commitment*: the hash recorded in the
+ledger before any confirmatory output exists. The rules are LPC.PC.7 (seed
+separation) in docs/agent/governance/project-constitution.md and NVVUQ.18
+(confirmatory and exploratory separation) in
+docs/agent/governance/LVL1-profile-NVVUQ.md.
+
+Each check is exact (integers, strings, identical decisions), so no
+numerical tolerance applies. The tests never use the real confirmatory
+seed. The seeds below are synthetic, and each ledger is built in
+``tmp_path``.
 """
 
 from __future__ import annotations
@@ -33,7 +38,8 @@ from lpcstudy.seeds import (
     with_seed,
 )
 
-# The v1 config.py default and the pilot record (docs/study).
+# The default of the v1 config.py, and the seed of the pilot record
+# (docs/study).
 DEV_0_LITERAL = 20261005
 
 # A synthetic seed: never a real confirmatory seed.
@@ -46,12 +52,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture(autouse=True)
 def _clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Keep each test away from a confirmatory seed, salt or the real ledger
-    (LPC.PC.7).
+    """Keep each test away from a confirmatory seed, salt or the real ledger.
 
-    The two environment variables are removed. ``tools.ledger.LEDGER`` points at
-    a nonexistent file under ``tmp_path``, so a stray read of the default ledger
-    fails loudly instead of reading the real one.
+    The fixture removes the two environment variables. It points
+    ``tools.ledger.LEDGER`` at a file under ``tmp_path`` that does not
+    exist. Thus an unwanted read of the default ledger fails loudly, and does
+    not read the real ledger.
     """
     monkeypatch.delenv("LPC_CONF_SEED", raising=False)
     monkeypatch.delenv("LPC_CONF_SALT", raising=False)
@@ -63,17 +69,19 @@ def _clean_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 
 def digest(seed: int, salt: str) -> str:
-    """Compute the commitment with ``hashlib`` (independent of
-    ``make_commitment``).
+    """Compute the commitment with ``hashlib``.
+
+    This is independent of ``make_commitment``.
     """
     return hashlib.sha256(f"{seed}:{salt}".encode()).hexdigest()
 
 
 def build_ledger(path: Path, entries: list[dict]) -> Path:
-    """Write a hash-chained ledger line by line, chaining with ``hashlib``.
+    """Write a hash-chained ledger line by line, with ``hashlib``.
 
-    The chain is independent of the production code. Each entry is a dict of
-    ``type`` and ``data``; ``seq`` and ``prev_sha256`` are set here.
+    The chain is independent of the production code. Each entry is a dict
+    of ``type`` and ``data``. This function sets ``seq`` and
+    ``prev_sha256``.
     """
     assert (
         tmp_root(path) is not None
@@ -99,8 +107,9 @@ def build_ledger(path: Path, entries: list[dict]) -> Path:
 
 
 def tmp_root(path: Path) -> Path | None:
-    """Return ``path`` if it is outside the repository (so it is a temporary
-    file).
+    """Return ``path`` if it is outside the repository, else None.
+
+    A path outside the repository is a temporary file.
     """
     return None if ROOT in path.resolve().parents else path
 
@@ -129,11 +138,10 @@ def write_registry(
 
 
 def test_dev_0_resolves_to_the_pilot_seed() -> None:
-    """``DEV-0`` resolves to 20261005, the seed of the pilot record.
+    """Make sure that ``DEV-0`` resolves to 20261005, the pilot seed.
 
     Reference: the literal 20261005 of the v1 ``config.py`` and the pilot
-    record.
-    Tolerance: none (exact).
+    record. Tolerance: none (exact).
     """
     assert (
         resolve_dev_seed("DEV-0", load_registry(REGISTRY_PATH)) == DEV_0_LITERAL
@@ -141,12 +149,11 @@ def test_dev_0_resolves_to_the_pilot_seed() -> None:
 
 
 def test_dev_1_resolves_to_the_registry_value() -> None:
-    """``DEV-1`` resolves to the value that ``json.load`` finds in the registry
-    file.
+    """Make sure that ``DEV-1`` resolves to its value in the registry file.
 
-    Reference: the test parses the file itself (independent of
-    ``load_registry``). Tolerance: none (exact integer equality). The value
-    exceeds 2**32, so this also checks that no narrowing occurs.
+    Reference: the test parses the file with ``json.load``, independent of
+    ``load_registry``. Tolerance: none (exact integer equality). The value
+    is more than 2**32, so the test also checks that no narrowing occurs.
     """
     with REGISTRY_PATH.open() as handle:
         entries = json.load(handle)["seeds"]
@@ -156,10 +163,10 @@ def test_dev_1_resolves_to_the_registry_value() -> None:
 
 
 def test_real_registry_matches_its_json_exactly() -> None:
-    """The loaded registry equals the id/value pairs of the file.
+    """Make sure that the loaded registry equals the ID and value pairs.
 
-    Reference: ``json.load`` of the file. Tolerance: none (exact equality of a
-    mapping).
+    Reference: ``json.load`` of the file. Tolerance: none (exact equality of
+    a mapping).
     """
     with REGISTRY_PATH.open() as handle:
         entries = json.load(handle)["seeds"]
@@ -169,10 +176,10 @@ def test_real_registry_matches_its_json_exactly() -> None:
 
 
 def test_loader_rejects_a_different_schema(tmp_path: Path) -> None:
-    """A registry whose ``schema`` differs from ``lpcstudy.seed-registry/1`` is
-    refused.
+    """Make sure that a registry with a different schema is refused.
 
-    Reference: the roadmap criterion (WU-0001.1). Tolerance: none.
+    The expected ``schema`` is ``lpcstudy.seed-registry/1``. Reference: the
+    acceptance criterion in ROADMAP.md. Tolerance: none.
     """
     path = write_registry(
         tmp_path / "r.json",
@@ -194,7 +201,7 @@ def test_loader_rejects_a_different_schema(tmp_path: Path) -> None:
             {"id": "DEV-0", "value": 7},
             {"id": "DEV-1", "value": 7},
         ],  # duplicate value
-        [{"id": "DEV-0", "value": True}],  # bool is not an int
+        [{"id": "DEV-0", "value": True}],  # a bool is not an int
         [{"id": "DEV-0", "value": 1.0}],  # float
         [{"id": "DEV-0", "value": "5"}],  # string
         [{"id": "DEV-0", "value": -1}],  # below range
@@ -207,22 +214,20 @@ def test_loader_rejects_a_different_schema(tmp_path: Path) -> None:
     ],
 )
 def test_loader_rejects_a_bad_entry(tmp_path: Path, seeds: list) -> None:
-    """Each malformed registry entry is refused with a message naming LPC.PC.7.
+    """Make sure that each malformed entry is refused with LPC.PC.7 named.
 
-    The cases cover a repeated id or value, a value that is a bool, float,
-    string or out of range, an id that is not ``DEV-n``, and an entry that is
-    not a mapping.
-
-    Reference: the rules of the plan (WU-0001.1): ids match
-    ``^DEV-(0|[1-9][0-9]*)$``, ids and values are unique, a value is an ``int``
-    (not ``bool``) in [0, 2**64).
+    The cases are a repeated ID or value, a value that is a bool, float,
+    string or out of range, an ID that is not ``DEV-n``, and an entry that
+    is not a mapping. Reference: the registry rules. IDs match
+    ``^DEV-(0|[1-9][0-9]*)$``. IDs and values are unique. A value is an
+    ``int`` (not ``bool``) in [0, 2**64).
     """
     with pytest.raises(SeedRefusal, match=r"LPC\.PC\.7"):
         load_registry(write_registry(tmp_path / "r.json", seeds))
 
 
 def test_loader_accepts_the_range_ends(tmp_path: Path) -> None:
-    """The values 0 and 2**64 - 1 are valid (the interval is [0, 2**64))."""
+    """Make sure that 0 and 2**64 - 1 are valid values ([0, 2**64))."""
     path = write_registry(
         tmp_path / "r.json",
         [{"id": "DEV-0", "value": 0}, {"id": "DEV-7", "value": 2**64 - 1}],
@@ -238,9 +243,9 @@ def test_loader_rejects_unparsable_or_empty_documents(
     tmp_path: Path,
     content: str,
 ) -> None:
-    """Invalid JSON, a non-object and a missing ``seeds`` list are refused.
+    """Make sure that bad JSON, a non-object and no ``seeds`` list are refused.
 
-    The loader must refuse them with a clear message, not crash on them.
+    The loader must refuse them with a clear message, and not crash.
     """
     path = tmp_path / "r.json"
     path.write_text(content)
@@ -249,16 +254,16 @@ def test_loader_rejects_unparsable_or_empty_documents(
 
 
 def test_loader_rejects_a_missing_file(tmp_path: Path) -> None:
-    """A missing registry file is a refusal."""
+    """Make sure that a missing registry file is refused."""
     with pytest.raises(SeedRefusal, match=r"LPC\.PC\.7"):
         load_registry(tmp_path / "absent.json")
 
 
 def test_refusal_messages_hold_no_seed_value(tmp_path: Path) -> None:
-    """A duplicate-value refusal names the two ids and never the value.
+    """Make sure that a duplicate-value refusal names the IDs, not the value.
 
-    Reference: the rule that messages never contain a seed value (plan
-    interface).
+    Reference: the interface rule that a message never contains a seed
+    value.
     """
     path = write_registry(
         tmp_path / "r.json",
@@ -278,11 +283,11 @@ def test_refusal_messages_hold_no_seed_value(tmp_path: Path) -> None:
     ["DEV-99", "5", "dev-1", "DEV-01", "CONF-1", "", "DEV-1 ", "20261005"],
 )
 def test_resolve_refuses_unknown_and_malformed_ids(seed_id: str) -> None:
-    """Unknown ids, raw integers, wrong case, leading zeros and CONF ids are
-    refused.
+    """Make sure that unknown and malformed IDs are refused.
 
-    Reference: the plan: only registered ``DEV-n`` ids resolve. A raw integer
-    such as 20261005 is refused without being echoed.
+    The cases are unknown IDs, raw integers, wrong case, leading zeros and
+    CONF IDs. Reference: only registered ``DEV-n`` IDs resolve. A raw
+    integer such as 20261005 is refused, and the message does not repeat it.
     """
     with pytest.raises(SeedRefusal, match=r"LPC\.PC\.7") as caught:
         resolve_dev_seed(seed_id, load_registry(REGISTRY_PATH))
@@ -291,10 +296,10 @@ def test_resolve_refuses_unknown_and_malformed_ids(seed_id: str) -> None:
 
 
 def test_with_seed_replaces_exactly_the_id_and_the_seed() -> None:
-    """``with_seed`` changes ``seed_id`` and ``seed`` and nothing else.
+    """Make sure that ``with_seed`` changes only ``seed_id`` and ``seed``.
 
-    Reference: ``dataclasses.fields`` compared field by field. Tolerance: none
-    (exact).
+    Reference: ``dataclasses.fields``, compared field by field. Tolerance:
+    none (exact).
     """
     other = with_seed(SMOKE, "DEV-1", 12345)
     assert (other.seed_id, other.seed) == ("DEV-1", 12345)
@@ -303,15 +308,14 @@ def test_with_seed_replaces_exactly_the_id_and_the_seed() -> None:
             assert getattr(other, name) == getattr(SMOKE, name), name
 
 
-# WU-0001.2: commitment check
+# Tests of the commitment check.
 
 
 def test_fixture_ledger_is_outside_the_repository(tmp_path: Path) -> None:
-    """The fixture ledger lives under ``tmp_path``, never in the repository
-    (LPC.PC.7).
+    """Make sure that the fixture ledger is in ``tmp_path``, not the repository.
 
-    Reference: the roadmap criterion asserts the fixture path is under
-    ``tmp_path``. Tolerance: none (exact).
+    Reference: the acceptance criterion in ROADMAP.md, which asserts that
+    the fixture path is under ``tmp_path``. Tolerance: none (exact).
     """
     path = build_ledger(
         tmp_path / "ledger.jsonl",
@@ -322,12 +326,11 @@ def test_fixture_ledger_is_outside_the_repository(tmp_path: Path) -> None:
 
 
 def test_fixture_chain_is_a_valid_chain(tmp_path: Path) -> None:
-    """The fixture builder makes a chain that ``tools.ledger.verify_chain``
-    accepts.
+    """Make sure that ``tools.ledger.verify_chain`` accepts the fixture chain.
 
-    Reference: the chain is built with ``hashlib`` in the test; ``verify_chain``
-    is the production verifier, so this checks the fixture, not the guard.
-    Tolerance: none (the result must be an empty list).
+    Reference: the test builds the chain with ``hashlib``. ``verify_chain``
+    is the production verifier, so this test checks the fixture, not the
+    guard. Tolerance: none (the result must be an empty list).
     """
     path = build_ledger(
         tmp_path / "l.jsonl",
@@ -337,10 +340,11 @@ def test_fixture_chain_is_a_valid_chain(tmp_path: Path) -> None:
 
 
 def test_matching_pair_is_accepted(tmp_path: Path) -> None:
-    """A seed and salt whose digest equals the ledger entry are accepted.
+    """Make sure that a seed and salt that match the ledger are accepted.
 
-    Reference: ``hashlib.sha256(f"{seed}:{salt}")`` computed in the test.
-    Tolerance: none (exact).
+    Their digest equals the ledger entry. Reference:
+    ``hashlib.sha256(f"{seed}:{salt}")``, computed in the test. Tolerance:
+    none (exact).
     """
     ledger = build_ledger(
         tmp_path / "l.jsonl",
@@ -362,11 +366,11 @@ def test_wrong_seed_or_salt_is_refused(
     seed: int,
     salt: str,
 ) -> None:
-    """A wrong seed, a wrong salt and a salt in another case are each refused.
+    """Make sure that a wrong seed, a wrong salt and a changed case are refused.
 
-    Reference: the digest of the committed pair, from ``hashlib``; any other
-    pair differs (SHA-256 collisions are not a concern). The messages hold
-    neither the seed nor the salt.
+    Reference: the digest of the committed pair, from ``hashlib``. Each other
+    pair gives a different digest (SHA-256 collisions are not a concern).
+    The messages contain neither the seed nor the salt.
     """
     ledger = build_ledger(
         tmp_path / "l.jsonl",
@@ -400,11 +404,11 @@ def test_ledger_without_a_conf_1_commitment_is_refused(
     tmp_path: Path,
     entries: list[dict],
 ) -> None:
-    """A ledger with no usable ``CONF-1`` commitment refuses even a pair that
-    would match.
+    """Make sure that a ledger with no usable ``CONF-1`` commitment refuses.
 
-    Reference: the roadmap criterion (no ``CONF-1`` entry is refused); the
-    variants are each an entry that must not count. Tolerance: none (exact).
+    It refuses also a pair that matches. Reference: the acceptance criterion
+    in ROADMAP.md (no ``CONF-1`` entry is refused). Each variant is an entry
+    that must not count. Tolerance: none (exact).
     """
     ledger = build_ledger(tmp_path / "l.jsonl", entries)
     with pytest.raises(SeedRefusal, match=r"LPC\.PC\.7"):
@@ -412,10 +416,11 @@ def test_ledger_without_a_conf_1_commitment_is_refused(
 
 
 def test_only_the_latest_commitment_counts(tmp_path: Path) -> None:
-    """With two ``CONF-1`` entries only the later one is used.
+    """Make sure that with two ``CONF-1`` entries only the later is used.
 
-    Reference: the plan (latest ``commitment`` entry). The earlier pair is
-    refused and the later accepted. Tolerance: none (exact).
+    Reference: the rule that the latest ``commitment`` entry counts. The
+    earlier pair is refused, and the later pair is accepted. Tolerance: none
+    (exact).
     """
     ledger = build_ledger(
         tmp_path / "l.jsonl",
@@ -431,7 +436,7 @@ def test_only_the_latest_commitment_counts(tmp_path: Path) -> None:
 
 
 def test_other_seed_id_entries_do_not_shadow_conf_1(tmp_path: Path) -> None:
-    """A later commitment for another id does not replace the ``CONF-1`` one."""
+    """Make sure that a later commitment of another ID keeps that of CONF-1."""
     ledger = build_ledger(
         tmp_path / "l.jsonl",
         [
@@ -444,12 +449,11 @@ def test_other_seed_id_entries_do_not_shadow_conf_1(tmp_path: Path) -> None:
 
 
 def test_broken_chain_is_refused(tmp_path: Path) -> None:
-    """A ledger whose chain is broken is refused although its commitment
-    matches.
+    """Make sure that a ledger with a broken chain is refused.
 
-    Reference: the chain is built with ``hashlib``; the first line is then
-    edited, so the second entry's ``prev_sha256`` no longer equals the hash of
-    line 1.
+    It is refused although its commitment matches. Reference: the test
+    builds the chain with ``hashlib``, then edits the first line. Thus the
+    ``prev_sha256`` of the second entry is no longer the hash of line 1.
     Tolerance: none (exact).
     """
     ledger = build_ledger(
@@ -469,10 +473,11 @@ def test_broken_chain_is_refused(tmp_path: Path) -> None:
 def test_missing_ledger_is_refused_not_read_from_the_default(
     tmp_path: Path,
 ) -> None:
-    """A missing ledger path is refused; the default ledger is never consulted.
+    """Make sure that a missing ledger path is refused.
 
-    Reference: ``tools.ledger.LEDGER`` is monkeypatched to a nonexistent file by
-    the autouse fixture, so a stray default read would also fail here.
+    The guard never reads the default ledger. Reference: the autouse
+    fixture points ``tools.ledger.LEDGER`` at a file that does not exist, so
+    an unwanted default read also fails here.
     """
     with pytest.raises(SeedRefusal, match=r"LPC\.PC\.7"):
         check_commitment(
@@ -483,13 +488,12 @@ def test_missing_ledger_is_refused_not_read_from_the_default(
 
 
 def test_development_path_does_not_import_the_tools() -> None:
-    """Resolving a DEV seed imports nothing from ``tools``.
+    """Make sure that the resolution of a DEV seed imports nothing from tools.
 
-    Importing ``lpcstudy.seeds`` and resolving a DEV seed must not import the
-    commitment tools, which belong to the confirmatory path only.
-
-    Reference: ``sys.modules`` of a fresh interpreter (the plan: lazy ``tools``
-    imports).
+    An import of ``lpcstudy.seeds`` and the resolution of a DEV seed must
+    not import the commitment tools. Only the confirmatory path uses them.
+    Reference: ``sys.modules`` of a new interpreter. The design imports
+    ``tools`` only when necessary.
     """
     code = (
         "import sys; from lpcstudy.seeds import *; "
@@ -505,7 +509,7 @@ def test_development_path_does_not_import_the_tools() -> None:
     assert done.returncode == 0, done.stderr.decode()[-500:]
 
 
-# confirmatory_seed (reads the environment)
+# Tests of confirmatory_seed, which reads the environment.
 
 
 def environment(
@@ -521,7 +525,7 @@ def environment(
 
 
 def test_confirmatory_seed_returns_the_verified_seed(tmp_path: Path) -> None:
-    """The environment pair that matches the ledger is returned as an ``int``.
+    """Make sure that the environment pair that matches gives an ``int`` seed.
 
     Reference: the synthetic seed literal. Tolerance: none (exact).
     """
@@ -555,11 +559,12 @@ def test_confirmatory_seed_refuses_missing_malformed_and_mismatched(
     tmp_path: Path,
     env: dict[str, str],
 ) -> None:
-    """Missing, empty or malformed variables and a mismatching pair are refused.
+    """Make sure that bad variables and a pair that does not match are refused.
 
-    Reference: the plan (both variables required; seed ``^[0-9]+$`` below 2**64;
-    salt non-empty lowercase hex). The refusal never contains the seed or the
-    salt.
+    Bad variables are missing, empty or malformed. Reference: the interface
+    rules. Both variables are required. The seed matches ``^[0-9]+$`` and is
+    below 2**64. The salt is lowercase hex and not empty. The refusal never
+    contains the seed or the salt.
     """
     ledger = build_ledger(
         tmp_path / "l.jsonl",
@@ -573,7 +578,7 @@ def test_confirmatory_seed_refuses_missing_malformed_and_mismatched(
 
 
 def test_confirmatory_seed_accepts_the_range_top(tmp_path: Path) -> None:
-    """The value 2**64 - 1 is a valid seed (the bound is exclusive at 2**64)."""
+    """Make sure that 2**64 - 1 is a valid seed (2**64 is excluded)."""
     top = 2**64 - 1
     ledger = build_ledger(
         tmp_path / "l.jsonl",

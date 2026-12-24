@@ -1,26 +1,30 @@
-"""Smoke-preset checks of the RQ5 reproduction path (R5, A2), CPU, Lorenz only.
+"""Test the RQ5 reproduction path on the smoke preset (CPU, Lorenz only).
 
-One module-scoped study is built on the smoke config with an arbitrary master
-seed (not a registry seed) and the core cell is run once through
+The module builds one study on the smoke configuration, with an arbitrary
+master seed (not a registry seed). It runs the core cell once through
 ``run_hybrid``.
 
-R5 is a regression guard (AM-7, LPC.PC.21): the reference is the existing
-``Study.run_cell`` + ``fit_rules`` + ``rule_weights`` path run again in the same
-process. Tolerance: zero (bitwise); the arithmetic is CPU-deterministic and the
-same operations run in the same order.
+The pipeline test is a regression guard. The reference is the existing
+path ``Study.run_cell`` + ``fit_rules`` + ``rule_weights``, run again in the
+same process. Tolerance: zero (bitwise). The arithmetic is deterministic on
+the CPU, and the same operations run in the same order.
 
-A2 has two parts. (a) Combination: ``combine_groups`` of 8 groups of 3 draws
-against NumPy means of the same eight per-group ``ensemble_moments`` outputs,
-bound 1e-13 relative to the mean absolute term (``mean |e_C e_P|`` for the
-cross moment); summation round-off is at most ``log2(8) * eps64 = 7e-16``, a
-140-fold margin. (b) Against one pass of ``ensemble_moments`` over the 24
-draws: the batch shape differs (24 against 3 draws per state), which changes
-the last bits of the Levenberg-Marquardt state estimates, and the flow
-amplifies them. The first run of this test with the plan's 1e-13 bound failed
-at 7e-13 relative (sq_plp, h = 30), so (b) is bounded at 1e-9 relative: three
-orders above that measurement and far below any statistical error of a
-200-draw moment (about 1e-1). With one group the result is bitwise the one-pass
-moment.
+The group test has two parts:
+
+* Combination. ``combine_groups`` of 8 groups of 3 draws, against NumPy
+  means of the same eight ``ensemble_moments`` outputs of the groups. The
+  bound is 1e-13 relative to the mean absolute term (``mean |e_C e_P|``
+  for the cross moment). The summation round-off is at most
+  ``log2(8) * eps64 = 7e-16``, a margin of 140.
+* One pass of ``ensemble_moments`` over the 24 draws. The batch shape
+  differs (24 against 3 draws for each state). This changes the last bits
+  of the Levenberg-Marquardt state estimates, and the flow amplifies them.
+  The first run of this test, with the 1e-13 bound of the plan, failed at
+  7e-13 relative (sq_plp, h = 30). Thus this part has the bound 1e-9
+  relative: three orders above that measurement, and far below each
+  statistical error of a 200-draw moment (about 1e-1).
+
+With one group, the result is bitwise the one-pass moment.
 """
 
 from __future__ import annotations
@@ -44,7 +48,7 @@ N_DRAWS, N_GROUPS, N_STATES = 24, 8, 8
 
 @pytest.fixture(scope="module")
 def hybrid(tmp_path_factory: pytest.TempPathFactory):  # noqa: ANN201
-    """Return the study and its ``run_hybrid`` result on the smoke core cell."""
+    """Return the study and its ``run_hybrid`` result on the core cell."""
     config = with_seed(SMOKE, "DEV-1", SEED)
     study = Study(config, tmp_path_factory.mktemp("rq5smoke"))
     noise, size = config.core_noise, config.library_sizes[0]
@@ -52,7 +56,10 @@ def hybrid(tmp_path_factory: pytest.TempPathFactory):  # noqa: ANN201
 
 
 def test_regression_run_hybrid_matches_pipeline_path(hybrid) -> None:  # noqa: ANN001
-    """R5 (regression guard): ``run_hybrid`` equals the pipeline path bitwise."""
+    """Make sure that ``run_hybrid`` equals the pipeline path bitwise.
+
+    This is a regression guard, not correctness evidence.
+    """
     study, result, noise, size = hybrid
     cfg = study.config
     cell = study.run_cell(SYSTEM, noise, size, core=True, with_evals=True)
@@ -76,7 +83,7 @@ def test_regression_run_hybrid_matches_pipeline_path(hybrid) -> None:  # noqa: A
 
 
 def test_a2_groups_one_against_eight(hybrid) -> None:  # noqa: ANN001
-    """A2: 8 groups of 3 draws combine to the one-pass moments of the 24."""
+    """Make sure that 8 groups of 3 draws give the one-pass moments of 24."""
     study, result, noise, size = hybrid
     cfg = study.config
     cell = result.cell
@@ -142,7 +149,7 @@ def test_a2_groups_one_against_eight(hybrid) -> None:  # noqa: ANN001
 
 
 def test_groups_must_divide_draws(hybrid) -> None:  # noqa: ANN001
-    """A group count that does not divide the draws raises."""
+    """Make sure that a group count that does not divide the draws raises."""
     study, result, noise, size = hybrid
     ctx = result.cell.ctx
     library = AnalogLibrary.build(ctx, noise, size, study.config.horizon_max)

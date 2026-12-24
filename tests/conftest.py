@@ -1,5 +1,4 @@
-"""Shared pytest rules for the whole test suite: test tiers and the CPU-only
-guard.
+"""Set the pytest rules of the whole suite: test tiers and the CPU guard.
 
 The study's tests are sorted into four folders by cost and by the device they
 need: ``tests/unit`` (fast, CPU), ``tests/integration`` (small end-to-end runs,
@@ -122,6 +121,7 @@ def _refuse_gpu(
     import jax
 
     def guard(backend: object) -> None:
+        """Fail the test if ``backend`` names a GPU."""
         if isinstance(backend, str) and backend.lower() in GPU_BACKENDS:
             pytest.fail(
                 f"GPU device requested outside tests/gpu/ (tier '{tier}', "
@@ -133,6 +133,7 @@ def _refuse_gpu(
     real_devices, real_local = jax.devices, jax.local_devices
 
     def devices(backend: object = None) -> list:
+        """Check the backend, then call the real ``jax.devices``."""
         guard(backend)
         return real_devices(backend)
 
@@ -141,6 +142,7 @@ def _refuse_gpu(
         backend: object = None,
         host_id: object = None,
     ) -> list:
+        """Check the backend, then call the real ``jax.local_devices``."""
         guard(backend)
         return real_local(process_index, backend, host_id)
 

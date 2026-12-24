@@ -1,67 +1,76 @@
-"""End-to-end check of the optional state dump on the smoke preset (WU-0003.7b).
+"""End-to-end check of the optional state dump on the smoke preset.
 
-With the flag ``--states-dump`` a run also saves the raw per-state arrays behind
-its summary numbers (error moments, weights, estimator results) in an ``.npz``
-file, so a reader can recompute any reported number from the saved arrays. The
-dump must change nothing else, and the saved arrays must really be what the run
-used. This module runs the smoke preset (a small, fast version of the study)
-twice on the development seed DEV-0 on the CPU, each time in a fresh Python
-process: once without and once with ``--states-dump``. Each run is a preset, so
-the file is run only when the preset slot is free. The numbering b1 to b7
-follows the plan (B2 row .7b). Check b1 (dump off against the .7a tip: 0
-changed, 0 removed, 0 added) needs a run of that older commit and is done by
-hand with ``tools/leafdiff.py``; it is in the unit Log. Both sides of such a
-hand leafdiff need the same environment, ``PJRT_NPROC`` and ``NPROC``
-included: ``tools/run_tests.sh`` sets them to 4, a plain shell leaves them
-unset, and the XLA thread pools change the A3 training and the leaves that
-depend on it (WU-0046b).
+With the flag ``--states-dump``, a run also saves the raw per-state arrays
+behind its summary numbers (error moments, weights, estimator results) in an
+``.npz`` file. A reader can then recompute any reported number from the saved
+arrays. The dump must change nothing else, and the saved arrays must be what
+the run used. The rules and checks named below (allocation rules A0 to A5,
+checks V4 and Q-N) are those of docs/study/proposal_and_methods_v3.md (v3),
+sections 5 and 6.
 
-* b2: the ``results.json`` files of the two runs are bitwise equal (floats
-  compared by their IEEE bytes), except that the dump run's ``provenance`` block
-  has the extra leaf ``states_dump`` (and its own command line). Reference: the
-  comparison in ``tools/leafdiff.py``, which excludes ``provenance`` and
-  ``seconds``, and the provenance blocks compared here by hand.
-* b3: the production summary function applied to each dumped array reproduces
-  its leaf in the results. The summaries are the V4 median and mean absolute
-  deviation, the Q-N Delta R^2 (``analysis.delta_r2``), the H1b PLP slope
-  (``statistics.ols_slope``), the median weight profile and the H2b median
-  weights, the per-rule MSE at ``H_ref`` and the cell's Levenberg-Marquardt
-  block (``pipeline.lm_block``). The match is bitwise where the function and the
-  order of operations are the same (V4, Q-N, H1b, weight profile, H2b, LM). The
-  per-rule MSE leaf is the mean over all (state, draw) pairs while the dump
-  holds per-state means, so it is compared to ``2 n E 2**-52`` relative. The
-  reason: the worst-case relative error of a sum of ``n E`` positive terms is
-  ``gamma_{nE}``, about ``n E 2**-53``, and the two orders of summation can
-  differ by twice that.
-* b3 also: the clip and replacement counts. The core cell's record pools the
-  three data splits, so the per-split ``handling/<split>/`` arrays are summed
-  and compared exactly with
-  ``handling/cells/<core>/by_kind/<oracle|eval>/counts`` (the eight ``handled``
-  columns and the three clipped-entry totals).
-* b3 also, schema /2 (WU-0003.7c; a **dump-fidelity check**: the reference is
-  the production statistic itself, so it proves that the dump holds what the run
-  used, not that H1c or H1a is right): ``analysis.h1c_ratio_block`` applied to
-  the dumped per-state H1c ratios of the eligible states reproduces the PLP and
-  CP leaves (bitwise). The H1a medians ``median_seed_by_n_lib``, the reference
-  ``inverse_dim_reference`` and, with the production generator labels, the fit
-  statistics ``ratio`` and ``fitted_inverse_dim`` are reproduced from the dumped
-  squared seed errors (bitwise).
-* b4: ``(m_A + m_B) / 2 = m`` for ``E_C``, ``E_P`` and ``C`` (mean squared
-  errors of CP and PLP, and their cross moment) at every evaluation horizon of
-  the core cell and at ``H_ref`` of every sweep cell. Here ``m_A`` and ``m_B``
-  are the moments from the two halves of the draws. The tolerance is ``1e-13``
-  times the exact mean absolute term: the moment itself for the two squares
-  (their terms are positive) and the dumped ``abs_C`` (the mean of ``|e_C e_P|``
-  over the draws) for the cross moment. This is the plan's scale.
-* b5: the median of the per-state V4 half-widths at ``H_ref`` equals the V4
-  leaf, bitwise.
-* b7: the file size is printed (the Log records it).
-* Schema /3 (WU-0046), ``test_schema3_*``: criterion (iv), the dumped
-  construction arrays are what the fit used, bitwise: A2 recomputed from the
-  dumped full-grid construction moments equals the dumped A2 weight, and A3
-  retrained from the dumped ``a3_train/`` arrays with the production generator
-  labels has the run's ``allocator_digest``. The oracle profile is recomputed
-  from the dumped ``eps_s``, ``delta``, ``Lambda_bar`` and ``N``; the test split
+This module runs the smoke preset (a small, fast version of the study) twice
+on the development seed DEV-0 on the CPU, each time in a fresh Python
+process: once without and once with ``--states-dump``. Each run is a preset,
+so the file runs only when the preset slot is free.
+
+A check that the dump-off run equals the run of the commit before the dump
+existed (0 changed, 0 removed, 0 added) needs a run of that older commit. It
+is done by hand with ``tools/leafdiff.py``. Both sides of such a hand
+comparison need the same environment, ``PJRT_NPROC`` and ``NPROC`` included.
+``tools/run_tests.sh`` sets them to 4, and a plain shell leaves them unset.
+The XLA thread pools change the A3 training and the leaves that depend on it.
+
+A *dump-fidelity check* uses the production statistic itself as the
+reference. It proves that the dump holds what the run used, not that the
+statistic is right. The checks:
+
+* Dump on against dump off: the ``results.json`` files of the two runs are
+  bitwise equal (floats compared by their IEEE bytes). The exception is the
+  ``provenance`` block of the dump run, which has the extra leaf
+  ``states_dump`` (and its own command line). Reference: the comparison in
+  ``tools/leafdiff.py``, which excludes ``provenance`` and ``seconds``, and
+  the provenance blocks compared here by hand.
+* Summaries: the production summary function applied to each dumped array
+  reproduces its leaf in the results. The summaries are the V4 median and
+  mean absolute deviation, the Q-N Delta R^2 (``analysis.delta_r2``), the
+  H1b PLP slope (``statistics.ols_slope``), the median weight profile, the
+  H2b median weights, the per-rule MSE at ``H_ref`` and the
+  Levenberg-Marquardt (LM) block of the cell (``pipeline.lm_block``). The
+  match is bitwise where the function and the order of operations are the
+  same (V4, Q-N, H1b, weight profile, H2b, LM). The per-rule MSE leaf is the
+  mean over all (state, draw) pairs, but the dump holds per-state means. So
+  it is compared to ``2 n E 2**-52`` relative. The reason: the worst-case
+  relative error of a sum of ``n E`` positive terms is ``gamma_{nE}``, about
+  ``n E 2**-53``, and the two orders of summation can differ by twice that.
+* Counts: the clip and replacement counts. The record of the core cell pools
+  the three data splits, so the per-split ``handling/<split>/`` arrays are
+  summed and compared exactly with
+  ``handling/cells/<core>/by_kind/<oracle|eval>/counts`` (the eight
+  ``handled`` columns and the three clipped-entry totals).
+* Schema version 2, a dump-fidelity check: ``analysis.h1c_ratio_block``
+  applied to the dumped per-state H1c ratios of the eligible states
+  reproduces the PLP and CP leaves (bitwise). The H1a medians
+  ``median_seed_by_n_lib``, the reference ``inverse_dim_reference`` and,
+  with the production generator labels, the fit statistics ``ratio`` and
+  ``fitted_inverse_dim`` are reproduced from the dumped squared seed errors
+  (bitwise).
+* Half-draw moments: ``(m_A + m_B) / 2 = m`` for ``E_C``, ``E_P`` and ``C``
+  at every evaluation horizon of the core cell and at ``H_ref`` of every
+  sweep cell. ``E_C``, ``E_P`` and ``C`` are ``E[e_C^2]``, ``E[e_P^2]`` and
+  ``E[e_C e_P]``, the means over the noise draws of the CP and PLP errors.
+  ``m_A`` and ``m_B`` are the moments from the two halves of the draws. The
+  tolerance is ``1e-13`` times the exact mean absolute term: the moment
+  itself for the two squares (their terms are positive), and the dumped
+  ``abs_C`` (the mean of ``|e_C e_P|`` over the draws) for the cross moment.
+* V4 half-widths: the median of the per-state V4 half-widths at ``H_ref``
+  equals the V4 leaf, bitwise.
+* Size: the file size is printed.
+* Schema version 3, ``test_schema3_*``: the dumped construction arrays are
+  what the fit used, bitwise. A2 recomputed from the dumped full-grid
+  construction moments equals the dumped A2 weight. A3 retrained from the
+  dumped ``a3_train/`` arrays with the production generator labels has the
+  ``allocator_digest`` of the run. The oracle profile is recomputed from the
+  dumped ``eps_s``, ``delta``, ``Lambda_bar`` and ``N``. The test split
   lines up with Q-N, ``core/`` and the sweep groups.
 """
 
@@ -94,7 +103,7 @@ _SPEC.loader.exec_module(leafdiff)
 def run_smoke(out: Path, *flags: str) -> Path:
     """Run the smoke preset in a fresh CPU process, adding any extra ``flags``.
 
-    Returns the folder that holds the run's output.
+    Returns the folder that holds the output of the run.
     """
     env = {
         **os.environ,
@@ -126,8 +135,7 @@ def run_smoke(out: Path, *flags: str) -> Path:
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
-    """Run the smoke preset without and with the dump, once for the whole
-    module.
+    """Run the smoke preset without and with the dump, once for the module.
 
     Returns the two output folders, the two parsed ``results.json`` trees and
     the arrays loaded from the dump.
@@ -145,8 +153,9 @@ def runs(tmp_path_factory):
 
 
 def test_b2_dump_on_equals_dump_off_except_the_provenance_leaf(runs) -> None:
-    """b2: no leaf differs, is added or is removed; only the provenance block
-    shows the flag.
+    """No leaf differs, is added or is removed with the dump on.
+
+    Only the provenance block shows the flag.
     """
     off, on = runs["results"]["off"], runs["results"]["on"]
     outcome = leafdiff.compare(leafdiff.flatten(off), leafdiff.flatten(on))
@@ -179,11 +188,11 @@ def test_b2_dump_on_equals_dump_off_except_the_provenance_leaf(runs) -> None:
 def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves(
     runs,
 ) -> None:
-    """b3: the dumped arrays reproduce the V4, Q-N, H1b, H2b and LM leaves and
-    the other summaries.
+    """The dumped arrays reproduce the summary leaves of the results.
 
-    The per-rule MSE agrees to the rounding bound ``gamma_nE`` described in the
-    module docstring; the others agree bitwise.
+    The leaves are V4, Q-N, H1b, H2b, LM and the other summaries. The per-rule
+    MSE agrees to the rounding bound ``gamma_nE`` of the module docstring. The
+    others agree bitwise.
     """
     from lpcstudy import analysis as an
     from lpcstudy.config import SMOKE
@@ -192,7 +201,7 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
 
     a, res = runs["arrays"], runs["results"]["on"]["systems"][SYSTEM]
     ref_index = int(a["core/ref_index"])
-    # V4 and b5
+    # V4, and the median of the V4 half-widths
     for mi, m in enumerate(a["v4/M"].tolist()):
         leaf = res["validation"]["convergence"][str(m)]
         assert (
@@ -220,28 +229,27 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
     keep = np.isfinite(x_all) & np.isfinite(y_all)
     assert ols_slope(x_all[keep], y_all[keep]) == res["H1b"]["PLP"]["slope"]
     assert int(keep.sum()) == res["H1b"]["n_states"]
-    # median, q25 and q75 of the oracle weight at the evaluation horizons
+    # Median, q25 and q75 of the oracle weight at the evaluation horizons.
     profile = res["weight_profile"]
     for j, h in enumerate(a["core/horizons"].tolist()):
         col = a["core/w_star"][:, j]
         assert float(np.median(col)) == profile["median"][h - 1]
         assert float(np.percentile(col, 25)) == profile["q25"][h - 1]
         assert float(np.percentile(col, 75)) == profile["q75"][h - 1]
-    # H2b: the median of w*(H_ref) of every noise cell
+    # H2b: the median of w*(H_ref) of every noise cell.
     for rho, median in res["H2b"]["noise"]["median_w_by_noise"].items():
         group = f"sweep/rho={float(rho):g}|n_lib={SMOKE.core_library}"
         assert float(np.median(a[f"{group}/w_star_href"])) == median, rho
-    # per-rule MSE at H_ref: the mean of the per-state means, to 2 n E 2**-52
-    # relative
+    # Per-rule MSE at H_ref: the mean of the per-state means, to
+    # 2 n E 2**-52 relative.
     n_states, n_draws = a["core/state_mse/A0"].shape[0], a["core/R"].shape[1]
     for rule, score in res["scores"].items():
         mean_state = float(np.mean(a[f"core/state_mse/{rule}"][:, ref_index]))
         assert mean_state == pytest.approx(
             score["mse_href"], rel=2 * n_states * n_draws * 2.0**-52, abs=0.0
         ), rule
-    # schema /2: H1c from the dumped per-state ratios, H1a from the dumped seed
-    # errors
-    # (dump-fidelity check: the reference is the production statistic itself)
+    # Schema version 2: H1c from the dumped per-state ratios, H1a from the
+    # dumped seed errors. This is a dump-fidelity check.
     from lpcstudy.analysis import _median_fit_stats, h1c_ratio_block
     from lpcstudy.data import make_rng
     from lpcstudy.statistics import bootstrap_values
@@ -290,7 +298,8 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
         assert same(point[0], leaf["ratio"]) and same(
             point[1], leaf["fitted_inverse_dim"]
         ), rho
-    # the clip and replacement counts: the cell record pools the three splits
+    # The clip and replacement counts. The cell record pools the three
+    # splits.
     from lpcstudy.ensemble import DRAW_COUNTERS, ENTRY_COUNTERS
 
     cell = runs["results"]["on"]["systems"][SYSTEM]["handling"]["cells"][
@@ -314,8 +323,8 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
                 )
                 == counts[name]
             ), (kind, name)
-    # the cell's Levenberg-Marquardt block, pooled over the three splits in the
-    # run's order
+    # The LM block of the cell, pooled over the three splits in the order of
+    # the run.
     parts = {
         kind: [
             tuple(
@@ -336,8 +345,9 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
 
 
 def test_b4_the_two_halves_average_to_the_full_moment(runs) -> None:
-    """b4: the two halves of the draws average to the full moment, in the core
-    and sweep cells.
+    """The two halves of the draws average to the full moment.
+
+    The check covers the core cell and the sweep cells.
 
     ``(m_A + m_B) / 2 = m`` to 1e-13 times the exact mean absolute term.
     """
@@ -368,8 +378,9 @@ def test_b4_the_two_halves_average_to_the_full_moment(runs) -> None:
 def test_the_key_tree_has_no_key_that_is_also_a_prefix_and_the_qn_inputs_exist(
     runs,
 ) -> None:
-    """R6 and R10: no dumped key is the ``/`` prefix of another, and
-    ``qn/<kind>/`` has its inputs.
+    """No dumped key is the ``/`` prefix of another, and Q-N has its inputs.
+
+    The Q-N inputs are under ``qn/<kind>/``.
 
     A key that is also the prefix of another would clash when the arrays are
     stored as a tree. Reference: the schema in ``lpcstudy/dump.py`` (names typed
@@ -392,11 +403,7 @@ def test_the_key_tree_has_no_key_that_is_also_a_prefix_and_the_qn_inputs_exist(
 
 
 def test_b7_the_dump_size_is_reported(runs) -> None:
-    """b7: the size of the dump at smoke is reported and under 5 MB.
-
-    The size is recorded in the unit Log, where the pilot and full sizes are
-    also estimated.
-    """
+    """Report the size of the dump at smoke, and make sure it is under 5 MB."""
     path = runs["on"] / "states" / f"{SYSTEM}.npz"
     print(
         f"states dump size at smoke: {path.stat().st_size} bytes, {len(runs['arrays'])} arrays"
@@ -407,12 +414,11 @@ def test_b7_the_dump_size_is_reported(runs) -> None:
 def test_schema3_construction_moments_and_a3_arrays_are_what_the_fit_used(
     runs,
 ) -> None:
-    """Criterion (iv) of WU-0046: the dumped construction data are bitwise
-    what A2 and A3 were fitted on.
+    """The dumped construction data are bitwise what A2 and A3 were fitted on.
 
     A3 trains on per-draw errors (the first ``K`` oracle draws at the
-    allocator grid), not on moments; the moments of the construction split are
-    what A2 (and the A5 targets) are fitted on. So (iv) is checked twice:
+    allocator grid), not on moments. A2 (and the A5 targets) are fitted on the
+    moments of the construction split. So the check has two parts:
 
     * A2: ``clip(sum(E_P - C) / max(sum(E_C + E_P - 2 C), 1e-300), 0, 1)``
       over the dumped construction states at every allocator-grid horizon (the
@@ -421,9 +427,10 @@ def test_schema3_construction_moments_and_a3_arrays_are_what_the_fit_used(
       the grid columns of the full-grid copy as at the grid itself.
     * A3: ``ErrorPredictor.fit`` on the dumped ``a3_train/`` arrays, the dumped
       grid, the core noise, width 64, the preset's epochs and the production
-      generator ``make_rng(seed, system, D, "allocator")`` gives a network whose
-      ``weights_digest`` is the run's ``fitted/allocator_digest`` (SHA-256 of
-      the weights: any differing bit of the inputs would change it).
+      generator ``make_rng(seed, system, D, "allocator")`` gives a network
+      whose ``weights_digest`` is the ``fitted/allocator_digest`` of the run.
+      The digest is the SHA-256 of the weights, so any bit that differs in the
+      inputs would change it.
 
     Tolerance: exact (the same operations on the same float64 arrays, CPU).
     """
@@ -481,8 +488,8 @@ def test_schema3_oracle_profile_horizon_and_alignment_on_the_smoke_dump(
 
     * the oracle profile ``(ln eps_s/rho, ln delta/rho, Lambda_bar x 30,
       ln(N + 0.01))`` written here from the dumped columns, per split;
-    * Q-N's own test arrays: ``qn/oracle/x_test`` and ``exp`` of
-      ``qn/oracle/log_t`` (the profile and the horizon Q-N used);
+    * the own test arrays of Q-N: ``qn/oracle/x_test`` and ``exp`` of
+      ``qn/oracle/log_t`` (the profile and the horizon that Q-N used);
     * ``core/E_C``, ``E_P``, ``C`` at the evaluation columns, and the sweep
       view of the core cell at ``H_ref`` for the first ``nS`` test states;
     * ``core/profile`` for the deployable test profile;
@@ -549,7 +556,7 @@ def test_schema3_oracle_profile_horizon_and_alignment_on_the_smoke_dump(
 def test_schema3_state_mse_is_recomputed_from_the_per_draw_errors_and_weights(
     runs,
 ) -> None:
-    """Criterion (vi) of WU-0046b on the smoke dump (M-8, test (f1)).
+    """Recompute ``core/state_mse`` from the dumped per-draw errors and weights.
 
     ``core/state_mse/<rule>`` is recomputed from the dumped per-draw errors
     against the noise-free truth (``split/test/cp_err``, ``plp_err``) and the
@@ -559,7 +566,7 @@ def test_schema3_state_mse_is_recomputed_from_the_per_draw_errors_and_weights(
     ``(1/E) sum_j (w e_C + (1 - w) e_P)^2`` is written here. This is a
     dump-fidelity check: the stored values come from the same run, and the
     ``H_ref`` column of each is the score the verdicts use (checked bitwise by
-    ``collect``, and against the results leaf by b3).
+    ``collect``, and against the results leaf by the summaries test).
 
     Also checked, exactly: the shapes; the full-grid errors at the evaluation
     columns are the short arrays; the weights agree with the ``/2`` keys
@@ -567,7 +574,8 @@ def test_schema3_state_mse_is_recomputed_from_the_per_draw_errors_and_weights(
     A4 one per (state, draw); the full-grid half-draw moments at the
     evaluation columns are ``core/E_C_A`` and the others.
 
-    Tolerance: ``1e-12`` relative, the criterion of the plan. The round-off of
+    Tolerance: ``1e-12`` relative, the fixed acceptance criterion. The
+    round-off of
     the recomputation is a few ulps (a blend, a square and a mean of ``E``
     terms: about ``(E + 3) 2**-53``, under ``1e-15`` at smoke), far below it.
     """
@@ -622,7 +630,7 @@ def test_schema3_state_mse_is_recomputed_from_the_per_draw_errors_and_weights(
 def test_schema3_realized_horizons_are_recomputed_from_the_dumped_draws(
     runs,
 ) -> None:
-    """The dumped full-grid draws reproduce the run's realized horizons.
+    """The dumped full-grid draws reproduce the realized horizons of the run.
 
     For A0 (weight 1), A1 (weight 0), A2 and A4 the blend
     ``w e_C + (1 - w) e_P`` of ``split/test/cp_err_full`` and
@@ -633,18 +641,19 @@ def test_schema3_realized_horizons_are_recomputed_from_the_dumped_draws(
     (``scores/<rule>/km_median_lyapunov``, ``rmst_lyapunov``, in Lyapunov
     times) and the survival curve (``km_curves/<rule>``). Those three are
     recomputed here with the production ``statistics.kaplan_meier`` and must
-    be equal exactly. This is a dump-fidelity check, like b3: the reference
-    is the production statistic applied to the dumped arrays.
+    be equal exactly. This is a dump-fidelity check, like the summaries
+    test: the reference is the production statistic applied to the dumped
+    arrays.
 
     Full-grid weights: the dump has A2 and A4 at the five evaluation horizons
     only. A4 does not depend on the horizon (checked on the five columns), so
     its first column is broadcast. A2 on ``1..H_max`` is the pooled minimizer
     ``clip(sum(E_P - C) / max(sum(E_C + E_P - 2 C), 1e-300), 0, 1)`` over the
-    dumped construction moments, written here; it must equal the dumped
+    dumped construction moments, written here. It must equal the dumped
     ``a2_weight`` bitwise at the five columns.
 
-    Tolerance: exact (the same float64 operations on the same arrays; the
-    JSON floats round-trip exactly).
+    Tolerance: exact. The float64 operations and the arrays are the same,
+    and the JSON floats round-trip exactly.
     """
     from lpcstudy.config import SMOKE
     from lpcstudy.oracle import realized_horizon

@@ -1,22 +1,28 @@
-"""Oracle (privileged) per-state quantities and the optimal blending weight.
+"""Compute the oracle values of each state and the best blending weight.
 
-The study asks whether four local predictability conditions decide how to
-blend the analog forecaster (CP) and the physics-based forecaster (PLP). To
-answer that, we need the "true" answers, computed with knowledge a deployed
-forecaster would not have. This module computes them:
+The study design is docs/study/proposal_and_methods_v3.md (v3). The study
+asks if four local predictability conditions decide how to blend two
+forecasters. *CP* is the analog forecaster (context parroting). It copies
+the future of the nearest past delay vector. *PLP* is the physics-based
+forecaster (latent-state propagation). It estimates the hidden state, then
+integrates the known equations. *Oracle* values use the true state, which a
+deployed forecaster does not have. They are the reference answers.
 
-* per-state oracle quantities: the noise amplification ``nu``, the error
+* Oracle values of each state: the noise amplification ``nu``, the error
   amplification ``g_H`` and its growth exponent, and the local dimension of
-  the attractor (``StateOracles``, ``state_oracles``);
-* the optimal weight ``w*`` on CP at each state and horizon, the expected
-  squared error of any weight, and the excess error of a weight over the
-  optimum (``oracle_weight``, ``hybrid_mse``, ``excess_mse``);
-* forecast horizons, meaning the first step at which the error exceeds a
-  tolerance (``characteristic_horizon``, ``realized_horizon``).
+  the attractor (``StateOracles``, ``state_oracles``).
+* The best weight ``w*`` on CP at each state and horizon, the expected
+  squared error of a weight, and the excess error of a weight over the best
+  weight (``oracle_weight``, ``hybrid_mse``, ``excess_mse``).
+* Forecast horizons: the first step at which the error exceeds a tolerance
+  (``characteristic_horizon``, ``realized_horizon``).
 
-``ensemble.py`` supplies the error moments, and ``dynamics.py`` the
-amplification factors. ``allocation.py``, ``pipeline.py`` and ``analysis.py``
-use the results to score allocation rules and test the hypotheses.
+``e_C`` and ``e_P`` are the CP and PLP forecast errors against the
+noise-free truth. ``ensemble.py`` supplies their moments, and
+``dynamics.py`` supplies the amplification factors. ``allocation.py``,
+``pipeline.py`` and ``analysis.py`` use the results to score the allocation
+rules and to test the hypotheses. Whitened states make all errors
+dimensionless (v3, section 5).
 """
 
 from __future__ import annotations
@@ -36,31 +42,37 @@ ORACLE_COUNTERS: tuple[str, ...] = (
     "oracle_gain_floor",
     "oracle_nonfinite",
 )
-"""Columns of ``StateOracles.handled``; each counts states (DEF-0001)."""
+"""Columns of ``StateOracles.handled``. Each column counts states.
+
+The counts go to the results, so that no bad value is handled silently."""
 
 
 @dataclass
 class StateOracles:
-    """Noise-independent oracle quantities for the states of one split.
+    """Hold the oracle values of the states of one split.
+
+    The values do not depend on the noise level. ``n`` is the number of
+    states.
 
     Attributes
     ----------
     nu : np.ndarray
-        Noise-amplification factor ``nu(s)`` (whitened), ``(n,)``.
+        Noise-amplification factor ``nu(s)`` in whitened coordinates, shape
+        ``(n,)`` (dimensionless).
     gains : np.ndarray
-        ``g_H(s)`` for ``H = 1..window``, ``(n, window)``.
+        Error amplification ``g_H(s)`` for ``H = 1..window``, shape
+        ``(n, window)`` (dimensionless).
     growth : np.ndarray
-        Effective exponent ``Lambda_bar`` per step (slope of ``ln g_H``),
-        ``(n,)``.
+        Effective growth exponent ``Lambda_bar``: the slope of ``ln g_H``,
+        shape ``(n,)`` (per step).
     local_dim : np.ndarray
-        Levina-Bickel local dimension of the latent state, ``(n,)``.
+        Levina-Bickel local dimension of the latent state, shape ``(n,)``
+        (dimensionless).
     handled : np.ndarray or None
-        Per-state 0/1 flags ``(n, 3)`` int64, columns ``ORACLE_COUNTERS``:
-        a neighbor distance below the ``1e-300`` floor of
-        ``local_dimension_counted``; a gain below that floor in the window;
-        a non-finite ``nu`` or gain (never replaced: it propagates). All three
-        are sentinels (a nonzero count means a hypothesis or the code failed).
-        ``None`` for hand-built oracles.
+        Flags of 0 or 1 for each state, shape ``(n, 3)``, int64, with the
+        columns ``ORACLE_COUNTERS``. See ``oracle_handling``. A nonzero
+        count means that an assumption or the code failed. None for an
+        object made by hand.
     """
 
     nu: np.ndarray
@@ -70,7 +82,18 @@ class StateOracles:
     handled: np.ndarray | None = None
 
     def subset(self, rows: np.ndarray) -> "StateOracles":
-        """Restrict to a subset of states."""
+        """Return the oracle values of a subset of the states.
+
+        Parameters
+        ----------
+        rows : np.ndarray
+            Indices or a boolean mask of the states to keep.
+
+        Returns
+        -------
+        StateOracles
+            The values of the selected states.
+        """
         return StateOracles(
             self.nu[rows],
             self.gains[rows],
@@ -83,34 +106,34 @@ class StateOracles:
 def local_dimension_counted(
     reference: np.ndarray, queries: np.ndarray, n_neighbors: int = 20
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Estimate the local dimension and flag states whose distance was floored.
+    """Estimate the local dimension, and flag the floored distances.
 
-    This is the Levina-Bickel maximum-likelihood estimate of the dimension of
-    the set that the reference points lie on, seen from each query point. It
-    uses the ratios of the distances to the ``k`` nearest neighbors.
-
-    A neighbor at distance below ``1e-300`` (an exact duplicate of the query
-    in the reference, which the contract excludes) is floored to ``1e-300``
-    before the logarithm. The flag marks those states
-    (``local_dim_zero_distance``).
+    The estimate is the Levina-Bickel maximum-likelihood estimate of the
+    dimension of the set of the reference points, seen from each query
+    point. It uses the ratios of the distances to the ``k`` nearest
+    neighbors. A distance below ``1e-300`` is set to ``1e-300`` before the
+    logarithm. Such a distance comes from an exact copy of the query in the
+    reference, which the contract excludes. The flag marks those states
+    (counter ``local_dim_zero_distance``).
 
     Parameters
     ----------
     reference : np.ndarray
-        Reference sample of whitened states ``(N, m)``.
+        Reference sample of whitened states, shape ``(N, m)``.
     queries : np.ndarray
-        Whitened query states ``(n, m)`` (not contained in ``reference``).
+        Whitened query states that are not in ``reference``, shape
+        ``(n, m)``.
     n_neighbors : int, optional
         Number of neighbors ``k``.
 
     Returns
     -------
     dims : np.ndarray
-        Local dimension estimates ``(n,)``, equal to ``(k - 2) / S`` with
-        ``S`` the sum of the log distance ratios.
+        Local dimensions ``(k - 2) / S``, shape ``(n,)``, with ``S`` the sum
+        of the log distance ratios (dimensionless).
     floored : np.ndarray
-        Boolean ``(n,)``: at least one of the ``k`` neighbor distances was
-        below ``1e-300``.
+        Boolean, shape ``(n,)``. True if one or more of the ``k`` distances
+        is below ``1e-300``.
     """
     dist, _ = cKDTree(reference).query(
         queries, k=n_neighbors, workers=worker_count()
@@ -124,43 +147,38 @@ def local_dimension_counted(
 def inverse_dimension(
     local_dim: np.ndarray, n_neighbors: int = 20
 ) -> np.ndarray:
-    """Return the per-state Levina-Bickel inverse dimension ``S / (k - 1)``.
+    """Return the Levina-Bickel inverse dimension ``S / (k - 1)`` of each state.
 
-    This is the independent reference for hypothesis H1a (DEC-0008 A4(h)).
-
-    ``S = sum_{j<k} ln(T_k / T_j)`` is the sum of the ``k - 1`` log distance
-    ratios of a state. With the nearest-neighbor ball uniform on a ``d``-flat
-    (the Poisson law of Levina and Bickel 2005, NIPS 17, Sec. 3.1),
-    ``S d ~ Gamma(k - 1, 1)``, so ``E[S / (k - 1)] = 1 / d`` exactly.
-
-    It is *not* ``1 / local_dim``: the first output of
-    :func:`local_dimension_counted` is ``(k - 2) / S``, whose inverse
-    ``S / (k - 2)`` is too high by ``(k - 1) / (k - 2) - 1 = +1 / (k - 2)``
-    (5.6% at ``k = 20``). This function inverts the ``k - 2`` estimate and
-    applies the ``(k - 2) / (k - 1)`` correction, so
-    ``inverse_dimension(local_dimension_counted(r, q, k)[0], k)`` equals
+    This value is the independent reference of hypothesis H1a, "the analog
+    seed shrinks with library size as nearest-neighbor theory predicts" (v3,
+    section 2). ``S = sum_{j<k} ln(T_k / T_j)`` is the sum of the ``k - 1``
+    log distance ratios of a state. If the neighbors are uniform on a flat
+    set of dimension ``d``, then ``S d ~ Gamma(k - 1, 1)``. Thus
+    ``E[S / (k - 1)] = 1 / d`` exactly (Levina and Bickel 2005, NIPS 17,
+    section 3.1). The inverse of ``(k - 2) / S`` is too high by
+    ``1 / (k - 2)``, 5.6 % at ``k = 20``. This function corrects for it, so
+    that ``inverse_dimension(local_dimension_counted(r, q, k)[0], k)`` is
     ``S / (k - 1)``.
 
     Parameters
     ----------
     local_dim : np.ndarray
-        First output of :func:`local_dimension_counted`, ``(n,)``. NaN stays
-        NaN, and ``+inf`` (``S = 0``, all neighbors at the same distance)
-        gives 0; the caller excludes and counts such states.
+        First output of ``local_dimension_counted``, shape ``(n,)``. NaN
+        stays NaN. Infinity (``S = 0``) gives 0. The caller excludes and
+        counts such states.
     n_neighbors : int, optional
-        The ``k`` used to compute ``local_dim`` (same default as
-        :func:`local_dimension_counted`).
+        The ``k`` of ``local_dim``, with the same default as
+        ``local_dimension_counted``.
 
     Returns
     -------
     np.ndarray
-        ``(k - 2) / ((k - 1) local_dim)``, ``(n,)``.
+        ``(k - 2) / ((k - 1) local_dim)``, shape ``(n,)`` (dimensionless).
 
     Raises
     ------
     ValueError
-        If ``n_neighbors < 3`` (with ``k = 2`` the estimator ``(k - 2) / S``
-        is identically 0).
+        If ``n_neighbors < 3``. At ``k = 2`` the estimate is always 0.
     """
     if n_neighbors < 3:
         raise ValueError(f"n_neighbors must be at least 3; got {n_neighbors}")
@@ -185,21 +203,23 @@ def state_oracles(
     split : str
         Split name.
     window : int
-        Number of horizons for ``g_H`` and for the exponent fit (one Lyapunov
-        time).
+        Number of horizons for ``g_H`` and for the fit of the exponent: one
+        Lyapunov time (steps).
     seed : int
-        Master seed (``config.seed``). The 1/d reference pool is drawn from a
-        fresh ``make_rng(seed, system, "oracle-pool")`` at every call, so all
-        splits of a system share one pool and systems and seeds do not
-        (DEF-0011, DEC-0008 B; WU-0002.14). Needs owner review before freeze.
+        Master seed (``config.seed``). Each call draws the reference pool of
+        the dimension estimate from a new ``make_rng(seed, system,
+        "oracle-pool")``. Thus all splits of a system use one pool, and
+        different systems or seeds use different pools.
     chunk : int, optional
-        States per batch.
+        Number of states in one batch.
 
     Returns
     -------
     StateOracles
-        Oracle quantities of the split.
+        Oracle values of the split.
     """
+    # Import here: a local choice. systems imports no lpcstudy module, so
+    # no circular import forces it.
     from .systems import make_flow_step
 
     step_fn = make_flow_step(ctx.spec, ctx.spec.params, ctx.interval)
@@ -255,31 +275,32 @@ def oracle_handling(
     window: int,
     zero_distance: np.ndarray,
 ) -> np.ndarray:
-    """Flag per-state sentinels in the oracle quantities. Nothing is replaced.
+    """Flag the bad oracle values of each state. Replace no value.
 
-    The three columns are those of ``ORACLE_COUNTERS``. ``oracle_gain_floor``
-    marks a state with a gain below the ``1e-300`` floor of
-    ``growth_exponent`` in the first ``window`` columns (NaN does not count:
-    ``NaN < x`` is False). ``oracle_nonfinite`` marks a state with a
-    non-finite ``nu`` or a non-finite gain anywhere; such a value propagates
-    to ``growth`` and the weights as NaN, visibly.
+    The columns are those of ``ORACLE_COUNTERS``:
+
+    * ``local_dim_zero_distance``: the input ``zero_distance``.
+    * ``oracle_gain_floor``: a gain below the floor ``1e-300`` of
+      ``growth_exponent`` in the first ``window`` columns. NaN does not
+      count, because ``NaN < x`` is False.
+    * ``oracle_nonfinite``: a value of ``nu`` or a gain that is not finite.
+      It goes on as NaN into ``growth`` and the weights, where it is
+      visible.
 
     Parameters
     ----------
-    nu : np.ndarray
-        Oracle ``nu``, ``(n,)``.
-    gains : np.ndarray
-        Oracle gains, ``(n, window)``.
+    nu, gains : np.ndarray
+        Oracle ``nu``, shape ``(n,)``, and gains, shape ``(n, window)``.
     window : int
         Growth window (steps).
     zero_distance : np.ndarray
-        Boolean ``(n,)``, the second output of
-        :func:`local_dimension_counted`.
+        Boolean, shape ``(n,)``: the second output of
+        ``local_dimension_counted``.
 
     Returns
     -------
     np.ndarray
-        ``(n, 3)`` int64 flags, columns ``ORACLE_COUNTERS``.
+        Flags, shape ``(n, 3)``, int64.
     """
     floor = (gains[:, :window] < 1e-300).any(axis=1)
     nonfinite = ~np.isfinite(nu) | ~np.isfinite(gains).all(axis=1)
@@ -287,26 +308,29 @@ def oracle_handling(
 
 
 def oracle_weight(moments: EnsembleMoments, clip: bool = True) -> np.ndarray:
-    """Return the minimum-mean-squared-error weight on CP at each state.
+    """Return the weight on CP with the least mean squared error at each state.
 
-    The weight ``w`` blends the two forecast errors as
-    ``w e_C + (1 - w) e_P``. The best weight is
-    ``w* = E[e_P (e_P - e_C)] / E[(e_C - e_P)^2]``: the exact minimizer of the
-    ensemble mean of ``(w e_C + (1 - w) e_P)^2``, equal to FW Proposition 3
-    with sample moments (it includes the copied-noise term and the seed
-    cross-covariance automatically).
+    The weight ``w`` blends the errors as ``w e_C + (1 - w) e_P``. The best
+    weight is ``u = E[e_P (e_P - e_C)] / E[(e_C - e_P)^2]``, clipped to
+    [0, 1] (Theorem P1, proposal_and_methods_v3.md). ``E`` is the mean over
+    the noise draws of a state. ``u`` is the exact minimizer of the mean of
+    ``(w e_C + (1 - w) e_P)^2``. It is Proposition 3 of Mathematical
+    Framework v2 with sample moments. Thus it includes the copied-noise
+    term and the cross-covariance of the seeds. The curvature has a floor
+    of ``1e-300`` before the division.
 
     Parameters
     ----------
     moments : EnsembleMoments
-        Ensemble moments.
+        Ensemble moments, shape ``(n, nH)`` for ``n`` states and ``nH``
+        horizons.
     clip : bool, optional
-        Clip to ``[0, 1]`` (the admissible class).
+        If True, clip to the admissible interval [0, 1].
 
     Returns
     -------
     np.ndarray
-        Weights ``(n, nH)``.
+        Weights, shape ``(n, nH)`` (dimensionless).
     """
     curv = curvature(moments)
     raw = (moments.sq_plp - moments.cross) / np.maximum(curv, 1e-300)
@@ -314,10 +338,20 @@ def oracle_weight(moments: EnsembleMoments, clip: bool = True) -> np.ndarray:
 
 
 def curvature(moments: EnsembleMoments) -> np.ndarray:
-    """Return the curvature ``c = E[(e_C - e_P)^2]`` of the error quadratic.
+    """Return the curvature ``kappa = E[(e_C - e_P)^2]`` of the error quadratic.
 
-    The expected squared error is a quadratic function of the weight, and this
-    is its second-order coefficient. The result has shape ``(n, nH)``.
+    The expected squared error is a quadratic function of the weight. The
+    curvature is its second-order coefficient (Theorem P1, v3).
+
+    Parameters
+    ----------
+    moments : EnsembleMoments
+        Ensemble moments, shape ``(n, nH)``.
+
+    Returns
+    -------
+    np.ndarray
+        Curvature, shape ``(n, nH)`` (squared error units).
     """
     return moments.sq_cp + moments.sq_plp - 2.0 * moments.cross
 
@@ -328,14 +362,15 @@ def hybrid_mse(moments: EnsembleMoments, weight: np.ndarray) -> np.ndarray:
     Parameters
     ----------
     moments : EnsembleMoments
-        Ensemble moments.
+        Ensemble moments, shape ``(n, nH)``.
     weight : np.ndarray
-        Weights broadcastable to ``(n, nH)``.
+        Weights on CP that broadcast to ``(n, nH)`` (dimensionless).
 
     Returns
     -------
     np.ndarray
-        Expected squared error against the noise-free truth, ``(n, nH)``.
+        Expected squared error against the noise-free truth, shape
+        ``(n, nH)`` (squared error units).
     """
     w = np.broadcast_to(weight, moments.sq_cp.shape)
     return (
@@ -348,47 +383,36 @@ def hybrid_mse(moments: EnsembleMoments, weight: np.ndarray) -> np.ndarray:
 def excess_mse(moments: EnsembleMoments, weight: np.ndarray) -> np.ndarray:
     """Return the exact excess error ``V(w) - V(w*)`` of a weight.
 
-    "Excess" means the extra expected squared error of ``weight`` over the
-    best admissible weight. This implements Theorem P1(a). With
-    ``c = E[(e_C - e_P)^2]`` (``curvature``) and the unconstrained minimizer
-    ``u = E[e_P (e_P - e_C)] / c``, the expected squared error is
-    ``V(w) = c (w - u)^2 + V(u)``. The admissible optimum is
-    ``w* = clip(u, 0, 1)``, hence
+    The excess error is the extra expected squared error of ``weight`` over
+    the best admissible weight (Theorem P1(a), v3). With the curvature
+    ``kappa`` and the unclipped minimizer ``u``, ``V(w) = kappa (w - u)^2 +
+    V(u)``. The best weight is ``w* = clip(u, 0, 1)``, so ``V(w) - V(w*) =
+    kappa [(w - u)^2 - (w* - u)^2]``. This is ``kappa (w - w*)^2`` only if
+    ``u`` is in [0, 1]. Otherwise ``kappa (w - w*)^2`` is too small.
 
-    ``V(w) - V(w*) = c [(w - u)^2 - (w* - u)^2]``,
-
-    which equals ``c (w - w*)^2`` only when ``u`` lies in ``[0, 1]``. When
-    ``u`` is clipped, ``c (w - w*)^2`` underestimates the excess (DEF-0002).
-    This form is evaluated in IEEE arithmetic from the same ``u`` that gives
-    ``w*``, so the result is ``>= 0`` and is exactly ``0.0`` at ``w = w*``
-    (rounding is monotone and ``|w - u| >= |w* - u|``); the factored form
-    ``(w - w*)(c (w + w*) - 2 b)`` can be negative near ``w*``.
-
-    Hypothesis: ``c > 0`` (P1(a): ``c >= rho^2 / k``). A non-positive or
-    non-finite curvature is not filtered here (it makes ``u`` infinite or NaN
-    through the ``1e-300`` floor of ``oracle_weight``); the entries with
-    ``c < 1e-300`` are counted as ``curvature_floor`` in the cell blocks of
+    The theorem needs ``kappa > 0`` (``kappa >= rho^2 / k``). This function
+    does not filter a curvature that is not positive or not finite. The
+    entries with ``kappa < 1e-300`` are counted as ``curvature_floor`` in
     ``handling`` (``pipeline.moment_counters``).
 
     Parameters
     ----------
     moments : EnsembleMoments
-        Ensemble moments, arrays ``(n, nH)``.
+        Ensemble moments, shape ``(n, nH)``.
     weight : np.ndarray
-        Weights ``(n, nH)`` or ``(n, E, nH)``. For three dimensions the
-        moments are broadcast along axis 1 (draws).
+        Weights, shape ``(n, nH)`` or ``(n, E, nH)`` for ``E`` draws. For
+        three axes, the moments broadcast along axis 1 (dimensionless).
 
     Returns
     -------
     np.ndarray
-        Excess expected squared error against the noise-free truth, same
-        shape as ``weight``.
+        Excess squared error against the noise-free truth, with the shape
+        of ``weight`` (squared error units).
 
     Raises
     ------
     ValueError
-        If ``weight`` is not ``(n, nH)`` or ``(n, E, nH)`` for the moments'
-        shape.
+        If the shape of ``weight`` is not ``(n, nH)`` or ``(n, E, nH)``.
     """
     unclipped = oracle_weight(moments, clip=False)
     curv = curvature(moments)
@@ -406,40 +430,48 @@ def excess_mse(moments: EnsembleMoments, weight: np.ndarray) -> np.ndarray:
             f"{curv.shape}: expected (n, nH) or (n, E, nH)"
         )
     optimum = np.clip(unclipped, 0.0, 1.0)
+    # Evaluate the difference of squares from the same u that gives w*.
+    # Rounding is monotone and |w - u| >= |w* - u|, so in IEEE arithmetic
+    # the result is >= 0, and it is exactly 0.0 at w = w*. The factored
+    # form (w - w*)(kappa (w + w*) - 2 b), with b = kappa u, can be
+    # negative near w*. A
+    # curvature that is not positive makes u infinite or NaN through the
+    # floor 1e-300 of oracle_weight.
     return curv * ((weight - unclipped) ** 2 - (optimum - unclipped) ** 2)
 
 
 def characteristic_horizon(
     mse: np.ndarray, horizons: np.ndarray, noise: float, theta: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the first horizon where the r.m.s. error exceeds ``theta``.
+    """Return the first horizon at which the RMS error exceeds ``theta``.
 
-    The r.m.s. (root-mean-square) error is measured against the *noisy*
-    truth, so the verification noise is added in quadrature to the expected
-    squared error. A state whose error never exceeds ``theta`` is censored,
-    which means we only know its horizon is at least ``H_max``.
+    The root-mean-square (RMS) error is against the noisy truth. Thus the
+    function adds the verification noise in quadrature to the expected
+    squared error. A state with an error that never exceeds ``theta`` is
+    *censored*: its horizon is only known to be at least ``H_max``.
 
     Parameters
     ----------
     mse : np.ndarray
-        Expected squared error against the noise-free truth, ``(n, nH)``,
-        on contiguous horizons ``1..H_max``.
+        Expected squared error against the noise-free truth, shape
+        ``(n, nH)``, on the horizons ``1..H_max`` (squared units of
+        ``sigma_x``).
     horizons : np.ndarray
-        Horizons (must be ``1..H_max``).
+        Horizons ``1..H_max`` (steps).
     noise : float
-        Verification-noise level ``rho`` (added in quadrature).
+        Verification-noise level ``rho`` (fraction of ``sigma_x``).
     theta : float
         Tolerance (fraction of ``sigma_x``).
 
     Returns
     -------
     tuple[np.ndarray, np.ndarray]
-        Horizon in steps (``H_max`` if censored) and event indicator.
+        Horizon in steps (``H_max`` if censored), and the event indicator.
 
     Raises
     ------
     ValueError
-        If the horizons are not contiguous from 1.
+        If the horizons are not ``1..H_max``.
     """
     if not np.array_equal(horizons, np.arange(1, len(horizons) + 1)):
         raise ValueError("characteristic horizon needs horizons 1..H_max")
@@ -452,26 +484,27 @@ def characteristic_horizon(
 def realized_horizon(
     errors: np.ndarray, horizons: np.ndarray, theta: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the first passage of realized errors above ``theta``.
+    """Return the first horizon at which a realized error exceeds ``theta``.
 
-    "Realized" means actual forecast errors against the noisy truth, rather
-    than expected ones. A path whose error never exceeds ``theta`` is
-    censored.
+    A *realized* error is the actual forecast error against the noisy
+    truth, not an expected error. A path with an error that never exceeds
+    ``theta`` is censored.
 
     Parameters
     ----------
     errors : np.ndarray
-        Realized errors against the noisy truth, ``(..., nH)`` with
-        horizons ``1..H_max``.
+        Realized errors against the noisy truth, shape ``(..., nH)``, on
+        the horizons ``1..H_max`` (fractions of ``sigma_x``).
     horizons : np.ndarray
-        Horizons (``1..H_max``).
+        Horizons ``1..H_max`` (steps). Only the length is used.
     theta : float
-        Tolerance.
+        Tolerance (fraction of ``sigma_x``).
 
     Returns
     -------
     tuple[np.ndarray, np.ndarray]
-        First-passage horizon (``H_max`` if censored) and event indicator.
+        First-passage horizon in steps (``H_max`` if censored), and the
+        event indicator.
     """
     exceed = np.abs(errors) > theta
     event = exceed.any(axis=-1)
