@@ -13,6 +13,7 @@ Work directly. No plan files, logs, review rounds, audits or decision records, u
 - **Stored results stay as they are.** Never change a file under `promoted/`, a stored verdict word or a label. Never put development numbers beside a sealed result.
 - **Honest evidence.** Fix acceptance criteria before you see results. Never loosen a test, tolerance or criterion to pass. Count and report every clip, replacement and skip.
 - **Never rewrite history.** Push only `wu/*` branches, never `main`. No amend, rebase, force push or `reset --hard`. The ledger is append-only.
+- **Production studies run only on the owner's PC,** and so does work that needs the GPU or many cores. Tests and smoke runs can also run in a cloud session.
 - **One GPU.** Start runs with `tools/run_preset.sh`, which takes the lock.
 
 ## Commands
