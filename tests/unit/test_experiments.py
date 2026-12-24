@@ -990,6 +990,8 @@ def test_no_configured_preset_changes_its_robustness_dimensions_def_0025() -> (
         "hindmarsh_rose": 3,
         "hyper_jha": 4,
         "lorenz96_4": 4,
+        "lorenz84": 3,
+        "thomas": 3,
     }
     assert set(SYSTEMS) == frozen | set(dims)
     for config in (SMOKE, PILOT, FULL):
