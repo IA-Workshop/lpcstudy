@@ -90,7 +90,7 @@ The terms in the table are defined in [Part 3 of the results guide](docs/results
 
 - The *ledger* is a hash-chained, append-only record of every decision: `docs/agent/governance/ledger.jsonl`. To check the chain, run `python3 tools/ledger.py verify`.
 - The official CPU run and a regeneration at the same commit gave bitwise-equal results (20766 of 20766 leaves equal). A *leaf* is one stored value in `results.json`. A GPU cross-check agreed statistically. The records are in `docs/agent/records/results-manifest.md`.
-- Every number in the findings document is traced to a leaf of `results.json`. The findings document is `docs/archive/notes/2026-10-20-prelim-findings-conf1.md`, with its `.trace.csv` and `.sources.json`. The file keeps its name from before the promotion, and `promoted/CONF-1/report.md` is the promoted copy. To check the trace, run `python3 tools/findings_build.py check docs/agent/notes --stem 2026-10-20-prelim-findings-conf1`.
+- Every number in the findings document is traced to a leaf of `results.json`. The findings document is `docs/archive/notes/2026-10-20-prelim-findings-conf1.md`, with its `.trace.csv` and `.sources.json`. The file keeps its name from before the promotion, and `promoted/CONF-1/report.md` is the promoted copy. To check the trace, run `python3 tools/findings_build.py check docs/archive/notes --stem 2026-10-20-prelim-findings-conf1 --td "$PWD/docs/archive/notes/2026-10-20-prelim-findings-conf1.compare.txt"`. The check works only in the folder where the document was built, because the document records absolute paths.
 - Two audits: `docs/archive/notes/2026-10-21-audit-pre-promotion-conf1.md` and `docs/archive/notes/2026-10-22-audit-promotion-conf1.md`.
 - Phase J:
   - The validation gate passed for all three systems on all five official runs, so no row is missing.
@@ -127,7 +127,8 @@ The official full-size run took about 4.3 hours on a CPU. The sealed seed itself
 | `promoted/CONF-1/` | The promoted v3 result |
 | `promoted/phase-J/` | The promoted phase J result |
 | `runs/confirmatory/` | The official run, the GPU cross-check and the regeneration (outputs added to git on purpose) |
-| `docs/agent/` | Governance, decisions, defects, notes, audits |
+| `docs/agent/` | Governance, decisions, defects, and notes of current work |
+| [`docs/archive/`](docs/archive/README.md) | Closed notes, work records and old procedures, with plain-language guides |
 | `tools/` | Ledger, findings builder, run wrappers |
 | `tests/` | Unit, integration, slow and GPU tests |
 
