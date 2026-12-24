@@ -2,7 +2,7 @@
 
 The study design is docs/study/proposal_and_methods_v3.md (v3). The
 ablations follow sections 6 and 7 of the Phase I pre-registration draft,
-docs/agent/notes/2026-10-25-phase-i-preregistration-draft.md (the draft).
+docs/archive/notes/2026-10-25-phase-i-preregistration-draft.md (the draft).
 Each result is an estimate with a *reading*: the fixed words for an
 interval. It is not a pass or fail verdict.
 

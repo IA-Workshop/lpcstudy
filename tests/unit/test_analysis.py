@@ -40,9 +40,9 @@ Each test names an independent reference (a hand calculation, a closed
 form, scipy or scikit-learn, or a plain Python loop) and explains its
 tolerance. A test named ``test_regression_*`` only guards against a change
 in behavior. It is not evidence of correctness. Some measured margins come
-from simulation studies: docs/agent/records/work/WU-0002.4-5-h1.md, Job 1
+from simulation studies: docs/archive/records/work/WU-0002.4-5-h1.md, Job 1
 (H1a and H1d, "the H1 simulation study") and
-docs/agent/notes/2026-10-11-math-wu0002-6.md (H2a, "the mathematics note").
+docs/archive/notes/2026-10-11-math-wu0002-6.md (H2a, "the mathematics note").
 Cells and scores are small stubs, so the file runs in seconds on the CPU.
 """
 

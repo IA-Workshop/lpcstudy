@@ -21,7 +21,7 @@ bootstrap and verdict helpers) in docs/agent/records/decisions.md.
 the result in ``results["clip_sensitivity"]``. ``report`` prints it as the
 ``clip`` column. Read ``clip_sensitivity_block`` and ``_compute`` first.
 Each ``*_part`` function reads one verdict again. The derivations are in
-docs/agent/records/work/WU-0002.11e-clip-sensitivity.md.
+docs/archive/records/work/WU-0002.11e-clip-sensitivity.md.
 
 Terms
 -----

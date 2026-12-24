@@ -25,12 +25,12 @@ The sources of this guide are these files:
 
 - CONF-1: `promoted/CONF-1/report.md` (section 4 verdicts, section 5 estimates, section 10 limitations).
 - Phase J: `promoted/phase-J/report.md` and `promoted/phase-J/confirm/confirm.md`, with the records of each seed.
-- Figures: `promoted/CONF-1/report.figures/` and `docs/agent/notes/2026-10-28-phase-j-figures/`.
+- Figures: `promoted/CONF-1/report.figures/` and `docs/archive/notes/2026-10-28-phase-j-figures/`.
 
 The two parts use numbers in different ways:
 
 - Part 2 (CONF-1) gives words only. Its estimates and intervals are in section 5 of the CONF-1 report.
-- Part 3 (phase J) quotes the stored values of each seed. The script `docs/agent/notes/2026-10-29-phase-j-interpretation-guide.values.py` printed them from the promoted records.
+- Part 3 (phase J) quotes the stored values of each seed. The script `docs/archive/notes/2026-10-29-phase-j-interpretation-guide.values.py` printed them from the promoted records.
 - "Between a and b on every seed" means the lowest and the highest of the five stored values. Nothing is averaged across seeds.
 
 The two results answer different questions on different seeds. Their numbers are never set side by side or compared (section 9 of the phase J pre-registration), and phase J changes nothing in CONF-1. No number from a development seed appears in this guide. A *development seed* (DEV-n) is a registered random seed for exploration and tuning. A result on a development seed is never a hypothesis test.
@@ -344,7 +344,7 @@ The claims are in three tiers of the pre-registration. Tier 1 is the six horizon
 
 The sealed phase J runs also produced the v3 verdict words as a side output (section 5 of the phase J report). They are a **secondary description, not a test**: the settings are not the v3 settings (a larger test split, the GPU, no robustness sweep). They do not confirm, revise or replace CONF-1.
 
-### Phase J figures (`docs/agent/notes/2026-10-28-phase-j-figures/`)
+### Phase J figures (`docs/archive/notes/2026-10-28-phase-j-figures/`)
 
 | Figure | Shows |
 |---|---|
@@ -398,8 +398,8 @@ The two results ask related questions with different instruments. The table maps
 | `promoted/phase-J/` | The promoted phase J result: report, verdicts, the records of each seed (hashes in `promoted/phase-J.sha256`) |
 | `docs/study/proposal_and_methods_v3.md` | The v3 design that CONF-1 tested |
 | `docs/study/preregistration_phase_j.md`, `docs/study/preregistration_phase_j/claims.json` | The phase J pre-registration and its claims |
-| `docs/agent/notes/2026-10-28-phase-j-figures/` | The phase J presentation figures, made after the freeze from the promoted records |
-| `docs/agent/notes/2026-10-29-phase-j-interpretation-guide.md` | The longer phase J reading guide, with its values script and output |
+| `docs/archive/notes/2026-10-28-phase-j-figures/` | The phase J presentation figures, made after the freeze from the promoted records |
+| `docs/archive/notes/2026-10-29-phase-j-interpretation-guide.md` | The longer phase J reading guide, with its values script and output |
 | `docs/agent/governance/ledger.jsonl` | The hash-chained record of every decision (`python3 tools/ledger.py verify`) |
 
 ## Glossary of terms

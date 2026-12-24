@@ -13,7 +13,7 @@ the reading rows of each seed as ``tools/lpc_replicate.py`` does
 (``seed_rows``), and keeps only the rows that the claim table names. Then
 it applies the rule of the table (``claims["rule"]``). See DC-2 (seeds and
 combination rule) and DC-5 (validation-gate failure on a sealed seed) in
-docs/agent/notes/2026-10-27-phase-j-confirmatory-plan.md.
+docs/archive/notes/2026-10-27-phase-j-confirmatory-plan.md.
 
 * **Per row:** the row is *confirmed* if the reading implies its claim on
   at least ``claims["minimum"]`` (4) of the present seeds, and no two

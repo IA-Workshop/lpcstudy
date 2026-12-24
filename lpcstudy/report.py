@@ -1805,7 +1805,7 @@ CENSORED_LABEL_SHARE = 0.25
 """Censored fraction above which a horizon row is "censoring-affected" (1).
 
 See M-5 (horizon target censored at 8 LT) in
-docs/agent/notes/2026-10-25-preregistration-math-points.md.
+docs/archive/notes/2026-10-25-preregistration-math-points.md.
 """
 
 

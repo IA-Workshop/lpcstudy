@@ -223,7 +223,7 @@ def test_registry_holds_exactly_the_three_v3_systems() -> None:
 # Orbit guard
 #
 # Reference for the constants: the "Mathematics check" of
-# docs/agent/records/work/WU-0002.11c-orbit-guard.md (the *guard check*),
+# docs/archive/records/work/WU-0002.11c-orbit-guard.md (the *guard check*),
 # fixed by the applied mathematician before the code was written. Each
 # number below comes from there, or from a hand or exact-rational
 # computation in this file. None is read from the code under test.

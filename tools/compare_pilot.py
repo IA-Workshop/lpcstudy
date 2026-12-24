@@ -162,7 +162,7 @@ the owner, and nobody retunes it.
 What the tool does not check. A fixed section of the report lists these
 criteria for P1. P1 is the pilot run with redrawn states, and P0 is the
 pilot run at the base commit before that change. The criteria are in
-docs/agent/records/work/WU-0002.14-seeded-states.md. To check them, use
+docs/archive/records/work/WU-0002.14-seeded-states.md. To check them, use
 ``tools/leafdiff.py`` on the ``results.json`` files of P1 and P0.
 
 * R-a against P0: no exit 2 and no structure finding. The leaf set equals

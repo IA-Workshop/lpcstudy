@@ -4,7 +4,7 @@ Phase J asks which of the four local predictability conditions carry
 information. Experiment A drops one condition at a time, B measures the
 pairwise interactions, and D measures the value beyond simpler predictors.
 See sections A, B and D of
-docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
+docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
 
 The tool must give exit 64, before it writes anything, for:
 

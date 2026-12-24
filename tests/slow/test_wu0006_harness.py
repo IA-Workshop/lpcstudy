@@ -6,7 +6,7 @@ study by simulation. Their conclusions are only as good as the harness in
 counts. This file tests the harness itself. The coverage cases C1 to C9 are
 the case keys of the harness. The check labels (A1 to A5, L1 to L3, N1 to N3,
 H1 to H3, I) are the rows of "Acceptance criteria" in
-docs/agent/records/work/WU-0006-simstudies.md. The study design is
+docs/archive/records/work/WU-0006-simstudies.md. The study design is
 docs/study/proposal_and_methods_v3.md (v3).
 
 The switch ``ASSERT_ROADMAP_BOUNDS`` has two positions. *Option C* (False,

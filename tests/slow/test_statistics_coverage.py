@@ -14,7 +14,7 @@ autocorrelation. Case C1s is the mean at other autocorrelations. It calls
 ``tests/slow/wu0006_harness.py``, and the independent reference tables are
 in ``tests/slow/wu0006_reference.py``. The case names and the row names (A1,
 A2, A5) are those of the simulation plan,
-docs/agent/records/work/WU-0006-simstudies.md.
+docs/archive/records/work/WU-0006-simstudies.md.
 
 Slow tier: R = 1000 replications of 2000 resamples per (case, phi), run once on
 a pool of single-thread workers (about 15 s per run). The harness and the

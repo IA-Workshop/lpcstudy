@@ -3,8 +3,8 @@
 The library measures how much each local predictability condition (LPC)
 contributes to the allocation of the blend weight and to the horizon.
 The tests follow the acceptance list, items (a) to (g), of the phase J
-plan, docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md. The
-*math spec* docs/agent/notes/2026-10-26-phase-j-math-spec.md (sections M-1
+plan, docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md. The
+*math spec* docs/archive/notes/2026-10-26-phase-j-math-spec.md (sections M-1
 to M-8, and the rulings R1 to R3 of its addendum) amends that list:
 
 * (a) The kappa-form excess equals ``V(w) - V(w*)`` within 1e-12 relative,

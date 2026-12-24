@@ -27,8 +27,8 @@ against its own computation (the identity check I).
 
 The row names (A1 to A5, L1 to L3, N1 to N3, I) and the cases C1 to C9 are
 those of the acceptance table and the case table of the *simulation plan*,
-docs/agent/records/work/WU-0006-simstudies.md. The *review note*
-docs/agent/notes/2026-10-11-math-wu0006.md gives the integer bounds
+docs/archive/records/work/WU-0006-simstudies.md. The *review note*
+docs/archive/notes/2026-10-11-math-wu0006.md gives the integer bounds
 (section M1), the generators (section M3), the log-rank design (section
 M5) and the null delta-R^2 reference (addendum A9). Option C and Option K
 are the two choices of DEC-0018 (simulation studies: what is asserted) in

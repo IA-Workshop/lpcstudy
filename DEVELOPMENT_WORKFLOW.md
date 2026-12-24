@@ -73,4 +73,4 @@ The ledger (`docs/agent/governance/ledger.jsonl`) records freezes, seed commitme
 
 ## What this page replaces
 
-This page replaces the procedure of 2026-10-10 ([archive](docs/agent/archive/DEVELOPMENT_WORKFLOW-2026-12-22.md)). Section numbers such as "4.5" in older notes and code comments refer to that file. The governance files describe the same retired steps. [Their README](docs/agent/governance/README.md#what-applies-now) says which parts apply.
+This page replaces the procedure of 2026-10-10 ([archive](docs/archive/workflow/DEVELOPMENT_WORKFLOW-2026-12-22.md)). Section numbers such as "4.5" in older notes and code comments refer to that file. The governance files describe the same retired steps. [Their README](docs/agent/governance/README.md#what-applies-now) says which parts apply.

@@ -31,8 +31,8 @@ development seed ``DEV-n``. The recorded seed ids are ``config.seed_id``,
 ``meta/seed_id`` of each dump.
 
 The definitions come from the rehearsal plan,
-docs/agent/records/work/WU-0003-dev-rehearsal.md, and from sections M3 to
-M6 of the mathematics note, docs/agent/notes/2026-10-14-math-wu0003.md.
+docs/archive/records/work/WU-0003-dev-rehearsal.md, and from sections M3 to
+M6 of the mathematics note, docs/archive/notes/2026-10-14-math-wu0003.md.
 The *influence series* of a criterion has one number per test state, in
 time order: the first-order change of the statistic from that state.
 *CP* is the analog forecaster (context parroting). It copies the future
@@ -191,7 +191,7 @@ COVERAGE = {
 Each value is ``((phi = 0 at 95%, at 1 - 0.05/3), (phi = 0.3 at 95%, at
 1 - 0.05/3))`` (dimensionless). Here phi is the latent serial correlation
 of the simulation. The values are cases C3, C7, C8, C8, C4, C2, C5, C9 and
-C6 of the coverage study, docs/agent/notes/2026-10-11-math-wu0006.md.
+C6 of the coverage study, docs/archive/notes/2026-10-11-math-wu0006.md.
 """
 TOOL_SEED = 20261018
 """Default seed of the bootstrap and permutations of this tool.
@@ -314,7 +314,7 @@ HALL_SHEATHER = 1.96 ** (2.0 / 3.0) * (1.5 / (2.0 * math.pi)) ** (1.0 / 3.0)
 """Hall-Sheather bandwidth constant, 0.97157 (dimensionless).
 
 The bandwidth is ``h = HALL_SHEATHER n^(-1/3)``. See section 5 of the H1a
-influence note, docs/agent/notes/2026-10-14-math-wu0003-ma1.md.
+influence note, docs/archive/notes/2026-10-14-math-wu0003-ma1.md.
 """
 REFIT_TOLERANCE = 4e-5
 """Prior bound on the stopping noise of the production fit.
@@ -2208,7 +2208,7 @@ def check_fit(
 
 
 # H1a and H1c influence series. The H1a series is in the H1a influence
-# note, docs/agent/notes/2026-10-14-math-wu0003-ma1.md. The rehearsal plan,
+# note, docs/archive/notes/2026-10-14-math-wu0003-ma1.md. The rehearsal plan,
 # amendment 6 (items F1 and F2), states the readings.
 def production_model(
     log_n: np.ndarray, log_c2: float, exponent: float, log_f2: float

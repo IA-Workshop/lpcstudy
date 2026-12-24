@@ -11,10 +11,10 @@ test result was seen. Thus nobody can tune them to make a test pass. The
 harness module ``wu0006_harness.py`` and the test modules read these
 tables. Nothing here runs code. The case names (C1 to C9) and the row names
 are those of the simulation plan,
-docs/agent/records/work/WU-0006-simstudies.md.
+docs/archive/records/work/WU-0006-simstudies.md.
 
 A script copied the numbers from the review note
-``docs/agent/notes/2026-10-11-math-wu0006.md`` (2026-10-11). The reference
+``docs/archive/notes/2026-10-11-math-wu0006.md`` (2026-10-11). The reference
 simulations use an independent implementation and the scratch seed
 20261011, which is not a DEV or CONF seed.
 ``COVERAGE_REFERENCE[(case, phi)][level]`` is ``(coverage, SE of the reference,

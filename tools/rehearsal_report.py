@@ -10,10 +10,10 @@ length. The tool estimates the full-size value as ``hw_full = hw_run x f``,
 where ``f`` is the product of the factors below.
 
 This is the precision report of the rehearsal plan. See criterion C7
-(precision report) in docs/agent/records/work/WU-0003-dev-rehearsal.md. Plan
+(precision report) in docs/archive/records/work/WU-0003-dev-rehearsal.md. Plan
 amendments 2, 7 and 8 in that file fix the factors and readings. Their basis
 is section M3 (projection factors and the C7 bands) of
-docs/agent/notes/2026-10-14-math-wu0003.md. The report is a DEVELOPMENT
+docs/archive/notes/2026-10-14-math-wu0003.md. The report is a DEVELOPMENT
 report: it is conditional on one realization, it never reads the sealed seed,
 and it is not a hypothesis test. It informs the sample-size decision of the
 owner.
@@ -51,7 +51,7 @@ The factors are:
   The pre-registered range ``[sqrt(E_run/E_full), 1]`` governs
   (``KAPPA_POLICY = "range"``). A point estimate of kappa_E from the dump is
   biased, so the report prints it as information only, and it never enters a
-  projection. See docs/agent/notes/2026-10-14-math-wu0003-3a-kappa.md. Rows
+  projection. See docs/archive/notes/2026-10-14-math-wu0003-3a-kappa.md. Rows
   that the range governs count as computed rows for the exit code. The tool
   first checks the dump against the results leaf that it belongs to. If the
   dump fails, the tool does not use it at all (MISMATCH, exit 1).
@@ -138,7 +138,7 @@ B_FACTOR = {"primary": 1.014, "secondary": 1.007}
 """Ratio E hw(B = 2000) / E hw(B = 500) at 1 - 0.05/3 and at 95%.
 
 The values come from ``m3_bfactor.log`` of section M3 (projection factors
-and the C7 bands) of docs/agent/notes/2026-10-14-math-wu0003.md
+and the C7 bands) of docs/archive/notes/2026-10-14-math-wu0003.md
 (dimensionless).
 """
 # The one measured pair of bootstrap resample counts, run then full.
@@ -152,7 +152,7 @@ QN_TRAIN = {"logit": 0.61, "indicator": 0.74, "log_horizon": 0.61}
 """Lower end of the Q-N training-size range for each kind (dimensionless).
 
 The ratios come from synthetic half-widths: 0.0155/0.0255 and 0.0251/0.0341
-(section M3 of docs/agent/notes/2026-10-14-math-wu0003.md). The upper end of
+(section M3 of docs/archive/notes/2026-10-14-math-wu0003.md). The upper end of
 the range is 1.
 """
 # The one measured pair of Q-N training sizes, run then full (states).
@@ -160,7 +160,7 @@ QN_TRAIN_FROM, QN_TRAIN_TO = 900, 3000
 FALSE_TRIGGER_SD = {"default": (0.115, 0.08), "H3c": (0.18, 0.13)}
 """Standard deviation of log hw at the run size and at full size, per part.
 
-The values come from section M3 of docs/agent/notes/2026-10-14-math-wu0003.md
+The values come from section M3 of docs/archive/notes/2026-10-14-math-wu0003.md
 (dimensionless).
 """
 BLOCK = 5
@@ -191,7 +191,7 @@ KAPPA_POLICY = "range"
 
 The value "range" selects the pre-registered range
 ``[sqrt(E_run/E_full), 1]``. See
-docs/agent/notes/2026-10-14-math-wu0003-3a-kappa.md. The point estimate is
+docs/archive/notes/2026-10-14-math-wu0003-3a-kappa.md. The point estimate is
 information only.
 An alternative, a half-split estimator from a dump with
 ``core/cp_err_href`` and ``core/plp_err_href``, would replace this constant.
@@ -938,7 +938,7 @@ PREDICTIONS = {
 """Hold the pre-registered predictions from the pilot runs P0 and P1.
 
 Each entry maps a criterion prefix to its text and its ratio range. See plan
-amendment 2 in docs/agent/records/work/WU-0003-dev-rehearsal.md.
+amendment 2 in docs/archive/records/work/WU-0003-dev-rehearsal.md.
 """
 
 
@@ -1367,7 +1367,7 @@ def project_row(
         note = f"kappa_E range [{r_lo:.3f}, {r_hi:.3f}] (FALLBACK)"
         # "(R2)" in the notes names review finding R2 (kappa_E under
         # draw-level weight-error dependence) in
-        # docs/agent/notes/2026-10-14-math-wu0003-3a-kappa.md.
+        # docs/archive/notes/2026-10-14-math-wu0003-3a-kappa.md.
         if view is not None:
             # attempt() records a failure with its reason (exit 2), and the
             # range is used.

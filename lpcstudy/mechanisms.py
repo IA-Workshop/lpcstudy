@@ -1,10 +1,10 @@
 """Describe three mechanisms behind the hypothesis results (experiment E).
 
 This is experiment E of phase J, "mechanisms and cross-system differences".
-See docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md, section
+See docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md, section
 4.E. The design of the study is docs/study/proposal_and_methods_v3.md (v3).
 The mathematics specification
-docs/agent/notes/2026-10-26-phase-j-math-spec.md takes precedence. It sets
+docs/archive/notes/2026-10-26-phase-j-math-spec.md takes precedence. It sets
 the reference horizon ``H_0 = H_ref = 1`` Lyapunov time (30 steps). It also
 keeps only the horizons where both root-mean-square (RMS) errors are at most
 ``0.5 sigma_x``, as in part (i) of H2a.

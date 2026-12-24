@@ -647,7 +647,7 @@ LM_DEVELOPMENT_NOTE = (
 # the QoI in class N (iterative change below 10% of the half-width). All
 # three are quoted as text and never computed here. The factors and sizes
 # come from the full-size projection in
-# ``docs/agent/records/work/WU-0005.6-lm-doubling.md``. The counts come from
+# ``docs/archive/records/work/WU-0005.6-lm-doubling.md``. The counts come from
 # the table in section 3 of ``docs/study/lm_doubling_dev0_report_v3.md``.
 LM_PROJECTION = {
     "H2a(i)": ("1.41", "500 → 1000 test states", "class N in 0 of 3 parts"),
@@ -940,7 +940,7 @@ def oracle_range_bound(v4_half_width: float, horizons: int = 3) -> float:
     If more than half of the eligible states have exact separation, the
     median of the noisy ranges is near an upper quantile of the noise-only
     range. That quantile is above its mean. A synthetic case reaches 1.38 F1
-    (``docs/agent/notes/2026-10-14-math-wu0003.md``, section M5). See
+    (``docs/archive/notes/2026-10-14-math-wu0003.md``, section M5). See
     DEC-0024 addendum A3 (F1 is an indicative value) in
     docs/agent/records/decisions.md.
 

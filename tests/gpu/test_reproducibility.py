@@ -398,8 +398,8 @@ def test_smoke_twice_on_gpu_is_bitwise_reproducible(
     context, device type, host, code, seed and environment, it is tier T0,
     bitwise. See DEC-0028 (reproducibility tolerance declaration) in
     docs/agent/records/decisions.md. The draft is section 1 of
-    ``docs/agent/notes/2026-10-18-owner-decision-drafts.md``. The measured fact
-    behind it is two DEV-1 pilot runs on the GPU of this host, with 20,533 of
+    ``docs/archive/notes/2026-10-18-owner-decision-drafts.md``. The measured
+    fact behind it is two DEV-1 pilot runs on the GPU of this host, with 20,533 of
     20,533 leaves equal. The tolerance was fixed before this test ran and is
     not loosened on failure. A difference is a nondeterminism finding, to be
     recorded as a defect, not a reason to widen it. No Monte Carlo error

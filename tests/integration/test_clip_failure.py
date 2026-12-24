@@ -4,7 +4,7 @@ The study clips each forecast error at 10 sigma_x. The clip-sensitivity
 block asks how much the conclusions depend on that clip. By an owner
 decision, the block only reports, and it never changes a verdict. So if it
 breaks, the run must record and show the failure, and then continue. See
-the plan in docs/agent/records/work/WU-0002.11e-clip-sensitivity.md.
+the plan in docs/archive/records/work/WU-0002.11e-clip-sensitivity.md.
 
 The test compares two smoke runs (the small version of the study) on the
 development seed DEV-0, each in a fresh Python process. One is the normal run
