@@ -1,8 +1,9 @@
-"""Test the error law of methods version 4 on development seeds.
+"""Test the error law of methods version 4.
 
 Usage::
 
     python3 tools/error_law.py --device gpu --seeds DEV-0 --out runs/dev/law
+    python3 tools/error_law.py --device gpu --repeat 2 --out runs/dev/repeat
     python3 tools/error_law.py --states 200 --draws 20 --pairs 5000 --out DIR
 
 ``lpcstudy/error_law.py`` describes the law and the hypotheses G1 to G6. The
@@ -10,15 +11,23 @@ defaults are the size of the planned study. The tool uses the forecasters of
 the study in float64, and writes ``law.json`` and the arrays for each state
 (``<system>_<seed>.npz``).
 
-Version 4 is a draft. The tool accepts development seeds only, and its numbers
-are never study results. It refuses the systems that are kept for the sealed
-run.
+A development run accepts development seeds only, and its numbers are never
+study results. It refuses the systems that are kept for the sealed run.
+
+Sealed runs (owner only)
+------------------------
+``tools/run_sealed_v4.sh`` starts them. ``--sealed CONF-n`` runs one sealed
+seed on all five systems at the planned size, and accepts no other setting.
+It needs a clean commit, and takes the seed and its salt from the environment,
+as ``lpcstudy.seeds.confirmatory_seed`` describes. ``--combine DIR`` reads
+the runs ``DIR/CONF-n`` and gives the verdict of each system over the seeds.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from dataclasses import replace
@@ -28,8 +37,10 @@ import numpy as np
 
 from screen import (
     EXIT_BUSY,
+    count_differences,
     development_seed,
     refuse_unscreened,
+    repeat_tool,
     set_environment,
     take_lock,
 )
@@ -37,19 +48,75 @@ from screen import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
+DEVELOPMENT_SYSTEMS = ("lorenz63", "rossler", "chua")
+# The two systems of ``systems.UNSCREENED_SYSTEMS`` come last. A test compares.
+SEALED_SYSTEMS = (*DEVELOPMENT_SYSTEMS, "lorenz84", "thomas")
+SEALED_IDS = tuple(f"CONF-{n}" for n in range(10, 15))
+PLANNED_SIZE = {"states": 1000, "draws": 200, "pairs": 100_000}
+
+
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     """Read the command line."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--device", choices=("cpu", "gpu"), default="cpu")
-    parser.add_argument(
-        "--systems", nargs="+", default=["lorenz63", "rossler", "chua"]
-    )
-    parser.add_argument("--seeds", nargs="+", default=["DEV-0"])
-    parser.add_argument("--states", type=int, default=1000)
-    parser.add_argument("--draws", type=int, default=200)
-    parser.add_argument("--pairs", type=int, default=100_000)
-    return parser.parse_args(argv)
+    parser.add_argument("--systems", nargs="+")
+    parser.add_argument("--seeds", nargs="+")
+    for name in PLANNED_SIZE:
+        parser.add_argument(f"--{name}", type=int)
+    parser.add_argument("--repeat", type=int, metavar="N")
+    parser.add_argument("--sealed", choices=SEALED_IDS, metavar="CONF-n")
+    parser.add_argument("--combine", type=Path, metavar="DIR")
+    args = parser.parse_args(argv)
+    chosen = [
+        name
+        for name in ("systems", "seeds", *PLANNED_SIZE, "repeat")
+        if getattr(args, name) is not None
+    ]
+    if args.combine is not None:
+        if chosen or args.sealed or args.out:
+            parser.error("--combine accepts no other option")
+        return args
+    if args.out is None:
+        parser.error("--out is required")
+    if args.sealed and chosen:
+        parser.error(f"--sealed does not accept {chosen}: the plan sets them")
+    if args.repeat is not None and args.repeat < 2:
+        parser.error("--repeat needs at least 2 runs")
+    if args.sealed:
+        args.systems, args.seeds = list(SEALED_SYSTEMS), [args.sealed]
+    args.systems = args.systems or list(DEVELOPMENT_SYSTEMS)
+    args.seeds = args.seeds or ["DEV-0"]
+    for name, size in PLANNED_SIZE.items():
+        if getattr(args, name) is None:
+            setattr(args, name, size)
+    return args
+
+
+def choose_seeds(args: argparse.Namespace) -> tuple[dict[str, int], str | None]:
+    """Return the seed values and, for a sealed run, the checked commit.
+
+    The checks of a sealed run are those of ``python -m lpcstudy``: a clean
+    tree before the seed is read, the ledger commitment of the seed, and the
+    same clean tree after that.
+
+    Raises
+    ------
+    SeedRefusal
+        If a check fails, or if the output folder of a sealed run exists.
+    """
+    from lpcstudy import provenance, seeds
+    from lpcstudy.__main__ import check_tree_unchanged, choose_clean_tree
+
+    if not args.sealed:
+        refuse_unscreened(args.systems)
+        return {name: development_seed(name) for name in args.seeds}, None
+    if args.out.exists():
+        raise seeds.SeedRefusal(f"{args.out} exists; it is never overwritten")
+    commit = choose_clean_tree(argparse.Namespace(confirmatory=True))
+    seed = seeds.confirmatory_seed(os.environ, seeds.LEDGER_PATH, args.sealed)
+    check_tree_unchanged(commit, *provenance.git_state(provenance.ROOT)[:2])
+    return {args.sealed: seed}, commit
 
 
 def run_seeds(args: argparse.Namespace) -> dict:
@@ -57,12 +124,11 @@ def run_seeds(args: argparse.Namespace) -> dict:
     import jax
 
     from lpcstudy.config import FULL
-    from lpcstudy.error_law import CRITERIA, combine_seeds, run_law
+    from lpcstudy.error_law import run_law
     from lpcstudy.pipeline import Study
     from lpcstudy.seeds import with_seed
 
-    refuse_unscreened(args.systems)
-    seeds = {name: development_seed(name) for name in args.seeds}
+    seeds, commit = choose_seeds(args)
     window = FULL.steps_per_lyapunov
     base = replace(
         FULL,
@@ -92,7 +158,30 @@ def run_seeds(args: argparse.Namespace) -> dict:
             np.savez(args.out / f"{system}_{seed_id}.npz", **arrays)
             results.append(scores)
             print_scores(scores)
-    combined = {
+    kind = "development run of a draft method, not a study result"
+    if args.sealed:
+        kind = "sealed run of methods version 4"
+    report = {
+        "kind": kind,
+        "commit": commit,
+        "device": str(jax.devices()[0].device_kind),
+        "jax": jax.__version__,
+        "states": args.states,
+        "draws": args.draws,
+        "pairs": args.pairs,
+        "window": window,
+        "results": results,
+        "combined": combine_results(results, args.systems, window),
+    }
+    (args.out / "law.json").write_text(json.dumps(report, indent=1))
+    return report
+
+
+def combine_results(results: list[dict], systems: list[str], window: int):
+    """Return the verdict of each system and hypothesis over the seeds."""
+    from lpcstudy.error_law import CRITERIA, combine_seeds
+
+    return {
         system: {
             name: combine_seeds(
                 r["horizons"][str(window)]["hypotheses"][name]["verdict"]
@@ -101,20 +190,69 @@ def run_seeds(args: argparse.Namespace) -> dict:
             )
             for name in CRITERIA
         }
-        for system in args.systems
+        for system in systems
     }
-    report = {
-        "kind": "development run of a draft method, not a study result",
-        "device": str(jax.devices()[0].device_kind),
-        "jax": jax.__version__,
-        "states": args.states,
-        "draws": args.draws,
-        "pairs": args.pairs,
-        "results": results,
-        "combined": combined,
+
+
+def combine_sealed(folder: Path) -> dict:
+    """Combine the sealed runs in a folder and write ``combined.json``.
+
+    A seed without a finished run is listed as missing. It counts as a seed
+    that did not pass and did not fail. If the second run of a seed
+    (``CONF-n-regen``) is there, the function counts the values that differ.
+
+    Raises
+    ------
+    ValueError
+        If a report is not from the sealed run of its folder, or if the runs
+        differ in commit, device, version or size.
+    """
+    reports, repeats = {}, {}
+    for seed_id in SEALED_IDS:
+        path = folder / seed_id / "law.json"
+        if not path.exists():
+            continue
+        report = json.loads(path.read_text())
+        found = {(r["seed_id"], r["system"]) for r in report["results"]}
+        if report["commit"] is None or found != {
+            (seed_id, system) for system in SEALED_SYSTEMS
+        }:
+            raise ValueError(f"{path} is not the sealed run of {seed_id}")
+        reports[seed_id] = report
+        second = folder / f"{seed_id}-regen"
+        if (second / "law.json").exists():
+            total, differing, largest = count_differences(path.parent, second)
+            repeats[seed_id] = {
+                "values": total,
+                "differing": differing,
+                "largest_relative": largest,
+            }
+    if not reports:
+        raise ValueError(f"{folder} holds no finished sealed run")
+    shared = ("kind", "commit", "device", "jax", *PLANNED_SIZE, "window")
+    settings = [{k: r[k] for k in shared} for r in reports.values()]
+    if any(s != settings[0] for s in settings):
+        raise ValueError("the sealed runs differ in commit, device or size")
+    results = [r for report in reports.values() for r in report["results"]]
+    combined = settings[0] | {
+        "seeds": list(reports),
+        "missing": [name for name in SEALED_IDS if name not in reports],
+        "repeats": repeats,
+        "combined": combine_results(
+            results, list(SEALED_SYSTEMS), settings[0]["window"]
+        ),
     }
-    (args.out / "law.json").write_text(json.dumps(report, indent=1))
-    return report
+    (folder / "combined.json").write_text(json.dumps(combined, indent=1))
+    for system, verdicts in combined["combined"].items():
+        words = " ".join(f"{k}={v}" for k, v in verdicts.items())
+        print(f"{system}: {words}")
+    print(f"missing seeds: {combined['missing']}")
+    for seed_id, count in repeats.items():
+        print(
+            f"{seed_id}: {count['differing']} of {count['values']} values "
+            "differ between the two runs"
+        )
+    return combined
 
 
 def print_scores(scores: dict) -> None:
@@ -150,13 +288,22 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(ROOT))
     from lpcstudy.seeds import SeedRefusal
 
+    if args.combine is not None:
+        combine_sealed(args.combine)
+        return 0
     lock = None
-    if args.device == "gpu":
+    if args.device == "gpu" and "LPC_SCREEN_CHILD" not in os.environ:
         lock = take_lock()
         if lock is None:
             print("the GPU is busy: another run holds the lock")
             return EXIT_BUSY
     try:
+        if args.repeat:
+            options = ["--device", args.device, "--systems", *args.systems]
+            options += ["--seeds", *args.seeds]
+            for name in PLANNED_SIZE:
+                options += [f"--{name}", str(getattr(args, name))]
+            return repeat_tool(Path(__file__), options, args.out, args.repeat)
         run_seeds(args)
     except SeedRefusal as refusal:
         print(f"refused: {refusal}")

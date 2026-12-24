@@ -337,27 +337,50 @@ def count_differences(first: Path, other: Path) -> tuple[int, int, float]:
 
 def run_repeats(args: argparse.Namespace) -> int:
     """Run the screen in new processes and compare each with the first."""
+    options = ["--network", "--device", args.device]
+    options += ["--systems", *args.systems, "--seeds", *args.seeds]
+    for name in (
+        "study",
+        "wrong",
+        "precision",
+        "noise",
+        "states",
+        "draws",
+        "library",
+        "xla",
+    ):
+        options += [f"--{name}", str(getattr(args, name))]
+    return repeat_tool(Path(__file__), options, args.out, args.repeat)
+
+
+def repeat_tool(tool: Path, options: list[str], out: Path, repeat: int) -> int:
+    """Run a tool in new processes and compare each run with the first.
+
+    Parameters
+    ----------
+    tool : Path
+        The tool. It writes its arrays to the folder that ``--out`` names.
+    options : list[str]
+        The other options of the tool.
+    out : Path
+        The folder for the runs ``run1`` to ``run<repeat>``.
+    repeat : int
+        The number of runs.
+
+    Returns
+    -------
+    int
+        0 if each value is the same bit for bit, or else 1.
+    """
     environment = dict(os.environ)
     environment.pop("JAX_COMPILATION_CACHE_DIR", None)
-    folders = [args.out / f"run{k}" for k in range(1, args.repeat + 1)]
+    # The parent holds the GPU lock for all its children.
+    environment["LPC_SCREEN_CHILD"] = "1"
+    folders = [out / f"run{k}" for k in range(1, repeat + 1)]
     for folder in folders:
-        command = [sys.executable, str(Path(__file__).resolve()), "--network"]
-        command += ["--out", str(folder), "--device", args.device]
-        command += ["--systems", *args.systems, "--seeds", *args.seeds]
-        for name in (
-            "study",
-            "wrong",
-            "precision",
-            "noise",
-            "states",
-            "draws",
-            "library",
-            "xla",
-        ):
-            command += [f"--{name}", str(getattr(args, name))]
+        command = [sys.executable, str(tool.resolve()), *options]
+        command += ["--out", str(folder)]
         start = time.perf_counter()
-        # The parent holds the GPU lock for all its children.
-        environment["LPC_SCREEN_CHILD"] = "1"
         subprocess.run(
             command, env=environment, check=True, stdout=subprocess.DEVNULL
         )

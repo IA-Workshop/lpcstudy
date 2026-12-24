@@ -57,3 +57,20 @@ def test_held_out_seed_is_refused(tmp_path) -> None:
     """A seed that RQ5 holds out is refused with code 2."""
     done = run_tool("error_law.py", "--seeds", "DEV-10", "--out", str(tmp_path))
     assert done.returncode == 2
+
+
+def test_repeat_compares_two_runs(tmp_path) -> None:
+    """``--repeat`` makes two runs, which agree bit for bit on the CPU."""
+    done = run_tool(
+        "error_law.py",
+        *SMALL,
+        "--systems",
+        "rossler",
+        "--repeat",
+        "2",
+        "--out",
+        str(tmp_path),
+    )
+    assert done.returncode == 0, done.stderr
+    assert "REPEATABLE" in done.stdout
+    assert (tmp_path / "run2" / "rossler_DEV-0.npz").exists()
