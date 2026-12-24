@@ -546,6 +546,7 @@ def build_context(
     est_idx = history + stride * np.arange(config.estimator_pairs)
 
     def observe(states: np.ndarray) -> np.ndarray:
+        """Return the standardized observable of ``states``."""
         return (
             states[:, spec.observed_index] - units.obs_mean
         ) / units.obs_scale

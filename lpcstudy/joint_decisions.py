@@ -1443,6 +1443,7 @@ def _reproduction_checks(inputs: JointInputs, one: StageOne) -> dict:
     horizons = [str(int(h)) for h in inputs.data.horizons]
 
     def score(name: str, kind: str, c: int, realized: bool) -> cb.AllocScore:
+        """Score one allocation of stage 1 at this horizon."""
         pred = one.results[(name, kind, c, "full")].pred
         return _horizon_score(inputs, pred, c, realized)
 
@@ -1595,6 +1596,7 @@ def _reverse_row(
     shape = (len(te.u), data.n_draws if realized else 1)
 
     def score(pred: np.ndarray) -> cb.AllocScore:
+        """Score the allocation ``pred`` at this horizon."""
         return _horizon_score(inputs, pred, c, realized)
 
     const = score(np.full(shape, cb.kappa_baseline(tr.kappa, tr.u)))

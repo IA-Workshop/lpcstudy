@@ -381,6 +381,7 @@ def h3b_importances(
     others = np.array([j for j in range(n_coords) if j != lam])
 
     def importances(idx: np.ndarray) -> np.ndarray:
+        """Return the importances of the two trees fit on ``idx``."""
         return _tree_importances(
             con_profile, w_target, curvature_ref, t_target, idx, config
         )

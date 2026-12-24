@@ -2202,6 +2202,7 @@ def _allocation_scores(
     shape = (len(test.u), 1 if kind == "oracle" else data.n_draws)
 
     def score(pred: np.ndarray) -> AllocScore:
+        """Score the weights ``pred`` on the test states."""
         return score_allocation(pred, test, moments, errors)
 
     scores = {"none": score(np.full(shape, constants["kappa"]))}
@@ -2583,6 +2584,7 @@ def _concordance_rows(
     count_matrix = _count_matrix(index, len(test.y))
 
     def resampled_total(pairs: np.ndarray) -> np.ndarray:
+        """Return the pair total of each bootstrap resample."""
         return np.einsum(
             "bi,ij,bj->b", count_matrix, pairs, count_matrix, optimize=True
         )
@@ -2590,6 +2592,7 @@ def _concordance_rows(
     totals = resampled_total(comparable.astype(float))
 
     def c_row(score: np.ndarray) -> dict:
+        """Return Harrell's C of a score, with its bootstrap interval."""
         k = concordance_matrix(score) * comparable
         point = (
             float(k.sum() / comparable.sum())

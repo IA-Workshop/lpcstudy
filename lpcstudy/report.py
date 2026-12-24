@@ -388,6 +388,7 @@ def _qn_numbers(r: dict) -> str:
     """Format the noise-redundancy gains."""
 
     def block(profile: str, target: str) -> str:
+        """Return the reading and delta R^2 of one target."""
         d = r[profile][target]
         interval = f"[{_fmt(d['ci'][0], 2)}, {_fmt(d['ci'][1], 2)}]"
         delta = f"dR2 {_fmt(d['delta_r2'], 2)} {interval}"
@@ -441,6 +442,7 @@ def _h2c_numbers(r: dict) -> str:
     best = f"A4_minus_{r['best_single']}"
 
     def part(p: dict) -> str:
+        """Return the mean, interval, gain and verdict of a part."""
         return (
             f"{_fmt(p['mean'], 3)} {_interval(p['ci'])} "
             f"({_fmt(100 * p['relative'], 3)}%) {_verdict_text(p)}"
