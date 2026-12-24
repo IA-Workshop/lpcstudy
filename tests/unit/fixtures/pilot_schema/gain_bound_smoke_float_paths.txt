@@ -1,0 +1,14 @@
+# DEVELOPMENT (DEV-0): paths only, no values. The float leaves that the envelope
+# gain bound, the P1(d') check and the largest-library change add to a smoke run.
+# columns: shape TAB chain tag before (empty: not tagged there)
+# source smoke/results.json: sha256 a8e1ad418e1838fb8bb4c6788ff01a1e6bc4ee958c86d9958f1585c1ca3c7299
+systems/<sys>/H2b/library_change_largest/0.01/mean/change	
+systems/<sys>/H2b/library_change_largest/0.01/mean/ci/[]	
+systems/<sys>/H2b/library_change_largest/0.01/mean/level	
+systems/<sys>/H2b/library_change_largest/0.01/median/change	
+systems/<sys>/H2b/library_change_largest/0.01/median/ci/[]	
+systems/<sys>/H2b/library_change_largest/0.01/median/level	
+systems/<sys>/gain_bound/envelope/fraction_within_bound	
+systems/<sys>/gain_bound/p1_subset/fraction_within_bound	
+systems/<sys>/verification/P1d_prime/bound_steps/median	
+systems/<sys>/verification/P1d_prime/gain_steps/median	

@@ -475,9 +475,10 @@ class ErrorPredictor:
     that predicts its own loss. They blend the ML and physics forecasts with
     a ramp on that predicted error. The adaptation here predicts the log
     squared error ``log e^2`` of CP and of PLP from the raw delay vector. It
-    combines them by inverse expected squared error,
-    ``w = e_P^2 / (e_C^2 + e_P^2)``. This is Bates-Granger weighting with
-    learned error variances that change with the state.
+    combines them by inverse error, ``w = e_P^2 / (e_C^2 + e_P^2)``. This is
+    Bates-Granger weighting with learned errors that change with the state.
+    The network fits the mean of ``log e^2``. Thus each ``e^2`` in ``w`` is a
+    geometric mean of the squared error, not the expected squared error.
 
     ``weights`` clips the log ratio of the two predicted errors to ``+-50``
     before ``exp``. This overflow guard changes the weight by less than

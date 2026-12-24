@@ -64,9 +64,10 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import r2_score
 from sklearn.tree import DecisionTreeRegressor
 
+from lpcstudy import gain_bound
 from lpcstudy.allocation import RegimeMap, state_horizon_target
 from lpcstudy.criteria import PRIMARY_LEVEL, PROFILE_NAMES, _boot
-from lpcstudy.gain_bound import gain_horizon_bound
+from lpcstudy.gain_bound import gain_horizon_bound, p1d_prime_check
 from lpcstudy.h1 import (
     _fit_seed_law,
     _median_fit_stats,
@@ -2630,6 +2631,50 @@ def test_h2b_curves_and_the_reported_change_at_two_percent() -> None:
     )
 
 
+def test_h2b_reports_the_change_between_the_two_largest_libraries() -> None:
+    """``library_change_largest`` is the paired change of the last two sizes.
+
+    Reference: ``block_bootstrap`` on the table's own column difference (last
+    minus second to last), with ``np.mean`` and ``np.median`` and a fresh
+    ``make_rng(seed, system, "h2b-library-largest", "0.01")`` for each. The
+    production statistic is the same reduction of the same array, so the
+    comparison is exact. A sweep with one size at the noise level has no
+    change: both entries are None and the reason names the level.
+    """
+    noise_cells = {
+        0.01: _stub_cell(TABLE[:, 2]),
+        0.02: _stub_cell(np.minimum(TABLE[:, 2] + 0.125, 1.0)),
+    }
+    cells = _library_cells(TABLE, (0.01,))
+    entry = h2b_knob_response(noise_cells, cells, CONFIG)[
+        "library_change_largest"
+    ]
+    assert set(entry) == {"0.01"}
+    entry = entry["0.01"]
+    assert entry["n_lib"] == list(LIB_SIZES[-2:])
+    assert entry["role"] == "reported" and entry["unavailable_reason"] is None
+    diff = TABLE[:, -1] - TABLE[:, -2]
+    for name, center in (("mean", np.mean), ("median", np.median)):
+        reference = block_bootstrap(
+            lambda idx, center=center: float(center(diff[idx])),
+            6,
+            200,
+            5,
+            make_rng(CONFIG.seed, SYSTEM, "h2b-library-largest", "0.01"),
+            0.95,
+        )
+        assert entry[name]["change"] == reference[0] == float(center(diff))
+        assert entry[name]["ci"] == [reference[1], reference[2]]
+        assert entry[name]["level"] == 0.95 and "pass" not in entry[name]
+
+    single = {(0.01, LIB_SIZES[0]): cells[(0.01, LIB_SIZES[0])]}
+    entry = h2b_knob_response(noise_cells, single, CONFIG)[
+        "library_change_largest"
+    ]["0.01"]
+    assert entry["mean"] is None and entry["median"] is None
+    assert "rho=0.01" in entry["unavailable_reason"]
+
+
 def _h2e_cells(
     low: np.ndarray, high: np.ndarray, rhos=(0.01, 0.02), cp_low=None
 ) -> dict:
@@ -4707,6 +4752,8 @@ def test_gain_bound_has_no_bar_and_reports_each_screen() -> None:
         "n_screened_out",
         "median_gain_lyapunov",
         "max_gain_lyapunov",
+        "envelope",
+        "p1_subset",
     }
     assert "pass" not in out and "threshold" not in out
     assert out["n_states"] == 3 and out["n_total_states"] == 7
@@ -4718,6 +4765,212 @@ def test_gain_bound_has_no_bar_and_reports_each_screen() -> None:
     assert out["fraction_within_bound"] == pytest.approx(2.0 / 3.0, abs=1e-12)
     assert out["median_gain_lyapunov"] == pytest.approx(5.0 / 30.0, abs=1e-12)
     assert out["max_gain_lyapunov"] == pytest.approx(10.0 / 30.0, abs=1e-12)
+
+
+def test_gain_bound_p1_subset_needs_raw_cross_at_every_horizon() -> None:
+    """The P1 subset drops a state whose raw cross moment dips below 0 once.
+
+    Reference: hand-built moments, with the counts written out. Eight states
+    have growth 0.05 (bound ``ln 2 / 0.1 = 6.93`` steps, 7.93 with the +1 step
+    tolerance) and both forecasters cross the tolerance at step 4 (energy 0.05
+    > 0.04 = theta^2) with cross moment 0, so ``V = E_C E_P / (E_C + E_P)``
+    crosses at the step where the energies reach 0.09. States 0 to 2 gain 5
+    steps (within), states 3 to 7 gain 10 (outside). Both
+    forecasters have equal energies, so the envelope is each of them, and the
+    envelope fraction is 3/8 exactly.
+
+    State 8 gains 5 steps, but its raw cross moment is -0.001 at step 2 alone,
+    before the crossing at step 4. The centered covariance at the crossing is
+    0, so the v1 screen keeps the state and the P1 subset does not: 4/9 on the
+    v1 screen and on the envelope states, 3/8 on the subset, one state counted
+    as negative. State 9 has mean errors 0.1 and raw cross 0.005 at every
+    step: its centered covariance is -0.005, so the v1 screen drops it. With a
+    gain within the bound it enters the envelope states (5/10) and the subset
+    (4/9). The fractions are ratios of small integers, compared exactly.
+    """
+    h_max = 20
+    horizons = np.arange(1, h_max + 1)
+    n_states = 10
+    second = np.array([9, 9, 9, 14, 14, 14, 14, 14, 9, 7])
+    energy = np.full((n_states, h_max), 0.01)
+    energy[:, 3:] = 0.05
+    for i, step in enumerate(second):
+        energy[i, step - 1 :] = 0.09
+    cross = np.zeros_like(energy)
+    cross[8, 1] = -0.001
+    cross[9] = 0.005
+    mean = np.zeros_like(energy)
+    mean[9] = 0.1
+
+    def result(keep: slice) -> dict:
+        """Return the gain bound of the states in ``keep``."""
+        moments = EnsembleMoments(
+            horizons=horizons,
+            mean_cp=mean[keep],
+            mean_plp=mean[keep],
+            sq_cp=energy[keep],
+            sq_plp=energy[keep],
+            cross=cross[keep],
+            analog_seed=np.ones(n_states)[keep],
+            est_seed=np.ones(n_states)[keep],
+            noise_sens=np.zeros(n_states)[keep],
+        )
+        cell = Cell(
+            system="lorenz63",
+            noise=0.0,
+            library_size=0,
+            label="stub",
+            setup=None,
+            splits={"test": SplitData(moments, None)},
+            oracles={
+                "test": SimpleNamespace(growth=np.full(n_states, 0.05)[keep])
+            },
+            horizons=horizons,
+        )
+        return gain_horizon_bound(cell, CONFIG)
+
+    eight = result(slice(0, 8))
+    screens = {"growth_nonpositive": 0, "censored_envelope": 0}
+    assert eight["envelope"] == {
+        "fraction_within_bound": 3 / 8,
+        "n_states": 8,
+        "n_screened_out": screens,
+    }
+    assert eight["p1_subset"] == {
+        "fraction_within_bound": 3 / 8,
+        "n_states": 8,
+        "n_raw_cross_negative": 0,
+    }
+    nine = result(slice(0, 9))
+    assert nine["n_states"] == 9 and nine["fraction_within_bound"] == 4 / 9
+    assert nine["n_screened_out"]["negative_covariance"] == 0
+    assert nine["p1_subset"] == {
+        "fraction_within_bound": 3 / 8,
+        "n_states": 8,
+        "n_raw_cross_negative": 1,
+    }
+    ten = result(slice(0, 10))
+    assert ten["n_states"] == 9
+    assert ten["n_screened_out"]["negative_covariance"] == 1
+    assert ten["envelope"] == {
+        "fraction_within_bound": 5 / 10,
+        "n_states": 10,
+        "n_screened_out": screens,
+    }
+    assert ten["p1_subset"] == {
+        "fraction_within_bound": 4 / 9,
+        "n_states": 9,
+        "n_raw_cross_negative": 1,
+    }
+
+
+def _gain_cell(
+    sq_cp: np.ndarray, sq_plp: np.ndarray, cross: np.ndarray, mean: np.ndarray
+) -> Cell:
+    """Return a stub core cell with noise 0.1 and growth 0.05 for each state.
+
+    The mean errors are ``mean`` for CP and ``-mean`` for PLP.
+    """
+    n_states, h_max = sq_cp.shape
+    horizons = np.arange(1, h_max + 1)
+    moments = EnsembleMoments(
+        horizons=horizons,
+        mean_cp=mean,
+        mean_plp=-mean,
+        sq_cp=sq_cp,
+        sq_plp=sq_plp,
+        cross=cross,
+        analog_seed=np.ones(n_states),
+        est_seed=np.ones(n_states),
+        noise_sens=np.zeros(n_states),
+    )
+    return Cell(
+        system="lorenz63",
+        noise=0.1,
+        library_size=0,
+        label="stub",
+        setup=None,
+        splits={"test": SplitData(moments, None)},
+        oracles={"test": SimpleNamespace(growth=np.full(n_states, 0.05))},
+        horizons=horizons,
+    )
+
+
+def _p1d_prime_states() -> Cell:
+    """Return five hand-built states for the P1(d') check.
+
+    With theta = 0.2 and rho = 0.1, a forecaster loses accuracy at an energy
+    above 0.03, and the envelope reaches the looser level above 0.06.
+    """
+    low, mid, high = 0.01, 0.04, 0.07
+    sq = np.full((5, 8), low)
+    sq[0, 4:] = high
+    sq[1, 3:] = mid
+    sq[1, 4:] = high
+    sq[2, 3:] = mid
+    sq[3, 3:] = mid
+    sq[3, 5:] = high
+    sq_cp, sq_plp = sq.copy(), sq.copy()
+    sq_cp[0, 1] = mid
+    sq_plp[0, 2:4] = mid
+    cross, mean = np.zeros_like(sq), np.zeros_like(sq)
+    cross[1], mean[1] = -0.005, 0.1
+    return _gain_cell(sq_cp, sq_plp, cross, mean)
+
+
+def test_p1d_prime_check_counts_screens_and_steps() -> None:
+    """The check of P1(d') counts each screen, the gains and the bounds.
+
+    Reference: the horizons below, read by hand from the arrays. The criteria
+    are those of 2026-10-21-draft-gain-screen-decision.md, section 4.
+
+    * State 0: CP exceeds at step 2 alone and PLP at steps 3 and 4, so the
+      later first crossing is 3, but the envelope crosses at 5. The looser
+      level is also at 5. The blend energy there is 0.035. Gain 0, bound 0.
+    * State 1: the raw cross moment is -0.005 and the centered covariance is
+      +0.005, so only the raw screen excludes it.
+    * State 2: the envelope never reaches the looser level.
+    * State 3: envelope 4, looser level 6, blend 6. Gain 2, bound 2.
+    * State 4: the envelope is censored at both levels.
+
+    The counts are integers and the medians are halves of integers, compared
+    exactly.
+    """
+    cell = _p1d_prime_states()
+    out = p1d_prime_check(cell, CONFIG)
+    assert out == {
+        "n_total_states": 5,
+        "n_checked": 2,
+        "n_violations": 0,
+        "n_screened_out": {
+            "censored_envelope": 1,
+            "censored_at_twice_the_error": 2,
+            "negative_raw_cross": 1,
+        },
+        "gain_steps": {"median": 1.0, "max": 2},
+        "bound_steps": {"median": 1.0, "max": 2},
+    }
+    row = gain_horizon_bound(cell, CONFIG)
+    assert row["envelope"]["n_states"] == 4
+    assert row["p1_subset"]["n_states"] == 3
+    assert row["p1_subset"]["n_raw_cross_negative"] == 1
+
+
+def test_p1d_prime_check_reports_a_violation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A blend that lasts too long, or stops too early, is a violation.
+
+    Reference: the hand-built states above. A blend energy of 0 never crosses
+    the tolerance, and an energy of 1 crosses at step 1. Each breaks one side
+    of the bound on both checked states.
+    """
+    cell = _p1d_prime_states()
+    for energy in (0.0, 1.0):
+        monkeypatch.setattr(
+            gain_bound, "hybrid_mse", lambda m, w: np.full((5, 8), energy)
+        )
+        assert p1d_prime_check(cell, CONFIG)["n_violations"] == 2
 
 
 # Counters for cases that the code once handled without a report. Every

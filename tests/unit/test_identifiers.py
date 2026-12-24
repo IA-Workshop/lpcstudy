@@ -199,26 +199,16 @@ def test_primaries_and_roles() -> None:
     ] == ["Q-N", "(reported)"]
 
 
-def test_pending_names_the_roadmap_rows() -> None:
-    """``pending`` marks only the gain bound as an incomplete statistic.
+def test_no_row_is_pending() -> None:
+    """No row of the table waits for work.
 
-    Reference: the ROADMAP.md rows of the hypothesis statistics, read by hand,
-    and DEC-0016 O2 (the gain-bound row) in docs/agent/records/decisions.md.
-    The code implements those statistics, and it decides H2d by its interval.
-    See DEC-0011 O4 (H2d by its interval) in the same file. Thus H2d is not
-    pending.
-
-    The gain bound is reported with no bar. Two items of the concordance,
-    D-21(b) and (c) (the covariance screen at every horizon and the P1
-    subset), have no ROADMAP row. The gain bound stays pending on that gap,
-    named in words (amendments note, section 11). The owner opens the row.
-    Thus the report still marks it "computed with the v1 statistic". The
-    test expects exactly one row with one marker.
+    Reference: the ROADMAP.md rows of the hypothesis statistics, read by hand.
+    The gain bound was the last pending row. The code now computes its subset
+    for Theorem P1(d), as DEC-0040 (gain screen, option C) in
+    docs/agent/records/decisions.md asks. Before that work, this test expected
+    one marker.
     """
-    pending = {h.v3_id: h.pending for h in HYPOTHESIS_TABLE if h.pending}
-    assert list(pending) == ["(reported)"] and len(pending["(reported)"]) == 1
-    assert "gain-bound screen row" in pending["(reported)"][0]
-    assert "amendments note section 11" in pending["(reported)"][0]
+    assert [h.v3_id for h in HYPOTHESIS_TABLE if h.pending] == []
 
 
 def test_no_stale_identifier_in_the_package() -> None:

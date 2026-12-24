@@ -2659,6 +2659,9 @@ WU0039B_FIXTURE = "wu0039b_smoke_float_paths.txt"
 hold the ``ablation`` block and the ``val_loss_by_width`` leaves of the
 extension estimators."""
 WU0039B_SHAPES = read_shapes(WU0039B_FIXTURE)
+GAIN_SHAPES = read_shapes("gain_bound_smoke_float_paths.txt")
+"""The float leaves that a DEV-0 smoke run gained with the envelope gain
+bound, the check of Theorem P1(d') and the largest-library change."""
 
 
 def test_the_schema_fixtures_hold_paths_and_old_chains_only() -> None:
@@ -2718,6 +2721,18 @@ def test_no_float_leaf_of_the_pilot_schema_is_untagged(name: str) -> None:
         shape for shape in ALL_SHAPES[name] if not cr.chain_of(concrete(shape))
     ]
     assert untagged == []
+
+
+def test_each_new_gain_and_library_leaf_has_a_tag() -> None:
+    """Each float leaf in ``GAIN_SHAPES`` has a chain tag.
+
+    Reference: the shapes of a DEV-0 smoke run (paths only). An untagged
+    float leaf would make the comparison of two such runs stop. Exact.
+    """
+    assert len(GAIN_SHAPES) == 10
+    for shape in GAIN_SHAPES:
+        want = "fixture" if shape.endswith("/level") else "network"
+        assert cr.chain_of(concrete(shape)) == want, shape
 
 
 def test_no_float_leaf_of_the_wu0039b_smokes_is_untagged() -> None:
@@ -2895,7 +2910,7 @@ def test_every_override_matches_a_fixture_leaf_with_wildcards() -> None:
     no literal list index and no literal system name.
     """
     used = set()
-    for shapes in (*ALL_SHAPES.values(), WU0039B_SHAPES):
+    for shapes in (*ALL_SHAPES.values(), WU0039B_SHAPES, GAIN_SHAPES):
         for shape in shapes:
             used.update(t.pattern for t in cr.TAGS.matches(concrete(shape)))
     assert (

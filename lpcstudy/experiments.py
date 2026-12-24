@@ -28,7 +28,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from .criteria import PRIMARY_LEVEL
-from .gain_bound import gain_horizon_bound
+from .gain_bound import gain_horizon_bound, p1d_prime_check
 from .h1 import (
     h1a_library_scaling,
     h1b_seed_amplifier,
@@ -559,6 +559,39 @@ def p2c_verification(study: Study, core: Cell, library: AnalogLibrary) -> dict:
     return out
 
 
+def p1d_prime_verification(study: Study, core: Cell) -> dict:
+    """Check Theorem P1(d') on the core cell, and log a violation.
+
+    The result goes to ``verification.P1d_prime``. It has no verdict and is
+    not in the validation gate.
+
+    Parameters
+    ----------
+    study : Study
+        The study (configuration).
+    core : Cell
+        The core cell.
+
+    Returns
+    -------
+    dict
+        The result of :func:`lpcstudy.gain_bound.p1d_prime_check`.
+    """
+    out = p1d_prime_check(core, study.config)
+    if out["n_violations"]:
+        LOG.warning(
+            "%s P1(d') verification FAILED (a defect, not a tolerance)",
+            core.system,
+        )
+    LOG.info(
+        "%s P1(d') verification: %d of %d checked states violate",
+        core.system,
+        out["n_violations"],
+        out["n_checked"],
+    )
+    return out
+
+
 def v7_replacements(noise_cells: dict[float, Cell]) -> dict[str, int]:
     """Count the replaced estimates at each noise level, on the V7 states.
 
@@ -1043,7 +1076,7 @@ def run_system(study: Study, system: str) -> dict:
 
 
 def _mechanism_checks(study: Study, core: Cell) -> dict[str, dict]:
-    """Return the validation checks V1-V6 and the P2(c) verification."""
+    """Return the checks V1-V6 and the P2(c) and P1(d') verifications."""
     cfg, ctx, system = study.config, core.ctx, core.system
     library = AnalogLibrary.build(
         ctx, cfg.core_noise, cfg.core_library, cfg.horizon_max
@@ -1058,7 +1091,7 @@ def _mechanism_checks(study: Study, core: Cell) -> dict[str, dict]:
         **_cp_horizon_check(study, core, library, eval_noise, verify_noise),
         "convergence": convergence_check(study, core),
         "estimators": {
-            k: v for k, v in study.estimator_log.items() if system in k
+            k: v for k, v in study.estimator_log.items() if k.startswith(f"({system!r},")
         },
     }
     LOG.info(
@@ -1067,7 +1100,10 @@ def _mechanism_checks(study: Study, core: Cell) -> dict[str, dict]:
     # Verification, not validation: it is reported only and is not in the gate.
     return {
         "validation": checks,
-        "verification": {"P2c": p2c_verification(study, core, library)},
+        "verification": {
+            "P2c": p2c_verification(study, core, library),
+            "P1d_prime": p1d_prime_verification(study, core),
+        },
     }
 
 
@@ -1247,6 +1283,12 @@ def _perturbation_scale_variant(
     size ``scale * rho``. The variant shows if the result of H2a,
     "Separation: once the seeds are fixed, w* does not depend on horizon or
     instability" (v3, section 2), depends on this choice.
+
+    The function computes only H2a(ii) again. H2a(i), the range of ``w*``
+    over the horizons, uses no growth rate, so it cannot change. The rule A5
+    also reads a growth rate, but the function does not fit A5 again with
+    ``Lambda_fin``. Methods v2, section E7, says that each variant runs the
+    core cell again. This variant does not.
 
     Parameters
     ----------

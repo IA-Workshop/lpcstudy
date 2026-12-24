@@ -742,7 +742,10 @@ def h2b_knob_response(
     ``library_curves`` gives the mean and the median of ``w*(H_ref)`` with
     intervals for each ``n_lib`` at each ``rho`` of the library sweep. All
     sizes share each resample. ``library_change_reported`` is the change from
-    10^3 to 10^4 at each other ``rho`` of the sweep (``0.02``). The library
+    10^3 to 10^4 at each other ``rho`` of the sweep (``0.02``).
+    ``library_change_largest`` is the change between the two largest sizes at
+    each ``rho``, for the mean and the median of the paired changes. It shows
+    if ``w*`` still moves at the end of the sweep. The library
     Spearman of each ``rho`` and the old saturation rule (median ``w*`` at the
     largest ``n_lib`` below 0.95) are removed (Methods v2, section M14).
 
@@ -759,8 +762,8 @@ def h2b_knob_response(
     -------
     dict
         ``noise``, ``library_change``, ``library_curves``,
-        ``library_change_reported``, ``threshold``, ``verdict``, ``reason``
-        and ``pass``.
+        ``library_change_reported``, ``library_change_largest``,
+        ``threshold``, ``verdict``, ``reason`` and ``pass``.
     """
     system = noise_cells[min(noise_cells)].system
     noise = _noise_part(noise_cells, config, system)
@@ -785,6 +788,10 @@ def h2b_knob_response(
             f"{level:g}": _reported_change(library_cells, level, config, system)
             for level in levels
             if level != rho
+        },
+        "library_change_largest": {
+            f"{level:g}": _largest_change(library_cells, level, config, system)
+            for level in levels
         },
         "threshold": (
             "(i) per-state Spearman of w* with rho: CI lower bound > 0; (ii) "
@@ -888,6 +895,43 @@ def _reported_change(
         "unavailable_reason": (
             ("missing cell(s): " + ", ".join(missing)) if missing else None
         ),
+    }
+
+
+def _largest_change(
+    library_cells: dict[tuple[float, int], Cell],
+    rho: float,
+    config: StudyConfig,
+    system: str,
+) -> dict:
+    """Return the change of ``w*`` between the two largest library sizes (95%).
+
+    The mean and the median of the paired per-state changes each have an
+    interval, from the same resamples. With fewer than two sizes at ``rho``
+    the entries are None and ``unavailable_reason`` says so.
+    """
+    sizes = sorted(n for r, n in library_cells if r == rho)[-2:]
+    if len(sizes) < 2:
+        return {
+            "n_lib": sizes,
+            "mean": None,
+            "median": None,
+            "role": "reported",
+            "unavailable_reason": f"fewer than two library sizes at rho={rho:g}",
+        }
+    low, high = (_split_weights(library_cells[(rho, n)], config) for n in sizes)
+    labels = (system, "h2b-library-largest", f"{rho:g}")
+    changes = {
+        statistic: _paired_change(
+            low, high, config, 0.95, labels, "change", statistic
+        )[0]
+        for statistic in ("mean", "median")
+    }
+    return {
+        "n_lib": sizes,
+        **changes,
+        "role": "reported",
+        "unavailable_reason": None,
     }
 
 
