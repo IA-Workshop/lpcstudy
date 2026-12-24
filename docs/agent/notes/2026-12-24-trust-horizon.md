@@ -12,7 +12,7 @@ Version 1 calls equations "adequate" if they explain the last 4 LT of the signal
 
 1. **Parameter uncertainty.** The library fit gives the covariance matrix of the relative parameter changes, not only the best values. It says which equation errors the library cannot exclude.
 2. **Divergence from the equations alone.** Draw 100 parameter sets from that covariance. For each, run the corrected and the drawn equations from the same 100 fitted states and record when they differ by more than 0.2 σ_x. The median over the states is the *equation horizon* of the draw.
-3. **Divergence from the start alone.** Draw one start error for each window from the covariance of the window fit. Run the corrected equations from both states. The median is the *start horizon*.
+3. **Divergence from the start alone.** Draw one start error for each window from the covariance of the window fit. Run the corrected equations from both states. The median is the *start horizon*. (Version 2.1, below, replaces this draw.)
 4. **Statement.** The *trust horizon* is the 5% quantile of the equation horizon over the draws: up to there, the leftover equation error alone does not end the forecast, with 95% confidence. The *share* is the fraction of the draws in which the equation horizon is shorter than the start horizon. A share near 1 means that the equations end the forecast, and near 0 that the start does.
 5. **Misfit limit.** A small library leaves larger parameter errors, and these raise the misfit even if the form of the equations is right. After a correction, the limit is 1.05 plus the 95% quantile of the misfit that the parameter covariance predicts for the windows. Before a correction the limit stays 1.05.
 6. **Failed search.** "Cannot tell" now says whether the parameter search converged. If it did not, the answer rests on a failed search.
@@ -69,3 +69,44 @@ Two changes, and no other:
 2. The parameter draws use all calibration windows, not the first 100, which reduces the sampling error of the medians by half.
 
 The cells, the criteria E1 to E5 and their limits stay the same. The seeds are DEV-6, DEV-7 and DEV-8, which this method has not used. This is the only repetition: if a criterion fails again, that is the reported result.
+
+## Results of version 2.1, DEV-6 to DEV-8
+
+All 24 cells ran once with the code of commit 189a200, which also fixed the definition above.
+
+| Criterion | Version 2, DEV-3 to DEV-5 | Version 2.1, DEV-6 to DEV-8 |
+|---|---|---|
+| E1, the bound holds | Pass, 17 of 18 | Pass, 18 of 18 |
+| E2, no systematic error of the equation horizon | Pass, +0.19 LT | Pass, +0.24 LT |
+| E3, the start horizon | **Fail**, 7 of 9 | Pass, 9 of 9 |
+| E4, both together | **Fail**, 14 of 18 | Pass, 18 of 18 |
+| E5, the verdicts | Pass, 18 of 18 and 6 of 6 | Pass, 18 of 18 and 6 of 6 |
+
+Version 2.1, mean over the three seeds, in LT. The last column counts the seeds in which the measured equation horizon was shorter than the measured start horizon.
+
+| System | Library | Trust horizon | Equation horizon, predicted | measured | Start horizon, predicted | measured | Equations end the forecast first |
+|---|---|---|---|---|---|---|---|
+| Lorenz-63 | 10 000 | 4.39 | 5.34 | 5.41 | 4.16 | 4.23 | 0 of 3 |
+| Lorenz-63 | 1000 | 3.27 | 4.18 | 4.31 | 4.22 | 4.23 | 2 of 3 |
+| Rössler | 10 000 | 6.22 | 6.86 | 6.98 | 4.82 | 4.72 | 0 of 3 |
+| Rössler | 1000 | 4.99 | 5.82 | 6.02 | 4.76 | 4.72 | 0 of 3 |
+| Chua | 10 000 | 4.33 | 5.26 | 5.97 | 4.70 | 4.81 | 0 of 3 |
+| Chua | 1000 | 3.04 | 4.04 | 4.27 | 4.77 | 4.81 | 3 of 3 |
+
+## What this says about why forecasts diverge
+
+1. **Two clocks run in each forecast.** One starts from the error of the start state, the other from the error of the equations. The one that runs out first ends the forecast. The method predicts both without the truth.
+2. **The amount of stored data decides which one it is.** With 10 000 stored samples the start error came first in 16 of the 18 cells of both rounds. The 2 others are Chua, DEV-4 and DEV-5. With 1000 samples the equations came first in 5 of 6 cells on Lorenz-63 and in all 6 on Chua. There a better start state cannot help much, but more stored data can.
+3. **The systems differ.** On Rössler the equations did not come first in any of the 12 cells, even with 1000 samples.
+4. **Ten times less data costs about 1 LT of trust.** The parameter errors grow by about the square root of 10, and exponential growth turns that factor into a shift of about ln(sqrt(10)) = 1.15 LT. The predicted equation horizon moved by 1.0 to 1.2 LT.
+5. **The set of good start states is curved.** That was the fault of version 2, and it is a result in itself: over a long window the uncertainty of the start state is not an ellipse, so a linear error estimate predicts divergence too early.
+
+## Limits
+
+- The correction in version 2.1 was found on the data of the first round. The second round tests it on new seeds, but version 2 did not run on those seeds, so the two columns are not a paired comparison.
+- The trust horizon covers errors of the named parameters only. A missing or false term is the task of the misfit test, which answers "cannot tell".
+- The trust horizon is a statement about a median over states, not about each state.
+- The bound is meant to hold in 95% of the cells. It held in 35 of 36, which agrees with 95% but cannot show it closely.
+- The share is not calibrated. In version 2.1 a share above one half named the first limit correctly in 16 of 18 cells. This count was made after the result.
+- One noise level, one size of the parameter fault, one false term on one system, and simulated Gaussian noise of known size.
+- All parameter searches converged, so these runs never produced a failed search, and no test produces one either. That part of the report is untested.
