@@ -124,7 +124,7 @@ if [ "$tier" != gpu ] && [ "$parallel" -eq 1 ] && [ "$threads" -gt 1 ]; then
         workers=(-n "$threads" --dist loadfile)
         per_process=1
     else
-        echo "run_tests.sh: pytest-xdist is not installed, so the tests run one at a time (pip install -r requirements.txt)" >&2
+        echo "run_tests.sh: pytest-xdist is not installed, so the tests run one at a time (uv pip install -r requirements.txt)" >&2
     fi
 fi
 export LPC_THREADS="$per_process" OMP_NUM_THREADS="$per_process" MKL_NUM_THREADS="$per_process"

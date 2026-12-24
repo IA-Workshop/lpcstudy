@@ -111,7 +111,7 @@ The extension code is in `lpcstudy/systems.py` and `lpcstudy/report.py`, as entr
 ## Reproduce
 
 ```bash
-pip install -r requirements.txt
+uv pip install -r requirements.txt      # or pip install, without uv
 python -m lpcstudy --preset smoke --out results        # plumbing check (about 1 min)
 ```
 
@@ -134,7 +134,8 @@ The official full-size run took about 4.3 hours on a CPU. The sealed seed itself
 ## Install and run
 
 ```bash
-pip install -r requirements.txt                    # pinned (LPC.PC.17)
+uv venv --python 3.13                             # one time; creates .venv
+uv pip install -r requirements.txt                # pinned (LPC.PC.17)
 tools/run_tests.sh unit tests/unit/test_oracle.py # tests of one module
 python -m lpcstudy --preset smoke --out results   # end-to-end plumbing check (about 1 min)
 python -m lpcstudy --preset pilot --out results   # pilot sample sizes (about 70 min, 2 CPU cores)
@@ -149,7 +150,7 @@ Useful options of `python -m lpcstudy`:
 - `--systems lorenz63 rossler` limits the run to the named core systems.
 - `--skip-robustness` skips the robustness stage (stage (v) in `lpcstudy/experiments.py`).
 
-On a CUDA machine, `pip install "jax[cuda12]==0.11.2"`; the code runs unchanged. All computations use float64.
+Without `uv`, use `python3.13 -m venv .venv` and `pip install`. On a CUDA machine, also run `uv pip install "jax[cuda12]==0.11.2"`; the code runs unchanged. All computations use float64.
 
 ## Layout
 
