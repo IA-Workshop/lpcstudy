@@ -62,6 +62,7 @@ LAYERS = (
         "screening",
         "window_fit",
         "correction",
+        "error_budget",
     ),
     ("__main__",),
 )

@@ -95,3 +95,24 @@ def test_compare_counts_changed_values(tmp_path) -> None:
 def test_flag_copy_matches_library() -> None:
     """The tool sets the flag that ``check_device`` names."""
     assert runpy.run_path(str(TOOL))["CPU_FLAG"] == CPU_FLAG
+
+
+def test_budget_study_writes_both_parts(tmp_path) -> None:
+    """The budget study runs, and its size option reaches the scores."""
+    done = run_tool(
+        *SMALL, "--study", "budget", "--wrong", "0.01", "--out", str(tmp_path)
+    )
+    assert done.returncode == 0, done.stderr
+    result = json.loads((tmp_path / "screen.json").read_text())["results"][0]
+    assert result["wrong_share"] == 0.01
+    assert set(result["horizons"]["30"]) == {"exact", "parameters", "term"}
+    refused = run_tool(
+        *SMALL,
+        "--study",
+        "budget",
+        "--precision",
+        "single",
+        "--out",
+        str(tmp_path / "x"),
+    )
+    assert refused.returncode == 2

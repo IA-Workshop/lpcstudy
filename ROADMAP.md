@@ -22,9 +22,9 @@ The owner adopted this order on 2026-12-24. The theme is geometry-based local pr
 
 | Step | Work | Done when |
 |---|---|---|
-| 1 | Fast, repeatable screening on the GPU: `tools/screen.py`, then NGRC on JAX | `tools/screen.py --device gpu --repeat 5` reports 0 different values on the owner's PC |
-| 2 | Screen the conditions: alignment (does the error point where it grows?), gain at the horizon, curvature. Core systems first, then the extension systems | The fixed rule in `lpcstudy/screening.py` is read on each system |
-| 3 | Separate errors of the start state from errors of the model, also when an equation term is missing | The screen names the cause, or answers "cannot tell" |
+| 1 | Fast, repeatable screening on the GPU: `tools/screen.py`, then NGRC on JAX | `tools/screen.py --device gpu --repeat 5` reports 0 different values on the owner's PC (done 2026-12-24: 0 of 107,769). `tools/ngrc.py --device gpu --check --repeat 2` passes there |
+| 2 | Screen the conditions: alignment (does the error point where it grows?), gain at the horizon, curvature. Core systems first, then the extension systems | The fixed rules in `lpcstudy/screening.py` are read on each system (done 2026-12-24: 9 systems, DEV-0 to DEV-2, at 1 Lyapunov time; gain at the horizon passes 24 of 27, alignment 22, curvature 8) |
+| 3 | Separate errors of the start state from errors of the model, also when an equation term is missing | The screen names the cause, or answers "cannot tell" (2026-12-24, first answer: `lpcstudy/error_budget.py` predicts both parts for each state when the equations are 1% wrong, but fails its rules at 5%. Pull request 13 has the test that names the cause) |
 | 4 | New method version, frozen and confirmed on new sealed seeds | The owner promotes the result |
 | 5 | Show the method on a chaotic circuit | |
 
