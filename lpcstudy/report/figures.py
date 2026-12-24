@@ -186,21 +186,8 @@ def make_figures(
     The figures show the oracle weight against the horizon, the
     Kaplan-Meier curves of each allocation rule, the regret against the
     number K of regimes, and the weight against the library size. Each PNG
-    has its caption from ``captions.FIGURE_CAPTIONS``.
-
-    Parameters
-    ----------
-    results : dict
-        Study results.
-    config : StudyConfig
-        Configuration.
-    out_dir : Path
-        Directory of the figures.
-
-    Returns
-    -------
-    list[Path]
-        The files that the function wrote.
+    has its caption from ``captions.FIGURE_CAPTIONS``. The result is the
+    list of the files in ``out_dir`` that the function wrote.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     systems = [s for s in config.core_systems if s in results["systems"]]

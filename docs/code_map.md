@@ -127,7 +127,7 @@ Until December 2026, all modules were in one folder. The archive, the tags and o
 |---|---|
 | `ablation` | `lpcstudy/sensitivity/ablation/` |
 | `allocation` | `lpc/blend/` |
-| `budget` | `lpcstudy/report/` (`interval_labels`, `captions`, `quantities`, `coverage`, `uncertainty_budget`) |
+| `budget` | `lpcstudy/report/` (`interval_labels`, `captions`, `quantities`, `coverage`, and the folder `budget/`) |
 | `clip_sensitivity` | `lpcstudy/sensitivity/error_clip/` |
 | `contribution` | `lpcstudy/phase_j/` |
 | `correction`, `trust`, `window_fit` | `lpc/diagnosis/` |

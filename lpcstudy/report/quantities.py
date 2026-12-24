@@ -55,17 +55,8 @@ def qoi_declaration_lines(config: StudyConfig) -> list[str]:
 
     The section has one row for each row of the hypothesis table. The
     criterion column is ``row.criterion`` word for word. The other cells come
-    from ``identifiers.QOI_DECLARATIONS[row.key]``.
-
-    Parameters
-    ----------
-    config : StudyConfig
-        Source of the bootstrap settings in the label at the end.
-
-    Returns
-    -------
-    list[str]
-        Markdown lines: the heading, one sentence, the table, and the label.
+    from ``identifiers.QOI_DECLARATIONS[row.key]``. ``config`` gives the
+    bootstrap settings in the label at the end.
 
     Raises
     ------

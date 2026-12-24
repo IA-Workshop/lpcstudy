@@ -72,121 +72,128 @@ FLAGS = {"pass": "PASS", "fail": "FAIL", "inconclusive": "INCONCLUSIVE"}
 REPORTED_VERDICT = "reported (no pass/fail)"
 
 
+def _require_current_keys(system: str, result: dict) -> None:
+    """Raise if the results of a system use the keys of an older schema.
+
+    The check comes before the code reads a flag. Thus a results file from
+    before v3 is never relabeled.
+
+    Raises
+    ------
+    ValueError
+        If a key has the form of a hypothesis key, but is not in the
+        identifier table (v1 keys).
+    """
+    try:
+        check_keys(result)
+    except ValueError as stale:
+        raise ValueError(
+            f"results of system {system} use identifiers of a schema older "
+            f"than WU-0002.2 (v1 keys); regenerate them with a new "
+            f"run: {stale}"
+        ) from None
+
+
+def _estimate_entry(found: dict[str, dict]) -> dict:
+    """Return the entry of an estimate (Q-N): a reading, not a verdict.
+
+    ``found`` gives the result of the row for each system. See v3, section
+    7.
+    """
+    readings = {
+        s: result[result["primary"]]["logit_w_interior"]["reading"]
+        for s, result in found.items()
+    }
+    return {"by_system": readings, "verdict": "estimate (read, no pass/fail)"}
+
+
+def _reported_entry(found: dict[str, dict]) -> dict:
+    """Return the entry of the gain bound, which has no bar (v3 section 2)."""
+    return {
+        "by_system": {s: "reported" for s in found},
+        "verdict": REPORTED_VERDICT,
+    }
+
+
+def _decided_entry(key: str, found: dict[str, dict], extension: bool) -> dict:
+    """Return the entry of a row that each system passes, fails or neither.
+
+    ``overall_verdict`` combines the three v3 systems. An extension run has
+    other systems, so its entry has ``PER_SYSTEM_VERDICT`` instead, and no
+    ``missing_systems``.
+
+    Raises
+    ------
+    ValueError
+        If a system has no valid ``verdict`` (an older schema that stored a
+        boolean ``pass``). Nothing is relabeled.
+    """
+    by_system = {s: result.get("verdict") for s, result in found.items()}
+    stale = [s for s, verdict in by_system.items() if verdict not in FLAGS]
+    if stale:
+        raise ValueError(
+            f"result {key} of system(s) {stale} has no verdict "
+            "(pass, fail or inconclusive): written before WU-0002.9; "
+            "regenerate it with a new run"
+        )
+    if extension:
+        return {"by_system": by_system, "verdict": PER_SYSTEM_VERDICT}
+    overall, missing = overall_verdict(by_system)
+    return {
+        "by_system": by_system,
+        "verdict": overall,
+        "missing_systems": missing,
+    }
+
+
+def _is_extension_run(systems: list[str]) -> bool:
+    """Return True for a run of known systems with an extension system.
+
+    Any other system name goes to ``overall_verdict``, which raises.
+    """
+    return any(s in EXTENSION_SYSTEMS for s in systems) and all(
+        s in V3_SYSTEMS or s in EXTENSION_SYSTEMS for s in systems
+    )
+
+
 def verdicts(results: dict, config: StudyConfig) -> dict:
     """Combine the system verdicts into one verdict for each table row.
 
-    The verdict of one system for one criterion is the string "pass",
-    "fail" or "inconclusive" at ``results["systems"][s][key]["verdict"]``.
-    It is never a boolean, so an inconclusive result cannot look like a
-    failure. ``verdicts.overall_verdict`` gives the overall verdict over
-    the three v3 systems. A row is supported only if all three pass, and
-    not supported if a system fails. Otherwise it is inconclusive, with the
-    missing systems listed. Thus a run of one system (the smoke preset)
-    never reads "supported". See DEC-0016 O1 (overall verdict) in
-    docs/agent/records/decisions.md.
-
-    The validation gate changes no verdict. A gate failure only marks the
-    results of that system provisional (v3 section 6, E0). The Markdown
-    shows this next to the gate line. The Q-N row gets a reading, not a
-    verdict. The gain-bound row has no pass or fail bar (v3 section 2).
-
-    Parameters
-    ----------
-    results : dict
-        Study results.
-    config : StudyConfig
-        Configuration. It names the core systems.
+    A row is supported only if all three v3 systems pass, and not supported
+    if a system fails. Otherwise it is inconclusive. Thus a run of one
+    system never reads "supported". See DEC-0016 O1 (overall verdict) in
+    docs/agent/records/decisions.md. The validation gate changes no verdict.
 
     Returns
     -------
     dict
-        For each table row with a result: ``by_system`` (the verdict
-        string of each system), ``verdict``, and ``missing_systems`` for a
-        decided row. A row with no result in any system is absent.
+        For each row with a result: ``by_system``, ``verdict``, and
+        ``missing_systems`` for a decided row.
 
     Raises
     ------
     KeyError
         If a row has a result in some systems but not in all of them.
     ValueError
-        If the results of a system have a key with the form of a
-        hypothesis key that is not in the identifier table (an older
-        schema, v1 keys). Also if a decided row has no valid ``verdict``
-        (an older schema that stored a boolean ``pass``). Nothing is
-        relabeled. Also if a run that is not an extension run has a system
-        that is not one of the three v3 systems.
-
-    Notes
-    -----
-    A run with an extension system (``EXTENSION_SYSTEMS``) does not call
-    ``overall_verdict``. Each decided row then stores ``by_system`` and the
-    word ``PER_SYSTEM_VERDICT``, with no ``missing_systems``. A run of the
-    v3 systems alone is unchanged.
+        If the results have an older schema, or an unknown system.
     """
-    out = {}
     systems = [s for s in config.core_systems if s in results["systems"]]
-    # An extension run has a system of EXTENSION_SYSTEMS, and each of its
-    # systems is a v3 or an extension system. It takes the per-system branch
-    # below. Any other system name goes to ``overall_verdict``, which raises.
-    extension_run = any(s in EXTENSION_SYSTEMS for s in systems) and all(
-        s in V3_SYSTEMS or s in EXTENSION_SYSTEMS for s in systems
-    )
-    # Check the keys before the code reads a flag. Thus a results file from
-    # before v3 is never relabeled.
     for s in systems:
-        try:
-            check_keys(results["systems"][s])
-        except ValueError as stale:
-            raise ValueError(
-                f"results of system {s} use identifiers of a schema older "
-                f"than WU-0002.2 (v1 keys); regenerate them with a new "
-                f"run: {stale}"
-            ) from None
+        _require_current_keys(s, results["systems"][s])
+    out = {}
     for row in HYPOTHESIS_TABLE:
         if not any(row.key in results["systems"][s] for s in systems):
             # No result in any system. write_markdown lists the row.
             continue
+        found = {s: results["systems"][s][row.key] for s in systems}
         if row.role == "estimate":
-            # Q-N is an estimate. It gets a reading, not a verdict (v3,
-            # section 7).
-            readings = {}
-            for s in systems:
-                res = results["systems"][s][row.key]
-                readings[s] = res[res["primary"]]["logit_w_interior"]["reading"]
-            out[row.key] = {
-                "by_system": readings,
-                "verdict": "estimate (read, no pass/fail)",
-            }
-            continue
-        if row.role == "reported":
-            # The gain bound has no bar (v3, section 2). The index into
-            # each system raises KeyError if one system has no result.
-            for s in systems:
-                results["systems"][s][row.key]
-            out[row.key] = {
-                "by_system": {s: "reported" for s in systems},
-                "verdict": REPORTED_VERDICT,
-            }
-            continue
-        found = {
-            s: results["systems"][s][row.key].get("verdict") for s in systems
-        }
-        stale = [s for s, v in found.items() if v not in FLAGS]
-        if stale:
-            raise ValueError(
-                f"result {row.key} of system(s) {stale} has no verdict "
-                "(pass, fail or inconclusive): written before WU-0002.9; "
-                "regenerate it with a new run"
+            out[row.key] = _estimate_entry(found)
+        elif row.role == "reported":
+            out[row.key] = _reported_entry(found)
+        else:
+            out[row.key] = _decided_entry(
+                row.key, found, extension=_is_extension_run(systems)
             )
-        if extension_run:
-            out[row.key] = {"by_system": found, "verdict": PER_SYSTEM_VERDICT}
-            continue
-        overall, missing = overall_verdict(found)
-        out[row.key] = {
-            "by_system": found,
-            "verdict": overall,
-            "missing_systems": missing,
-        }
     return out
 
 
