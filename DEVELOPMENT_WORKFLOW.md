@@ -49,6 +49,8 @@ No plan file, log, review round, audit or decision record is needed. Ask for a r
 | Anything that needs the GPU or many CPU cores | The owner's PC |
 | Production studies: each run whose numbers the study reports, and each sealed run | The owner's PC only |
 
+The owner's PC has a job pool (`jobpool`) that shares its CPUs between agents and sessions. The test and study scripts in `tools/` reserve their CPUs in it, so start tests and runs only through them. Start any other heavy command with `jobpool run -- COMMAND`. The GPU has its own lock (see [Runs](#runs)).
+
 In a cloud session, install `requirements.txt` in a virtual environment and set `LPC_PYTHON` to its Python. Results from two machines can differ in the last digits, so compare runs from one machine only.
 
 ## Runs
