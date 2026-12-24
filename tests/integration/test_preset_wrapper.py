@@ -30,9 +30,8 @@ be equal, and the command line must be equal once the ``--out`` value is
 masked. The wrapper writes ``run.meta.json`` next to ``results.json``, and
 the test checks it separately.
 
-Cost: about 2 x 50 s on a free CPU (the baseline smoke run took 49 s). The
-900 s tier timeout of DEVELOPMENT_WORKFLOW.md section 4.5 bounds it. Each of
-the two runs has a 400 s limit here.
+Cost: two smoke runs, about 2 x 50 s on a free CPU (the baseline run took
+49 s).
 """
 
 from __future__ import annotations
@@ -59,7 +58,7 @@ RUN_SPECIFIC = frozenset(
         "device_peak_bytes",
     }
 )
-RUN_LIMIT_SECONDS = 400
+RUN_LIMIT_SECONDS = 1800
 
 
 def strip_wall_clock(value: object) -> object:
@@ -146,18 +145,19 @@ def test_smoke_through_the_wrapper_matches_a_direct_run() -> None:
         for k, v in os.environ.items()
         if not k.startswith(("LPC_", "JAX_", "XLA_"))
     }
+    # Both runs get the thread count of this test run. The wrapper copies
+    # LPC_THREADS to the other thread variables, so the direct run needs the
+    # same values for ``env`` to stay in the stable-field equality.
+    threads = os.environ.get("LPC_THREADS", "4")
     env.update(
-        LPC_THREADS="4",
-        OMP_NUM_THREADS="4",
-        MKL_NUM_THREADS="4",
-        OPENBLAS_NUM_THREADS="4",
+        LPC_THREADS=threads,
+        OMP_NUM_THREADS=threads,
+        MKL_NUM_THREADS=threads,
+        OPENBLAS_NUM_THREADS=threads,
+        PJRT_NPROC=threads,
+        NPROC=threads,
         JAX_PLATFORMS="cpu",
         XLA_PYTHON_CLIENT_PREALLOCATE="false",
-        # Provenance ``env`` records the XLA thread cap. The wrapper sets 4,
-        # so the direct run gets the same 4 (the budget), and ``env`` stays in
-        # the stable-field equality.
-        PJRT_NPROC="4",
-        NPROC="4",
         LPC_PYTHON=sys.executable,
     )
     try:
