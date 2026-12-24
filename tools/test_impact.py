@@ -62,7 +62,17 @@ CORE_MODULES = frozenset(
 )
 # Modules that run the study end to end. A change to one selects its direct
 # dependents and the integration tier.
-PIPELINE_MODULES = frozenset({"pipeline", "experiments", "report", "__main__"})
+PIPELINE_MODULES = frozenset(
+    {
+        "pipeline",
+        "handling",
+        "rules",
+        "scoring",
+        "experiments",
+        "report",
+        "__main__",
+    }
+)
 # Test tiers that run on the CPU, in run order.
 CPU_TIERS = ("unit", "integration", "slow")
 # All test tiers. The tool never runs the gpu tier.

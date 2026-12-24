@@ -1000,7 +1000,15 @@ def test_core_and_pipeline_constants_equal_the_workflow_lists() -> None:
         }
     )
     assert tool.PIPELINE_MODULES == frozenset(
-        {"pipeline", "experiments", "report", "__main__"}
+        {
+            "pipeline",
+            "handling",
+            "rules",
+            "scoring",
+            "experiments",
+            "report",
+            "__main__",
+        }
     )
 
 

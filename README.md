@@ -172,7 +172,10 @@ The modules of the v3 study:
 | `oracle.py` | oracle state quantities; w*, curvature; characteristic and realized horizons |
 | `allocation.py` | rules A0–A5, A4o, A*; seed proxies; regime trees |
 | `records.py` | record types that the stages pass to one another |
-| `pipeline.py` | `Study` (caches, cells), rule fitting, scoring |
+| `pipeline.py` | `Study`: caches and forecast cells |
+| `rules.py` | fitting of the allocation rules |
+| `scoring.py` | rule weights, errors and horizons |
+| `handling.py` | counts of clipped, replaced and failed values |
 | `analysis.py` | statistics behind every hypothesis; estimator check V7 |
 | `ablation.py` | ablation estimates of the follow-on study (no verdicts) |
 | `clip_sensitivity.py` | sensitivity of the verdicts to the error clip |

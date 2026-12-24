@@ -23,7 +23,7 @@ sigma_x, library size 10^4) and the reference horizon ``H_ref`` (steps):
   coefficient to 0 and keeps the other three at their fit. Mode "refit"
   removes the term and refits its partner by the same robust log-scale
   least squares (``allocation.log_scale_fit``). Each variant is scored as
-  A4 is (``pipeline.score_rules`` on the test evaluation draws). The
+  A4 is (``scoring.score_rules`` on the test evaluation draws). The
   statistic ``r = MSE(variant) / MSE(A4)`` at ``H_ref`` gets a paired
   *moving-block bootstrap* interval, as for H3c, "a few regimes cost almost
   nothing against the closed form" (v3, section 2).
@@ -88,7 +88,8 @@ from .analysis import (
 from .config import StudyConfig
 from .data import make_rng
 from .oracle import oracle_weight
-from .pipeline import fit_regime_maps, score_rules
+from .rules import fit_regime_maps
+from .scoring import score_rules
 from .records import Cell, FittedRules, RuleScores, SplitData
 from .statistics import (
     MIN_STATES,
@@ -321,8 +322,8 @@ def score_weight(
 ) -> RuleScores:
     """Score a weight that has no horizon axis, exactly as A4 is scored.
 
-    The weight is broadcast over the horizons as ``pipeline.rule_weights``
-    does for A4, then ``pipeline.score_rules`` scores it.
+    The weight is broadcast over the horizons as ``scoring.rule_weights``
+    does for A4, then ``scoring.score_rules`` scores it.
 
     Parameters
     ----------
@@ -536,7 +537,7 @@ def a4_weight(
 ) -> tuple[np.ndarray, dict[str, int]]:
     """Return the A4 weight under ``proxies``, and its floor counts.
 
-    The steps are those of A4 in ``pipeline.rule_weights``: seeds, squares,
+    The steps are those of A4 in ``scoring.rule_weights``: seeds, squares,
     then ``closed_form_weight``. Thus the fitted proxies give A4 bit for bit.
 
     Parameters
@@ -952,7 +953,7 @@ def a5_ablation_block(
 ) -> dict:
     """Compute row (b3): A5 refitted on the three coordinates other than X.
 
-    The refit is the A5 procedure, ``pipeline.fit_regime_maps``, on the
+    The refit is the A5 procedure, ``rules.fit_regime_maps``, on the
     deployable profile without column ``X``. It fits a tree for each number
     of regimes ``K`` on construction and the leaf weights on calibration,
     and it selects ``K`` by the v3 rule. The refit is scored on test as A5

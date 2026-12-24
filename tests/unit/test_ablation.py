@@ -52,13 +52,9 @@ from lpcstudy.config import SMOKE
 from lpcstudy.data import make_rng
 from lpcstudy.ensemble import EnsembleMoments, EvaluationDraws
 from lpcstudy.oracle import oracle_weight
-from lpcstudy.pipeline import (
-    FittedRules,
-    SplitData,
-    fit_regime_maps,
-    rule_weights,
-    score_rules,
-)
+from lpcstudy.records import FittedRules, SplitData
+from lpcstudy.rules import fit_regime_maps
+from lpcstudy.scoring import rule_weights, score_rules
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "slow"))
 import wu0006_harness as wu  # noqa: E402  (the null design of Q-N)
@@ -167,7 +163,7 @@ def _split(
 def world():
     """Return a synthetic core cell, its fitted rules and the A4 and A5 scores.
 
-    The rules are fitted as ``pipeline.fit_rules`` fits them
+    The rules are fitted as ``rules.fit_rules`` fits them
     (``ProfileProxies`` on construction, A2, ``fit_regime_maps`` on the
     deployable profiles), with a stub error predictor (A3 plays no part here).
     The scores are ``score_rules`` of ``rule_weights``: the production path of

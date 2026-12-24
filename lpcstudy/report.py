@@ -1081,8 +1081,8 @@ def _p2c_lines(results: dict, systems: list[str]) -> list[str]:
     return lines
 
 
-# Kinds of estimate in the ``lm`` block of a cell, in report order (the
-# keys of ``pipeline.KINDS``).
+# The kinds of a cell's ``lm`` block, in report order (the keys of
+# ``handling.KINDS``).
 LM_KINDS: tuple[str, ...] = ("oracle", "eval", "check")
 
 
