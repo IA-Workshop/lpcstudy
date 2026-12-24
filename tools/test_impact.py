@@ -72,7 +72,7 @@ NO_TEST_FILES = frozenset(
     {"README.md", "ROADMAP.md", "DEVELOPMENT_WORKFLOW.md", "seeds/README.md", "tools/README.md"}
 )
 # Directories that no test reads.
-NO_TEST_DIRS = ("docs/", ".claude/", ".github/")
+NO_TEST_DIRS = ("docs/", ".claude/")
 # Data files that a tool reads (its template and constants), mapped to the
 # test file of that tool. A change to one selects that test only.
 TOOL_DATA_TESTS = {

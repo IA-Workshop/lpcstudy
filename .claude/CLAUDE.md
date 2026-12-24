@@ -3,7 +3,7 @@
 `lpcstudy` is the research code for a science-fair mathematics study. It compares an analog forecaster (CP) with a physics-based forecaster (PLP) on Lorenz-63, Rössler and Chua, and tests whether four local predictability conditions decide how to blend them.
 
 - **Status and open decisions:** `ROADMAP.md`.
-- **How to work:** `DEVELOPMENT_WORKFLOW.md`. In short: branch, change, run the affected tests, open a pull request. GitHub runs the full gate, and the owner merges.
+- **How to work:** `DEVELOPMENT_WORKFLOW.md`. In short: branch, change, run the affected tests, open a pull request with their result. The owner merges.
 
 Work directly. No plan files, logs, review rounds, audits or decision records, unless the owner asks. Ask the owner one time, with a recommendation, and continue with what does not depend on the answer.
 
@@ -19,7 +19,7 @@ Work directly. No plan files, logs, review rounds, audits or decision records, u
 
 ```
 python3 tools/test_impact.py --run                 # the tests that the change can affect
-tools/run_tests.sh gate                            # all unit and integration tests, as GitHub runs them
+tools/run_tests.sh gate                            # all unit and integration tests; before a freeze
 tools/run_preset.sh smoke DEV-0 runs/dev/<name>    # end-to-end check (~1 min)
 tools/run_preset.sh pilot DEV-1 runs/dev/<name>    # GPU, in the background
 python3 tools/ledger.py verify

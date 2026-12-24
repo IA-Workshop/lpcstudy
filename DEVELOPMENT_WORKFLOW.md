@@ -5,7 +5,7 @@ There are two modes. Almost all work is in the first.
 | | Development | Sealed result |
 |---|---|---|
 | What | Code, tools, documents, runs on `DEV-n` seeds | A pre-registered result on a sealed `CONF-n` seed |
-| Check | Affected tests, then the gate before a merge | Everything in [Sealed results](#sealed-results) |
+| Check | Affected tests | Everything in [Sealed results](#sealed-results) |
 | Owner acts | Merges to `main` | Freeze, seal, run, promotion |
 | Records | Git history and the pull request | The ledger |
 
@@ -14,8 +14,8 @@ There are two modes. Almost all work is in the first.
 1. Branch from `main` (`wu/<topic>`). Say in one or two sentences what "done" means. If the change has a numerical acceptance criterion, write it down before you see a result.
 2. Make the change. New numerical code gets a test against an independent reference (skill `numerical-test`).
 3. Run the affected tests: `python3 tools/test_impact.py --run`.
-4. Open a pull request. Say what changed, how it was checked, and what is still open. GitHub runs the gate, that is, all unit and integration tests. To run it on your machine, use `tools/run_tests.sh gate`.
-5. The owner merges when the gate passes.
+4. Open a pull request. Say what changed, how it was checked (the summary line of the affected tests), and what is still open.
+5. The owner merges. No test service runs on GitHub, so the affected tests are the check. The gate (all unit and integration tests) is needed only before a freeze.
 
 No plan file, log, review round, audit or decision record is needed. Ask for a review (`/review`) when a change computes a verdict, a statistic or an acceptance criterion, or handles seeds, or when the owner wants one.
 
