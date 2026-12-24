@@ -755,6 +755,31 @@ def test_change_set_rename_gives_both_paths_and_deletion_is_kept(
     ]
 
 
+def test_default_base_skips_changes_that_are_already_merged(
+    repo: Path,
+) -> None:
+    """Make sure that a stale local ``main`` does not add merged files.
+
+    Reference: a history made by hand. ``origin/main`` has one merged commit
+    that the local ``main`` lacks, and the branch adds one more. Then ``main``
+    gets a commit that ``origin/main`` lacks, so the local ``main`` is the
+    base. Exact equality.
+    """
+    assert tool.default_base(repo) == "main"
+    git(repo, "checkout", "-q", "-b", "feat")
+    write(repo, "docs/x.md", "merged\n")
+    git(repo, "commit", "-q", "-am", "merged on GitHub")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    write(repo, "README.md", "new\n")
+    git(repo, "commit", "-q", "-am", "branch commit")
+    assert tool.default_base(repo) == "origin/main"
+    assert tool.changed_files(repo, tool.default_base(repo)) == ["README.md"]
+    git(repo, "checkout", "-q", "main")
+    write(repo, "docs/x.md", "local\n")
+    git(repo, "commit", "-q", "-am", "local only")
+    assert tool.default_base(repo) == "main"
+
+
 def test_missing_base_is_an_error_not_a_fallback(
     repo: Path, capsys
 ) -> None:  # noqa: ANN001
