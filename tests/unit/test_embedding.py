@@ -44,7 +44,7 @@ def test_regression_ami_delay_lorenz_band() -> None:
     code from moving far from a published order of magnitude.
 
     Source (checked in the note
-    ``docs/agent/notes/2026-10-11-research-ami-delay.md``, retrieved
+    ``docs/archive/notes/2026-10-11-research-ami-delay.md``, retrieved
     2026-10-11): Deshmukh, Bradley, Garland and Meiss, "Using Curvature to
     Select the Time Lag for Delay Reconstruction", arXiv:2003.06509v1 (7 Mar
     2020), Sec. IV.B "Classic Lorenz Attractor", Fig. 5 (PDF p. 8). For x(t) of

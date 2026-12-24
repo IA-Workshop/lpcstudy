@@ -15,7 +15,7 @@ tool uses one development run only (DEV-0, never the sealed seed). Thus
 the answer is conditional on one realization of the data, and it is not a
 hypothesis test. The study design is docs/study/proposal_and_methods_v3.md
 (v3). The plan and the decision rule are in
-docs/agent/records/work/WU-0005.6-lm-doubling.md (iteration-doubling plan).
+docs/archive/records/work/WU-0005.6-lm-doubling.md (iteration-doubling plan).
 
 The package ``lpcstudy`` does not import this tool. At module level, the
 tool imports only ``lpcstudy.budget`` and the presets. Only ``probe``

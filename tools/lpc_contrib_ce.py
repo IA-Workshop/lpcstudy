@@ -10,7 +10,7 @@ parts are C1 (separate performance), C2 (shared information) and C3 (the
 deployable chain). Experiment E (mechanisms) has three explanatory blocks:
 E-H2a, "directional amplification", E-H2e, "library size and correlation",
 and E-H3c, "why A5 against A4 varies by system". See section 4 of
-docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
+docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
 
 The tool reads the state dumps of one run (schema version 3) and its
 ``results.json``. For C1 and for the Shapley rank correlation of C2, it

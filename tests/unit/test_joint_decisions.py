@@ -3,8 +3,8 @@
 The experiment asks if one profile of the four local predictability
 conditions informs both the allocation (the weight on the analog forecaster)
 and the horizon. The plan is section 4 C of
-docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md. The
-mathematics specification, docs/agent/notes/2026-10-26-phase-j-math-spec.md,
+docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md. The
+mathematics specification, docs/archive/notes/2026-10-26-phase-j-math-spec.md,
 amends it. The tests check:
 
 * The horizon of a policy: ``T - 1 <= T_c <= T``, and ``ceil(T_c)`` equals

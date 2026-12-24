@@ -4,9 +4,10 @@ The experiment asks if one profile of the four local predictability
 conditions (LPC) informs both decisions of the study: the *allocation* (the
 weight ``w`` on the analog forecaster) and the *horizon* (how far ahead to
 trust the forecast). The plan is section 4 C of
-docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md (the plan).
-The mathematics specification, docs/agent/notes/2026-10-26-phase-j-math-spec.md
-(the specification), replaces its C2 design and governs where they differ.
+docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md (the plan).
+The mathematics specification,
+docs/archive/notes/2026-10-26-phase-j-math-spec.md (the specification),
+replaces its C2 design and governs where they differ.
 
 Every number is a *development estimate*: a number on a DEV seed, labeled
 ``contribution.LABEL``. Tables fixed before any result of C was seen read

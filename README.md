@@ -75,7 +75,7 @@ The terms in the table are defined in [Part 3 of the results guide](docs/results
 
 "Not confirmed" does not mean "no effect". The claims are about prediction, not cause. Phase J does not test, confirm or revise any v3 hypothesis or the CONF-1 result.
 
-**Read the promoted report:** [`promoted/phase-J/report.md`](promoted/phase-J/report.md), the readings of each seed in [`promoted/phase-J/confirm/confirm.md`](promoted/phase-J/confirm/confirm.md), and the figures in [`docs/agent/notes/2026-10-28-phase-j-figures/`](docs/agent/notes/2026-10-28-phase-j-figures/).
+**Read the promoted report:** [`promoted/phase-J/report.md`](promoted/phase-J/report.md), the readings of each seed in [`promoted/phase-J/confirm/confirm.md`](promoted/phase-J/confirm/confirm.md), and the figures in [`docs/archive/notes/2026-10-28-phase-j-figures/`](docs/archive/notes/2026-10-28-phase-j-figures/).
 
 **Limitations** (section 6 of the phase J report):
 
@@ -90,19 +90,19 @@ The terms in the table are defined in [Part 3 of the results guide](docs/results
 
 - The *ledger* is a hash-chained, append-only record of every decision: `docs/agent/governance/ledger.jsonl`. To check the chain, run `python3 tools/ledger.py verify`.
 - The official CPU run and a regeneration at the same commit gave bitwise-equal results (20766 of 20766 leaves equal). A *leaf* is one stored value in `results.json`. A GPU cross-check agreed statistically. The records are in `docs/agent/records/results-manifest.md`.
-- Every number in the findings document is traced to a leaf of `results.json`. The findings document is `docs/agent/notes/2026-10-20-prelim-findings-conf1.md`, with its `.trace.csv` and `.sources.json`. The file keeps its name from before the promotion, and `promoted/CONF-1/report.md` is the promoted copy. To check the trace, run `python3 tools/findings_build.py check docs/agent/notes --stem 2026-10-20-prelim-findings-conf1`.
-- Two audits: `docs/agent/notes/2026-10-21-audit-pre-promotion-conf1.md` and `docs/agent/notes/2026-10-22-audit-promotion-conf1.md`.
+- Every number in the findings document is traced to a leaf of `results.json`. The findings document is `docs/archive/notes/2026-10-20-prelim-findings-conf1.md`, with its `.trace.csv` and `.sources.json`. The file keeps its name from before the promotion, and `promoted/CONF-1/report.md` is the promoted copy. To check the trace, run `python3 tools/findings_build.py check docs/archive/notes --stem 2026-10-20-prelim-findings-conf1 --td "$PWD/docs/archive/notes/2026-10-20-prelim-findings-conf1.compare.txt"`. The check works only in the folder where the document was built, because the document records absolute paths.
+- Two audits: `docs/archive/notes/2026-10-21-audit-pre-promotion-conf1.md` and `docs/archive/notes/2026-10-22-audit-promotion-conf1.md`.
 - Phase J:
   - The validation gate passed for all three systems on all five official runs, so no row is missing.
   - Each seed was run a second time from the same frozen code. The regeneration gave the same reading on every seed of all 48 claim rows (section 3 of `promoted/phase-J/report.md`).
-  - One audit found zero blockers: `docs/agent/records/audits/2026-10-28-phase-j-confirmatory.md`.
+  - One audit found zero blockers: `docs/archive/records/audits/2026-10-28-phase-j-confirmatory.md`.
   - The figures and the results guide check every plotted or quoted reading again against `promoted/phase-J/confirm/confirm.json` (`python tools/phasej_figures.py promoted/phase-J --out <dir>`).
 
 ## Development context (not part of the results)
 
-After the pre-registered run, the team ran six more chaotic systems and a development ensemble on other seeds, as an exploration. These runs are on **development seeds only, exploratory, never confirmatory**. They have readings for each system only and no overall verdict. Five of the six extension systems failed a validity check and are marked PROVISIONAL. The notes `docs/agent/notes/2026-10-23-appendix-a-standalone.md` and `docs/agent/notes/2026-10-23-extension-ensemble-summary.md` describe them. They never appear beside the result above.
+After the pre-registered run, the team ran six more chaotic systems and a development ensemble on other seeds, as an exploration. These runs are on **development seeds only, exploratory, never confirmatory**. They have readings for each system only and no overall verdict. Five of the six extension systems failed a validity check and are marked PROVISIONAL. The notes `docs/archive/notes/2026-10-23-appendix-a-standalone.md` and `docs/archive/notes/2026-10-23-extension-ensemble-summary.md` describe them. They never appear beside the result above.
 
-The phase J claims were found on development seeds: DEV-1, DEV-3 and DEV-4, then DEV-5 to DEV-9 as a held-out set. The development report is `docs/agent/notes/2026-10-26-phase-j-report.md`. Those numbers are for development only, and they never appear beside the phase J result.
+The phase J claims were found on development seeds: DEV-1, DEV-3 and DEV-4, then DEV-5 to DEV-9 as a held-out set. The development report is `docs/archive/notes/2026-10-26-phase-j-report.md`. Those numbers are for development only, and they never appear beside the phase J result.
 
 A later development campaign, RQ5 (the Central Fair campaign), is also development work only, on development seeds, with provisional thresholds and no verdict. Its report is `docs/agent/notes/rq5/report.md`, and its release is `docs/release/rq5-central-fair/`. It is kept apart from the sealed results.
 
@@ -127,7 +127,8 @@ The official full-size run took about 4.3 hours on a CPU. The sealed seed itself
 | `promoted/CONF-1/` | The promoted v3 result |
 | `promoted/phase-J/` | The promoted phase J result |
 | `runs/confirmatory/` | The official run, the GPU cross-check and the regeneration (outputs added to git on purpose) |
-| `docs/agent/` | Governance, decisions, defects, notes, audits |
+| `docs/agent/` | Governance, decisions, defects, and notes of current work |
+| [`docs/archive/`](docs/archive/README.md) | Closed notes, work records and old procedures, with plain-language guides |
 | `tools/` | Ledger, findings builder, run wrappers |
 | `tests/` | Unit, integration, slow and GPU tests |
 

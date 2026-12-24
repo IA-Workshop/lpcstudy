@@ -17,10 +17,10 @@ The tests use synthetic arrays in the *dump* schema ``lpcstudy.states/1``
 when the tests were written, so no test here uses real data. The tool is
 statistics code, so the owner reviews it before the freeze. The test names
 carry the acceptance-check codes (c1, a1, e1, r1 and others) of the tool
-plan, docs/agent/records/work/WU-0003-dev-rehearsal.md. The *mathematics
-note* is docs/agent/notes/2026-10-14-math-wu0003.md, and the mathematics
+plan, docs/archive/records/work/WU-0003-dev-rehearsal.md. The *mathematics
+note* is docs/archive/notes/2026-10-14-math-wu0003.md, and the mathematics
 note on the H1a influence series is
-docs/agent/notes/2026-10-14-math-wu0003-ma1.md. The references are
+docs/archive/notes/2026-10-14-math-wu0003-ma1.md. The references are
 independent of the output of the tool:
 
 * Influence series (c1): the numerical *Gateaux derivative* of each smooth
@@ -3198,7 +3198,7 @@ def test_e1_band_table_equals_the_note_entry_by_entry_and_the_full_ends() -> (
     import re
 
     note = (
-        ROOT / "docs" / "agent" / "notes" / "2026-10-14-math-wu0003.md"
+        ROOT / "docs" / "archive" / "notes" / "2026-10-14-math-wu0003.md"
     ).read_text()
     section = note[
         note.index("**Pilot bands**") : note.index(

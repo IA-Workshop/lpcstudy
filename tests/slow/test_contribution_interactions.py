@@ -7,7 +7,7 @@ regression target with four inputs, once additive and once with a planted
 R x I term. R and I are the recurrence and instability conditions.
 
 Criterion (from the mathematics specification,
-``docs/agent/notes/2026-10-26-phase-j-math-spec.md``, as restated by its
+``docs/archive/notes/2026-10-26-phase-j-math-spec.md``, as restated by its
 addendum R1): under the additive truth every pair has Holm-adjusted p > 0.05
 (one-sided: no pair detected). With the planted term, that pair is detected
 (Holm p <= 0.05) and no other pair is.

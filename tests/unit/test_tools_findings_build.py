@@ -11,7 +11,7 @@ compare the tool with references that do not come from the tool:
   estimate of part ``i`` is ``0.1 + 0.01 i``, with an interval of plus or
   minus 0.05. The document, the trace and the figure arrays must show these
   values. Nothing is computed, so each comparison is exact equality.
-* The stored comparison record ``docs/agent/records/work/
+* The stored comparison record ``docs/archive/records/work/
   WU-0003-9c-compare-R5R6.txt``. It is a ``compare_runs`` output, written
   before this tool existed. ``parse_td`` must return its 18 z values,
   maximum 2.26, sum of squares 15.77 and zero failing parts unchanged.
@@ -65,7 +65,7 @@ _SPEC.loader.exec_module(fb)
 
 CONSTANTS = json.loads(fb.CONSTANTS_PATH.read_text())
 SYSTEMS = ["lorenz63", "rossler", "chua"]
-RECORD = ROOT / "docs/agent/records/work/WU-0003-9c-compare-R5R6.txt"
+RECORD = ROOT / "docs/archive/records/work/WU-0003-9c-compare-R5R6.txt"
 V3 = ROOT / "docs/study/proposal_and_methods_v3.md"
 DEV_BANNER = "**DEVELOPMENT (DEV-9): not a hypothesis test** · **UNPROMOTED**"
 ALL_PARTS = (
@@ -2602,7 +2602,7 @@ def test_hw_ratio_column_is_explained() -> None:
 
 # Tests of the promoted copy.
 # Reference: a small preliminary document and its promoted copy, both typed
-# by hand from the label list in docs/agent/records/work/
+# by hand from the label list in docs/archive/records/work/
 # WU-0033-promoted-copy.md. The code under test computes nothing.
 # Tolerance: byte-exact string equality (no numbers are involved).
 PRE_DOC = (
@@ -3684,7 +3684,7 @@ def test_regression_promoted_copy_equals_the_committed_report() -> None:
     ``promoted/CONF-1/report.md``. Its SHA-256 is in
     ``promoted/CONF-1.sha256``.
     """
-    src = ROOT / "docs/agent/notes/2026-10-20-prelim-findings-conf1.md"
+    src = ROOT / "docs/archive/notes/2026-10-20-prelim-findings-conf1.md"
     copy_ = ROOT / "promoted/CONF-1/report.md"
     if not src.is_file() or not copy_.is_file():
         pytest.skip("the committed findings document or promoted copy is absent")

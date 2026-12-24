@@ -35,7 +35,8 @@ The references are deterministic and independent of the code under test:
 
 Each test docstring states its tolerance, which was fixed before the first
 run. The test names T1 to T15 are those of the acceptance tests in sections
-7 and A1.5 of the plan, docs/agent/records/work/WU-0002.11e-clip-sensitivity.md.
+7 and A1.5 of the plan,
+docs/archive/records/work/WU-0002.11e-clip-sensitivity.md.
 """
 
 from __future__ import annotations

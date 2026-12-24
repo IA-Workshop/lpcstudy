@@ -6,7 +6,7 @@ What this script does for the study
 ``tools/rehearsal_report.py`` projects the pilot results to the full size
 for the pre-registered criteria of the study. This is the *C7 projection*.
 See criterion C7 (precision report) in
-docs/agent/records/work/WU-0003-dev-rehearsal.md. The pilots P0 and P1 ran
+docs/archive/records/work/WU-0003-dev-rehearsal.md. The pilots P0 and P1 ran
 on the development seed DEV-0. To test the tool on real numbers, the tests
 need pilot data. But the two full ``results.json`` files are about 2 MB
 each and are not committed. This script copies out only the

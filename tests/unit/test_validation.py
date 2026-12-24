@@ -606,7 +606,7 @@ def test_check_cp_horizon_returns_counts_under_one_key_and_keeps_the_value(
 
 
 # Verification of Theorem P2(c), v3. The design numbers are in
-# docs/agent/records/work/WU-0005.5-p2c-bound.md.
+# docs/archive/records/work/WU-0005.5-p2c-bound.md.
 DIM = 7
 KAPPA = P2C_KAPPA
 

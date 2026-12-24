@@ -2,7 +2,7 @@
 
 Phase J is the follow-on study of docs/study/preregistration_phase_j.md.
 The rules come from the mathematics specification
-docs/agent/notes/2026-10-26-phase-j-math-spec.md. The tests cover:
+docs/archive/notes/2026-10-26-phase-j-math-spec.md. The tests cover:
 
 * ``m(H)`` on a hand-built case with an analytic answer, and the ``0.5
   sigma_x`` restriction of the mathematics specification.

@@ -7,7 +7,7 @@ part of the projection against a reference that does not come from the tool
 itself. The tool is a development tool. The references:
 
 * Projection factors: the factors of the mathematics note
-  ``docs/agent/notes/2026-10-14-math-wu0003.md``, section M3, as printed
+  ``docs/archive/notes/2026-10-14-math-wu0003.md``, section M3, as printed
   there (0.717, 0.555, 0.712, 0.552 and the ranges 0.504 to 0.712, 0.507 to
   0.717, 0.434 to 0.712, 0.527 to 0.712), to half a unit of their last
   printed digit (5e-4). Also the closed forms
@@ -73,7 +73,7 @@ FIXTURES = ROOT / "tests" / "unit" / "fixtures" / "rehearsal_report"
 LOG = (
     ROOT
     / "docs"
-    / "agent"
+    / "archive"
     / "notes"
     / "2026-10-14-math-wu0003-scripts"
     / "m3_projection.log"

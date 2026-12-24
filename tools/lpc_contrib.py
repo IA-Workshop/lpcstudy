@@ -7,7 +7,7 @@ predictability conditions (LPC) add to two decisions: the *allocation*
 (the CP weight of a state) and the *horizon*. Experiment A drops one
 condition, B measures the pairwise interactions, and D compares a ladder
 of simpler predictors with the full profile. See section 4 of
-docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
+docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
 
 The tool reads the state dumps of one run (``states/<system>.npz``, schema
 /3 with the group ``split/``) and its ``results.json``. For each system, it
@@ -32,7 +32,7 @@ Exit codes
     * a held-out replication seed (DEV-5 to DEV-9) without
       ``--replication``, because the frozen script analyzes those seeds
       once. See DV-4 (five new development seeds) in
-      docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
+      docs/archive/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
     * a run that is not complete, or a ``run.meta.json`` whose
       ``exit_code`` is not 0,
     * a dump of another seed, or a dump without schema /3,
@@ -44,7 +44,7 @@ Sealed runs (``--sealed``, phase J confirmatory round)
     and the sha256 of its ``cache/lyapunov.json`` is
     :data:`PINNED_LYAPUNOV_SHA256`, the pre-registered cache. See DC-4
     (official device and regeneration) in
-    docs/agent/notes/2026-10-27-phase-j-confirmatory-plan.md.
+    docs/archive/notes/2026-10-27-phase-j-confirmatory-plan.md.
 
     A sealed ``results.json`` holds no seed value (``config.seed`` is
     null). The analysis needs the master seed, as on a development run, for

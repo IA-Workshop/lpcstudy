@@ -29,12 +29,12 @@ with both arms facing away) in docs/agent/records/decisions.md.
 A wrong tolerance can hide a real defect or give a false alarm. Thus the
 tests compare the tool with numbers that do not come from the tool. The
 rules come from the *rehearsal plan*,
-docs/agent/records/work/WU-0003-dev-rehearsal.md: section A6
+docs/archive/records/work/WU-0003-dev-rehearsal.md: section A6
 (reproducibility tiers) and items 1 to 5 of table B1 (amended items). The
 scale classes come from section M2 (scale floors) of
-docs/agent/notes/2026-10-14-math-wu0003.md, the *math note*. The LM bands
+docs/archive/notes/2026-10-14-math-wu0003.md, the *math note*. The LM bands
 come from section M7 (reproducibility) of
-docs/agent/records/work/WU-0005.4-lm-diagnostics.md. The owner rulings OF-5
+docs/archive/records/work/WU-0005.4-lm-diagnostics.md. The owner rulings OF-5
 (TD failing rule) and OF-7 (H1a fit re-tag) are in DEC-0030 (owner rulings
 on the rehearsal tools) in docs/agent/records/decisions.md.
 
@@ -54,7 +54,7 @@ References (none of them is output of the tool):
   ten and between them. The *kernel pair* is the DEV-0 smoke pair with the
   default OpenBLAS kernel against a forced Sandybridge kernel. It gave 1e-5
   for class (a) and 1e-4 for (b) to (g). The evidence is
-  ``docs/agent/notes/2026-10-14-math-wu0003-scripts/m2_floors.log``. The
+  ``docs/archive/notes/2026-10-14-math-wu0003-scripts/m2_floors.log``. The
   pair (164 KB) is not copied here.
 * TD statistic: the 18 primary parts of the DEV-0 pilots P0 and P1
   (``fixtures/td_p0p1_parts.json``, 5 KB, extracted from their
@@ -3357,7 +3357,7 @@ def test_the_command_line_prints_the_tag_table_with_tags(
 # docs/agent/records/decisions.md.
 #
 # References, independent of the tool: the ruling text, and section Q1.4 of
-# the *Q1 note* docs/agent/notes/2026-10-14-math-wu0003-9-q1.md (the class
+# the *Q1 note* docs/archive/notes/2026-10-14-math-wu0003-9-q1.md (the class
 # of each leaf, typed here). Also the class (a) tolerance 1e-4 s and the (b)
 # to (g) tolerance 1e-4 |ref| of the plan, evaluated by hand on the H1a
 # block of the synthetic tree (``with_h1a``: ``ci_inverse_dim`` [0.48,
