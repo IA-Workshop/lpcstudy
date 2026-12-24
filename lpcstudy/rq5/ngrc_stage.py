@@ -30,8 +30,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from lpcstudy.contribution import LABEL
-from lpcstudy.ensemble import clip_errors
+from lpc.forecast.clipping import clip_errors
+from lpcstudy.phase_j.analysis import LABEL
 from lpcstudy.rq5 import store, tuning
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.ngrc import NgrcConfig, count_excursions, fit_ridge, rollout
@@ -40,7 +40,7 @@ from lpcstudy.rq5.spec import CellSpec
 from lpcstudy.rq5.sweep import BASE_NOISE, BASE_SIZE, VARIATIONS
 
 if TYPE_CHECKING:
-    from lpcstudy.pipeline import Study
+    from lpcstudy.cells.study import Study
 
 DRAFT = Path(__file__).resolve().parents[2] / "docs/agent/notes/rq5/rq5-10-ngrc-frozen-draft.json"
 """Path of the file of the frozen NGRC structures."""
@@ -228,7 +228,7 @@ def clipped_errors(
     """Return the errors against the truth after the clip of v3, and counts.
 
     The clip is that of the physics-based forecaster (PLP) in
-    ``ensemble.clip_errors``. A non-finite prediction takes the clip value.
+    ``clipping.clip_errors``. A non-finite prediction takes the clip value.
     The counts of the clipped and of the non-finite entries are returned.
     No entry is dropped silently.
     """
@@ -252,7 +252,7 @@ def fit_cell(
 
     Parameters
     ----------
-    study : lpcstudy.pipeline.Study
+    study : lpcstudy.cells.study.Study
         The study of the seed. Its device must be that of the store.
     system : str
         System name.

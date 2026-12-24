@@ -17,7 +17,7 @@ the state. The ratio ``delta / (rho * nu)`` is the *efficiency*
 * the median log-log slope of ``delta`` against ``rho`` is in [0.9, 1.1],
   because the error should grow in proportion to the noise.
 
-``v7.v7_efficiency`` computes this from arrays.
+``estimator_efficiency.v7_efficiency`` computes this from arrays.
 ``v7_noise_scaling`` only takes the arrays from the result cells of the
 study and calls it. ``gate_status`` combines V7 with the other checks into
 the flag ``gate_pass``. The file also tests ``check_cp_horizon`` and the
@@ -52,20 +52,23 @@ import pytest
 from scipy import integrate, special
 from scipy.spatial import cKDTree
 
+from lpc.forecast.analog import AnalogLibrary, retrieval_spread
 from lpcstudy.config import SMOKE
-from lpcstudy.ensemble import AnalogLibrary, retrieval_spread
-from lpcstudy.v7 import v7_efficiency, v7_noise_scaling
-from lpcstudy.validation import (
+from lpcstudy.validation.error_bound import (
     P2C_KAPPA,
     UNIT_ROUNDOFF,
     check_p2_bound,
     chi_tail_moment,
-    gate_status,
     p2_bound_population,
     p2_bound_summary,
     p2_bound_terms,
     pool_terms,
 )
+from lpcstudy.validation.estimator_efficiency import (
+    v7_efficiency,
+    v7_noise_scaling,
+)
+from lpcstudy.validation.gate import gate_status
 
 CONFIG = dataclasses.replace(SMOKE, bootstrap_resamples=40)
 LEVELS = np.array([0.005, 0.01, 0.02, 0.05])
@@ -518,10 +521,13 @@ def test_check_cp_horizon_returns_counts_under_one_key_and_keeps_the_value(
     (4, 1, 6). The only extra key is ``handling`` (the caller pops it, so no
     validation leaf is added). All comparisons are exact.
     """
-    from lpcstudy import ensemble
-    from lpcstudy.oracle import realized_horizon
-    from lpcstudy.statistics import kaplan_meier
-    from lpcstudy.validation import check_cp_horizon
+    from lpc.forecast import clipping
+    from lpc.forecast import draws
+    from lpc.forecast import evaluation
+    from lpc.forecast import moments as forecast_moments
+    from lpc.horizon.crossing import realized_horizon
+    from lpc.horizon.survival import kaplan_meier
+    from lpcstudy.validation.analog_horizon import check_cp_horizon
 
     n_states, horizon_max = 4, 6
     # One column per DRAW_COUNTERS name.
@@ -548,7 +554,7 @@ def test_check_cp_horizon_returns_counts_under_one_key_and_keeps_the_value(
     ):
         """Return planned forecast draws in place of the real ones."""
         assert reference_horizon == 3
-        return ensemble.DrawBatch(
+        return draws.DrawBatch(
             cp_err=np.full((len(rows), 1, len(horizons)), 0.5),
             plp_err=np.zeros((len(rows), 1, 6)),
             analog_seed_sq=None,
@@ -565,7 +571,9 @@ def test_check_cp_horizon_returns_counts_under_one_key_and_keeps_the_value(
             lm_late=lm_planned[2],
         )
 
-    monkeypatch.setattr(ensemble, "forecast_draws", fake)
+    monkeypatch.setattr(forecast_moments, "forecast_draws", fake)
+    monkeypatch.setattr(evaluation, "forecast_draws", fake)
+    monkeypatch.setattr(draws, "forecast_draws", fake)
     setup = SimpleNamespace(
         noise=0.01,
         ctx=SimpleNamespace(embed_dim=7, spec=SimpleNamespace(dim=3)),
@@ -595,7 +603,7 @@ def test_check_cp_horizon_returns_counts_under_one_key_and_keeps_the_value(
     )
     info = out["handling"]
     assert info["handled"] == dict(
-        zip(ensemble.DRAW_COUNTERS, handled.sum(axis=0).tolist())
+        zip(clipping.DRAW_COUNTERS, handled.sum(axis=0).tolist())
     )
     assert info["clip_entries"] == entries
     assert (info["n_states"], info["n_draws"], info["n_horizons"]) == (4, 1, 6)
@@ -1070,13 +1078,14 @@ def test_p2_chain_items_fire_on_planted_defects(
 
     honest5 = _collinear_states(50.0, 50057, rho, m)
     assert not any(t["violation"][0] for _, t, _ in honest5)
-    from lpcstudy import validation
+    from lpc.forecast import analog
+    from lpcstudy.validation import error_bound
 
-    original = validation.retrieval_spread
+    original = analog.retrieval_spread
     heads = {}
     for factor in (2, 3):
         monkeypatch.setattr(
-            validation,
+            error_bound,
             "retrieval_spread",
             lambda y, noise, f=factor: f * original(y, noise),
         )

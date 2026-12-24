@@ -1,4 +1,4 @@
-"""Test ``lpcstudy.screening``: the arithmetic modes, the fit and the scores.
+"""Test ``lpcstudy.screens.conditions``: the arithmetic modes, the fit and the scores.
 
 The references are independent of the code under test: exact float64 sums,
 ``numpy.linalg.pinv``, the frozen flow map of ``systems.py``, a linear system
@@ -12,18 +12,16 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from lpcstudy import screening
-from lpcstudy.data import make_rng
-from lpcstudy.screening import (
-    ScreenSettings,
-    alignment_rule,
-    explained_share,
-    factor_columns,
-    make_stepper,
-    shapley_shares,
-    two_sum,
-)
-from lpcstudy.systems import SYSTEMS, make_flow_step, simulate_trajectory
+from lpc.alignment import kernels
+from lpc.alignment.arithmetic import ScreenSettings, make_stepper, two_sum
+from lpc.alignment.kernels import factor_columns
+from lpc.alignment.shares import explained_share, shapley_shares
+from lpc.randomness import make_rng
+from lpc.systems.catalog import SYSTEMS
+from lpc.systems.orbits import make_flow_step, simulate_trajectory
+from lpcstudy.screens import conditions
+from lpcstudy.screens import rules
+from lpcstudy.screens.rules import alignment_rule
 
 INTERVALS = {"lorenz63": 0.0368, "rossler": 0.467, "chua": 0.0774}
 """Observation intervals near those of the study (natural time units)."""
@@ -210,11 +208,11 @@ def test_check_device_reports_a_broken_factorization(monkeypatch) -> None:
         size = matrix.shape[1]
         return jnp.full((size, size), jnp.nan), jnp.full(size, jnp.nan)
 
-    monkeypatch.setattr(screening, "factor_columns", broken)
-    screening.check_device.cache_clear()
+    monkeypatch.setattr(kernels, "factor_columns", broken)
+    kernels.check_device.cache_clear()
     with pytest.raises(RuntimeError, match="least-squares"):
-        screening.check_device()
-    screening.check_device.cache_clear()
+        kernels.check_device()
+    kernels.check_device.cache_clear()
 
 
 @pytest.mark.parametrize(
@@ -236,7 +234,7 @@ def test_gain_rule(rate, analog_rate, share, useful) -> None:
         },
         "analog": {"without": 0.5, "with_rate": analog_rate},
     }
-    assert screening.gain_rule(cell) is useful
+    assert rules.gain_rule(cell) is useful
 
 
 @pytest.mark.parametrize(
@@ -250,7 +248,7 @@ def test_curvature_rule(curved, share, useful) -> None:
         "with_curvature": curved,
         "shares": {"curvature": share},
     }
-    assert screening.curvature_rule({"physics": physics}) is useful
+    assert rules.curvature_rule({"physics": physics}) is useful
 
 
 def test_rate_equals_gain_for_exponential_growth() -> None:
@@ -275,7 +273,7 @@ def test_rate_equals_gain_for_exponential_growth() -> None:
         "physics_directional": rng.uniform(0.1, 1, (count, 1)),
         "analog_directional": rng.uniform(0.1, 1, (count, 1)),
     }
-    cell = screening._score(arrays, 0, horizon, 0.01)
+    cell = conditions._score(arrays, 0, horizon, 0.01)
     for name in ("physics", "analog"):
         gap = cell[name]["with_rate"] - cell[name]["without"]
         assert abs(gap) < 1e-10

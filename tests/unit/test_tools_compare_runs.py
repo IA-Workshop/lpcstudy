@@ -2775,11 +2775,11 @@ def test_ablation_leaves_take_the_network_chain_and_levels_are_fixture() -> (
 ):
     """The chain of the new leaves follows the producing code.
 
-    Reference: ``lpcstudy/ablation.py`` by hand. Every ablation number reads
-    the PLP errors, ``w*`` or the proxies fitted on the estimated ``nu``
-    (network). The levels and the echoed core noise are constants (fixture).
-    The validation loss of the extension estimators is network, as the v3
-    rows of ``compare_pilot``. Exact strings.
+    Reference: ``lpcstudy/sensitivity/ablation/`` by hand. Every ablation
+    number reads the PLP errors, ``w*`` or the proxies fitted on the estimated
+    ``nu`` (network). The levels and the echoed core noise are constants
+    (fixture). The validation loss of the extension estimators is network, as
+    the v3 rows of ``compare_pilot``. Exact strings.
     """
     for shape in WU0039B_SHAPES:
         if "/ablation/" not in shape:
@@ -3331,7 +3331,7 @@ def test_report_prints_tag_summary_and_override_reasons() -> None:
     )
     assert (
         "systems/*/verification/P2c/fraction_violations" in text
-        and "validation.py" in text
+        and "error_bound.py" in text
     )
     full = "\n".join(cr.render(res, "a", "b", tags=True))
     assert full.count("\n") > text.count("\n")

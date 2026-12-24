@@ -1,4 +1,4 @@
-"""Tests of ``lpcstudy.oracle``: the best blend weight and its helpers.
+"""Tests of ``lpc.blend.weight``: the best blend weight and its helpers.
 
 *CP* is the analog forecaster (context parroting). It copies the future of
 the nearest past delay vector. *PLP* is the physics-based forecaster
@@ -32,14 +32,9 @@ from unit_helpers import (
     realizable_triples,
 )
 
-from lpcstudy.oracle import (
-    characteristic_horizon,
-    curvature,
-    excess_mse,
-    hybrid_mse,
-    local_dimension_counted,
-    oracle_weight,
-)
+from lpc.blend.weight import curvature, excess_mse, hybrid_mse, oracle_weight
+from lpc.conditions.local_dimension import local_dimension_counted
+from lpc.horizon.crossing import characteristic_horizon
 
 
 def _direct_v(
@@ -67,7 +62,7 @@ def test_oracle_weight_minimizes_ensemble_mse() -> None:
     grid point is taken. This uses the draws directly, not ``hybrid_mse`` or
     the moments inside ``oracle_weight``. The moments passed to
     ``oracle_weight`` come from a test helper (plain sample means), not from
-    ``lpcstudy.ensemble``. There are 5 states, 3 horizons and 400 draws each.
+    ``lpc.forecast``. There are 5 states, 3 horizons and 400 draws each.
 
     Tolerance: ``atol=1e-3`` (plus the default rtol 1e-5). The mean square is
     a convex quadratic in w, so the best grid point is the one nearest the
@@ -596,7 +591,7 @@ def test_inverse_dimension_is_unbiased_on_known_sets(m: int) -> None:
     1e-7). The k - 2 slip sits at +5.56%, 4.7 standard deviations beyond the
     bound, so it is caught.
     """
-    from lpcstudy.oracle import inverse_dimension
+    from lpc.conditions.local_dimension import inverse_dimension
 
     reference, queries, _ = _uniform_known_dimension(m)
     _assert_interior(reference, queries)
@@ -628,7 +623,7 @@ def test_inverse_dimension_equals_brute_force_log_ratio_mean() -> None:
     """
     from scipy.spatial.distance import cdist
 
-    from lpcstudy.oracle import inverse_dimension
+    from lpc.conditions.local_dimension import inverse_dimension
 
     assert (
         inverse_dimension.__defaults__
@@ -664,7 +659,7 @@ def test_inverse_dimension_rejects_too_few_neighbors_and_keeps_nonfinite() -> (
     Tolerance: relative 1e-15 on the one finite nonzero value (a division and
     a product).
     """
-    from lpcstudy.oracle import inverse_dimension
+    from lpc.conditions.local_dimension import inverse_dimension
 
     with pytest.raises(ValueError, match="n_neighbors"):
         inverse_dimension(np.array([2.0]), n_neighbors=2)
@@ -728,8 +723,8 @@ def test_oracle_handling_a8_oracle_path_replaces_nothing() -> None:
     equals the old expression bitwise. The zero-distance flags are passed
     through to column 0. All comparisons are exact.
     """
-    from lpcstudy.dynamics import growth_exponent
-    from lpcstudy.oracle import ORACLE_COUNTERS, oracle_handling
+    from lpc.conditions.instability import growth_exponent
+    from lpc.conditions.exact import ORACLE_COUNTERS, oracle_handling
 
     assert ORACLE_COUNTERS == (
         "local_dim_zero_distance",
@@ -780,8 +775,10 @@ def test_state_oracles_attaches_handled_and_keeps_values(monkeypatch) -> None:
     """
     from types import SimpleNamespace
 
-    from lpcstudy import oracle, systems
-    from lpcstudy.dynamics import growth_exponent
+    from lpc.conditions import exact
+    from lpc.systems import lyapunov
+    from lpc.systems import orbits
+    from lpc.conditions.instability import growth_exponent
 
     rng = np.random.default_rng(1108)
     library = rng.standard_normal((50, 2))
@@ -804,14 +801,15 @@ def test_state_oracles_attaches_handled_and_keeps_values(monkeypatch) -> None:
         split_indices={"test": np.array([10, 12, 14])},
         whiten_states=lambda x: x,
     )
-    monkeypatch.setattr(systems, "make_flow_step", lambda *a, **k: None)
+    monkeypatch.setattr(lyapunov, "make_flow_step", lambda *a, **k: None)
+    monkeypatch.setattr(orbits, "make_flow_step", lambda *a, **k: None)
     monkeypatch.setattr(
-        oracle, "make_observability", lambda *a, **k: (lambda s: nu)
+        exact, "make_observability", lambda *a, **k: (lambda s: nu)
     )
     monkeypatch.setattr(
-        oracle, "make_amplification", lambda *a, **k: (lambda s: gains)
+        exact, "make_amplification", lambda *a, **k: (lambda s: gains)
     )
-    out = oracle.state_oracles(ctx, "test", 4, 20261005)
+    out = exact.state_oracles(ctx, "test", 4, 20261005)
     np.testing.assert_array_equal(
         out.handled, [[0, 0, 1], [1, 0, 0], [0, 1, 0]]
     )
@@ -866,16 +864,16 @@ def test_local_dimension_passes_lpc_threads_as_workers(
     (4 when unset). The spy forwards to a real ``cKDTree``. The comparison is
     exact.
     """
-    from lpcstudy import oracle
+    from lpc.conditions import local_dimension
 
     calls: list = []
-    monkeypatch.setattr(oracle, "cKDTree", _spy_factory(calls))
+    monkeypatch.setattr(local_dimension, "cKDTree", _spy_factory(calls))
     if value is None:
         monkeypatch.delenv("LPC_THREADS", raising=False)
     else:
         monkeypatch.setenv("LPC_THREADS", value)
     reference, queries = _reference_and_queries()
-    oracle.local_dimension_counted(reference, queries)
+    local_dimension.local_dimension_counted(reference, queries)
     assert len(calls) == 1 and calls[0]["workers"] == expected
 
 
@@ -888,14 +886,14 @@ def test_local_dimension_rejects_invalid_lpc_threads(
     The error is ``ValueError``. Bad input must fail loudly, not run with a
     guess.
     """
-    from lpcstudy import oracle
+    from lpc.conditions import local_dimension
 
     calls: list = []
-    monkeypatch.setattr(oracle, "cKDTree", _spy_factory(calls))
+    monkeypatch.setattr(local_dimension, "cKDTree", _spy_factory(calls))
     monkeypatch.setenv("LPC_THREADS", value)
     reference, queries = _reference_and_queries()
     with pytest.raises(ValueError, match="LPC_THREADS"):
-        oracle.local_dimension_counted(reference, queries)
+        local_dimension.local_dimension_counted(reference, queries)
     assert calls == []
 
 
@@ -949,7 +947,9 @@ def test_oracle_pool_is_the_seeded_labeled_draw_shared_by_the_splits(
     import zlib
     from types import SimpleNamespace
 
-    from lpcstudy import oracle, systems
+    from lpc.conditions import exact
+    from lpc.systems import lyapunov
+    from lpc.systems import orbits
 
     library = np.random.default_rng(1409).standard_normal((300, 2))
     eval_states = np.random.default_rng(1410).standard_normal((60, 2))
@@ -961,14 +961,15 @@ def test_oracle_pool_is_the_seeded_labeled_draw_shared_by_the_splits(
         pools.append(np.array(pool))
         return np.ones(len(queries)), np.zeros(len(queries), dtype=bool)
 
-    monkeypatch.setattr(systems, "make_flow_step", lambda *a, **k: None)
+    monkeypatch.setattr(lyapunov, "make_flow_step", lambda *a, **k: None)
+    monkeypatch.setattr(orbits, "make_flow_step", lambda *a, **k: None)
     monkeypatch.setattr(
-        oracle, "make_observability", lambda *a, **k: (lambda s: np.ones(3))
+        exact, "make_observability", lambda *a, **k: (lambda s: np.ones(3))
     )
     monkeypatch.setattr(
-        oracle, "make_amplification", lambda *a, **k: (lambda s: gains)
+        exact, "make_amplification", lambda *a, **k: (lambda s: gains)
     )
-    monkeypatch.setattr(oracle, "local_dimension_counted", spy)
+    monkeypatch.setattr(exact, "local_dimension_counted", spy)
 
     def ctx(name: str) -> SimpleNamespace:
         """Return a minimal system context with the given name."""
@@ -991,10 +992,10 @@ def test_oracle_pool_is_the_seeded_labeled_draw_shared_by_the_splits(
         )
 
     seed = 20261005
-    oracle.state_oracles(ctx("rossler"), "test", 4, seed)
-    oracle.state_oracles(ctx("rossler"), "calibration", 4, seed)
-    oracle.state_oracles(ctx("rossler"), "test", 4, seed + 1)
-    oracle.state_oracles(ctx("chua"), "test", 4, seed)
+    exact.state_oracles(ctx("rossler"), "test", 4, seed)
+    exact.state_oracles(ctx("rossler"), "calibration", 4, seed)
+    exact.state_oracles(ctx("rossler"), "test", 4, seed + 1)
+    exact.state_oracles(ctx("chua"), "test", 4, seed)
     hand = np.random.default_rng([seed, zlib.crc32(b"rossler|oracle-pool")])
     expected = library[
         hand.choice(len(library), size=len(library), replace=False)

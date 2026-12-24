@@ -4,13 +4,14 @@ Acceptance criterion: "on a synthetic target that depends on known
 conditions, the irrelevant conditions stay within the null rate". The null
 rate is that of the null delta-R2 study,
 ``tests/slow/test_analysis_null_delta_r2.py``.
-The production function ``lpcstudy.ablation.profile_ablation_block`` is run
-on a design in which the targets depend on R and O only, and I and N are
-independent noise. R, O, I and N are the four local predictability
-conditions: recurrence, observability, instability and noise sensitivity. An
-irrelevant condition is read "distinct" (or "substantial") when the lower
-bound of its 95% interval is above 0. That must not occur more often than
-the bound N2 of the null study allows.
+The production function
+``lpcstudy.sensitivity.ablation.conditions.profile_ablation_block`` is run on a
+design in which the targets depend on R and O only, and I and N are independent
+noise. R, O, I and N are the four local predictability conditions: recurrence,
+observability, instability and noise sensitivity. An irrelevant condition is
+read "distinct" (or "substantial") when the lower bound of its 95% interval is
+above 0. That must not occur more often than the bound N2 of the null study
+allows.
 
 **Design** (the null design of ``tests/slow/wu0006_harness.py``, with the
 roles changed). x1, x2, x3, x4, e, e' are independent stationary AR(1) with
@@ -62,9 +63,12 @@ import pytest
 from scipy.special import expit
 
 import wu0006_harness as wu
-from lpcstudy.ablation import CONDITIONS, profile_ablation_block
+from lpc.randomness import make_rng
 from lpcstudy.config import FULL
-from lpcstudy.data import make_rng
+from lpcstudy.sensitivity.ablation.conditions import (
+    CONDITIONS,
+    profile_ablation_block,
+)
 
 PHI = 0.3
 REPLICATIONS = 500

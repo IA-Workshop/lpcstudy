@@ -34,5 +34,5 @@ For a long derivation, write `docs/agent/notes/YYYY-MM-DD-math-<topic>.md`. Retu
 
 ## Limits
 
-- **No library code.** You do not edit `lpcstudy/`. You MAY add a reference-value test to `tests/` when the caller asks for it.
+- **No library code.** You do not edit `lpc/` or `lpcstudy/`. You MAY add a reference-value test to `tests/` when the caller asks for it.
 - **No web access.** Ask the main session to dispatch the `researcher` for literature.

@@ -21,8 +21,8 @@ The five presets are these:
 * ``smoke`` is very small. It is only for tests and quick plumbing checks.
 
 ``__main__`` selects a preset by name, and ``seeds.with_seed`` puts a master
-seed on it. Most other modules (``data``, ``pipeline``, ``experiments``,
-``h1`` to ``h3``, ``report``) read their settings from it. ``provenance`` writes
+seed on it. Most other folders (``data``, ``cells``, ``run``,
+``hypotheses``, ``report``) read their settings from it. ``provenance`` writes
 a copy of it in each ``results.json``.
 
 Time is in observation steps. One *Lyapunov time* is the time in which
@@ -319,7 +319,7 @@ PHASEJ = replace(FULL, name="phasej", n_test=4000)
 """``full`` with 4000 test states, for the replication runs of phase J.
 
 Only ``n_test`` and the name are different from ``FULL``. The test split is
-the last split of the trajectory (``data.SPLITS``). Thus the construction
+the last split of the trajectory (``build.SPLITS``). Thus the construction
 and calibration states, and the first 1000 test states (the test sweep),
 have the same time indices as in ``full``.
 """

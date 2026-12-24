@@ -1,9 +1,9 @@
 """Test the trust horizon of the long-window method on development seeds.
 
 Version 2 of the long-window method states how far ahead the equations can be
-trusted (``lpcstudy/trust.py``). This tool compares its statements, which use
-no truth, with the divergence that the truth shows. It is exploratory, and its
-numbers are never study results.
+trusted (``lpc/diagnosis/trust.py``). This tool compares its statements, which
+use no truth, with the divergence that the truth shows. It is exploratory, and
+its numbers are never study results.
 ``docs/agent/notes/2026-12-24-trust-horizon.md`` defines the cells, the
 measured quantities and the pass criteria E1 to E5.
 
@@ -69,11 +69,12 @@ def run_seed(system: str, seed_id: str, states: int, out: Path) -> list[dict]:
     import numpy as np
 
     from lpcstudy.config import FULL
-    from lpcstudy.correction import library_segments
-    from lpcstudy.data import build_context, make_rng
+    from lpc.diagnosis.correction import library_segments
+    from lpc.randomness import make_rng
+    from lpcstudy.data.build import build_context
     from lpcstudy.seeds import with_seed
-    from lpcstudy.trust import assess, divergence_steps, make_paths
-    from lpcstudy.window_fit import (
+    from lpc.diagnosis.trust import assess, divergence_steps, make_paths
+    from lpc.diagnosis.window_fit import (
         fit_windows,
         model_orbit,
         parameter_values,
@@ -307,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
     flags = os.environ.get("XLA_FLAGS", "").split()
     if CPU_FLAG not in flags:
         os.environ["XLA_FLAGS"] = " ".join([*flags, CPU_FLAG])
-    import lpcstudy  # noqa: F401  (switches JAX to float64)
+    import lpc  # noqa: F401  (switches JAX to float64)
     from lpcstudy.seeds import SeedRefusal
     from tools.screen import development_seed
 

@@ -32,11 +32,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from lpc.forecast.analog import AnalogLibrary
+from lpc.forecast.moments import ensemble_moments
+from lpcstudy.cells.rules import fit_rules
+from lpcstudy.cells.scoring import rule_weights
+from lpcstudy.cells.study import Study
 from lpcstudy.config import SMOKE
-from lpcstudy.ensemble import AnalogLibrary, ensemble_moments
-from lpcstudy.pipeline import Study
-from lpcstudy.rules import fit_rules
-from lpcstudy.scoring import rule_weights
 from lpcstudy.rq5.baseline import run_hybrid
 from lpcstudy.rq5.moments import combine_groups, grouped_moments
 from lpcstudy.seeds import with_seed

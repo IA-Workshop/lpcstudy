@@ -19,10 +19,13 @@ exact.
 
 from __future__ import annotations
 
+import pickle
+
 import numpy as np
 import pytest
 
-from lpcstudy.data import make_rng
+from lpc.randomness import make_rng
+from lpcstudy.phase_j import learner
 from lpcstudy.rq5 import diagnosis, store, t5b_train
 
 N, E, H, TAPS = 400, 2, 40, (3, 2)
@@ -170,3 +173,18 @@ def test_too_few_categories_is_not_estimable() -> None:
     )
     assert result["categories"] == ["A"] and not result["estimable"]
     assert result["distinct_states"]["D"] == 40
+
+
+def test_a_model_saved_before_the_split_still_loads() -> None:
+    """Make sure that a saved object with the old module name can be read.
+
+    Reference: the name ``lpcstudy.contribution``, which the RQ5 model files
+    of 2026-12 hold for the class ``Setting``. Protocol 0 of ``pickle`` writes
+    names as plain text, so the test can put the old name in. Exact equality.
+    """
+    setting = learner.GRID[0]
+    saved = pickle.dumps(setting, protocol=0).replace(
+        b"lpcstudy.phase_j.learner", b"lpcstudy.contribution"
+    )
+    assert b"lpcstudy.contribution" in saved
+    assert pickle.loads(saved) == setting

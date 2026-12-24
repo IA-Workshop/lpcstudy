@@ -1,9 +1,9 @@
 """Tests of ``lpcstudy.data``: seeded random streams, Lyapunov cache, starts.
 
-``data`` builds the trajectories and units that each experiment uses. It also
-owns ``make_rng``, the only source of random numbers in the package. The study
-design is docs/study/proposal_and_methods_v3.md (v3). The tests check four
-things:
+``data`` builds the trajectories and units that each experiment uses.
+``lpc.randomness`` owns ``make_rng``, the only source of random numbers. The
+study design is docs/study/proposal_and_methods_v3.md (v3). The tests check
+four things:
 
 * ``make_rng`` and ``sklearn_seed`` give the streams that NumPy gives when
   called directly. The seed rule for scikit-learn is DEC-0008 B
@@ -37,19 +37,22 @@ import pytest
 from scipy.linalg import sqrtm
 from sklearn.utils import check_random_state
 
-from lpcstudy import data as data_module
-from lpcstudy.config import SMOKE
-from lpcstudy.data import build_context, lyapunov_record, make_rng, sklearn_seed
-from lpcstudy.pipeline import Study
-from lpcstudy.seeds import REGISTRY_PATH, with_seed
-from lpcstudy.systems import (
-    SYSTEMS,
+from lpc.randomness import make_rng, sklearn_seed
+from lpc.systems.catalog import SYSTEMS, SystemSpec
+from lpc.systems.fields import chua_field
+from lpc.systems.orbits import (
     OrbitDivergence,
-    SystemSpec,
-    chua_field,
     make_flow_step,
     simulate_trajectory,
 )
+from lpcstudy.cells.study import Study
+from lpcstudy.config import SMOKE
+from lpcstudy.data import build
+from lpcstudy.data import lyapunov_cache
+from lpcstudy.data import starts as data_starts
+from lpcstudy.data.build import build_context
+from lpcstudy.data.lyapunov_cache import lyapunov_record
+from lpcstudy.seeds import REGISTRY_PATH, with_seed
 
 
 def test_make_rng_with_a_registry_seed_equals_numpy_directly() -> None:
@@ -374,9 +377,12 @@ def test_every_random_state_keyword_is_a_sklearn_seed_call() -> None:
     review and the ``make_rng`` rule in numerical-code.md cover that case.
     """
 
-    package = Path(__file__).resolve().parents[2] / "lpcstudy"
+    root = Path(__file__).resolve().parents[2]
     sources = {
-        path.name: path.read_text() for path in sorted(package.glob("*.py"))
+        path.as_posix(): path.read_text()
+        for package in ("lpc", "lpcstudy")
+        for path in sorted((root / package).rglob("*.py"))
+        if "rq5" not in path.parts
     }
     sites, problems = _scan_random_state(sources)
     assert sites >= 4, sites
@@ -388,7 +394,7 @@ def test_every_random_state_keyword_is_a_sklearn_seed_call() -> None:
 # lambda_max against published values
 
 # These three constants mirror the settings of ``lyapunov_record``
-# (``lpcstudy/data.py``: the tangent step ``20 * spec.max_dt``,
+# (``lpcstudy/data/``: the tangent step ``20 * spec.max_dt``,
 # ``n_steps=100_000``, ``burn_in=5_000``). They are repeated here so that the
 # orbit guard runs the same map for the same number of steps.
 LYAPUNOV_STEP_FACTOR = 20
@@ -621,7 +627,7 @@ def test_build_context_refuses_a_failing_trajectory(
                 states[r, c] = value
             return states
 
-        monkeypatch.setattr(data_module, "simulate_trajectory", fake)
+        monkeypatch.setattr(build, "simulate_trajectory", fake)
         with pytest.raises(
             OrbitDivergence,
             match=rf"orbit '{orbit}' of 'lorenz63'.*"
@@ -726,7 +732,7 @@ def _stub_guarded(monkeypatch, result=(0.5, 1.25)) -> list:
         calls.append((spec.name, interval, n_steps, burn_in))
         return result
 
-    monkeypatch.setattr(data_module, "lyapunov_guarded", stub)
+    monkeypatch.setattr(lyapunov_cache, "lyapunov_guarded", stub)
     return calls
 
 
@@ -778,7 +784,7 @@ def test_cache_new_form_entry_does_not_recompute(monkeypatch, tmp_path) -> None:
     def boom(*args, **kwargs):
         raise AssertionError("recomputed a cached entry")
 
-    monkeypatch.setattr(data_module, "lyapunov_guarded", boom)
+    monkeypatch.setattr(lyapunov_cache, "lyapunov_guarded", boom)
     cache = tmp_path / "sub" / "lyapunov.json"
     cache.parent.mkdir()
     _write_cache(cache, lorenz63=LORENZ_CACHE)
@@ -845,7 +851,7 @@ def test_cache_refuses_a_spec_without_a_bound_and_bad_entries(
 # Seed-drawn start states. References: NumPy used directly for the draws (the
 # pattern of ``test_make_rng_with_a_registry_seed_equals_numpy_directly``),
 # ``scipy.linalg`` for the matrix root (independent of
-# ``data._symmetric_root``), and the formulas of the start recipe. The
+# ``build._symmetric_root``), and the formulas of the start recipe. The
 # tolerance of the norm identity comes from a round-off bound.
 
 N_STATS = 200_000
@@ -882,8 +888,8 @@ def test_draw_starts_is_deterministic_and_depends_on_seed_and_system() -> None:
     tuned). Tolerance: none.
     """
     stats, root, _ = _synthetic_orbit()
-    base = data_module.draw_starts(20261005, "lorenz63", stats, root)
-    again = data_module.draw_starts(20261005, "lorenz63", stats, root)
+    base = data_starts.draw_starts(20261005, "lorenz63", stats, root)
+    again = data_starts.draw_starts(20261005, "lorenz63", stats, root)
     assert (
         base.main_index == again.main_index
         and base.estimator_index == again.estimator_index
@@ -891,9 +897,9 @@ def test_draw_starts_is_deterministic_and_depends_on_seed_and_system() -> None:
     assert base.main_state.tobytes() == again.main_state.tobytes()
     assert base.estimator_state.tobytes() == again.estimator_state.tobytes()
     for other in (
-        data_module.draw_starts(1, "lorenz63", stats, root),
-        data_module.draw_starts(BIG_SEED, "lorenz63", stats, root),
-        data_module.draw_starts(20261005, "rossler", stats, root),
+        data_starts.draw_starts(1, "lorenz63", stats, root),
+        data_starts.draw_starts(BIG_SEED, "lorenz63", stats, root),
+        data_starts.draw_starts(20261005, "rossler", stats, root),
     ):
         assert (other.main_index, other.estimator_index) != (
             base.main_index,
@@ -904,7 +910,7 @@ def test_draw_starts_is_deterministic_and_depends_on_seed_and_system() -> None:
         base.main_index != base.estimator_index
     )  # the two starts are independent draws
     assert (
-        data_module.draw_starts(BIG_SEED, "lorenz63", stats, root).main_index
+        data_starts.draw_starts(BIG_SEED, "lorenz63", stats, root).main_index
         < N_STATS
     )
 
@@ -921,7 +927,7 @@ def test_draw_starts_consumes_one_generator_in_the_documented_order() -> None:
     """
     stats, root, _ = _synthetic_orbit()
     for seed in (20261005, 7, BIG_SEED):
-        got = data_module.draw_starts(seed, "chua", stats, root)
+        got = data_starts.draw_starts(seed, "chua", stats, root)
         ref = np.random.default_rng([seed, zlib.crc32(b"start|chua")])
         k_main = int(ref.integers(0, N_STATS))
         u_main = ref.standard_normal(3)
@@ -962,7 +968,7 @@ def test_draw_starts_support_and_norm_identity() -> None:
     kappa = np.linalg.cond(root, 2)
     worst, over_plan = 0.0, 0
     for seed in range(300):
-        got = data_module.draw_starts(seed, "lorenz63", stats, root)
+        got = data_starts.draw_starts(seed, "lorenz63", stats, root)
         ref = np.random.default_rng([seed, zlib.crc32(b"start|lorenz63")])
         for index, state in (
             (got.main_index, got.main_state),
@@ -996,18 +1002,18 @@ def smoke_context(tmp_path_factory):
     cache = tmp_path_factory.mktemp("lyapunov")
     _write_cache(cache / "lyapunov.json", lorenz63=LORENZ_CACHE)
     recorded = []
-    real = data_module.simulate_trajectory
+    real = build.simulate_trajectory
 
     def spy(step_fn, initial, n_steps):
         out = real(step_fn, initial, n_steps)
         recorded.append(out)
         return out
 
-    data_module.simulate_trajectory = spy
+    build.simulate_trajectory = spy
     try:
         ctx = build_context("lorenz63", SMOKE, cache)
     finally:
-        data_module.simulate_trajectory = real
+        build.simulate_trajectory = real
     return ctx, recorded
 
 
@@ -1036,7 +1042,7 @@ def test_build_context_starts_are_drawn_burned_in_and_recorded(
     assert np.array_equal(stats_full[0], spec.initial_state)
     assert len(main_full) == burn + ctx.meta["trajectory_len"]
     assert len(ctx.eval_states) == ctx.meta["trajectory_len"]
-    starts = data_module.draw_starts(
+    starts = data_starts.draw_starts(
         SMOKE.seed,
         "lorenz63",
         stats_full[burn:],

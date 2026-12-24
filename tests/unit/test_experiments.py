@@ -1,4 +1,4 @@
-"""Test ``lpcstudy.experiments``, the orchestration of the study.
+"""Test ``lpcstudy.run``, the orchestration of the study.
 
 The module under test runs the stages for one system. It also builds the
 *handling* block, the record of every clipped, replaced or skipped case.
@@ -26,10 +26,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from lpc.forecast.evaluation import EvaluationDraws
 from lpcstudy.config import SMOKE
-from lpcstudy.ensemble import EvaluationDraws
-from lpcstudy.experiments import _sweep_subset, context_record, fitted_record
 from lpcstudy.records import Cell, SplitData
+from lpcstudy.run.system import _sweep_subset, context_record, fitted_record
 from unit_helpers import _moments_from_draws
 
 
@@ -157,7 +157,7 @@ def test_collect_result_counts_walks_nested_dicts_and_lists_a13() -> None:
     """
     import copy
 
-    from lpcstudy.experiments import RESULT_COUNT_KEYS, collect_result_counts
+    from lpcstudy.run.totals import RESULT_COUNT_KEYS, collect_result_counts
 
     tree = {
         "H1b": {
@@ -303,8 +303,8 @@ def test_v7_replacements_a14_hand_sum_and_view_invariance() -> None:
     without ``handled`` raises an error, so no count is lost silently. All
     results are exact.
     """
-    from lpcstudy.ensemble import DRAW_COUNTERS
-    from lpcstudy.experiments import v7_replacements
+    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.validation.theorems import v7_replacements
 
     table = np.zeros((6, len(DRAW_COUNTERS)), dtype=np.int64)
     table[:, 0] = [2, 0, 1, 3, 0, 1]
@@ -357,8 +357,8 @@ def test_run_robustness_counts_a_failed_variant_a10(
     ``out["misspec=0.05"] == {"error": "RuntimeError('boom')"}``, and
     ``out["base"]`` is unchanged. All results are exact.
     """
-    from lpcstudy import experiments
-    from lpcstudy.pipeline import Study
+    from lpcstudy.run import robustness
+    from lpcstudy.cells.study import Study
 
     config = dataclasses.replace(
         SMOKE,
@@ -375,14 +375,14 @@ def test_run_robustness_counts_a_failed_variant_a10(
         lambda system: SimpleNamespace(spec=SimpleNamespace(dim=3)),
     )
     monkeypatch.setattr(
-        experiments, "_variant_summary", lambda cell, rules, cfg: {"ok": True}
+        robustness, "_variant_summary", lambda cell, rules, cfg: {"ok": True}
     )
 
     def boom(system, *args, **kwargs):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(study, "run_cell", boom)
-    out = experiments.run_robustness(study, "lorenz63")
+    out = robustness.run_robustness(study, "lorenz63")
     assert out == {
         "base": {"ok": True},
         "misspec=0.05": {"error": "RuntimeError('boom')"},
@@ -412,8 +412,8 @@ def test_log_handling_writes_one_warning_per_nonzero_counter_a12(
     """
     import logging
 
-    from lpcstudy.experiments import log_handling
-    from lpcstudy.handling import ALL_COUNTERS, CELL_COUNTERS, CELL_DENOMINATORS
+    from lpcstudy.run.totals import log_handling
+    from lpcstudy.counts.counters import ALL_COUNTERS, CELL_COUNTERS, CELL_DENOMINATORS
 
     counts = dict.fromkeys(CELL_COUNTERS, 0)
     counts.update(error_clips_cp=4, gain_floor=2)
@@ -470,7 +470,7 @@ def _p2c_fixture():
     """
     from scipy.spatial import cKDTree
 
-    from lpcstudy.ensemble import AnalogLibrary, retrieval_spread
+    from lpc.forecast.analog import AnalogLibrary, retrieval_spread
 
     rng = np.random.default_rng(50061)
     series = rng.standard_normal(400)
@@ -554,7 +554,7 @@ def test_p2c_verification_uses_the_core_draws_and_logs_a_mismatch(
     """
     import logging
 
-    from lpcstudy.experiments import p2c_verification
+    from lpcstudy.validation.theorems import p2c_verification
 
     study, core, library, sens, seen = _p2c_fixture()
     with caplog.at_level(logging.INFO, logger="lpcstudy"):
@@ -699,9 +699,11 @@ def test_convergence_check_records_the_lm_block_of_its_forecasts(
     """
     import json
 
-    from lpcstudy import experiments
-    from lpcstudy.ensemble import DrawBatch, DRAW_COUNTERS
-    from lpcstudy.pipeline import Study
+    from lpc.forecast import analog
+    from lpcstudy.validation import convergence
+    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpc.forecast.draws import DrawBatch
+    from lpcstudy.cells.study import Study
 
     config = SMOKE
     n_states, n_draws = config.convergence_states, max(config.convergence_draws)
@@ -711,7 +713,7 @@ def test_convergence_check_records_the_lm_block_of_its_forecasts(
         (n_states + 5, n_draws, 7)
     )
     monkeypatch.setattr(
-        experiments.AnalogLibrary,
+        analog.AnalogLibrary,
         "build",
         classmethod(lambda cls, *a, **k: None),
     )
@@ -749,7 +751,7 @@ def test_convergence_check_records_the_lm_block_of_its_forecasts(
             lm_late=(rows % 2)[:, None] * ones.astype(int),
         )
 
-    monkeypatch.setattr(experiments, "forecast_draws", fake)
+    monkeypatch.setattr(convergence, "forecast_draws", fake)
     cell = SimpleNamespace(
         system="lorenz63",
         label="base",
@@ -758,7 +760,7 @@ def test_convergence_check_records_the_lm_block_of_its_forecasts(
         ctx=SimpleNamespace(embed_dim=10, spec=SimpleNamespace(dim=3)),
         setup=None,
     )
-    experiments.convergence_check(study, cell)
+    convergence.convergence_check(study, cell)
     record = study._records[("lorenz63", "main")]["V4-convergence"]
     lm = record["lm"]
     assert (lm["n_estimates"], lm["median_residual"], lm["p95_residual"]) == (
@@ -793,7 +795,7 @@ def test_cp_horizon_check_records_the_lm_block_of_v3(
     but loses its ``handling`` entry.
 
     Reference: hand values. ``check_cp_horizon`` is replaced by a stub that
-    returns the dict that ``validation.check_cp_horizon`` builds (checked by
+    returns the dict that ``analog_horizon.check_cp_horizon`` builds (checked by
     its own test), with 3 states and 1 draw: residuals [2, 4, 6], accepted
     counts [0, 3, 6], late flags [0, 1, 1] and noise 1.0 (the threshold is
     18.47, so none is above). Expected: median 4, 95th percentile
@@ -801,9 +803,9 @@ def test_cp_horizon_check_records_the_lm_block_of_v3(
     2/3, above the threshold 0. The results are exact up to the division by 3
     (1/3 and 2/3 are compared with ``==`` to the same expression).
     """
-    from lpcstudy import experiments
-    from lpcstudy.ensemble import DRAW_COUNTERS
-    from lpcstudy.pipeline import Study
+    from lpcstudy.validation import theorems
+    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.cells.study import Study
 
     study = Study(SMOKE, tmp_path)
     handling = {
@@ -825,7 +827,7 @@ def test_cp_horizon_check_records_the_lm_block_of_v3(
         ),
     }
     monkeypatch.setattr(
-        experiments,
+        theorems,
         "check_cp_horizon",
         lambda *args, **kwargs: {
             "cp_median_vpt_lyapunov": 1.5,
@@ -833,7 +835,7 @@ def test_cp_horizon_check_records_the_lm_block_of_v3(
         },
     )
     core = SimpleNamespace(system="lorenz63", label="base", setup=None)
-    out = experiments._cp_horizon_check(study, core, None, None, None)
+    out = theorems.cp_horizon_check(study, core, None, None, None)
     assert out == {"cp_median_vpt_lyapunov": 1.5}
     lm = study._records[("lorenz63", "main")]["V3-cp-horizon"]["lm"]
     assert (lm["n_estimates"], lm["median_residual"], lm["p95_residual"]) == (
@@ -856,8 +858,9 @@ def _robustness_study(monkeypatch, tmp_path, **changes):
     The system dimension is 3, the summaries are constants, and ``run_cell``
     only records the labels it is called with.
     """
-    from lpcstudy import experiments
-    from lpcstudy.pipeline import Study
+    from lpcstudy.run import robustness
+    from lpcstudy.run import system as run_system
+    from lpcstudy.cells.study import Study
 
     config = dataclasses.replace(
         SMOKE,
@@ -875,9 +878,10 @@ def _robustness_study(monkeypatch, tmp_path, **changes):
         lambda system: SimpleNamespace(spec=SimpleNamespace(dim=3)),
     )
     monkeypatch.setattr(
-        experiments, "_variant_summary", lambda cell, rules, cfg: {"ok": True}
+        robustness, "_variant_summary", lambda cell, rules, cfg: {"ok": True}
     )
-    monkeypatch.setattr(experiments, "fit_rules", lambda cells, cfg: object())
+    monkeypatch.setattr(run_system, "fit_rules", lambda cells, cfg: object())
+    monkeypatch.setattr(robustness, "fit_rules", lambda cells, cfg: object())
     monkeypatch.setattr(study, "record_rules", lambda system, cell, rules: None)
 
     def run_cell(system, noise, library, core, with_evals, label, **kwargs):
@@ -907,13 +911,13 @@ def test_robustness_skips_and_reports_a_dimension_equal_to_the_state_dimension_d
     """
     import logging
 
-    from lpcstudy import experiments
+    from lpcstudy.run import robustness
 
     study, calls = _robustness_study(
         monkeypatch, tmp_path, robustness_dims=(3, 5, 7)
     )
     with caplog.at_level(logging.WARNING, logger="lpcstudy"):
-        out = experiments.run_robustness(study, "lorenz63")
+        out = robustness.run_robustness(study, "lorenz63")
     assert calls == ["D=5"]
     assert list(out) == ["base", "D=5"]
     assert study.skipped_variants == {"lorenz63": ["D=3"]}
@@ -938,12 +942,12 @@ def test_robustness_counts_every_dimension_at_or_below_the_state_dimension_def_0
     """
     import logging
 
-    from lpcstudy import experiments
+    from lpcstudy.run import robustness
 
     study, calls = _robustness_study(
         monkeypatch, tmp_path, robustness_dims=(2, 3, 5)
     )
-    experiments.run_robustness(study, "lorenz63")
+    robustness.run_robustness(study, "lorenz63")
     assert calls == ["D=5"]
     assert study.skipped_variants == {"lorenz63": ["D=2", "D=3"]}
     # The first config's own warning is not part of the second check.
@@ -952,7 +956,7 @@ def test_robustness_counts_every_dimension_at_or_below_the_state_dimension_def_0
         monkeypatch, tmp_path, robustness_dims=(5,)
     )
     with caplog.at_level(logging.WARNING, logger="lpcstudy"):
-        experiments.run_robustness(clean, "lorenz63")
+        robustness.run_robustness(clean, "lorenz63")
     assert calls == ["D=5"] and clean.skipped_variants == {}
     assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
 
@@ -974,9 +978,9 @@ def test_no_configured_preset_changes_its_robustness_dimensions_def_0025() -> (
     filter ``d >= spec.dim``, so no preset's robustness list changes. All
     results are exact.
     """
-    from lpcstudy.config import PILOT, FULL
-    from lpcstudy.experiments import robustness_dimensions
-    from lpcstudy.systems import SYSTEMS
+    from lpcstudy.config import FULL, PILOT
+    from lpcstudy.run.robustness import robustness_dimensions
+    from lpc.systems.catalog import SYSTEMS
 
     expected = {"smoke": [], "pilot": [5, 10], "full": [5, 10]}
     # The registry also holds extension systems. The three frozen systems
@@ -1014,7 +1018,7 @@ def test_robustness_dimensions_boundaries_def_0025() -> None:
     ``(1, 2, 3, 4, 5, 7, 10)`` keeps ``[4, 5, 10]`` and skips ``[1, 2, 3]``.
     The base 7 is in neither list. The results are exact.
     """
-    from lpcstudy.experiments import robustness_dimensions
+    from lpcstudy.run.robustness import robustness_dimensions
 
     config = dataclasses.replace(SMOKE, robustness_dims=(1, 2, 3, 4, 5, 7, 10))
     assert robustness_dimensions(config, 3) == ([4, 5, 10], [1, 2, 3])
@@ -1035,8 +1039,8 @@ def test_run_handling_warns_of_skipped_variants_and_keeps_its_keys_def_0025(
     """
     import logging
 
-    from lpcstudy.experiments import run_handling
-    from lpcstudy.pipeline import Study
+    from lpcstudy.run.totals import run_handling
+    from lpcstudy.cells.study import Study
 
     study = Study(SMOKE, tmp_path)
     study.skipped_variants = {"lorenz63": ["D=3"]}
@@ -1079,9 +1083,11 @@ def test_convergence_check_resamples_come_from_the_v4_generator(
     """
     import zlib
 
-    from lpcstudy import experiments
-    from lpcstudy.ensemble import DRAW_COUNTERS, DrawBatch
-    from lpcstudy.pipeline import Study
+    from lpc.forecast import analog
+    from lpcstudy.validation import convergence
+    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpc.forecast.draws import DrawBatch
+    from lpcstudy.cells.study import Study
 
     config = SMOKE
     n_states, n_draws = config.convergence_states, max(config.convergence_draws)
@@ -1090,7 +1096,7 @@ def test_convergence_check_resamples_come_from_the_v4_generator(
         (n_states + 5, n_draws, 7)
     )
     monkeypatch.setattr(
-        experiments.AnalogLibrary,
+        analog.AnalogLibrary,
         "build",
         classmethod(lambda cls, *a, **k: None),
     )
@@ -1127,7 +1133,7 @@ def test_convergence_check_resamples_come_from_the_v4_generator(
             lm_late=ones.astype(int),
         )
 
-    monkeypatch.setattr(experiments, "forecast_draws", fake)
+    monkeypatch.setattr(convergence, "forecast_draws", fake)
     cell = SimpleNamespace(
         system="lorenz63",
         label="base",
@@ -1136,7 +1142,7 @@ def test_convergence_check_resamples_come_from_the_v4_generator(
         ctx=SimpleNamespace(embed_dim=10, spec=SimpleNamespace(dim=3)),
         setup=None,
     )
-    out = experiments.convergence_check(study, cell)
+    out = convergence.convergence_check(study, cell)
 
     cp, plp = errors[:, :, 0], errors[:, :, 0] + 0.1
 
@@ -1224,7 +1230,7 @@ def test_lambda_fin_variant_shares_the_h2a_two_part_generator_and_the_directions
     ``Lambda_tilde`` of the cell for each window step. Then the statistic of
     the variant is the same two-part statistic on the same index sets, so its
     partial correlations and both intervals equal the ones that
-    ``h2.h2a_separation`` reports, bit for bit (``==``). There is no
+    ``separation.h2a_separation`` reports, bit for bit (``==``). There is no
     tolerance, because the operations are identical, on identical arrays,
     from identical generators.
 
@@ -1234,9 +1240,9 @@ def test_lambda_fin_variant_shares_the_h2a_two_part_generator_and_the_directions
     same directions. That state differs from a generator with the label of a
     different system.
     """
-    from lpcstudy.h2 import h2a_separation
-    from lpcstudy import experiments
-    from lpcstudy.data import make_rng
+    from lpcstudy.hypotheses.h2.separation import h2a_separation
+    from lpcstudy.run import robustness
+    from lpc.randomness import make_rng
 
     config = dataclasses.replace(
         SMOKE,
@@ -1253,13 +1259,13 @@ def test_lambda_fin_variant_shares_the_h2a_two_part_generator_and_the_directions
         received.append(rng.bit_generator.state)
         return lambda states, eps: np.asarray(growth)[: len(states)]
 
-    monkeypatch.setattr(experiments, "make_finite_growth", stub)
+    monkeypatch.setattr(robustness, "make_finite_growth", stub)
     study = SimpleNamespace(config=config)
     h2a = h2a_separation(cell, config)["part_ii"]
     assert not np.isnan(h2a["zero"]["partial_corr"])
     assert not np.isnan(h2a["interior"]["partial_corr"])
     for scale in (1.0, 3.0):
-        out = experiments._perturbation_scale_variant(study, cell, None, scale)
+        out = robustness._perturbation_scale_variant(study, cell, None, scale)
         assert out["H2a_partial_corr_zero_fin"] == h2a["zero"]["partial_corr"]
         assert (
             out["H2a_partial_corr_interior_fin"]
@@ -1306,8 +1312,9 @@ def test_fitted_record_keeps_the_existing_leaves_and_adds_the_integer_and_digest
     across the split changes ``a5_leaf_digest`` and nothing else. All results
     are exact.
     """
-    from lpcstudy.allocation import ProfileProxies, RegimeMap, SeedProxy
-    from lpcstudy.networks import TrainedNetwork
+    from lpc.blend.profile import ProfileProxies, SeedProxy
+    from lpc.blend.regimes import RegimeMap
+    from lpc.state.network import TrainedNetwork
     from sklearn.tree import DecisionTreeRegressor
 
     cfg, lt = SMOKE, SMOKE.steps_per_lyapunov
@@ -1484,10 +1491,12 @@ def _v4_world(
     to the PLP error of the first column, if it is given. The option
     ``clips`` sets the entry counts of that call, if it is given.
     """
-    from lpcstudy import experiments
-    from lpcstudy.dump import StateDump
-    from lpcstudy.ensemble import DRAW_COUNTERS, DrawBatch
-    from lpcstudy.pipeline import Study
+    from lpc.forecast import analog
+    from lpcstudy.validation import convergence
+    from lpcstudy.dump.state_dump import StateDump
+    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpc.forecast.draws import DrawBatch
+    from lpcstudy.cells.study import Study
 
     n_states, n_draws = SMOKE.convergence_states, max(SMOKE.convergence_draws)
     rng = np.random.default_rng(4107)
@@ -1545,9 +1554,9 @@ def _v4_world(
             lm_late=ones.astype(int),
         )
 
-    monkeypatch.setattr(experiments, "forecast_draws", fake)
+    monkeypatch.setattr(convergence, "forecast_draws", fake)
     monkeypatch.setattr(
-        experiments.AnalogLibrary,
+        analog.AnalogLibrary,
         "build",
         classmethod(lambda cls, *a, **k: None),
     )
@@ -1619,13 +1628,13 @@ def test_convergence_check_with_the_dump_gives_the_same_leaves_and_the_v4_arrays
     """
     import zlib
 
-    from lpcstudy import experiments
+    from lpcstudy.validation import convergence
 
     (off, on), cell, calls, errors = _v4_world(monkeypatch, tmp_path)
-    out_off = experiments.convergence_check(off, cell)
+    out_off = convergence.convergence_check(off, cell)
     n_off = len(calls)
     assert all(c == [30] for c in calls)
-    out_on = experiments.convergence_check(on, cell)
+    out_on = convergence.convergence_check(on, cell)
     assert out_on == out_off and off._records == on._records
     assert {tuple(c) for c in calls[n_off:]} == {(30,), (30, 60, 120)}
     v4 = on.dump._v4["lorenz63"]
@@ -1695,12 +1704,12 @@ def test_convergence_check_dump_flags_a_second_call_whose_href_column_differs(
     """
     import logging
 
-    from lpcstudy import experiments
+    from lpcstudy.validation import convergence
 
     (off, on), cell, _, _ = _v4_world(monkeypatch, tmp_path, perturb=1e-9)
     with caplog.at_level(logging.WARNING, logger="lpcstudy"):
-        out_on = experiments.convergence_check(on, cell)
-    assert out_on == experiments.convergence_check(off, cell)
+        out_on = convergence.convergence_check(on, cell)
+    assert out_on == convergence.convergence_check(off, cell)
     v4 = on.dump._v4["lorenz63"]
     assert (
         bool(v4["extra_href_equal"]) is False
@@ -1726,11 +1735,11 @@ def test_convergence_check_dump_treats_an_identical_nan_as_unequal(
     """
     import logging
 
-    from lpcstudy import experiments
+    from lpcstudy.validation import convergence
 
     (_, on), cell, _, _ = _v4_world(monkeypatch, tmp_path, nan=True)
     with caplog.at_level(logging.WARNING, logger="lpcstudy"):
-        experiments.convergence_check(on, cell)
+        convergence.convergence_check(on, cell)
     v4 = on.dump._v4["lorenz63"]
     assert (
         bool(v4["extra_href_equal"]) is False
@@ -1758,11 +1767,11 @@ def test_convergence_check_dump_compares_bit_patterns_so_signed_zeros_differ(
     """
     import logging
 
-    from lpcstudy import experiments
+    from lpcstudy.validation import convergence
 
     (_, on), cell, _, _ = _v4_world(monkeypatch, tmp_path, signed_zero=True)
     with caplog.at_level(logging.WARNING, logger="lpcstudy"):
-        experiments.convergence_check(on, cell)
+        convergence.convergence_check(on, cell)
     v4 = on.dump._v4["lorenz63"]
     assert (
         bool(v4["extra_href_equal"]) is False
@@ -1792,16 +1801,16 @@ def test_convergence_check_dump_counts_and_logs_the_clips_of_its_second_forecast
     """
     import logging
 
-    from lpcstudy import experiments
+    from lpcstudy.validation import convergence
 
     (off, on), cell, _, _ = _v4_world(
         monkeypatch,
         tmp_path,
         clips={"error_clips_cp": 3, "error_clips_nonfinite": 2},
     )
-    experiments.convergence_check(off, cell)
+    convergence.convergence_check(off, cell)
     with caplog.at_level(logging.WARNING, logger="lpcstudy"):
-        experiments.convergence_check(on, cell)
+        convergence.convergence_check(on, cell)
     assert on.dump._v4["lorenz63"]["extra_clip_entries"].tolist() == [6, 0, 4]
     lines = [
         r.getMessage()
@@ -1830,8 +1839,8 @@ def test_run_handling_writes_the_skipped_variants_count_a6(
     import json
     import logging
 
-    from lpcstudy.experiments import run_handling
-    from lpcstudy.pipeline import Study
+    from lpcstudy.run.totals import run_handling
+    from lpcstudy.cells.study import Study
 
     study = Study(SMOKE, tmp_path)
     study.skipped_variants = {"lorenz63": ["D=3"], "rossler": ["D=2", "D=3"]}
@@ -1861,7 +1870,7 @@ def test_result_count_keys_include_the_clip_sensitivity_counters_a8() -> None:
     copied. The test also checks that each copied name is in the set of
     counted keys, as the walker test above does.
     """
-    from lpcstudy.experiments import RESULT_COUNT_KEYS, collect_result_counts
+    from lpcstudy.run.totals import RESULT_COUNT_KEYS, collect_result_counts
 
     block = {
         "clip_sensitivity": {

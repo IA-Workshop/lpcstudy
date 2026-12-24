@@ -6,7 +6,7 @@ exploratory program: S1 (``rossler_hyper``, the hyperchaotic Rossler), S2
 (``lorenz63_r166``), S3 (``rossler_z``, Rossler with the state ordered
 (z, x, y)), S4 (``hindmarsh_rose``), S5 (``hyper_jha``) and S6
 (``lorenz96_4``, Lorenz-96 at N = 4). They are outside
-``statistics.V3_SYSTEMS`` and every preset. See DEC-0037 (owner authorizes
+``verdicts.V3_SYSTEMS`` and every preset. See DEC-0037 (owner authorizes
 the extension program) in docs/agent/records/decisions.md. The values come
 from the specification notes docs/archive/notes/2026-10-20-math-extension-
 specs.md (S1 to S3, "the specification note") and
@@ -41,16 +41,14 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from lpcstudy import systems
+from lpc.systems import catalog
+from lpc.systems import fields as systems_fields
+from lpc.systems import lyapunov
+from lpc.systems import orbits
+from lpc.systems.catalog import SYSTEMS
+from lpc.systems.orbits import OrbitDivergence, checked_bound, guard_orbit, make_flow_step
 from lpcstudy.config import FULL, PILOT, SMOKE
-from lpcstudy.statistics import V3_SYSTEMS
-from lpcstudy.systems import (
-    SYSTEMS,
-    OrbitDivergence,
-    checked_bound,
-    guard_orbit,
-    make_flow_step,
-)
+from lpcstudy.statistics.verdicts import V3_SYSTEMS
 
 EPS = 2.0**-52
 """Machine epsilon of float64 (round-off unit of the bounds below)."""
@@ -110,9 +108,9 @@ def test_frozen_specs_equal_the_freeze_1_literals() -> None:
     """Make sure that the three frozen specs did not change, field by field.
 
     Reference: the literals below, copied from ``git show freeze-1:
-    lpcstudy/systems.py`` (the registry that the owner ratified). Two literals
+    lpc/systems/`` (the registry that the owner ratified). Two literals
     are added: ``lyapunov_steps = 100_000``, the value that
-    ``data.lyapunov_record`` used before the field existed, and
+    ``lyapunov_cache.lyapunov_record`` used before the field existed, and
     ``estimator_starts = ("network",)``, the single network start of the
     frozen estimator.
 
@@ -129,7 +127,7 @@ def test_frozen_specs_equal_the_freeze_1_literals() -> None:
             orbit_bound=40.0,
             lyapunov_steps=100_000,
             estimator_starts=("network",),
-            field_fn=systems.lorenz63_field,
+            field_fn=systems_fields.lorenz63_field,
         ),
         "rossler": dict(
             params={"a": 0.2, "b": 0.2, "c": 5.7},
@@ -140,7 +138,7 @@ def test_frozen_specs_equal_the_freeze_1_literals() -> None:
             orbit_bound=25.0,
             lyapunov_steps=100_000,
             estimator_starts=("network",),
-            field_fn=systems.rossler_field,
+            field_fn=systems_fields.rossler_field,
         ),
         "chua": dict(
             params={"alpha": 15.6, "beta": 28.0, "m0": -1.143, "m1": -0.714},
@@ -151,7 +149,7 @@ def test_frozen_specs_equal_the_freeze_1_literals() -> None:
             orbit_bound=3.0,
             lyapunov_steps=100_000,
             estimator_starts=("network",),
-            field_fn=systems.chua_field,
+            field_fn=systems_fields.chua_field,
         ),
     }
     for name, fields in expected.items():
@@ -164,7 +162,7 @@ def test_frozen_specs_equal_the_freeze_1_literals() -> None:
                 assert getattr(spec, key) == value, (name, key)
                 assert type(getattr(spec, key)) is type(value), (name, key)
     # Every field of the dataclass is pinned: a new field must be added here.
-    assert {f.name for f in dataclasses.fields(systems.SystemSpec)} == (
+    assert {f.name for f in dataclasses.fields(catalog.SystemSpec)} == (
         set(expected["chua"]) | {"name"}
     )
 
@@ -306,12 +304,12 @@ def test_extension_specs_equal_the_specification_values() -> None:
         for key, value in fields.items():
             assert getattr(spec, key) == value, (name, key)
     assert set(expected) == set(EXTENSION)
-    assert SYSTEMS["lorenz63_r166"].field_fn is systems.lorenz63_field
-    assert SYSTEMS["hindmarsh_rose"].field_fn is systems.hindmarsh_rose_field
-    assert SYSTEMS["hyper_jha"].field_fn is systems.hyper_jha_field
-    assert SYSTEMS["lorenz96_4"].field_fn is systems.lorenz96_ring_field
-    assert SYSTEMS["lorenz84"].field_fn is systems.lorenz84_field
-    assert SYSTEMS["thomas"].field_fn is systems.thomas_field
+    assert SYSTEMS["lorenz63_r166"].field_fn is systems_fields.lorenz63_field
+    assert SYSTEMS["hindmarsh_rose"].field_fn is systems_fields.hindmarsh_rose_field
+    assert SYSTEMS["hyper_jha"].field_fn is systems_fields.hyper_jha_field
+    assert SYSTEMS["lorenz96_4"].field_fn is systems_fields.lorenz96_ring_field
+    assert SYSTEMS["lorenz84"].field_fn is systems_fields.lorenz84_field
+    assert SYSTEMS["thomas"].field_fn is systems_fields.thomas_field
 
 
 # Fields and Jacobians of the extension systems.
@@ -646,7 +644,7 @@ def test_extension_jacobians_match_the_analytic_ones() -> None:
 def test_s3_is_the_registry_rossler_with_permuted_coordinates() -> None:
     """S3's field is the registry Rossler field in the order (z, x, y).
 
-    Reference: ``systems.rossler_field`` (the frozen field, an independent
+    Reference: ``fields.rossler_field`` (the frozen field, an independent
     function from the new one). Tolerance: ``4 eps sum|terms|`` per component
     (``reference_field`` scale), since both evaluate the same expressions in
     float64 and the permutation only reorders them.
@@ -657,7 +655,7 @@ def test_s3_is_the_registry_rossler_with_permuted_coordinates() -> None:
             spec.field_fn(jnp.asarray((z, x, y)), spec.params), dtype=float
         )
         classic = np.asarray(
-            systems.rossler_field(jnp.asarray((x, y, z)), spec.params),
+            systems_fields.rossler_field(jnp.asarray((x, y, z)), spec.params),
             dtype=float,
         )  # (x', y', z')
         _, scale = reference_field("rossler_z", np.asarray((z, x, y)), spec.params)
@@ -714,7 +712,7 @@ def _attractor_states(name: str, count: int) -> list[np.ndarray]:
     spec = SYSTEMS[name]
     interval = 1.0 / (30.0 * LAMBDA[name])
     flow = make_flow_step(spec, spec.params, interval)
-    orbit = systems.simulate_trajectory(
+    orbit = orbits.simulate_trajectory(
         flow, jnp.asarray(spec.initial_state), 3000 + 150 * count
     )
     return [orbit[3000 + 150 * k] for k in range(count)]
@@ -864,7 +862,7 @@ def test_guard_accepts_the_bound_and_refuses_above_it_and_nan(name: str) -> None
         with pytest.raises(OrbitDivergence, match="non-finite"):
             guard_orbit(spec, "main", nonfinite)
     interval = 1.0 / (30.0 * LAMBDA[name])
-    orbit = systems.simulate_trajectory(
+    orbit = orbits.simulate_trajectory(
         make_flow_step(spec, spec.params, interval),
         jnp.asarray(spec.initial_state),
         20_000,
@@ -963,22 +961,22 @@ def test_lyapunov_references_cover_every_registry_system() -> None:
 
     Tolerance: none for the keys and constants. The printed text is exact.
     """
-    from lpcstudy import report
+    from lpcstudy.report import check_tables
 
-    assert set(report.LYAPUNOV_REFERENCES) == set(SYSTEMS)
-    rows = report.LYAPUNOV_REFERENCES["rossler_hyper"]
+    assert set(check_tables.LYAPUNOV_REFERENCES) == set(SYSTEMS)
+    rows = check_tables.LYAPUNOV_REFERENCES["rossler_hyper"]
     assert len(rows) == 1
     assert rows[0][:2] == (0.1121, 0.03)
     assert "Ramasubramanian" in rows[0][2]
-    assert report.LYAPUNOV_REFERENCES["lorenz63_r166"] == []
-    assert report.LYAPUNOV_REFERENCES["rossler_z"] == []
+    assert check_tables.LYAPUNOV_REFERENCES["lorenz63_r166"] == []
+    assert check_tables.LYAPUNOV_REFERENCES["rossler_z"] == []
     results = {
         "systems": {
             "rossler_hyper": {"context": {"lambda_max": LAMBDA["rossler_hyper"]}},
             "lorenz63_r166": {"context": {"lambda_max": LAMBDA["lorenz63_r166"]}},
         }
     }
-    lines = report._lyapunov_lines(results, ["rossler_hyper", "lorenz63_r166"])
+    lines = check_tables.lyapunov_lines(results, ["rossler_hyper", "lorenz63_r166"])
     hyper = [ln for ln in lines if ln.startswith("| rossler_hyper")]
     assert len(hyper) == 1 and "+0.09%" in hyper[0] and "PASS" in hyper[0]
     other = [ln for ln in lines if ln.startswith("| lorenz63_r166")]
@@ -994,15 +992,15 @@ def test_lyapunov_rows_of_s4_to_s6_have_no_published_value() -> None:
     Lorenz-96 at N = 4, F = 20, and published Lorenz-96 spectra for other N and
     F are not this system. Exact substring checks.
     """
-    from lpcstudy import report
+    from lpcstudy.report import check_tables
 
     names = ("hindmarsh_rose", "hyper_jha", "lorenz96_4")
     for name in names:
-        assert report.LYAPUNOV_REFERENCES[name] == []
+        assert check_tables.LYAPUNOV_REFERENCES[name] == []
     results = {
         "systems": {n: {"context": {"lambda_max": LAMBDA[n]}} for n in names}
     }
-    lines = report._lyapunov_lines(results, list(names))
+    lines = check_tables.lyapunov_lines(results, list(names))
     for name in names:
         row = [ln for ln in lines if ln.startswith(f"| {name} ")]
         assert len(row) == 1
@@ -1013,10 +1011,10 @@ def test_lyapunov_rows_of_s4_to_s6_have_no_published_value() -> None:
         )
 
 
-def _linear_spec(rates: tuple[float, ...]) -> systems.SystemSpec:
+def _linear_spec(rates: tuple[float, ...]) -> catalog.SystemSpec:
     """Return a spec of ``x' = diag(rates) x`` with a loose orbit bound."""
     rate_vec = jnp.asarray(rates, dtype=jnp.float64)
-    return systems.SystemSpec(
+    return catalog.SystemSpec(
         name="linear",
         field_fn=lambda state, params: rate_vec * state,
         params={},
@@ -1039,7 +1037,7 @@ def test_spectrum_of_a_linear_system_is_its_rates() -> None:
     is near 1e-13. So 1e-7 is 50 times the discretization error.
     """
     rates = (0.1, -0.2, -0.5)
-    got = systems.lyapunov_spectrum(_linear_spec(rates), 0.5, 200, 10)
+    got = lyapunov.lyapunov_spectrum(_linear_spec(rates), 0.5, 200, 10)
     assert got.shape == (3,)
     np.testing.assert_allclose(got, rates, atol=1e-7, rtol=0.0)
 
@@ -1056,8 +1054,8 @@ def test_spectrum_of_lorenz63_sums_to_minus_trace() -> None:
     average adds only round-off, because the sum of log-growths is exact per
     step. The bound is 1e-3, fixed before the run.
     """
-    spec = systems.SYSTEMS["lorenz63"]
-    got = systems.lyapunov_spectrum(spec, 20 * spec.max_dt, 3000, 500)
+    spec = catalog.SYSTEMS["lorenz63"]
+    got = lyapunov.lyapunov_spectrum(spec, 20 * spec.max_dt, 3000, 500)
     assert abs(got.sum() + (10.0 + 1.0 + 8.0 / 3.0)) < 1e-3
     assert got[0] > 0.0 and abs(got[1]) < 0.05
 
@@ -1067,8 +1065,8 @@ def test_spectrum_refuses_a_diverging_orbit() -> None:
 
     Reference: ``e^(r T)`` with r = 1, T = 100 is 2.7e43, above the bound.
     """
-    with pytest.raises(systems.OrbitDivergence):
-        systems.lyapunov_spectrum(_linear_spec((1.0, -1.0)), 0.5, 200, 0)
+    with pytest.raises(orbits.OrbitDivergence):
+        lyapunov.lyapunov_spectrum(_linear_spec((1.0, -1.0)), 0.5, 200, 0)
 
 
 def test_kaplan_yorke_values() -> None:
@@ -1080,12 +1078,12 @@ def test_kaplan_yorke_values() -> None:
     definition. Tolerance 1e-12 (a few operations in float64).
     """
     lorenz = np.array([0.9056, 0.0, -14.5723])
-    assert systems.kaplan_yorke(lorenz) == pytest.approx(
+    assert lyapunov.kaplan_yorke(lorenz) == pytest.approx(
         2.0 + 0.9056 / 14.5723, abs=1e-12
     )
     hyper = np.array([0.112, 0.019, 0.0, -25.188])
-    assert systems.kaplan_yorke(hyper) == pytest.approx(
+    assert lyapunov.kaplan_yorke(hyper) == pytest.approx(
         3.0 + 0.131 / 25.188, abs=1e-12
     )
-    assert systems.kaplan_yorke(np.array([-1.0, -2.0])) == 0.0
-    assert systems.kaplan_yorke(np.array([1.0, 0.5])) == 2.0
+    assert lyapunov.kaplan_yorke(np.array([-1.0, -2.0])) == 0.0
+    assert lyapunov.kaplan_yorke(np.array([1.0, 0.5])) == 2.0

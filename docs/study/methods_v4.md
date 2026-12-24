@@ -110,4 +110,4 @@ The physics forecaster fits the state to the seven readings of the delay vector 
 
 ## Code
 
-`lpcstudy/error_law.py` holds the law, the bands and the rules 1 to 3. `tools/error_law.py` holds the size, the systems and rule 4.
+`lpcstudy/error_law/` holds the law, the bands and the rules 1 to 3. `tools/error_law.py` holds the size, the systems and rule 4.

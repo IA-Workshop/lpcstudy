@@ -183,18 +183,18 @@ The code can measure the four conditions of a signal from a system outside the s
 
 | Idea | Where in the code |
 |---|---|
-| Delay vector | `delay_vectors` in `lpcstudy/embedding.py` |
-| Match and recurrence $R$ | `AnalogLibrary.query` in `lpcstudy/ensemble.py` |
-| Observability $\nu$ | `make_observability` in `lpcstudy/dynamics.py` |
-| Amplifier $g_H$ and instability $\bar\Lambda$ | `make_amplification` and `growth_exponent` in `lpcstudy/dynamics.py` |
-| Noise sensitivity $N$ | `retrieval_spread` in `lpcstudy/ensemble.py` |
-| Estimate of the state | `StateEstimator` in `lpcstudy/estimation.py` |
-| Both forecasts | `forecast_draws` in `lpcstudy/ensemble.py` |
-| Best weight $w^*$ | `oracle_weight` in `lpcstudy/oracle.py` |
-| Separation formula and the other rules | `lpcstudy/allocation.py` |
-| Time until a forecast fails | `realized_horizon` in `lpcstudy/oracle.py` |
+| Delay vector | `delay_vectors` in `lpc/signal/delay_vectors.py` |
+| Match and recurrence $R$ | `AnalogLibrary.query` in `lpc/forecast/analog.py` |
+| Observability $\nu$ | `make_observability` in `lpc/conditions/observability.py` |
+| Amplifier $g_H$ and instability $\bar\Lambda$ | `make_amplification` and `growth_exponent` in `lpc/conditions/instability.py` |
+| Noise sensitivity $N$ | `retrieval_spread` in `lpc/forecast/analog.py` |
+| Estimate of the state | `StateEstimator` in `lpc/state/estimator.py` |
+| Both forecasts | `forecast_draws` in `lpc/forecast/draws.py` |
+| Best weight $w^*$ | `oracle_weight` in `lpc/blend/weight.py` |
+| Separation formula and the other rules | `lpc/blend/` |
+| Time until a forecast fails | `realized_horizon` in `lpc/horizon/crossing.py` |
 
-The [code map](code_map.md) lists every module. The theorems, their proofs and the exact design are in the [study design, version 3](study/proposal_and_methods_v3.md).
+The [code map](code_map.md) shows where each part of the code is. The theorems, their proofs and the exact design are in the [study design, version 3](study/proposal_and_methods_v3.md).
 
 ## Glossary of terms
 

@@ -44,14 +44,14 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-from lpcstudy import contribution as ctb
-from lpcstudy.data import make_rng
+from lpc.randomness import make_rng
+from lpcstudy.phase_j import analysis
+from lpcstudy.phase_j import learner as phase_j_learner
 from lpcstudy.rq5 import policy, shift, store, t5a, t5b_train
 from lpcstudy.rq5.diagnosis import EMPTY_CLASS_FLAG, NOT_PRIMARY, paired_f1_bootstrap
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.interventions import CATEGORIES
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
-from lpcstudy.statistics import percentile_interval
 from lpcstudy.rq5.sweep import (
     BASE_NOISE,
     BASE_SIZE,
@@ -60,6 +60,7 @@ from lpcstudy.rq5.sweep import (
     Primary,
     labeled_subset,
 )
+from lpcstudy.statistics.intervals import percentile_interval
 
 OVERRIDES_FILE = "overrides.json"
 """Name of the file that sets the condition of a variation run."""
@@ -238,7 +239,7 @@ def contrast(
     """Return a ``Primary`` with the two-sided percentile interval of ``star``.
 
     ``star`` holds the bootstrap resamples of the contrast. The interval
-    applies the failure rule of ``statistics.percentile_interval``. If a
+    applies the failure rule of ``intervals.percentile_interval``. If a
     resample fails and ``guard`` is empty, the guard is
     "<count> non-finite resamples".
     """
@@ -290,7 +291,7 @@ def write_summary(
     first = "average" if "average" in primaries else next(iter(primaries))
     summary = {
         "test": test,
-        "label": f"{ctb.LABEL.format(seed_id=seed_id)}; provisional thresholds",
+        "label": f"{analysis.LABEL.format(seed_id=seed_id)}; provisional thresholds",
         "primaries": {k: asdict(v) for k, v in primaries.items()},
         "primary": asdict(primaries[first]),
         **(extra or {}),
@@ -478,7 +479,7 @@ def _score_t5b(
 
 def _t5b_system(
     root: Path, seed_id: str, system: str, condition: Condition, theta: float,
-    train_seeds: Sequence[str], recalibration: int, learner: ctb.Learner,
+    train_seeds: Sequence[str], recalibration: int, learner: phase_j_learner.Learner,
     n_resamples: int,
 ) -> tuple[Primary, np.ndarray | None]:
     """Return the T5b contrast of one system at one condition.
@@ -625,7 +626,7 @@ def t5b_variation(
     root = store_root(out_dir)
     for seed in (*train_seeds, seed_id):
         resolve_seed(seed)
-    learner = ctb.Learner(rng_seed)
+    learner = phase_j_learner.Learner(rng_seed)
     systems = (
         (HYPER_SYSTEM,) if condition.cross == "to_hyper"
         else condition.systems or spec.systems
@@ -689,7 +690,7 @@ def _count(origins: policy.SeedOrigins) -> int:
 
 def _t5e_system(
     root: Path, seed_id: str, system: str, condition: Condition,
-    train_seeds: Sequence[str], recalibration: int, learner: ctb.Learner,
+    train_seeds: Sequence[str], recalibration: int, learner: phase_j_learner.Learner,
     n_resamples: int,
 ) -> tuple[Primary, np.ndarray | None]:
     """Return the T5e contrast of one system at one condition.
@@ -783,7 +784,7 @@ def t5e_variation(
     root = store_root(out_dir)
     for seed in (*train_seeds, seed_id):
         resolve_seed(seed)
-    learner = ctb.Learner(rng_seed)
+    learner = phase_j_learner.Learner(rng_seed)
     primaries: dict[str, Primary] = {}
     stars: dict[str, np.ndarray] = {}
     if ENHANCED_SIZE[condition.size] is None:
@@ -836,7 +837,7 @@ def _pair_rows(
 
 def _t5c_row(
     root: Path, seed_id: str, system: str, pair: tuple[CellSpec, CellSpec],
-    condition: Condition, learner: ctb.Learner, n_resamples: int,
+    condition: Condition, learner: phase_j_learner.Learner, n_resamples: int,
     sources: Sequence[tuple[str, tuple[CellSpec, CellSpec]]] = (),
     recalibration: int = 0,
 ) -> tuple[Primary, np.ndarray | None]:
@@ -949,7 +950,7 @@ def t5c_variation(
     """
     rng_seed = spec.check(seed_id, stage)
     root = store_root(out_dir)
-    learner = ctb.Learner(rng_seed)
+    learner = phase_j_learner.Learner(rng_seed)
     systems = (
         (HYPER_SYSTEM,) if condition.cross == "to_hyper"
         else condition.systems or spec.systems

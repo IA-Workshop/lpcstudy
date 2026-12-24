@@ -28,8 +28,10 @@ import pytest
 
 import tools.ledger
 from lpcstudy import __main__ as cli
-from lpcstudy import provenance
-from lpcstudy.__main__ import build_parser, choose_seed, main
+from lpcstudy.__main__ import main
+from lpcstudy.provenance import git
+from lpcstudy.provenance import record as provenance_record
+from lpcstudy.run.options import build_parser, choose_seed
 from lpcstudy.seeds import REGISTRY_PATH, SeedRefusal, confirmatory_seed
 
 PREFIX = "lpcstudy: refused (LPC.PC.7): "
@@ -58,8 +60,9 @@ def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("LPC_CONF_SALT", raising=False)
     monkeypatch.setattr(tools.ledger, "LEDGER", tmp_path / "absent.jsonl")
     monkeypatch.setattr(
-        provenance, "git_state", lambda root: ("a" * 40, False, None)
+        provenance_record, "git_state", lambda root: ("a" * 40, False, None)
     )
+    monkeypatch.setattr(git, "git_state", lambda root: ("a" * 40, False, None))
 
 
 def digest(seed: int, salt: str) -> str:
@@ -415,7 +418,7 @@ def test_cli_refusals_compute_and_write_nothing(
         raise AssertionError("computation or provenance began")
 
     monkeypatch.setattr(cli, "Study", forbidden)
-    monkeypatch.setattr(provenance, "collect", forbidden)
+    monkeypatch.setattr(provenance_record, "collect", forbidden)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     ledger = (

@@ -25,18 +25,18 @@ from pathlib import Path
 
 import pytest
 
+from lpc.forecast.analog import AnalogLibrary
+from lpc.signal.delay_vectors import delay_vectors
+from lpcstudy.cells.study import Study
 from lpcstudy.config import PILOT
-from lpcstudy.data import SPLITS
-from lpcstudy.embedding import delay_vectors
-from lpcstudy.ensemble import AnalogLibrary
-from lpcstudy.pipeline import Study
+from lpcstudy.data.build import SPLITS
 from lpcstudy.seeds import (
     REGISTRY_PATH,
     load_registry,
     resolve_dev_seed,
     with_seed,
 )
-from lpcstudy.validation import check_p2_bound
+from lpcstudy.validation.error_bound import check_p2_bound
 
 SYSTEMS = PILOT.core_systems
 # Largest noise level of the noise sweep (experiment E1 of v3, section 6), as

@@ -1,4 +1,4 @@
-"""Tests of ``lpcstudy.pipeline``, the assembly line of the study.
+"""Tests of ``lpcstudy.cells.study``, the assembly line of the study.
 
 The pipeline builds forecast cells, fits the rules that choose the blending
 weight, scores them, and records each clip, replacement and fallback in a
@@ -23,14 +23,14 @@ import numpy as np
 import pytest
 from sklearn.tree import DecisionTreeRegressor
 
-from lpcstudy.allocation import RegimeMap
+from lpc.blend.regimes import RegimeMap
+from lpc.blend.weight import curvature, oracle_weight
+from lpc.forecast.evaluation import EvaluationDraws
+from lpc.randomness import make_rng
+from lpcstudy.cells.rules import _choose_regimes, choose_regime_count
+from lpcstudy.cells.scoring import score_rules
 from lpcstudy.config import StudyConfig
-from lpcstudy.data import make_rng
-from lpcstudy.ensemble import EvaluationDraws
-from lpcstudy.oracle import curvature, oracle_weight
 from lpcstudy.records import SplitData
-from lpcstudy.rules import _choose_regimes, choose_regime_count
-from lpcstudy.scoring import score_rules
 from unit_helpers import moments_from_triples, realizable_triples
 
 
@@ -250,7 +250,7 @@ def test_concat_moments_stacks_the_correlation_fields_and_refuses_a_mixture() ->
     """
     import dataclasses
 
-    from lpcstudy.rules import _concat_moments
+    from lpcstudy.cells.rules import _concat_moments
     from unit_helpers import _moments_from_draws
 
     rng = np.random.default_rng(6)
@@ -293,7 +293,7 @@ def test_concat_carries_handled_and_sums_entry_totals() -> None:
     """
     import dataclasses
 
-    from lpcstudy.rules import _concat_evals, _concat_moments
+    from lpcstudy.cells.rules import _concat_evals, _concat_moments
     from unit_helpers import _moments_from_draws
 
     rng = np.random.default_rng(6)
@@ -404,8 +404,8 @@ def test_moment_counters_a4_union_and_h2e_slice() -> None:
 
     Tolerance: exact integers.
     """
-    from lpcstudy.h2 import h2e_noise_matching
-    from lpcstudy.handling import moment_counters
+    from lpcstudy.hypotheses.h2.noise_matching import h2e_noise_matching
+    from lpcstudy.counts.counters import moment_counters
     from lpcstudy.records import Cell
 
     moments = _flag_moments(
@@ -458,7 +458,7 @@ def test_moment_counters_a5_floors_and_bad_input() -> None:
 
     Tolerance: exact integers.
     """
-    from lpcstudy.handling import moment_counters
+    from lpcstudy.counts.counters import moment_counters
 
     moments = _flag_moments(4, [], [])
     moments.sq_cp[0, 0], moments.sq_plp[0, 0], moments.cross[0, 0] = (
@@ -498,7 +498,7 @@ def test_fit_counters_sum_by_k_and_chosen() -> None:
     """
     import json
 
-    from lpcstudy.handling import fit_counters
+    from lpcstudy.counts.counters import fit_counters
 
     def regime_map(empty: list[bool], pooled: int) -> RegimeMap:
         """Return a regime map with the given empty masks and floor."""
@@ -553,8 +553,8 @@ def test_fit_rules_records_fit_counters(monkeypatch) -> None:
     from dataclasses import replace
     from types import SimpleNamespace
 
-    from lpcstudy import rules as rules_module
-    from lpcstudy.ensemble import EvaluationDraws
+    from lpcstudy.cells import rules as cells_rules
+    from lpc.forecast.evaluation import EvaluationDraws
 
     config = replace(
         StudyConfig(),
@@ -605,13 +605,13 @@ def test_fit_rules_records_fit_counters(monkeypatch) -> None:
         },
     )
     monkeypatch.setattr(
-        rules_module,
+        cells_rules,
         "ProfileProxies",
         SimpleNamespace(fit=lambda *a, **k: "proxies"),
     )
     allocator_rngs: list = []
     monkeypatch.setattr(
-        rules_module,
+        cells_rules,
         "ErrorPredictor",
         SimpleNamespace(
             fit=lambda *a, **k: (allocator_rngs.append(k["rng"]), "predictor")[
@@ -620,11 +620,11 @@ def test_fit_rules_records_fit_counters(monkeypatch) -> None:
         ),
     )
     monkeypatch.setattr(
-        rules_module,
+        cells_rules,
         "deployable_profile",
         lambda ev, *a, **k: ev.growth_proxy[..., None],
     )
-    rules = rules_module.fit_rules([cell], config)
+    rules = cells_rules.fit_rules([cell], config)
     # WU-0002.14: the allocator network draws from
     # make_rng(seed, system, embed_dim, "allocator")
     assert len(allocator_rngs) == 1
@@ -728,11 +728,12 @@ def test_cell_handling_and_system_assembly_a11(tmp_path) -> None:
     import json
     from types import SimpleNamespace
 
-    from lpcstudy.ensemble import DRAW_COUNTERS
-    from lpcstudy.experiments import run_handling
-    from lpcstudy.oracle import StateOracles
-    from lpcstudy.handling import ALL_COUNTERS, cell_handling, cell_id
-    from lpcstudy.pipeline import Study
+    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.run.totals import run_handling
+    from lpc.conditions.exact import StateOracles
+    from lpcstudy.counts.cells import cell_handling, cell_id
+    from lpcstudy.counts.counters import ALL_COUNTERS
+    from lpcstudy.cells.study import Study
 
     n, m_draws, width = 4, 2, len(DRAW_COUNTERS)
     study = Study(StudyConfig(), tmp_path)
@@ -940,8 +941,8 @@ def test_cell_handling_lm_block_hand_values() -> None:
     """
     import json
 
-    from lpcstudy.ensemble import DRAW_COUNTERS
-    from lpcstudy.handling import cell_handling
+    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.counts.cells import cell_handling
 
     n, width = 4, len(DRAW_COUNTERS)
     clip = {
@@ -1049,8 +1050,8 @@ def test_cell_handling_refuses_moments_without_lm_arrays() -> None:
 
     Tolerance: exact.
     """
-    from lpcstudy.ensemble import DRAW_COUNTERS
-    from lpcstudy.handling import cell_handling
+    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.counts.cells import cell_handling
 
     n, width = 4, len(DRAW_COUNTERS)
     clip = {
@@ -1080,8 +1081,8 @@ def test_check_record_lm_block_and_size_check() -> None:
 
     Tolerance: exact.
     """
-    from lpcstudy.ensemble import DRAW_COUNTERS
-    from lpcstudy.handling import check_record
+    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.counts.cells import check_record
 
     handled = dict.fromkeys(DRAW_COUNTERS, 0)
     handled["lm_nonfinite_cost"], handled["lm_nonfinite_jacobian"] = 3, 1
@@ -1145,7 +1146,7 @@ def test_concat_stacks_lm_arrays_and_refuses_partial() -> None:
     """
     import dataclasses
 
-    from lpcstudy.rules import _concat_evals, _concat_moments
+    from lpcstudy.cells.rules import _concat_evals, _concat_moments
     from unit_helpers import _moments_from_draws
 
     rng = np.random.default_rng(6)
@@ -1238,9 +1239,9 @@ def test_estimator_streams_are_labeled_by_system_dimension_delay_noise_and_width
     """
     from types import SimpleNamespace
 
-    from lpcstudy import pipeline
+    from lpcstudy.cells import study as cells_study
     from lpcstudy.config import SMOKE
-    from lpcstudy.systems import SYSTEMS
+    from lpc.systems.catalog import SYSTEMS
 
     streams: list = []
 
@@ -1252,8 +1253,8 @@ def test_estimator_streams_are_labeled_by_system_dimension_delay_noise_and_width
             width=widths[0], weights_digest=lambda: "0" * 64
         ), {widths[0]: 1.0}
 
-    monkeypatch.setattr(pipeline, "train_estimator", stub)
-    study = pipeline.Study(SMOKE, tmp_path)
+    monkeypatch.setattr(cells_study, "train_estimator", stub)
+    study = cells_study.Study(SMOKE, tmp_path)
     ctx = SimpleNamespace(
         spec=SYSTEMS["lorenz63"],
         embed_dim=7,
@@ -1299,10 +1300,10 @@ def test_setup_logs_the_weights_digest_of_each_trained_estimator(
     import struct
     from types import SimpleNamespace
 
-    from lpcstudy import pipeline
+    from lpcstudy.cells import study as cells_study
     from lpcstudy.config import SMOKE
-    from lpcstudy.networks import TrainedNetwork
-    from lpcstudy.systems import SYSTEMS
+    from lpc.state.network import TrainedNetwork
+    from lpc.systems.catalog import SYSTEMS
 
     params = [
         (np.array([[0.1, 0.2], [0.3, 0.4]]), np.array([0.5, -0.5])),
@@ -1318,9 +1319,11 @@ def test_setup_logs_the_weights_digest_of_each_trained_estimator(
         width=2,
     )
     monkeypatch.setattr(
-        pipeline, "train_estimator", lambda *args: (network, {2: 0.5, 4: 0.75})
+        cells_study,
+        "train_estimator",
+        lambda *args: (network, {2: 0.5, 4: 0.75}),
     )
-    study = pipeline.Study(SMOKE, tmp_path)
+    study = cells_study.Study(SMOKE, tmp_path)
     ctx = SimpleNamespace(
         spec=SYSTEMS["lorenz63"],
         embed_dim=7,
@@ -1373,9 +1376,10 @@ def test_run_cell_asks_for_half_draw_moments_only_with_the_dump_on_for_the_base_
     """
     from types import SimpleNamespace
 
-    from lpcstudy import pipeline
+    from lpc.forecast import analog
+    from lpcstudy.cells import study as cells_study
     from lpcstudy.config import SMOKE
-    from lpcstudy.dump import StateDump
+    from lpcstudy.dump.state_dump import StateDump
 
     seen: list[tuple[str, bool]] = []
 
@@ -1399,16 +1403,16 @@ def test_run_cell_asks_for_half_draw_moments_only_with_the_dump_on_for_the_base_
             )
         return SimpleNamespace(handled=None)
 
-    monkeypatch.setattr(pipeline, "ensemble_moments", spy)
-    monkeypatch.setattr(pipeline, "cell_handling", lambda *a, **k: {})
+    monkeypatch.setattr(cells_study, "ensemble_moments", spy)
+    monkeypatch.setattr(cells_study, "cell_handling", lambda *a, **k: {})
     monkeypatch.setattr(
-        pipeline.AnalogLibrary, "build", classmethod(lambda cls, *a, **k: None)
+        analog.AnalogLibrary, "build", classmethod(lambda cls, *a, **k: None)
     )
     ctx = SimpleNamespace(spec=SimpleNamespace(dim=3), embed_dim=7)
 
     def make(dump):
         """Return a study with the given dump setting and stub parts."""
-        study = pipeline.Study(SMOKE, tmp_path)
+        study = cells_study.Study(SMOKE, tmp_path)
         study.dump = dump
         monkeypatch.setattr(
             study, "context", lambda system, embed_dim=None: ctx

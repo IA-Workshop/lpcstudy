@@ -1,5 +1,6 @@
 ---
 paths:
+  - "lpc/**/*.py"
   - "lpcstudy/**/*.py"
   - "tools/**/*.py"
 ---
@@ -7,7 +8,7 @@ paths:
 # Numerical code rules (LPC.PC.21, NVVUQ)
 
 - **float64 everywhere.** A precision change needs the approval of the owner.
-- **Randomness** comes only from `lpcstudy.data.make_rng(seed, *labels)`, with the run's master seed. Never use unseeded generators or the global NumPy state.
+- **Randomness** comes only from `lpc.randomness.make_rng(seed, *labels)`, with the run's master seed. Never use unseeded generators or the global NumPy state.
 - **No silent handling** (PRIME.4, NVVUQ.11). Every clip, non-finite replacement, fallback, early exit or swallowed exception is counted and written to the results and `run.log`.
 - **Conventions.**
   - Time is in steps, and in Lyapunov times (1 LT = 30 steps).

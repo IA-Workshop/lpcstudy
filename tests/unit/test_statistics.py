@@ -29,26 +29,26 @@ import numpy as np
 import pytest
 from scipy import stats as sps
 
-from lpcstudy.statistics import (
-    MIN_STATES,
-    V3_SYSTEMS,
+from lpc.horizon.survival import kaplan_meier
+from lpcstudy.statistics.bootstrap import (
     BootstrapInterval,
     block_bootstrap,
     block_bootstrap_counted,
     block_bootstrap_dropped,
     block_resample_indices,
     bootstrap_values,
+)
+from lpcstudy.statistics.correlation import partial_correlation
+from lpcstudy.statistics.intervals import endpoint_mc_error, percentile_interval
+from lpcstudy.statistics.multiple_tests import holm_adjust
+from lpcstudy.statistics.survival import logrank_parts, logrank_test
+from lpcstudy.statistics.verdicts import (
+    MIN_STATES,
+    V3_SYSTEMS,
     combine_verdicts,
     criterion_verdict,
-    endpoint_mc_error,
-    holm_adjust,
     interval_verdict,
-    kaplan_meier,
-    logrank_parts,
-    logrank_test,
     overall_verdict,
-    partial_correlation,
-    percentile_interval,
 )
 
 
@@ -1349,7 +1349,7 @@ def test_endpoint_mc_error_median_over_100_bootstraps_matches_the_endpoint_sd() 
     first-bootstrap ratio is NOT asserted (a correct helper fails that with
     probability 0.13). The message prints it.
     """
-    from lpcstudy.data import make_rng
+    from lpc.randomness import make_rng
 
     n_items, block, n_resamples, repetitions, phi = 500, 5, 2000, 100, 0.3
     shocks = make_rng(8008, "wu0008", "nested").standard_normal(n_items)

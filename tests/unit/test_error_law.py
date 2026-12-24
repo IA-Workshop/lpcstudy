@@ -9,13 +9,14 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from lpcstudy import error_law as el
+from lpc.forecast.analog import AnalogLibrary
+from lpc.randomness import make_rng
+from lpc.signal.delay_vectors import delay_vectors
+from lpc.systems.starts import F1_STARTS
+from lpcstudy.cells.study import Study
 from lpcstudy.config import SMOKE
-from lpcstudy.data import make_rng
-from lpcstudy.embedding import delay_vectors
-from lpcstudy.ensemble import AnalogLibrary
-from lpcstudy.pipeline import Study
-from lpcstudy.systems import F1_STARTS
+from lpcstudy.error_law import judge as error_law_judge
+from lpcstudy.error_law import measure
 
 NOISE = 0.01
 
@@ -41,7 +42,7 @@ def test_window_starts_reach_the_estimate(setup) -> None:
     times = ctx.split_indices["test"][:40]
     clean = delay_vectors(ctx.eval_clean, times, ctx.delay, ctx.embed_dim)
     noisy = clean + NOISE * make_rng(3, "law-test").normal(size=clean.shape)
-    state = jnp.asarray(el.window_starts(setup.estimator, noisy))
+    state = jnp.asarray(measure.window_starts(setup.estimator, noisy))
     for _ in range(ctx.history):
         state = jax.vmap(setup.model_step)(state)
     want = setup.estimator.estimate_counted(noisy)[0]
@@ -60,7 +61,7 @@ def test_analog_parts_match_brute_force(setup) -> None:
     rng = make_rng(4, "law-test")
     draws = tuple(rng.normal(size=(5, 6, ctx.embed_dim)) for _ in range(2))
     rows = rng.normal(size=(5, 2, 3))
-    got = el.analog_parts(ctx, library, times, NOISE, draws, rows)
+    got = measure.analog_parts(ctx, library, times, NOISE, draws, rows)
     keys = delay_vectors(
         library.noisy_series, library.indices, ctx.delay, ctx.embed_dim
     )
@@ -135,10 +136,12 @@ def make_arrays(count: int = 400) -> dict[str, np.ndarray]:
 
 def judge(arrays: dict[str, np.ndarray], curvature=None) -> dict:
     """Read the hypotheses at 30 steps."""
-    predictions = el.law_predictions(arrays, 0, 30, NOISE)
+    predictions = error_law_judge.law_predictions(arrays, 0, 30, NOISE)
     if curvature is None:
         curvature = np.zeros(len(arrays["growth"]))
-    return el.judge_law(predictions, curvature, make_rng(6, "law-test"), 200, 5)
+    return error_law_judge.judge_law(
+        predictions, curvature, make_rng(6, "law-test"), 200, 5
+    )
 
 
 def verdicts(cell: dict) -> dict[str, str]:
@@ -234,4 +237,4 @@ def test_curvature_warning_flags_the_states_above_one() -> None:
 def test_combine_seeds_follows_the_written_rule(words: str, want: str) -> None:
     """Four of five seeds must agree, and none may disagree."""
     names = {"p": "pass", "f": "fail", "i": "inconclusive"}
-    assert el.combine_seeds(names[w] for w in words) == want
+    assert error_law_judge.combine_seeds(names[w] for w in words) == want

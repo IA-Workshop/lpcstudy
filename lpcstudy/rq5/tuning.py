@@ -42,7 +42,7 @@ from lpcstudy.rq5.ngrc import (
 )
 
 if TYPE_CHECKING:
-    from lpcstudy.pipeline import Study
+    from lpcstudy.cells.study import Study
 
 # Grid of the number of taps k.
 K_GRID: tuple[int, ...] = (2, 3, 4, 5, 6, 7)
@@ -149,7 +149,7 @@ def build_data(
 
     Parameters
     ----------
-    study : lpcstudy.pipeline.Study
+    study : lpcstudy.cells.study.Study
         Study on the configuration of a development seed.
     system : str
         System name.

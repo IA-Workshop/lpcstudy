@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from lpcstudy.data import make_rng
+from lpc.randomness import make_rng
 from lpcstudy.rq5 import t5a
 
 CV = 2.5

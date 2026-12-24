@@ -38,9 +38,9 @@ CONFIRMATORY = "--confirmatory"
 # depend on whether the checkout is clean. The tree guard itself
 # is tested in tests/unit/test___main__.py.
 DRIVER = (
-    "import sys; from pathlib import Path; from lpcstudy import provenance; "
+    "import sys; from pathlib import Path; from lpcstudy.provenance import git, record; "
     "from lpcstudy.__main__ import main; "
-    "provenance.git_state = lambda root: ('a' * 40, False, None); "
+    "git.git_state = record.git_state = lambda root: ('a' * 40, False, None); "
     "sys.exit(main(sys.argv[2:], ledger_path=Path(sys.argv[1])))"
 )
 

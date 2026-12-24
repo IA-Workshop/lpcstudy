@@ -1,4 +1,4 @@
-"""Test the ablation estimate rows of ``lpcstudy/ablation.py``.
+"""Test the ablation estimate rows of ``lpcstudy/sensitivity/ablation/``.
 
 The rows are (a) the coefficient variants of rule A4, the closed-form
 weight of docs/study/proposal_and_methods_v3.md (v3), section 5, and (b)
@@ -38,23 +38,22 @@ import numpy as np
 import pytest
 from scipy.optimize import least_squares, nnls
 
-from lpcstudy import ablation
-from lpcstudy.allocation import (
-    ProfileProxies,
-    SeedProxy,
-    deployable_profile,
-    global_weight,
-    log_scale_fit,
-    state_horizon_target,
-)
+from lpc.blend.constant import global_weight
+from lpc.blend.profile import ProfileProxies, SeedProxy, deployable_profile, log_scale_fit
+from lpc.blend.regimes import state_horizon_target
+from lpc.blend.weight import oracle_weight
+from lpc.forecast.evaluation import EvaluationDraws
+from lpc.forecast.moments import EnsembleMoments
+from lpc.randomness import make_rng
+from lpcstudy.cells.rules import fit_regime_maps
+from lpcstudy.cells.scoring import rule_weights, score_rules
 from lpcstudy.config import SMOKE
-from lpcstudy.data import make_rng
-from lpcstudy.ensemble import EnsembleMoments, EvaluationDraws
-from lpcstudy.oracle import oracle_weight
-from lpcstudy.qn import qn_profile_block
+from lpcstudy.hypotheses.noise_redundancy import qn_profile_block
 from lpcstudy.records import FittedRules, SplitData
-from lpcstudy.rules import fit_regime_maps
-from lpcstudy.scoring import rule_weights, score_rules
+from lpcstudy.sensitivity.ablation import coefficients
+from lpcstudy.sensitivity.ablation import conditions
+from lpcstudy.sensitivity.ablation import readings
+from lpcstudy.sensitivity.ablation import regimes as ablation_regimes
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "slow"))
 import wu0006_harness as wu  # noqa: E402  (the null design of Q-N)
@@ -255,7 +254,7 @@ def test_log_scale_fit_is_the_long_standing_proxy_fit_bitwise() -> None:
     )
 
 
-@pytest.mark.parametrize("name", list(ablation.COEFFICIENTS))
+@pytest.mark.parametrize("name", list(coefficients.COEFFICIENTS))
 def test_zero_variant_weight_equals_the_hand_formula(world, name: str) -> None:
     """Make sure that each zero variant weight equals the hand formula.
 
@@ -288,8 +287,8 @@ def test_zero_variant_weight_equals_the_hand_formula(world, name: str) -> None:
     delta2 = coef["a_prime"] * rho2 * nu**2 + coef["b_prime"] * rho2
     eps2 = coef["a"] * test.distance**2 * nu**2 + coef["b"] * rho2 * nu**2
     hand = delta2 / (eps2 + delta2)
-    got, floored = ablation.a4_weight(
-        ablation.zero_variant(proxies, name), SimpleNamespace(evals=test), NOISE
+    got, floored = coefficients.a4_weight(
+        coefficients.zero_variant(proxies, name), SimpleNamespace(evals=test), NOISE
     )
     assert floored == {"entries": 0, "states": 0}
     np.testing.assert_allclose(got, hand, rtol=1e-12, atol=0.0)
@@ -314,11 +313,11 @@ def test_undefined_weights_are_counted_and_set_to_plp() -> None:
         )
     )
     both = ProfileProxies(analog=zero, estimation=zero, nu_cap=10.0)
-    weight, floored = ablation.a4_weight(both, split, NOISE)
+    weight, floored = coefficients.a4_weight(both, split, NOISE)
     assert floored == {"entries": 6, "states": 3}
     assert np.array_equal(weight, np.zeros((3, 2)))
     one = replace(both, estimation=SeedProxy(slope=1.0, floor=0.0))
-    weight, floored = ablation.a4_weight(one, split, NOISE)
+    weight, floored = coefficients.a4_weight(one, split, NOISE)
     assert floored == {"entries": 0, "states": 0}
     assert np.array_equal(weight, np.ones((3, 2)))
 
@@ -370,7 +369,7 @@ def _log_se(columns: list[np.ndarray], coef: np.ndarray, sigma: float):
     return sigma * np.sqrt(np.diag(np.linalg.inv(jac.T @ jac)))
 
 
-@pytest.mark.parametrize("dropped", list(ablation.COEFFICIENTS))
+@pytest.mark.parametrize("dropped", list(coefficients.COEFFICIENTS))
 def test_refit_recovers_the_other_coefficients(dropped: str) -> None:
     """Make sure that the refit recovers the other three coefficients.
 
@@ -389,7 +388,7 @@ def test_refit_recovers_the_other_coefficients(dropped: str) -> None:
     below one SE. The removed coefficient is exactly 0 in the variant.
     """
     sigma, n = 0.1, 2000
-    index = list(ablation.COEFFICIENTS).index(dropped)
+    index = list(coefficients.COEFFICIENTS).index(dropped)
     rng = np.random.default_rng(39003 + index)
     design, truth = _design(rng, n, sigma, dropped)
     proxies = ProfileProxies(
@@ -401,18 +400,18 @@ def test_refit_recovers_the_other_coefficients(dropped: str) -> None:
         ),
         nu_cap=np.inf,
     )
-    variant, record = ablation.refit_variant(proxies, design, dropped)
+    variant, record = coefficients.refit_variant(proxies, design, dropped)
     got = record["coefficients"]
     assert got[dropped] == 0.0
-    owner = ablation.COEFFICIENTS[dropped][0]
+    owner = coefficients.COEFFICIENTS[dropped][0]
     partner = record["partner"]
-    f_key, g_key, _ = ablation.PROXY_COLUMNS[owner]
+    f_key, g_key, _ = coefficients.PROXY_COLUMNS[owner]
     kept_col = design[g_key] if partner in ("b", "b_prime") else design[f_key]
     se_partner = _log_se([kept_col], np.array([truth[partner]]), sigma)[0]
     assert abs(math.log(got[partner] / truth[partner])) <= 5 * se_partner
     other = "estimation" if owner == "analog" else "analog"
-    f_key, g_key, _ = ablation.PROXY_COLUMNS[other]
-    names = [k for k, (p, _) in ablation.COEFFICIENTS.items() if p == other]
+    f_key, g_key, _ = coefficients.PROXY_COLUMNS[other]
+    names = [k for k, (p, _) in coefficients.COEFFICIENTS.items() if p == other]
     coef = np.array([truth[k] for k in names])
     se = _log_se([design[f_key], design[g_key]], coef, sigma)
     for k, true, s in zip(names, coef, se):
@@ -462,26 +461,26 @@ def test_boundary_term_is_flagged_and_refit_reproduces_the_fit(
         estimation=SeedProxy.fit(est_f, est_g, design["est_seed_sq"]),
         nu_cap=np.inf,
     )
-    full, _ = ablation.a4_weight(proxies, split, NOISE)
+    full, _ = coefficients.a4_weight(proxies, split, NOISE)
     change = {
         name: float(
             np.max(
                 np.abs(
-                    ablation.a4_weight(
-                        ablation.zero_variant(proxies, name), split, NOISE
+                    coefficients.a4_weight(
+                        coefficients.zero_variant(proxies, name), split, NOISE
                     )[0]
                     - full
                 )
             )
         )
-        for name in ablation.COEFFICIENTS
+        for name in coefficients.COEFFICIENTS
     }
-    records = ablation.coefficient_records(proxies, design, change)
+    records = coefficients.coefficient_records(proxies, design, change)
     assert records[dropped]["at_bound"] is True
     assert records[kept]["at_bound"] is False
     assert records[dropped]["max_term_share"] <= 1e-6
     assert abs(records[kept]["value"] / value - 1.0) <= 1e-6
-    _, record = ablation.refit_variant(proxies, design, dropped)
+    _, record = coefficients.refit_variant(proxies, design, dropped)
     assert record["partner"] == kept
     assert abs(record["partner_value"] / value - 1.0) <= 1e-8
 
@@ -492,49 +491,49 @@ def test_full_variant_reproduces_a4_and_full_refit_reproduces_a5(world) -> None:
     The full variant keeps the proxies. The full refit uses all four columns.
 
     Reference: the production path, ``rule_weights`` then ``score_rules``, of
-    the fixture (independent of ``lpcstudy.ablation``). Exact (``==`` on the
-    weight arrays and on the per-state MSE). Also: every zero and refit row
-    exists with a finite ratio and no failed resample. The
-    ``max_abs_weight_change`` of each coefficient is the largest ``|w(zero) -
-    w(A4)|`` computed again here. A coefficient flagged at its bound reads "not
-    identifiable" in both rows (the boundary rule).
+    the fixture (independent of ``lpcstudy.sensitivity.ablation``). Exact
+    (``==`` on the weight arrays and on the per-state MSE). Also: every zero
+    and refit row exists with a finite ratio and no failed resample. The
+    ``max_abs_weight_change`` of each coefficient is the largest
+    ``|w(zero) - w(A4)|`` computed again here. A coefficient flagged at its
+    bound reads "not identifiable" in both rows (the boundary rule).
     """
     core, rules, config = world.core, world.rules, world.config
     test = core.splits["test"]
-    weight, _ = ablation.a4_weight(rules.proxies, test, NOISE)
+    weight, _ = coefficients.a4_weight(rules.proxies, test, NOISE)
     assert np.array_equal(
         np.broadcast_to(weight[..., None], test.evals.cp_err.shape),
         world.weights["A4"],
     )
-    a4 = ablation.a4_coefficient_block(
+    a4 = coefficients.a4_coefficient_block(
         core, rules, world.scores["A4"].state_mse_ref, config
     )
     assert a4["full"]["reproduces_A4"] is True
-    for mode in ablation.MODES:
-        assert set(a4["variants"][mode]) == set(ablation.COEFFICIENTS)
+    for mode in coefficients.MODES:
+        assert set(a4["variants"][mode]) == set(coefficients.COEFFICIENTS)
         for row in a4["variants"][mode].values():
             assert np.isfinite(row["mse_ratio"])
             assert row["n_failed_resamples"] == 0
     for name, record in a4["coefficients"].items():
-        zero, _ = ablation.a4_weight(
-            ablation.zero_variant(rules.proxies, name), test, NOISE
+        zero, _ = coefficients.a4_weight(
+            coefficients.zero_variant(rules.proxies, name), test, NOISE
         )
         assert record["max_abs_weight_change"] == float(
             np.max(np.abs(zero - weight))
         )
         assert record["at_bound"] is (
-            record["max_abs_weight_change"] <= ablation.IDENTIFIABLE_CHANGE
+            record["max_abs_weight_change"] <= readings.IDENTIFIABLE_CHANGE
         )
         if record["at_bound"]:
-            for mode in ablation.MODES:
+            for mode in coefficients.MODES:
                 row = a4["variants"][mode][name]
                 assert row["reading"] == "not identifiable", (name, mode)
-    a5 = ablation.a5_ablation_block(
+    a5 = ablation_regimes.a5_ablation_block(
         core, rules, world.scores["A5"].state_mse_ref, config
     )
     assert a5["full"]["reproduces_A5"] is True
     assert a5["full"]["chosen_K"] == rules.chosen_regimes
-    assert set(a5["without"]) == set(ablation.CONDITIONS)
+    assert set(a5["without"]) == set(conditions.CONDITIONS)
 
 
 @pytest.mark.parametrize(
@@ -562,7 +561,7 @@ def test_ratio_reading_follows_the_m2_table(
     Lower > 1 and upper <= 1.05. Lower > 1.05. Lower > 1 and upper > 1.05.
     Otherwise undetermined. Exact strings.
     """
-    assert ablation.ratio_reading(lower, upper) == reading
+    assert readings.ratio_reading(lower, upper) == reading
 
 
 def test_ratio_guards_come_before_the_table_in_the_m2_order() -> None:
@@ -575,7 +574,7 @@ def test_ratio_guards_come_before_the_table_in_the_m2_order() -> None:
     identifiable" whatever its interval, but an infinite bound still reads
     "undetermined" first. Exact.
     """
-    reason = ablation.ratio_reading_reason
+    reason = readings.ratio_reading_reason
     assert reason(0.9, 1.0, 49) == ("undetermined", "n_states < 50")
     assert reason(-np.inf, np.inf, 80, identifiable=False) == (
         "undetermined",
@@ -609,7 +608,7 @@ def profile_rows():
     qn = qn_profile_block(
         *args, **common, boot_seed=make_rng(39022, "wu0039b-test", "boot")
     )
-    rows = ablation.profile_ablation_block(
+    rows = conditions.profile_ablation_block(
         *args,
         **common,
         boot_seed=make_rng(39022, "wu0039b-test", "boot"),
@@ -630,8 +629,8 @@ def _bits(value: object) -> object:
 def test_drop_n_row_reproduces_qn_bitwise(profile_rows) -> None:
     """Make sure that the leave-one-out row of N has the Q-N leaves, bitwise.
 
-    Reference: ``qn.qn_profile_block`` on the same inputs, model seed and
-    resample labels. Compared per target: ``delta_r2``, ``ci``,
+    Reference: ``noise_redundancy.qn_profile_block`` on the same inputs, model
+    seed and resample labels. Compared per target: ``delta_r2``, ``ci``,
     ``n_failed_resamples``, ``n_train``, ``n_test``, ``r2_three`` (as
     ``r2_without``), ``r2_four`` (as the full subset), and for the two weight
     targets ``reading`` and ``reason``. Exact (float hex).
@@ -672,7 +671,7 @@ def test_shapley_shares_sum_to_the_full_gain_and_match_permutations(
     X)`` of the stored values (exact: the same subtraction).
     """
     _, rows, _ = profile_rows
-    letters = ablation.CONDITIONS
+    letters = conditions.CONDITIONS
     for target, entry in rows.items():
         r2 = entry["r2_by_subset"]
         assert len(r2) == 16
@@ -712,7 +711,7 @@ def test_horizon_rows_carry_censored_counts_and_the_uncensored_rule(
     horizon = rows["log_horizon"]
     assert (horizon["n_censored"], horizon["n_uncensored"]) == (160, 40)
     for kind in ("leave_one_out", "shapley"):
-        for x in ablation.CONDITIONS:
+        for x in conditions.CONDITIONS:
             row = horizon[kind][x]
             assert (row["n_censored"], row["n_uncensored"]) == (160, 40)
             assert (row["reading"], row["reason"]) == (

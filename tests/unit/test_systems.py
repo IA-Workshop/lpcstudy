@@ -1,4 +1,4 @@
-"""Tests of ``lpcstudy.systems``: the system registry, RK4 and the orbit guard.
+"""Tests of ``lpc.systems``: the system registry, RK4 and the orbit guard.
 
 ``systems.py`` defines the chaotic systems of the study. It turns each one
 into a flow map built from fixed-step RK4 (a fourth-order Runge-Kutta ODE
@@ -26,13 +26,11 @@ import numpy as np
 import pytest
 from scipy.linalg import expm
 
-from lpcstudy import systems
-from lpcstudy.systems import (
-    SYSTEMS,
-    SystemSpec,
-    make_flow_step,
-    simulate_trajectory,
-)
+from lpc.systems import fields
+from lpc.systems import lyapunov
+from lpc.systems import orbits
+from lpc.systems.catalog import SYSTEMS, SystemSpec
+from lpc.systems.orbits import make_flow_step, simulate_trajectory
 
 # Linear test system x' = A x, A = S B S^-1 (A non-normal, |lambda|max ~ 2.0).
 _B = np.array([[-0.1, -2.0, 0.0], [2.0, -0.1, 0.0], [0.0, 0.0, -0.5]])
@@ -219,7 +217,7 @@ def test_registry_holds_exactly_the_three_v3_systems() -> None:
     }
     assert frozen <= set(SYSTEMS)
     assert set(SYSTEMS) - frozen == extension
-    assert not hasattr(systems, "lorenz96_field")
+    assert not hasattr(fields, "lorenz96_field")
 
 
 # Orbit guard
@@ -276,16 +274,16 @@ def test_guard_on_hand_arrays() -> None:
     """
     spec = _linear_spec((0.0, 0.0, 0.0))
     ok = np.array([[0.0, 0.0, 0.0], [BOUND, 0.0, 0.0], [-BOUND, 1e3, -1e3]])
-    assert systems.guard_orbit(spec, "main", ok) == BOUND
+    assert orbits.guard_orbit(spec, "main", ok) == BOUND
     above = math.nextafter(BOUND, math.inf)
     for sign, row in ((1.0, 1), (-1.0, 2)):
         states = np.zeros((4, 3))
         states[row, 0] = sign * above
         with pytest.raises(
-            systems.OrbitDivergence,
+            orbits.OrbitDivergence,
             match=rf"'main' of 'linear'.*first failing step {row},",
         ) as raised:
-            systems.guard_orbit(spec, "main", states)
+            orbits.guard_orbit(spec, "main", states)
         assert "non-finite" not in str(raised.value)
         assert f"{above:.17g}" in str(raised.value)
     for column, value in (
@@ -297,10 +295,10 @@ def test_guard_on_hand_arrays() -> None:
         states = np.zeros((5, 3))
         states[3, column] = value
         with pytest.raises(
-            systems.OrbitDivergence,
+            orbits.OrbitDivergence,
             match=r"first failing step 3, max\|x\| non-finite",
         ):
-            systems.guard_orbit(spec, "statistics", states)
+            orbits.guard_orbit(spec, "statistics", states)
 
 
 def test_guard_rejects_bad_input() -> None:
@@ -315,25 +313,23 @@ def test_guard_rejects_bad_input() -> None:
     states = np.zeros((3, 3))
     for bad in (None, math.nan, math.inf, 0.0, -1.0):
         with pytest.raises(ValueError, match="orbit_bound"):
-            systems.guard_orbit(
+            orbits.guard_orbit(
                 _linear_spec((0.0,) * 3, bound=bad), "main", states
             )
         with pytest.raises(ValueError, match="orbit_bound"):
-            systems.lyapunov_guarded(
+            lyapunov.lyapunov_guarded(
                 _linear_spec((-0.1,) * 3, bound=bad), 0.1, 10, 2
             )
     with pytest.raises(ValueError, match="observed_index"):
-        systems.guard_orbit(
-            _linear_spec((0.0,) * 3, observed=1), "main", states
-        )
+        orbits.guard_orbit(_linear_spec((0.0,) * 3, observed=1), "main", states)
     with pytest.raises(ValueError, match="observed_index"):
-        systems.lyapunov_guarded(
+        lyapunov.lyapunov_guarded(
             _linear_spec((-0.1,) * 3, observed=1), 0.1, 10, 2
         )
     spec = _linear_spec((0.0,) * 3)
     for shape in ((0, 3), (3, 2), (3,)):
         with pytest.raises(ValueError, match="shape"):
-            systems.guard_orbit(spec, "main", np.zeros(shape))
+            orbits.guard_orbit(spec, "main", np.zeros(shape))
 
 
 def test_registry_bounds_are_the_ratified_ones() -> None:
@@ -398,16 +394,14 @@ def test_first_failing_step_on_an_analytic_orbit() -> None:
         np.asarray(spec.initial_state),
         40,
     )
-    with pytest.raises(
-        systems.OrbitDivergence, match=r"first failing step 22,"
-    ):
-        systems.guard_orbit(spec, "main", orbit)
+    with pytest.raises(orbits.OrbitDivergence, match=r"first failing step 22,"):
+        orbits.guard_orbit(spec, "main", orbit)
     for burn_in in (50, 10):
         with pytest.raises(
-            systems.OrbitDivergence,
+            orbits.OrbitDivergence,
             match=r"'lyapunov' of 'linear'.*first failing step 22,",
         ):
-            systems.lyapunov_guarded(spec, 0.1, 100, burn_in)
+            lyapunov.lyapunov_guarded(spec, 0.1, 100, burn_in)
 
 
 def test_lyapunov_guarded_on_a_bounded_linear_orbit() -> None:
@@ -432,10 +426,10 @@ def test_lyapunov_guarded_on_a_bounded_linear_orbit() -> None:
     z = -0.0025
     w = z * (1 + z / 2 + z**2 / 6 + z**3 / 24)
     reference = 4 * math.log1p(w) / 0.1
-    lam, largest = systems.lyapunov_guarded(spec, 0.1, 1000, 10)
+    lam, largest = lyapunov.lyapunov_guarded(spec, 0.1, 1000, 10)
     assert abs(lam / reference - 1.0) <= 1e-12
     assert largest == 1.0 and type(largest) is float and type(lam) is float
-    assert systems.estimate_lyapunov(spec, 0.1, 1000, 10) == lam
+    assert lyapunov.estimate_lyapunov(spec, 0.1, 1000, 10) == lam
 
 
 def _verbatim_benettin(
@@ -504,14 +498,14 @@ def test_regression_guarded_lambda_is_bitwise_unchanged(name: str) -> None:
     spec = SYSTEMS[name]
     interval = 20 * spec.max_dt
     expected = _verbatim_benettin(spec, interval, 100_000, 5_000)
-    lam, largest = systems.lyapunov_guarded(spec, interval, 100_000, 5_000)
+    lam, largest = lyapunov.lyapunov_guarded(spec, interval, 100_000, 5_000)
     assert struct.pack("<d", lam) == struct.pack("<d", expected), (
         lam,
         expected,
     )
     low, high = G4_BANDS[name]
     assert low <= largest <= high and largest <= spec.orbit_bound, largest
-    assert systems.estimate_lyapunov(spec, interval, 100_000, 5_000) == lam
+    assert lyapunov.estimate_lyapunov(spec, interval, 100_000, 5_000) == lam
 
 
 def _chua_rk4_numpy(
@@ -579,12 +573,12 @@ def test_diverging_chua_start_refuses_the_run() -> None:
     assert np.abs(orbit[:81, 0]).max() < 3.0 < abs(orbit[81, 0])
     spec = dataclasses.replace(SYSTEMS["chua"], initial_state=start)
     with pytest.raises(
-        systems.OrbitDivergence,
+        orbits.OrbitDivergence,
         match=(
             r"'lyapunov' of 'chua'.*first failing step 81, "
             r"max\|x\| non-finite"
         ),
     ):
-        systems.lyapunov_guarded(spec, 0.1, 100_000, 5_000)
-    with pytest.raises(systems.OrbitDivergence, match="first failing step 81,"):
-        systems.estimate_lyapunov(spec, 0.1, 1000, 200)
+        lyapunov.lyapunov_guarded(spec, 0.1, 100_000, 5_000)
+    with pytest.raises(orbits.OrbitDivergence, match="first failing step 81,"):
+        lyapunov.estimate_lyapunov(spec, 0.1, 1000, 200)

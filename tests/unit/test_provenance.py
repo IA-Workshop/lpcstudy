@@ -8,7 +8,7 @@ and promotion) in docs/agent/governance/. These tests check that every field
 is present and correct, that a git failure is recorded and not hidden, and
 that the confirmatory seed never appears.
 
-The references are independent of ``lpcstudy/provenance.py``: the own
+The references are independent of ``lpcstudy/provenance/``: the own
 ``git`` calls of the test, the ``VmHWM`` counter of the kernel,
 ``requirements.txt``, ``sys.version_info`` and a second clock. The
 confirmatory seed is never used. The seed below is synthetic.
@@ -39,9 +39,11 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import lpcstudy.systems  # noqa: F401  (enables x64 on import, as in a real run)
-from lpcstudy import provenance
+from lpc import digests
 from lpcstudy.config import SMOKE
+from lpcstudy.provenance import git as provenance_git
+from lpcstudy.provenance import hardware
+from lpcstudy.provenance import record as provenance_record
 from lpcstudy.seeds import with_seed
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -95,11 +97,11 @@ def block_for(seed_id: str = "DEV-0", argv: list[str] | None = None) -> dict:
     """Collect a provenance block for the smoke preset."""
     seed = SYNTHETIC_SEED if seed_id.startswith("CONF-") else SMOKE.seed
     config = with_seed(SMOKE, seed_id, seed)
-    return provenance.collect(
+    return provenance_record.collect(
         config,
         seed_id,
         argv or ["--preset", "smoke"],
-        provenance.RunClock(),
+        provenance_record.RunClock(),
     )
 
 
@@ -160,7 +162,7 @@ def test_start_utc_is_iso_8601_utc_to_the_second() -> None:
     to the second, so it lies in [before truncated to the second, after].
     """
     before = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
-    clock = provenance.RunClock()
+    clock = provenance_record.RunClock()
     after = dt.datetime.now(dt.timezone.utc)
     start = dt.datetime.fromisoformat(clock.start_utc)
     assert start.utcoffset() == dt.timedelta(0) and start.microsecond == 0
@@ -199,10 +201,10 @@ def test_git_failure_is_recorded_not_silent(
         ).returncode
         != 0
     )
-    commit, dirty, error = provenance.git_state(tmp_path)
+    commit, dirty, error = provenance_git.git_state(tmp_path)
     assert (commit, dirty) == (None, None) and isinstance(error, str) and error
     monkeypatch.setenv("PATH", str(tmp_path))
-    commit, dirty, error = provenance.git_state(ROOT)
+    commit, dirty, error = provenance_git.git_state(ROOT)
     assert (commit, dirty) == (None, None) and "FileNotFoundError" in str(error)
 
 
@@ -218,7 +220,7 @@ def own_git_env() -> dict[str, str]:
     return {
         k: v
         for k, v in os.environ.items()
-        if k not in provenance.GIT_REDIRECT_VARIABLES
+        if k not in provenance_git.GIT_REDIRECT_VARIABLES
     }
 
 
@@ -297,12 +299,12 @@ def test_git_state_in_an_ordinary_repository_is_unchanged_by_the_hardening(
         text=True,
         env=own_git_env(),
     ).stdout.strip()
-    assert provenance.git_state(repository) == (head, False, None)
+    assert provenance_git.git_state(repository) == (head, False, None)
     (repository / "new.txt").write_text("x\n")
-    assert provenance.git_state(repository) == (head, True, None)
+    assert provenance_git.git_state(repository) == (head, True, None)
     (repository / "new.txt").unlink()
     (repository / "tracked.txt").write_text("two\n")
-    assert provenance.git_state(repository) == (head, True, None)
+    assert provenance_git.git_state(repository) == (head, True, None)
 
 
 def test_git_state_counts_untracked_files_whatever_the_git_configuration_says(
@@ -329,7 +331,7 @@ def test_git_state_counts_untracked_files_whatever_the_git_configuration_says(
     )
     (repository / "numpy.py").write_text("# would shadow the package\n")
     assert plain_status(repository) == ""
-    assert provenance.git_state(repository)[1] is True
+    assert provenance_git.git_state(repository)[1] is True
 
 
 @pytest.mark.parametrize("bit", ["--skip-worktree", "--assume-unchanged"])
@@ -351,7 +353,7 @@ def test_git_state_counts_a_change_hidden_by_an_index_bit(
     )
     (repository / "tracked.txt").write_text("hidden edit\n")
     assert plain_status(repository) == ""
-    assert provenance.git_state(repository)[1] is True
+    assert provenance_git.git_state(repository)[1] is True
 
 
 def test_git_state_counts_a_file_hidden_by_excludes_file_in_config(
@@ -382,7 +384,7 @@ def test_git_state_counts_a_file_hidden_by_excludes_file_in_config(
     )
     (repository / "numpy.py").write_text("# would shadow the package\n")
     assert plain_status(repository, "--untracked-files=normal") == ""
-    assert provenance.git_state(repository)[1] is True
+    assert provenance_git.git_state(repository)[1] is True
 
 
 def test_git_state_counts_a_file_hidden_by_excludes_file_in_environment(
@@ -405,7 +407,7 @@ def test_git_state_counts_a_file_hidden_by_excludes_file_in_environment(
     monkeypatch.setenv("GIT_CONFIG_VALUE_0", str(ignore))
     (repository / "numpy.py").write_text("# would shadow the package\n")
     assert plain_status(repository, "--untracked-files=normal") == ""
-    assert provenance.git_state(repository)[1] is True
+    assert provenance_git.git_state(repository)[1] is True
 
 
 def test_git_state_does_not_count_a_file_ignored_by_a_tracked_gitignore(
@@ -441,13 +443,13 @@ def test_git_state_does_not_count_a_file_ignored_by_a_tracked_gitignore(
         )
     (repository / "runs").mkdir()
     (repository / "runs" / "results.json").write_text("{}\n")
-    assert provenance.git_state(repository)[1] is False
+    assert provenance_git.git_state(repository)[1] is False
     (repository / "other.txt").write_text("x\n")
-    assert provenance.git_state(repository)[1] is True
+    assert provenance_git.git_state(repository)[1] is True
     (repository / "other.txt").unlink()
     (repository / "sub").mkdir()
     (repository / "sub" / ".gitignore").write_text("*.tmp\n")
-    assert provenance.git_state(repository)[1] is True
+    assert provenance_git.git_state(repository)[1] is True
 
 
 def test_git_state_ignores_a_git_dir_that_points_elsewhere(
@@ -481,7 +483,7 @@ def test_git_state_ignores_a_git_dir_that_points_elsewhere(
         text=True,
     ).stdout.strip()
     assert redirected != own
-    assert provenance.git_state(repository) == (own, False, None)
+    assert provenance_git.git_state(repository) == (own, False, None)
 
 
 def test_peak_rss_is_positive_and_bracketed_by_the_kernel_counter() -> None:
@@ -531,14 +533,14 @@ def test_peak_rss_is_positive_and_bracketed_by_the_kernel_counter() -> None:
                 return int(line.split()[1])
         raise AssertionError("VmHWM not found")
 
-    assert provenance.peak_rss_bytes() > 0
+    assert hardware.peak_rss_bytes() > 0
     if not sys.platform.startswith("linux"):
         pytest.skip(
             "VmHWM exists on Linux only; the positivity check above ran"
         )
     page = resource.getpagesize()
     before = hwm()
-    peak = provenance.peak_rss_bytes()
+    peak = hardware.peak_rss_bytes()
     after = hwm()
     online = os.sysconf("SC_NPROCESSORS_ONLN")
     counter_error = 3 * online * (max(32, 2 * online) - 1) * page
@@ -571,15 +573,15 @@ def test_wall_seconds_is_within_one_percent_of_own_clock() -> None:
     is well above timer noise.
     """
     t0 = time.perf_counter()
-    clock = provenance.RunClock()
-    block = provenance.collect(
+    clock = provenance_record.RunClock()
+    block = provenance_record.collect(
         with_seed(SMOKE, "DEV-0", SMOKE.seed),
         "DEV-0",
         [],
         clock,
     )
     time.sleep(1.0)
-    done = provenance.finish(block, clock)
+    done = provenance_record.finish(block, clock)
     t1 = time.perf_counter()
     assert abs(done["wall_seconds"] - (t1 - t0)) <= 0.01 * (t1 - t0)
 
@@ -637,7 +639,7 @@ def test_uninstalled_package_is_recorded_as_null(
             raise metadata.PackageNotFoundError(name)
         return real(name)
 
-    monkeypatch.setattr(provenance.metadata, "version", version)
+    monkeypatch.setattr(provenance_record.metadata, "version", version)
     packages = block_for()["packages"]
     assert packages["optax"] is None
     assert all(v is not None for k, v in packages.items() if k != "optax")
@@ -646,7 +648,7 @@ def test_uninstalled_package_is_recorded_as_null(
 def test_jax_x64_equals_the_default_float_dtype() -> None:
     """``jax_x64`` is True if and only if ``jnp.zeros(1)`` is float64.
 
-    The check runs after the import of ``lpcstudy.systems``.
+    The check runs after the import of ``lpc``.
 
     Reference: the dtype of a fresh jax array. Tolerance: none (exact). The
     study requires the value True.
@@ -718,7 +720,7 @@ def test_env_block_records_the_xla_thread_cap_variables(
     or defaulted value fails). The names come after the earlier seven, and
     the two names of the platform record follow them. Tolerance: none (exact).
     """
-    assert provenance.ENV_NAMES[7:9] == ("PJRT_NPROC", "NPROC")
+    assert provenance_record.ENV_NAMES[7:9] == ("PJRT_NPROC", "NPROC")
     monkeypatch.setenv("PJRT_NPROC", "7")
     monkeypatch.setenv("NPROC", "5")
     assert block_for("DEV-0", [])["env"]["PJRT_NPROC"] == "7"
@@ -765,12 +767,12 @@ def test_development_block_keeps_the_full_config() -> None:
 def test_header_label_rejects_other_ids() -> None:
     """``header_label`` accepts only ``DEV-n`` and ``CONF-n``."""
     assert (
-        provenance.header_label("DEV-3")
+        provenance_record.header_label("DEV-3")
         == "DEVELOPMENT (DEV-3): not a hypothesis test"
     )
     for bad in ("", "dev-1", "5", "X-1"):
         with pytest.raises(ValueError):
-            provenance.header_label(bad)
+            provenance_record.header_label(bad)
 
 
 def test_finish_completes_a_copy_and_leaves_the_original() -> None:
@@ -782,14 +784,14 @@ def test_finish_completes_a_copy_and_leaves_the_original() -> None:
     ``None`` (no device statistics). Tolerance: none (exact, and ordering).
     """
     t0 = time.perf_counter()
-    clock = provenance.RunClock()
-    block = provenance.collect(
+    clock = provenance_record.RunClock()
+    block = provenance_record.collect(
         with_seed(SMOKE, "DEV-0", SMOKE.seed),
         "DEV-0",
         [],
         clock,
     )
-    done = provenance.finish(block, clock)
+    done = provenance_record.finish(block, clock)
     t1 = time.perf_counter()
     assert block["complete"] is False and block["end_utc"] is None
     assert done["complete"] is True
@@ -860,7 +862,7 @@ def test_array_digest_equals_sha256_of_struct_packed_little_endian_bytes() -> (
     ]
     for matrix in (first, second):
         flat = [v for row in matrix for v in row]
-        digest = provenance.array_digest(np.array(matrix, dtype=np.float64))
+        digest = digests.array_digest(np.array(matrix, dtype=np.float64))
         assert digest == reference_digest(flat)
         assert re.fullmatch(r"[0-9a-f]{64}", digest)
 
@@ -879,14 +881,14 @@ def test_array_digest_ignores_layout_and_byte_order() -> None:
         [[0.1, 1.0 / 3.0, -2.5], [5e-324, 7.0, 1e300], [2.0, -0.5, 3.0]]
     )
     expected = reference_digest(matrix.ravel().tolist())
-    assert provenance.array_digest(matrix) == expected
-    assert provenance.array_digest(np.asfortranarray(matrix)) == expected
-    assert provenance.array_digest(matrix.astype(">f8")) == expected
-    assert provenance.array_digest(matrix.T) != expected
-    assert provenance.array_digest(np.array([0.0])) != provenance.array_digest(
+    assert digests.array_digest(matrix) == expected
+    assert digests.array_digest(np.asfortranarray(matrix)) == expected
+    assert digests.array_digest(matrix.astype(">f8")) == expected
+    assert digests.array_digest(matrix.T) != expected
+    assert digests.array_digest(np.array([0.0])) != digests.array_digest(
         np.array([-0.0])
     )
-    assert provenance.array_digest(np.array([-0.0])) == reference_digest([-0.0])
+    assert digests.array_digest(np.array([-0.0])) == reference_digest([-0.0])
 
 
 def test_array_digest_rejects_every_non_binary64_dtype() -> None:
@@ -908,7 +910,7 @@ def test_array_digest_rejects_every_non_binary64_dtype() -> None:
         object,
     ):
         with pytest.raises(TypeError):
-            provenance.array_digest(np.zeros(3, dtype=dtype))
+            digests.array_digest(np.zeros(3, dtype=dtype))
 
 
 def test_provenance_env_names_append_the_two_kernel_choices() -> None:
@@ -920,12 +922,12 @@ def test_provenance_env_names_append_the_two_kernel_choices() -> None:
     Reference: the specification (the old tuple, then the two names). Tolerance:
     none (exact).
     """
-    assert provenance.ENV_NAMES[-2:] == (
+    assert provenance_record.ENV_NAMES[-2:] == (
         "OPENBLAS_CORETYPE",
         "NPY_DISABLE_CPU_FEATURES",
     )
     assert (
-        len(provenance.ENV_NAMES) == 11 and len(set(provenance.ENV_NAMES)) == 11
+        len(provenance_record.ENV_NAMES) == 11 and len(set(provenance_record.ENV_NAMES)) == 11
     )
 
 
@@ -995,7 +997,7 @@ def test_cpu_record_equals_the_tests_own_parse_of_proc_cpuinfo() -> None:
     with the fixed list. Tolerance: none (exact).
     """
     model, isa = _own_cpuinfo()
-    record = provenance.cpu_record()
+    record = hardware.cpu_record()
     assert record == {
         "model": model,
         "source": "/proc/cpuinfo",
@@ -1047,9 +1049,9 @@ def test_cpu_record_never_raises_and_falls_back(
     in both. The read error is recorded (``<Type>: <msg>``), never dropped.
     The text with no model records no error. Tolerance: none (exact).
     """
-    monkeypatch.setattr(provenance, "CPUINFO", source)
+    monkeypatch.setattr(hardware, "CPUINFO", source)
     monkeypatch.setattr(platform, "processor", lambda: "")
-    record = provenance.cpu_record()
+    record = hardware.cpu_record()
     assert (
         record["model"] == "unknown"
         and record["source"] == "none"
@@ -1060,7 +1062,7 @@ def test_cpu_record_never_raises_and_falls_back(
     else:
         assert str(record["error"]).startswith(type(source.exc).__name__ + ":")
     monkeypatch.setattr(platform, "processor", lambda: "test-cpu")
-    record = provenance.cpu_record()
+    record = hardware.cpu_record()
     assert (
         record["model"] == "test-cpu"
         and record["source"] == "platform.processor"
@@ -1085,8 +1087,8 @@ def test_cpu_isa_is_sorted_and_restricted_to_the_fixed_list(
         "flags\t\t: fpu pti avx512f ibrs sse4_2 fma avx2 zzz sse4_1\n\n"
         "processor\t: 1\nmodel name\t: Other\nflags\t\t: amx_tile avx\n"
     )
-    monkeypatch.setattr(provenance, "CPUINFO", _Unreadable(None, text))
-    assert provenance.cpu_record() == {
+    monkeypatch.setattr(hardware, "CPUINFO", _Unreadable(None, text))
+    assert hardware.cpu_record() == {
         "model": "Test CPU @ 1GHz",
         "source": "/proc/cpuinfo",
         "isa": ["avx2", "avx512f", "fma", "sse4_1", "sse4_2"],
@@ -1104,7 +1106,7 @@ def test_regression_simd_record_equals_the_show_config_it_wraps() -> None:
     """
     config = np.show_config(mode="dicts")
     expected = list(config.get("SIMD Extensions", {}).get("found", []))
-    assert provenance.simd_record() == {"found": expected, "error": None}
+    assert hardware.simd_record() == {"found": expected, "error": None}
 
 
 def test_blas_record_lists_numpy_and_scipy_openblas_with_a_corename() -> None:
@@ -1117,7 +1119,7 @@ def test_blas_record_lists_numpy_and_scipy_openblas_with_a_corename() -> None:
     string and ``error`` is ``None``. Tolerance: none (exact). Importing
     ``provenance`` imports ``scipy.linalg``, so the scipy library is mapped.
     """
-    record = provenance.blas_record()
+    record = hardware.blas_record()
     assert record["error"] is None
     libraries = [entry["library"] for entry in record["libraries"]]
     assert sum(name.startswith("numpy.libs/") for name in libraries) == 1
@@ -1133,9 +1135,9 @@ def test_blas_record_lists_numpy_and_scipy_openblas_with_a_corename() -> None:
 
 
 FORCED_PROBE = (
-    "import json, sys; sys.path.insert(0, sys.argv[1]); from lpcstudy import "
-    "provenance; "
-    "print(json.dumps(provenance.blas_record()))"
+    "import json, sys; sys.path.insert(0, sys.argv[1]); from "
+    "lpcstudy.provenance import hardware; "
+    "print(json.dumps(hardware.blas_record()))"
 )
 
 
@@ -1181,8 +1183,8 @@ def test_blas_record_never_raises_when_the_library_cannot_be_opened(
         """Raise OSError in place of CDLL."""
         raise OSError("refused")
 
-    monkeypatch.setattr(provenance.ctypes, "CDLL", refuse)
-    record = provenance.blas_record()
+    monkeypatch.setattr(hardware.ctypes, "CDLL", refuse)
+    record = hardware.blas_record()
     assert len(record["libraries"]) == 2 and record["error"] is None
     for entry in record["libraries"]:
         assert entry["corename"] is None and entry["config"] is None
@@ -1203,8 +1205,8 @@ def test_blas_record_never_raises_when_the_symbols_are_missing(
         """Hold no attributes, so every symbol lookup fails."""
         pass
 
-    monkeypatch.setattr(provenance.ctypes, "CDLL", lambda *a, **k: Empty())
-    record = provenance.blas_record()
+    monkeypatch.setattr(hardware.ctypes, "CDLL", lambda *a, **k: Empty())
+    record = hardware.blas_record()
     assert len(record["libraries"]) == 2
     for entry in record["libraries"]:
         assert entry["corename"] is None and entry["error"].startswith(
@@ -1223,8 +1225,8 @@ def test_blas_record_never_raises_when_proc_self_maps_is_unreadable(
     Reference: the specification. ``collect`` still returns a serializable
     block. Tolerance: none (exact).
     """
-    monkeypatch.setattr(provenance, "MAPS", _Unreadable(OSError("no maps")))
-    record = provenance.blas_record()
+    monkeypatch.setattr(hardware, "MAPS", _Unreadable(OSError("no maps")))
+    record = hardware.blas_record()
     assert record["libraries"] == [] and record["error"] == "OSError: no maps"
     assert json.loads(json.dumps(block_for()["blas"]))["libraries"] == []
 
@@ -1239,15 +1241,15 @@ def test_probe_errors_lists_each_failed_probe_once(
     failed ``cpu`` read, an unreadable maps file and a failed library each add
     one text. Tolerance: none (exact).
     """
-    assert provenance.probe_errors(block_for()) == []
+    assert hardware.probe_errors(block_for()) == []
     with monkeypatch.context() as patch:
-        patch.setattr(provenance, "CPUINFO", _Unreadable(OSError("no cpuinfo")))
-        patch.setattr(provenance, "MAPS", _Unreadable(OSError("no maps")))
+        patch.setattr(hardware, "CPUINFO", _Unreadable(OSError("no cpuinfo")))
+        patch.setattr(hardware, "MAPS", _Unreadable(OSError("no maps")))
         patch.setattr(platform, "processor", lambda: "")
         patch.setattr(platform, "machine", lambda: "x86_64")
         # The failed read, then the two silent fallbacks that it causes
         # (model source, empty ISA).
-        assert provenance.probe_errors(block_for()) == [
+        assert hardware.probe_errors(block_for()) == [
             "cpu: OSError: no cpuinfo",
             "cpu: model from none",
             "cpu: no ISA flags found on x86_64",
@@ -1259,8 +1261,8 @@ def test_probe_errors_lists_each_failed_probe_once(
         raise OSError("refused")
 
     with monkeypatch.context() as patch:
-        patch.setattr(provenance.ctypes, "CDLL", refuse)
-        failed = provenance.probe_errors(block_for())
+        patch.setattr(hardware.ctypes, "CDLL", refuse)
+        failed = hardware.probe_errors(block_for())
     assert len(failed) == 2 and all(
         text.endswith("OSError: refused") for text in failed
     )
@@ -1278,41 +1280,41 @@ def test_probe_errors_counts_each_silent_fallback_r2(
     """
     no_flags = "processor\t: 0\nmodel name\t: Test CPU\n"
     with monkeypatch.context() as patch:
-        patch.setattr(provenance, "CPUINFO", _Unreadable(None, no_flags))
+        patch.setattr(hardware, "CPUINFO", _Unreadable(None, no_flags))
         patch.setattr(platform, "machine", lambda: "x86_64")
-        assert provenance.probe_errors(block_for()) == [
+        assert hardware.probe_errors(block_for()) == [
             "cpu: no ISA flags found on x86_64"
         ]
         patch.setattr(platform, "machine", lambda: "aarch64")
-        assert provenance.probe_errors(block_for()) == []
+        assert hardware.probe_errors(block_for()) == []
     with monkeypatch.context() as patch:
         patch.setattr(
-            provenance,
+            hardware,
             "CPUINFO",
             _Unreadable(None, "processor\t: 0\n"),
         )
         patch.setattr(platform, "processor", lambda: "test-cpu")
         patch.setattr(platform, "machine", lambda: "aarch64")
-        assert provenance.probe_errors(block_for()) == [
+        assert hardware.probe_errors(block_for()) == [
             "cpu: model from platform.processor"
         ]
     with monkeypatch.context() as patch:
         patch.setattr(
-            provenance,
+            hardware,
             "MAPS",
             _Unreadable(None, "7f00-7f01 r-xp 0 00:00 0 /usr/lib/libc.so\n"),
         )
         block = block_for()
         assert block["blas"] == {"libraries": [], "error": None}
-        assert provenance.probe_errors(block) == [
+        assert hardware.probe_errors(block) == [
             "blas: no OpenBLAS library mapped"
         ]
 
 
 SIMD_PROBE = (
     "import json, sys; sys.path.insert(0, sys.argv[1]); "
-    "from lpcstudy import provenance; "
-    "print(json.dumps(provenance.simd_record()))"
+    "from lpcstudy.provenance import hardware; "
+    "print(json.dumps(hardware.simd_record()))"
 )
 
 
@@ -1390,21 +1392,21 @@ def test_index_digest_is_sha256_of_int64_bytes() -> None:
         struct.pack("<%dq" % len(values), *values)
     ).hexdigest()
     flat = np.array(values, dtype=np.int64)
-    assert provenance.index_digest(flat) == expected
+    assert digests.index_digest(flat) == expected
     assert re.fullmatch(r"[0-9a-f]{64}", expected)
-    assert provenance.index_digest(flat.astype(">i8")) == expected
+    assert digests.index_digest(flat.astype(">i8")) == expected
     small = [0, 1, -1, 5, 7, 7]
     small_ref = hashlib.sha256(
         struct.pack("<%dq" % len(small), *small)
     ).hexdigest()
-    assert provenance.index_digest(np.array(small, dtype=np.int32)) == small_ref
+    assert digests.index_digest(np.array(small, dtype=np.int32)) == small_ref
     matrix = flat.reshape(2, 3)
-    assert provenance.index_digest(np.asfortranarray(matrix)) == expected
-    assert provenance.index_digest(matrix.T) != expected
+    assert digests.index_digest(np.asfortranarray(matrix)) == expected
+    assert digests.index_digest(matrix.T) != expected
     for bad in (
         np.array([1.0]),
         np.array([1], dtype=np.uint64),
         np.array([True]),
     ):
         with pytest.raises(TypeError, match="index_digest"):
-            provenance.index_digest(bad)
+            digests.index_digest(bad)

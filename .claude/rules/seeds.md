@@ -4,6 +4,7 @@ paths:
   - "tools/seal_confirmatory_seed.py"
   - "lpcstudy/config.py"
   - "lpcstudy/__main__.py"
+  - "lpcstudy/run/options.py"
 ---
 
 # Seed rules (LPC.PC.7, NVVUQ.18)

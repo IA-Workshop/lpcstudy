@@ -130,17 +130,14 @@ from pathlib import Path
 import jax
 import numpy as np
 
-from lpcstudy.allocation import deployable_profile
+from lpc.blend.profile import deployable_profile
+from lpc.blend.weight import oracle_weight
+from lpc.forecast.analog import AnalogLibrary
+from lpc.forecast.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
+from lpc.randomness import make_rng
+from lpcstudy.cells.study import Study
 from lpcstudy.config import PRESETS
-from lpcstudy.contribution import LABEL
-from lpcstudy.data import make_rng
-from lpcstudy.ensemble import (
-    DRAW_COUNTERS,
-    ENTRY_COUNTERS,
-    AnalogLibrary,
-)
-from lpcstudy.oracle import oracle_weight
-from lpcstudy.pipeline import Study
+from lpcstudy.phase_j.analysis import LABEL
 from lpcstudy.records import oracle_profile
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.baseline import HybridResult, run_hybrid

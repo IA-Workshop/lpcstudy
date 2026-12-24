@@ -10,7 +10,7 @@ section 3.
 
 The references are independent of the code under test:
 
-* targets: the existing ``oracle.oracle_weight`` and ``oracle.curvature``;
+* targets: the existing ``weight.oracle_weight`` and ``weight.curvature``;
 * group combination: a one-pass NumPy mean over the products of the draws;
 * jackknife calibration: a bivariate Gaussian with known moments, and the
   empirical SD over replicates;
@@ -28,14 +28,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lpcstudy import contribution as ctb
-from lpcstudy.data import make_rng
-from lpcstudy.ensemble import DRAW_COUNTERS, ENTRY_COUNTERS, EnsembleMoments
-from lpcstudy.oracle import curvature, oracle_weight
+from lpc.blend.weight import curvature, oracle_weight
+from lpc.forecast.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
+from lpc.forecast.moments import EnsembleMoments
+from lpc.randomness import make_rng
+from lpcstudy.phase_j import learner
 from lpcstudy.rq5 import shift, store
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
 
-ONE = ctb.Setting("one", 40, 0.1, 8, 10, 1.0)
+ONE = learner.Setting("one", 40, 0.1, 8, 10, 1.0)
 
 
 def _ensemble(sq_cp, sq_plp, cross) -> EnsembleMoments:
@@ -221,7 +222,7 @@ def test_a6_synthetic_truth_orders_the_ratio(informative: str) -> None:
     """
     data = _data(informative)
     out = shift.analyze_shift(
-        data, ctb.Learner(7, (ONE,)), lambda: make_rng(7, "t", "bootstrap", "rq5-t5c"),
+        data, learner.Learner(7, (ONE,)), lambda: make_rng(7, "t", "bootstrap", "rq5-t5c"),
         resamples=200,
     )
     row = out["readings"]["mae_empirical_over_lpc"]

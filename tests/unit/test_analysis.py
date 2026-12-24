@@ -64,59 +64,37 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import r2_score
 from sklearn.tree import DecisionTreeRegressor
 
-from lpcstudy import gain_bound
-from lpcstudy.allocation import RegimeMap, state_horizon_target
-from lpcstudy.criteria import PRIMARY_LEVEL, PROFILE_NAMES, _boot
-from lpcstudy.gain_bound import gain_horizon_bound, p1d_prime_check
-from lpcstudy.h1 import (
-    _fit_seed_law,
-    _median_fit_stats,
-    h1a_library_scaling,
-    h1b_seed_amplifier,
-    h1c_horizon_law,
-    h1c_ratio_block,
-    h1d_correlations,
-    h1d_proxies,
-)
-from lpcstudy.h2 import (
-    _per_state_spearman_counted,
-    h2a_initial_segments,
-    h2a_part_ii,
-    h2b_knob_response,
-    h2c_state_dependence,
-    h2d_empirical_comparison,
-    h2e_noise_matching,
-    quadratic_controls,
-)
-from lpcstudy.h3 import (
-    _h3b_trees,
-    _state_rows,
-    h3a_logrank,
-    h3b_importances,
-    h3c_ratio,
-)
-from lpcstudy.qn import delta_r2, qn_profile_block, qn_reading, qn_regressor
+from lpc.blend.regimes import RegimeMap, state_horizon_target
+from lpc.conditions.local_dimension import inverse_dimension
+from lpc.forecast.evaluation import EvaluationDraws
+from lpc.forecast.moments import EnsembleMoments
+from lpc.randomness import make_rng, sklearn_seed
 from lpcstudy.config import SMOKE, StudyConfig
-from lpcstudy.data import make_rng, sklearn_seed
-from lpcstudy.dump import StateDump
-from lpcstudy.ensemble import EnsembleMoments, EvaluationDraws
-from lpcstudy.identifiers import HYPOTHESIS_TABLE
-from lpcstudy.oracle import inverse_dimension
+from lpcstudy.dump.state_dump import StateDump
+from lpcstudy.hypotheses import gain_bound
+from lpcstudy.hypotheses.criteria import PRIMARY_LEVEL, PROFILE_NAMES, bootstrap_statistic as _boot
+from lpcstudy.hypotheses.gain_bound import gain_horizon_bound, p1d_prime_check
+from lpcstudy.hypotheses.h1.estimated_conditions import h1d_correlations, h1d_proxies
+from lpcstudy.hypotheses.h1.horizon_law import h1c_horizon_law, h1c_ratio_block
+from lpcstudy.hypotheses.h1.library_scaling import _fit_seed_law, _median_fit_stats, h1a_library_scaling
+from lpcstudy.hypotheses.h1.seed_amplifier import h1b_seed_amplifier
+from lpcstudy.hypotheses.h2.knob_response import h2b_knob_response
+from lpcstudy.hypotheses.h2.learned_comparison import h2d_empirical_comparison
+from lpcstudy.hypotheses.h2.noise_matching import h2e_noise_matching
+from lpcstudy.hypotheses.h2.paired_changes import per_state_spearman_counted as _per_state_spearman_counted
+from lpcstudy.hypotheses.h2.separation import h2a_initial_segments, h2a_part_ii, quadratic_controls
+from lpcstudy.hypotheses.h2.state_dependence import h2c_state_dependence
+from lpcstudy.hypotheses.h3.importances import _h3b_trees, _state_rows, h3b_importances
+from lpcstudy.hypotheses.h3.regime_cost import h3c_ratio
+from lpcstudy.hypotheses.h3.regime_horizons import h3a_logrank
+from lpcstudy.hypotheses.identifiers import HYPOTHESIS_TABLE
+from lpcstudy.hypotheses.noise_redundancy import delta_r2, qn_profile_block, qn_reading, qn_regressor
 from lpcstudy.records import Cell, FittedRules, RuleScores, SplitData
 from lpcstudy.seeds import REGISTRY_PATH
-from lpcstudy.statistics import (
-    block_bootstrap,
-    block_bootstrap_counted,
-    block_bootstrap_dropped,
-    block_resample_indices,
-    bootstrap_values,
-    endpoint_mc_error,
-    holm_adjust,
-    ols_slope,
-    partial_correlation,
-    percentile_interval,
-    spearman,
-)
+from lpcstudy.statistics.bootstrap import block_bootstrap, block_bootstrap_counted, block_bootstrap_dropped, block_resample_indices, bootstrap_values
+from lpcstudy.statistics.correlation import ols_slope, partial_correlation, spearman
+from lpcstudy.statistics.intervals import endpoint_mc_error, percentile_interval
+from lpcstudy.statistics.multiple_tests import holm_adjust
 from unit_helpers import realizable_triples
 
 LEVEL = (
@@ -735,14 +713,17 @@ def test_part_ii_verdicts_use_the_open_band_and_the_multi_part_rule(
     Tolerance: exact.
     """
 
-    from lpcstudy import h2
+    from lpcstudy.hypotheses.h2 import knob_response
+    from lpcstudy.hypotheses.h2 import paired_changes
+    from lpcstudy.hypotheses.h2 import separation
+    from lpcstudy.statistics import verdicts
 
     cases = {
         "pass": (-0.0999, 0.0999),
         "inconclusive": (-0.1, 0.05),
         "fail": (0.1, 0.3),
     }
-    assert h2.combine_verdicts(["fail", "pass"]) == "fail"
+    assert verdicts.combine_verdicts(["fail", "pass"]) == "fail"
     rng = np.random.default_rng(110)
 
     def run(bounds: list[tuple[float, float]], n: int, n_one: int) -> dict:
@@ -755,11 +736,21 @@ def test_part_ii_verdicts_use_the_open_band_and_the_multi_part_rule(
             [np.repeat([lo, hi], 100) for lo, hi in bounds]
         )
         monkeypatch.setattr(
-            h2,
+            separation,
             "bootstrap_values",
             lambda *a, **k: (np.full(len(bounds), 0.0), values),
         )
-        return h2.h2a_part_ii(
+        monkeypatch.setattr(
+            paired_changes,
+            "bootstrap_values",
+            lambda *a, **k: (np.full(len(bounds), 0.0), values),
+        )
+        monkeypatch.setattr(
+            knob_response,
+            "bootstrap_values",
+            lambda *a, **k: (np.full(len(bounds), 0.0), values),
+        )
+        return separation.h2a_part_ii(
             weight, lam, seeds, n_resamples=200, block=5, seed=0, level=PRIMARY
         )
 
@@ -906,17 +897,22 @@ def test_initial_segments_resampled_statistic_on_an_index_array_with_repeats(
     is NaN, which the bootstrap counts as failed. The statistic is captured by
     patching ``bootstrap_values`` in the module under test. Tolerance: exact.
     """
-    from lpcstudy import h2
+    from lpcstudy.hypotheses.h2 import knob_response
+    from lpcstudy.hypotheses.h2 import paired_changes
+    from lpcstudy.hypotheses.h2 import separation
+    from lpcstudy.statistics import bootstrap
 
     captured = {}
-    real = h2.bootstrap_values
+    real = bootstrap.bootstrap_values
 
     def spy(statistic, *args, **kwargs):
         """Record the statistic, then call the real function."""
         captured["stat"] = statistic
         return real(statistic, *args, **kwargs)
 
-    monkeypatch.setattr(h2, "bootstrap_values", spy)
+    monkeypatch.setattr(separation, "bootstrap_values", spy)
+    monkeypatch.setattr(paired_changes, "bootstrap_values", spy)
+    monkeypatch.setattr(knob_response, "bootstrap_values", spy)
     _t8()
     stat = captured["stat"]
     assert np.array_equal(
@@ -1617,7 +1613,7 @@ def test_h1a_ratio_is_nan_when_a_median_is_not_positive_or_the_fit_raises(
     NaN, and so does a fit that returns NaN. A reference of 0 gives no ratio.
     All exact.
     """
-    from lpcstudy import h1
+    from lpcstudy.hypotheses.h1 import library_scaling
 
     rng = np.random.default_rng(11004)
     sq = _seed_sq(rng, 40, floor_index=1)
@@ -1632,7 +1628,7 @@ def test_h1a_ratio_is_nan_when_a_median_is_not_positive_or_the_fit_raises(
             "the fit must not be tried on a non-positive median"
         )
 
-    monkeypatch.setattr(h1, "_fit_seed_law", must_not_run)
+    monkeypatch.setattr(library_scaling, "_fit_seed_law", must_not_run)
     for bad in (0.0, -1.0, np.nan, np.inf):
         broken = sq.copy()
         broken[:, 2] = bad
@@ -1642,10 +1638,10 @@ def test_h1a_ratio_is_nan_when_a_median_is_not_positive_or_the_fit_raises(
         """Raise as ``curve_fit`` does for non-finite residuals."""
         raise ValueError("Residuals are not finite in the initial point.")
 
-    monkeypatch.setattr(h1, "_fit_seed_law", raises)
+    monkeypatch.setattr(library_scaling, "_fit_seed_law", raises)
     assert np.isnan(_h1a_ratio(sq, inv, SIZES, rows))
     monkeypatch.setattr(
-        h1, "_fit_seed_law", lambda sizes, medians: (np.nan, np.nan)
+        library_scaling, "_fit_seed_law", lambda sizes, medians: (np.nan, np.nan)
     )
     assert np.isnan(_h1a_ratio(sq, inv, SIZES, rows))
     monkeypatch.undo()
@@ -1735,7 +1731,7 @@ def test_h1a_minimum_states_and_uncomputable_fit_are_inconclusive_with_reasons(
     resamples fails and is counted in ``n_failed_resamples``, and the reason is
     "not computable" (the guard that comes before the interval). All exact.
     """
-    from lpcstudy import h1
+    from lpcstudy.hypotheses.h1 import library_scaling
 
     rng = np.random.default_rng(11006)
     config = _config(100)
@@ -1747,7 +1743,7 @@ def test_h1a_minimum_states_and_uncomputable_fit_are_inconclusive_with_reasons(
             },
             _gamma_local_dim(rng, n_states, D_TRUE),
         )
-        out = h1.h1a_library_scaling(cells, config)
+        out = library_scaling.h1a_library_scaling(cells, config)
         assert out["n_states"] == n_states and out["n_excluded_nonfinite"] == 0
         reasons = [out["by_noise"][k]["reason"] for k in ("0.01", "0.02")]
         if short:
@@ -1767,9 +1763,9 @@ def test_h1a_minimum_states_and_uncomputable_fit_are_inconclusive_with_reasons(
         {0.01: _seed_sq(rng, 300, 1)}, _gamma_local_dim(rng, 300, D_TRUE)
     )
     monkeypatch.setattr(
-        h1, "_fit_seed_law", lambda sizes, medians: (np.nan, np.nan)
+        library_scaling, "_fit_seed_law", lambda sizes, medians: (np.nan, np.nan)
     )
-    out = h1.h1a_library_scaling(cells, config)
+    out = library_scaling.h1a_library_scaling(cells, config)
     part = out["by_noise"]["0.01"]
     assert (
         part["verdict"] == "inconclusive" and part["reason"] == "not computable"
@@ -2426,7 +2422,7 @@ def test_h2b_library_change_is_the_paired_mean_with_the_primary_interval() -> (
     Reference: the six-state table ``TABLE`` (values in [0, 1], multiples of
     1/8). Hand differences (column 10^4 minus column 10^3) are 0.25, 0.25, 0,
     0.125, 0.25, 0.25, with sum 1.125 and mean 0.1875. The interval is compared
-    with ``statistics.block_bootstrap`` (the earlier, separately tested
+    with ``bootstrap.block_bootstrap`` (the earlier, separately tested
     function) at the same generator ``make_rng(seed, system,
     "h2b-library-change", "0.01")``, 200 resamples, block 5, level 1 - 0.05/3,
     by exact equality (the counted helper is bitwise equal without failed
@@ -2479,7 +2475,7 @@ def test_regression_h2b_noise_part_uses_its_own_generator() -> None:
     This is a regression guard. The generator is ``make_rng(seed, system,
     "bootstrap", "H2b-noise")``.
 
-    Reference: ``statistics.block_bootstrap`` of the mean of the per-state
+    Reference: ``bootstrap.block_bootstrap`` of the mean of the per-state
     Spearman correlation at that generator (hand values: states whose weight
     rises with rho have +1, a flat state 0). This guards the earlier statistic
     and is not new correctness evidence. Tolerance: exact equality (same
@@ -3466,7 +3462,7 @@ def test_h3c_ratio_of_means_paired_resampling_and_closed_bound() -> None:
     * (b) A random pair (60 states, ``default_rng(21)``, A4 uniform on [1, 2],
       A5 = A4 (1 + 0.1 u) with u uniform): the point ratio equals ``np.mean(a5)
       / np.mean(a4)`` (abs 1e-12). The interval equals
-      ``statistics.block_bootstrap`` of the ratio at ``make_rng(seed, system,
+      ``bootstrap.block_bootstrap`` of the ratio at ``make_rng(seed, system,
       "h3c-ratio")``, level 1 - 0.05/3, exactly (the same index array in the
       numerator and the denominator).
     * (c) The closed bound (an upper bound of exactly 1.05 passes) is tested
@@ -3667,8 +3663,10 @@ def test_h3_regimes_wiring_keys_and_arguments(
     inputs). This is a wiring check, not independent evidence of the
     statistics, which the tests above check.
     """
-    from lpcstudy import h3
-    from lpcstudy.oracle import curvature, oracle_weight
+    from lpcstudy.hypotheses.h3 import importances
+    from lpcstudy.hypotheses.h3 import regime_cost
+    from lpcstudy.hypotheses.h3 import regimes
+    from lpc.blend.weight import curvature, oracle_weight
 
     rng = np.random.default_rng(55)
     n_test, n_con, n_hor, n_draws = 60, 80, 30, 2
@@ -3700,7 +3698,7 @@ def test_h3_regimes_wiring_keys_and_arguments(
         "construction": rng.normal(size=(n_con, n_draws, 4)),
     }
     monkeypatch.setattr(
-        h3,
+        regimes,
         "deployable_profile",
         lambda ev, proxies, noise, lt: profiles[ev],
     )
@@ -3753,7 +3751,7 @@ def test_h3_regimes_wiring_keys_and_arguments(
         km_median=0.0,
         rmst=0.0,
     )
-    out = h3.h3_regimes(cell, rules, {"A5": a5, "A4": a4}, CONFIG)
+    out = regimes.h3_regimes(cell, rules, {"A5": a5, "A4": a4}, CONFIG)
 
     assert set(out) == {
         "H3a",
@@ -3807,11 +3805,11 @@ def test_h3_regimes_wiring_keys_and_arguments(
         "pass",
         "reason",
     }
-    assert out["H3c"] == h3.h3c_ratio(
+    assert out["H3c"] == regime_cost.h3c_ratio(
         a5.state_mse_ref, a4.state_mse_ref, CONFIG, SYSTEM
     )
     col = CONFIG.reference_horizon - 1
-    assert out["H3b"] == h3.h3b_importances(
+    assert out["H3b"] == importances.h3b_importances(
         profiles["construction"],
         oracle_weight(con_m)[:, col],
         curvature(con_m)[:, col],
@@ -3980,12 +3978,14 @@ def test_h3b_weight_band_is_open_at_0_2(
     With upper 0.19999999999999998 (the float below) it passes. Tolerance:
     exact.
     """
-    from lpcstudy import h3
+    from lpcstudy.hypotheses.h3 import importances
+    from lpcstudy.hypotheses.h3 import regime_cost
+    from lpcstudy.statistics import intervals
 
     x, profile, curvature = _h3b_data(31)
     w_star = 0.5 * (x[:, 0] > 0.5) + 0.25 * (x[:, 1] > 0.3)
     log_t = 3.0 * x[:, 2] + 0.5 * x[:, 0]
-    real = h3.percentile_interval
+    real = intervals.percentile_interval
     for upper, verdict in (
         (0.2, "inconclusive"),
         (np.nextafter(0.2, 0.0), "pass"),
@@ -4001,8 +4001,9 @@ def test_h3b_weight_band_is_open_at_0_2(
                 else real(values, level)
             )
 
-        monkeypatch.setattr(h3, "percentile_interval", fake)
-        out = h3.h3b_importances(
+        monkeypatch.setattr(importances, "percentile_interval", fake)
+        monkeypatch.setattr(regime_cost, "percentile_interval", fake)
+        out = importances.h3b_importances(
             profile, w_star, curvature, log_t, CONFIG, SYSTEM
         )
         assert out["weight_lambda"]["verdict"] == verdict, upper
@@ -4611,8 +4612,13 @@ def test_h2d_closed_edge_at_one_tenth_through_the_real_percentile_interval(
 
     Tolerance: exact comparisons.
     """
-    from lpcstudy import h2
-    import lpcstudy.statistics as statistics_module
+    from lpcstudy.hypotheses.h2 import knob_response
+    from lpcstudy.hypotheses.h2 import learned_comparison
+    from lpcstudy.hypotheses.h2 import paired_changes
+    from lpcstudy.hypotheses.h2 import separation
+    from lpcstudy.hypotheses.h2 import state_dependence
+    from lpcstudy.statistics import verdicts
+    from lpcstudy.statistics import bootstrap
 
     rng = np.random.default_rng(5)
     a3 = rng.uniform(1.0, 2.0, 60)
@@ -4624,7 +4630,7 @@ def test_h2d_closed_edge_at_one_tenth_through_the_real_percentile_interval(
         km_median=0.0,
         rmst=0.0,
     )
-    same = h2.h2d_empirical_comparison(
+    same = learned_comparison.h2d_empirical_comparison(
         {"A3": make(a3), "A4": make(a3)}, CONFIG, SYSTEM
     )
     assert (
@@ -4632,7 +4638,7 @@ def test_h2d_closed_edge_at_one_tenth_through_the_real_percentile_interval(
         and same["verdict"] == "pass"
         and same["pass"] is True
     )
-    double = h2.h2d_empirical_comparison(
+    double = learned_comparison.h2d_empirical_comparison(
         {"A3": make(a3), "A4": make(2.0 * a3)}, CONFIG, SYSTEM
     )
     assert (
@@ -4644,9 +4650,33 @@ def test_h2d_closed_edge_at_one_tenth_through_the_real_percentile_interval(
     low = 0.09999999999999987
     scores = {"A3": make(a3), "A4": make(1.05 * a3)}
     calls = []
-    real = h2.criterion_verdict
+    real = verdicts.criterion_verdict
     monkeypatch.setattr(
-        h2,
+        separation,
+        "criterion_verdict",
+        lambda *args, **kwargs: calls.append((args, kwargs))
+        or real(*args, **kwargs),
+    )
+    monkeypatch.setattr(
+        paired_changes,
+        "criterion_verdict",
+        lambda *args, **kwargs: calls.append((args, kwargs))
+        or real(*args, **kwargs),
+    )
+    monkeypatch.setattr(
+        knob_response,
+        "criterion_verdict",
+        lambda *args, **kwargs: calls.append((args, kwargs))
+        or real(*args, **kwargs),
+    )
+    monkeypatch.setattr(
+        state_dependence,
+        "criterion_verdict",
+        lambda *args, **kwargs: calls.append((args, kwargs))
+        or real(*args, **kwargs),
+    )
+    monkeypatch.setattr(
+        learned_comparison,
         "criterion_verdict",
         lambda *args, **kwargs: calls.append((args, kwargs))
         or real(*args, **kwargs),
@@ -4657,11 +4687,11 @@ def test_h2d_closed_edge_at_one_tenth_through_the_real_percentile_interval(
     ):
         values = np.array([low] * 1950 + [low + k * 2.0**-52] * 50)
         monkeypatch.setattr(
-            statistics_module,
+            bootstrap,
             "bootstrap_values",
             lambda *args, _v=values: (0.05, _v),
         )
-        out = h2.h2d_empirical_comparison(scores, CONFIG, SYSTEM)
+        out = learned_comparison.h2d_empirical_comparison(scores, CONFIG, SYSTEM)
         assert out["ci"][1] == upper and out["verdict"] == verdict
         assert out["reason"] == (
             None if verdict == "pass" else "interval meets band edge"
@@ -4981,7 +5011,7 @@ def test_p1d_prime_check_reports_a_violation(
 def test_boot_returns_the_old_interval_and_the_dropped_count() -> None:
     """Make sure that ``_boot`` is ``block_bootstrap`` plus the NaN count.
 
-    Reference: ``statistics.block_bootstrap`` (separately tested against a
+    Reference: ``bootstrap.block_bootstrap`` (separately tested against a
     verbatim copy of the code before a refactor) at a fresh
     ``make_rng(CONFIG.seed, SYSTEM, "bootstrap", "B1")``. The statistic is NaN
     on calls 4, 11 and 25 of the 200 resamples (a fresh closure per function:
@@ -5031,14 +5061,15 @@ def test_v7_reports_the_dropped_resamples_of_each_bootstrap(
     bootstrap runs and the counts are 0. On ordinary data (medians of finite
     numbers cannot be NaN) the real counts are 0.
     """
-    from lpcstudy import criteria, v7
+    from lpcstudy.hypotheses import criteria
+    from lpcstudy.validation import estimator_efficiency
 
     levels = np.array([0.01, 0.02])
     nu = np.linspace(1.0, 2.0, 60)
     deltas = np.outer(nu, levels) * np.exp(
         np.random.default_rng(32).normal(0, 0.05, (60, 2))
     )
-    real = v7.v7_efficiency(levels, deltas, nu, CONFIG, SYSTEM)
+    real = estimator_efficiency.v7_efficiency(levels, deltas, nu, CONFIG, SYSTEM)
     assert real["n_dropped_resamples"] == {
         "slope": 0,
         "efficiency": {"0.01": 0, "0.02": 0},
@@ -5050,7 +5081,7 @@ def test_v7_reports_the_dropped_resamples_of_each_bootstrap(
         "block_bootstrap_dropped",
         lambda *a, **k: (1.0, 0.9, 1.1, next(counts)),
     )
-    stub = v7.v7_efficiency(levels, deltas, nu, CONFIG, SYSTEM)
+    stub = estimator_efficiency.v7_efficiency(levels, deltas, nu, CONFIG, SYSTEM)
     assert stub["n_dropped_resamples"] == {
         "slope": 5,
         "efficiency": {"0.01": 6, "0.02": 7},
@@ -5058,7 +5089,7 @@ def test_v7_reports_the_dropped_resamples_of_each_bootstrap(
 
     bad = deltas.copy()
     bad[3, 0] = np.nan
-    flagged = v7.v7_efficiency(levels, bad, nu, CONFIG, SYSTEM)
+    flagged = estimator_efficiency.v7_efficiency(levels, bad, nu, CONFIG, SYSTEM)
     assert flagged["n_nonfinite"] == 1 and flagged["pass"] is False
     assert flagged["n_dropped_resamples"] == {
         "slope": 0,
@@ -5070,11 +5101,11 @@ def _stats_with_fit(monkeypatch: pytest.MonkeyPatch, fit) -> np.ndarray:
     """``_median_fit_stats`` on a benign table with ``_fit_seed_law`` replaced
     by ``fit``.
     """
-    from lpcstudy import h1
+    from lpcstudy.hypotheses.h1 import library_scaling
 
-    monkeypatch.setattr(h1, "_fit_seed_law", fit)
+    monkeypatch.setattr(library_scaling, "_fit_seed_law", fit)
     table = np.tile(SIZES**-0.5, (8, 1)) + 1e-4
-    return h1._median_fit_stats(table, np.full(8, 0.5), SIZES, np.arange(8))
+    return library_scaling._median_fit_stats(table, np.full(8, 0.5), SIZES, np.arange(8))
 
 
 def test_h1a_fit_at_a_bound_and_covariance_warnings_are_counted(
@@ -5222,7 +5253,7 @@ def test_h1a_library_scaling_reports_the_bound_and_warning_counts_per_noise(
     integers.
     """
 
-    from lpcstudy import h1
+    from lpcstudy.hypotheses.h1 import library_scaling
 
     rng = np.random.default_rng(31001)
     sq = _seed_sq(rng, 80, floor_index=1)
@@ -5238,8 +5269,8 @@ def test_h1a_library_scaling_reports_the_bound_and_warning_counts_per_noise(
         )
         return 0.01, 1e-6
 
-    monkeypatch.setattr(h1, "_fit_seed_law", pinned)
-    out = h1.h1a_library_scaling(cells, config)["by_noise"]["0.01"]
+    monkeypatch.setattr(library_scaling, "_fit_seed_law", pinned)
+    out = library_scaling.h1a_library_scaling(cells, config)["by_noise"]["0.01"]
     assert out["n_exponent_at_bound"] == {"point": 1, "resamples": 200}
     assert out["n_covariance_warnings"] == {"point": 1, "resamples": 200}
     sq_cells = np.column_stack(
@@ -5262,7 +5293,7 @@ def test_h1a_library_scaling_reports_the_bound_and_warning_counts_per_noise(
     assert out["n_failed_resamples"] == joint.n_failed
 
     monkeypatch.undo()
-    real = h1.h1a_library_scaling(cells, config)["by_noise"]["0.01"]
+    real = library_scaling.h1a_library_scaling(cells, config)["by_noise"]["0.01"]
     for key in ("n_exponent_at_bound", "n_covariance_warnings"):
         assert set(real[key]) == {"point", "resamples"}
         assert all(type(v) is int and v >= 0 for v in real[key].values())
@@ -5459,7 +5490,7 @@ def _old_boot(
     rng: np.random.Generator,
     level: float = 0.95,
 ):
-    """Run the earlier body of ``criteria._boot`` (the independent reference).
+    """Run the earlier body of ``criteria.bootstrap_statistic`` (the independent reference).
 
     It takes a generator in place of the earlier integer seed
     ``config.seed + salt``.
@@ -5485,9 +5516,12 @@ def _inject_first_call(
     ``bootstrap_values`` (the body of ``block_bootstrap_counted``) to keep the
     resample values, so the injection point is that body, not the wrapper.
     """
-    from lpcstudy import h2
+    from lpcstudy.hypotheses.h2 import knob_response
+    from lpcstudy.hypotheses.h2 import paired_changes
+    from lpcstudy.hypotheses.h2 import separation
+    from lpcstudy.statistics import bootstrap
 
-    real = h2.bootstrap_values
+    real = bootstrap.bootstrap_values
     seen = {"calls": 0}
 
     def wrapper(statistic, *args, **kwargs):
@@ -5505,7 +5539,9 @@ def _inject_first_call(
 
         return real(faulty, *args, **kwargs)
 
-    monkeypatch.setattr(h2, "bootstrap_values", wrapper)
+    monkeypatch.setattr(separation, "bootstrap_values", wrapper)
+    monkeypatch.setattr(paired_changes, "bootstrap_values", wrapper)
+    monkeypatch.setattr(knob_response, "bootstrap_values", wrapper)
 
 
 def test_h2b_noise_interval_is_bitwise_the_old_boot_interval_when_nothing_fails() -> (
@@ -5690,7 +5726,7 @@ def test_ci_mc_se_is_persisted_at_the_five_primary_sites_and_only_there(
     It equals ``endpoint_mc_error`` of the same resample values, exactly.
 
     Reference: the values are computed again in the test with
-    ``statistics.bootstrap_values`` at the documented generators (H3c
+    ``bootstrap.bootstrap_values`` at the documented generators (H3c
     ``make_rng(seed, system, "h3c-ratio")``, H2b(i) ``make_rng(seed, system,
     "bootstrap", "H2b-noise")``, H2b(ii) ``make_rng(seed, system,
     "h2b-library-change", "0.01")``). ``endpoint_mc_error`` is tested in
@@ -5700,13 +5736,18 @@ def test_ci_mc_se_is_persisted_at_the_five_primary_sites_and_only_there(
     primary have no such key: this is asserted for the reported H2b change and
     for each H2e noise level (H2c is not exercised here). Tolerance: exact.
     """
-    from lpcstudy import h2, h3
+    from lpcstudy.hypotheses.h2 import knob_response
+    from lpcstudy.hypotheses.h2 import noise_matching
+    from lpcstudy.hypotheses.h2 import paired_changes
+    from lpcstudy.hypotheses.h2 import separation
+    from lpcstudy.statistics import intervals
+    from lpcstudy.hypotheses.h3 import regime_cost
 
     # H3c
     rng = np.random.default_rng(21)
     a4 = rng.uniform(1.0, 2.0, 60)
     a5 = a4 * (1.0 + 0.1 * rng.uniform(size=60))
-    out = h3.h3c_ratio(a5, a4, CONFIG, SYSTEM)
+    out = regime_cost.h3c_ratio(a5, a4, CONFIG, SYSTEM)
     _, values = bootstrap_values(
         lambda idx: float(a5[idx].mean() / a4[idx].mean()),
         60,
@@ -5722,7 +5763,7 @@ def test_ci_mc_se_is_persisted_at_the_five_primary_sites_and_only_there(
         0.01: _stub_cell(TABLE[:, 2]),
         0.02: _stub_cell(np.minimum(TABLE[:, 2] + 0.125, 1.0)),
     }
-    res = h2.h2b_knob_response(
+    res = knob_response.h2b_knob_response(
         noise_cells, _library_cells(TABLE, (0.01, 0.02)), CONFIG
     )
     diff = TABLE[:, 2] - TABLE[:, 0]
@@ -5738,9 +5779,9 @@ def test_ci_mc_se_is_persisted_at_the_five_primary_sites_and_only_there(
     )
     rho_levels = np.array([0.01, 0.02])
     w_rho = np.column_stack(
-        [h2._split_weights(noise_cells[r], CONFIG) for r in rho_levels]
+        [paired_changes.split_weights(noise_cells[r], CONFIG) for r in rho_levels]
     )
-    corr, _ = h2._per_state_spearman_counted(rho_levels, w_rho)
+    corr, _ = paired_changes.per_state_spearman_counted(rho_levels, w_rho)
     _, values = bootstrap_values(
         lambda idx: float(np.mean(corr[idx])),
         len(corr),
@@ -5752,23 +5793,25 @@ def test_ci_mc_se_is_persisted_at_the_five_primary_sites_and_only_there(
     assert "ci_mc_se" not in res["library_change_reported"]["0.02"]
     n_h2e = 50
     low = np.arange(n_h2e) / 100.0
-    h2e = h2.h2e_noise_matching(_h2e_cells(low, low + 0.3), CONFIG)
+    h2e = noise_matching.h2e_noise_matching(_h2e_cells(low, low + 0.3), CONFIG)
     assert all("ci_mc_se" not in entry for entry in h2e["by_noise"].values())
 
     # H2a(i) and (ii): spy on the helper
     seen: list[tuple[np.ndarray, float]] = []
-    real = h2.endpoint_mc_error
+    real = intervals.endpoint_mc_error
 
     def spy(array: np.ndarray, level: float):  # noqa: ANN202
         """Record the array and level, then call the real function."""
         seen.append((np.array(array), level))
         return real(array, level)
 
-    monkeypatch.setattr(h2, "endpoint_mc_error", spy)
+    monkeypatch.setattr(separation, "endpoint_mc_error", spy)
+    monkeypatch.setattr(paired_changes, "endpoint_mc_error", spy)
+    monkeypatch.setattr(knob_response, "endpoint_mc_error", spy)
     gen = np.random.default_rng(12)
     weights = np.sort(gen.uniform(0.0, 1.0, (200, 3)), axis=1)
     small = gen.uniform(size=(200, 3)) < 0.8
-    first = h2.h2a_initial_segments(
+    first = separation.h2a_initial_segments(
         weights,
         small,
         ["1", "2", "4"],
@@ -5787,7 +5830,7 @@ def test_ci_mc_se_is_persisted_at_the_five_primary_sites_and_only_there(
     assert list(percentile_interval(*seen[0])[:2]) == first["range_ci"]
     seen.clear()
     data = _synthetic("S0", 300, np.random.default_rng(3))
-    part = h2.h2a_part_ii(
+    part = separation.h2a_part_ii(
         data["w"],
         data["lam"],
         data["x"],
@@ -5803,7 +5846,7 @@ def test_ci_mc_se_is_persisted_at_the_five_primary_sites_and_only_there(
 
 
 def test_stored_levels_are_found_on_real_producer_output() -> None:
-    """Make sure that ``budget.stored_levels`` finds levels in real output.
+    """Make sure that ``interval_labels.stored_levels`` finds levels in real output.
 
     Reference: the producers are called on small synthetic inputs of this file
     (H1a, H1d, H2b, H2e, H3b, H3c). The expected number of levels is written
@@ -5815,10 +5858,13 @@ def test_stored_levels_are_found_on_real_producer_output() -> None:
     must be covered here. Each level equals the level of the role of the row.
     Tolerance: exact counts, levels within 1e-12.
     """
-    from lpcstudy.h1 import h1a_library_scaling, h1d_correlations
-    from lpcstudy.h2 import h2b_knob_response, h2e_noise_matching
-    from lpcstudy.h3 import h3b_importances, h3c_ratio
-    from lpcstudy import budget
+    from lpcstudy.hypotheses.h1.estimated_conditions import h1d_correlations
+    from lpcstudy.hypotheses.h1.library_scaling import h1a_library_scaling
+    from lpcstudy.hypotheses.h2.knob_response import h2b_knob_response
+    from lpcstudy.hypotheses.h2.noise_matching import h2e_noise_matching
+    from lpcstudy.hypotheses.h3.importances import h3b_importances
+    from lpcstudy.hypotheses.h3.regime_cost import h3c_ratio
+    from lpcstudy.report import interval_labels
 
     rng = np.random.default_rng(11005)
     config = _config()
@@ -5854,13 +5900,13 @@ def test_stored_levels_are_found_on_real_producer_output() -> None:
         "H3c": h3c_ratio(a4 * 1.01, a4, CONFIG, SYSTEM),
     }
     expected = {"H1a": 1, "H1d": 1, "H2b": 1, "H2e": 2, "H3b": 2, "H3c": 1}
-    assert set(budget.STORED_LEVEL_PATHS) == set(expected) == set(produced)
+    assert set(interval_labels.STORED_LEVEL_PATHS) == set(expected) == set(produced)
     for row in HYPOTHESIS_TABLE:
         if row.key in expected:
-            levels = budget.stored_levels(row, produced[row.key])
+            levels = interval_labels.stored_levels(row, produced[row.key])
             assert len(levels) == expected[row.key], row.key
             assert all(
-                abs(v - budget.role_level(row)) < 1e-12 for v in levels
+                abs(v - interval_labels.role_level(row)) < 1e-12 for v in levels
             ), row.key
 
 
@@ -5920,7 +5966,7 @@ def test_qn_profiles_share_one_resample_set_from_a_fresh_generator_each(
     one (a shared generator would have advanced). The data stubs only supply
     shapes. Tolerance: none (bit-generator state equality).
     """
-    from lpcstudy import qn
+    from lpcstudy.hypotheses import noise_redundancy
 
     n = 8
     states: list[dict] = []
@@ -5930,22 +5976,22 @@ def test_qn_profiles_share_one_resample_set_from_a_fresh_generator_each(
         states.append(boot_seed.bit_generator.state)
         return {}
 
-    monkeypatch.setattr(qn, "qn_profile_block", record)
+    monkeypatch.setattr(noise_redundancy, "qn_profile_block", record)
     monkeypatch.setattr(
-        qn, "oracle_profile", lambda cell, split, config: np.zeros((n, 4))
+        noise_redundancy, "oracle_profile", lambda cell, split, config: np.zeros((n, 4))
     )
     monkeypatch.setattr(
-        qn,
+        noise_redundancy,
         "deployable_profile",
         lambda ev, proxies, noise, lt: np.zeros((n, 1, 4)),
     )
     monkeypatch.setattr(
-        qn,
+        noise_redundancy,
         "oracle_weight",
         lambda m: np.full((n, CONFIG.reference_horizon), 0.5),
     )
     monkeypatch.setattr(
-        qn, "state_horizon_target", lambda m, noise, thr: np.ones(n)
+        noise_redundancy, "state_horizon_target", lambda m, noise, thr: np.ones(n)
     )
     split = SimpleNamespace(moments=None, evals=None)
     cell = SimpleNamespace(
@@ -5953,7 +5999,7 @@ def test_qn_profiles_share_one_resample_set_from_a_fresh_generator_each(
         noise=0.01,
         splits={s: split for s in ("construction", "calibration", "test")},
     )
-    qn.qn_noise_redundancy(cell, SimpleNamespace(proxies=None), CONFIG)
+    noise_redundancy.qn_noise_redundancy(cell, SimpleNamespace(proxies=None), CONFIG)
     fresh = make_rng(
         CONFIG.seed, SYSTEM, "bootstrap", "Q-N"
     ).bit_generator.state
@@ -5967,7 +6013,7 @@ def test_qn_noise_redundancy_records_the_dump_keys_without_a_key_that_is_also_a_
 
     With a dump, it records ``x_test``, ``w_star`` and ``log_t`` per kind.
 
-    Reference: the schema of ``lpcstudy/dump.py`` (written by hand in the
+    Reference: the schema of ``lpcstudy/dump/`` (written by hand in the
     test). Per kind (``oracle``, ``deployable``) the keys are ``x_test``,
     ``w_star``, ``log_t`` and, per target (``logit_w_interior``,
     ``w_zero_indicator``, ``log_horizon``), ``pred3``, ``pred4``, ``y`` and
@@ -5979,7 +6025,7 @@ def test_qn_noise_redundancy_records_the_dump_keys_without_a_key_that_is_also_a_
     of the keys of the target. A return to the old name fails here. Tolerance:
     exact.
     """
-    from lpcstudy import qn
+    from lpcstudy.hypotheses import noise_redundancy
 
     n = 8
     targets = ("logit_w_interior", "w_zero_indicator", "log_horizon")
@@ -5995,22 +6041,22 @@ def test_qn_noise_redundancy_records_the_dump_keys_without_a_key_that_is_also_a_
         )
         return {}
 
-    monkeypatch.setattr(qn, "qn_profile_block", stub)
+    monkeypatch.setattr(noise_redundancy, "qn_profile_block", stub)
     monkeypatch.setattr(
-        qn, "oracle_profile", lambda cell, split, config: np.zeros((n, 4))
+        noise_redundancy, "oracle_profile", lambda cell, split, config: np.zeros((n, 4))
     )
     monkeypatch.setattr(
-        qn,
+        noise_redundancy,
         "deployable_profile",
         lambda ev, proxies, noise, lt: np.zeros((n, 1, 4)),
     )
     monkeypatch.setattr(
-        qn,
+        noise_redundancy,
         "oracle_weight",
         lambda m: np.full((n, CONFIG.reference_horizon), 0.5),
     )
     monkeypatch.setattr(
-        qn, "state_horizon_target", lambda m, noise, thr: np.ones(n)
+        noise_redundancy, "state_horizon_target", lambda m, noise, thr: np.ones(n)
     )
     split = SimpleNamespace(moments=None, evals=None)
     cell = SimpleNamespace(
@@ -6019,7 +6065,7 @@ def test_qn_noise_redundancy_records_the_dump_keys_without_a_key_that_is_also_a_
         splits={s: split for s in ("construction", "calibration", "test")},
     )
     dump = StateDump()
-    qn.qn_noise_redundancy(
+    noise_redundancy.qn_noise_redundancy(
         cell, SimpleNamespace(proxies=None), CONFIG, dump=dump
     )
     keys = set(dump._qn[SYSTEM])
@@ -6063,8 +6109,8 @@ def test_qn_profile_block_capture_holds_the_predictions_and_changes_nothing() ->
       placeholder 0.0 outside it, the indicator, and the log horizon.
       ``domain`` is the interior mask for the logit and all True for the
       others.
-    * (iii) ``qn.delta_r2`` of the captured arrays on the domain rows
-      gives the ``delta_r2`` leaf bitwise (it is the same call on the same
+    * (iii) ``noise_redundancy.delta_r2`` of the captured arrays on the domain
+      rows gives the ``delta_r2`` leaf bitwise (it is the same call on the same
       arrays).
     """
 

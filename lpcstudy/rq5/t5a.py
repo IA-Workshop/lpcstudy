@@ -21,7 +21,7 @@ Supporting outcomes are the NMSE against the horizon, the realized valid
 prediction time, the noise and library sweeps, and the cost. Losses are
 squared errors against the noise-free truth, after the error clip of v3,
 which a caller applies and counts. A non-finite loss raises an error. Each
-record has the label ``contribution.LABEL`` plus "provisional thresholds".
+record has the label ``analysis.LABEL`` plus "provisional thresholds".
 """
 
 from __future__ import annotations
@@ -35,19 +35,16 @@ from pathlib import Path
 import numpy as np
 from scipy import stats as scipy_stats
 
-from lpcstudy.contribution import LABEL
-from lpcstudy.data import make_rng
-from lpcstudy.oracle import realized_horizon
+from lpc.horizon.crossing import realized_horizon
+from lpc.horizon.survival import SurvivalCurve, kaplan_meier
+from lpc.randomness import make_rng
+from lpcstudy.phase_j.analysis import LABEL
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
 from lpcstudy.rq5.sweep import HYPER_SYSTEM
-from lpcstudy.statistics import (
-    SurvivalCurve,
-    block_resample_indices,
-    endpoint_mc_error,
-    kaplan_meier,
-)
+from lpcstudy.statistics.bootstrap import block_resample_indices
+from lpcstudy.statistics.intervals import endpoint_mc_error
 
 SPEC = RQ5Spec("t5a", ("analyze",), ("lorenz63", "rossler", "chua"))
 """Name, stages and core systems of this test."""

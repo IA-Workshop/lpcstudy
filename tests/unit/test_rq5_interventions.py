@@ -7,7 +7,7 @@ history of the noisy inputs comes from ``rq5.origins``, which
 ``test_rq5_origins.py`` tests.
 
 The test of the forecast halves is a regression guard: it compares the CP
-and PLP halves with ``ensemble.forecast_draws`` on the same inputs. The
+and PLP halves with ``draws.forecast_draws`` on the same inputs. The
 other references are independent: arrays computed by hand with dyadic
 values (exact in binary floating point), an explicit loop over steps, a
 brute-force nearest-neighbor search, the property that Levenberg-Marquardt
@@ -34,11 +34,16 @@ import numpy as np
 import pytest
 from scipy.spatial import cKDTree
 
+from lpc.forecast.analog import AnalogLibrary
+from lpc.forecast.clipping import clip_errors
+from lpc.forecast.draws import ForecastSetup, forecast_draws
+from lpc.signal.context import SystemContext
+from lpc.signal.delay_vectors import delay_vectors
+from lpc.state.estimator import StateEstimator
+from lpc.state.fit_quality import LMDiagnostics
+from lpc.systems.catalog import SYSTEMS
+from lpc.systems.orbits import make_flow_step, simulate_trajectory
 from lpcstudy.config import SMOKE
-from lpcstudy.data import SystemContext
-from lpcstudy.embedding import delay_vectors
-from lpcstudy.ensemble import AnalogLibrary, ForecastSetup, clip_errors, forecast_draws
-from lpcstudy.estimation import LMDiagnostics, StateEstimator
 from lpcstudy.rq5.interventions import (
     WINDOW,
     analog_seed_sq,
@@ -56,7 +61,6 @@ from lpcstudy.rq5.interventions import (
     stable_labels,
     window_loss,
 )
-from lpcstudy.systems import SYSTEMS, make_flow_step, simulate_trajectory
 
 
 def test_t1_window_loss_hand_computed() -> None:

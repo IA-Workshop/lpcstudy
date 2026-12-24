@@ -35,7 +35,8 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-from lpcstudy.contribution import GRID, LABEL, Learner, Setting, make_estimator
+from lpcstudy.phase_j.analysis import LABEL
+from lpcstudy.phase_j.learner import GRID, Learner, Setting, make_estimator
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.diagnosis import HELD_OUT_SEEDS, label_text
 from lpcstudy.rq5.explain import interval_summary, state_resamples
@@ -467,7 +468,7 @@ def fit_reduction_models(
     rows_per_state : int
         Draws for each test state, for the leaf size.
     grid : sequence of Setting
-        Settings to try. The default is ``contribution.GRID``.
+        Settings to try. The default is ``learner.GRID``.
 
     Returns
     -------

@@ -1,4 +1,4 @@
-"""Test ``lpcstudy.identifiers``: the identifier table and the v1 key map.
+"""Test ``lpcstudy.hypotheses.identifiers``: the identifier table and the v1 key map.
 
 A *hypothesis id* (such as H2a or Q-N) names one hypothesis of the study
 design, docs/study/proposal_and_methods_v3.md (v3). Earlier versions of the
@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from lpcstudy.identifiers import (
+from lpcstudy.hypotheses.identifiers import (
     HYPOTHESIS_TABLE,
     QOI_DECLARATIONS,
     QOI_FIELDS,
@@ -32,7 +32,7 @@ from lpcstudy.identifiers import (
 ROOT = Path(__file__).resolve().parents[2]
 DECISION_LOG = ROOT / "docs" / "study" / "decision_log_lpc.md"
 PROPOSAL = ROOT / "docs" / "study" / "proposal_and_methods_v3.md"
-PACKAGE = ROOT / "lpcstudy"
+PACKAGES = (ROOT / "lpc", ROOT / "lpcstudy")
 
 # The v1 and v2 ids that left the code, matched as whole tokens. An id inside
 # a longer alphanumeric token (a timestamp such as 20261011T165447Z) is not an
@@ -229,7 +229,12 @@ def test_no_stale_identifier_in_the_package() -> None:
     stale = STALE_ID
     exact = re.compile(r"^(H\d[a-f]|Q-N|T1)$")
     found = []
-    for path in sorted(PACKAGE.glob("*.py")):
+    for path in sorted(
+        p
+        for package in PACKAGES
+        for p in package.rglob("*.py")
+        if "rq5" not in p.parts
+    ):
         if path.name == "identifiers.py":
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):

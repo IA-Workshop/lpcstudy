@@ -26,7 +26,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from lpcstudy.data import make_rng
+from lpc.randomness import make_rng
 from lpcstudy.rq5 import diagnosis
 
 LABELS = np.asarray(diagnosis.CATEGORIES)

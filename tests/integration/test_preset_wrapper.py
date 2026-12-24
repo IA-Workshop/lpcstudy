@@ -46,7 +46,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 WALL_CLOCK_KEYS = frozenset({"seconds"})
-# Field names of lpcstudy/provenance.py ``collect``/``finish`` that differ
+# Field names of lpcstudy/provenance/ ``collect``/``finish`` that differ
 # between two runs by construction.
 RUN_SPECIFIC = frozenset(
     {

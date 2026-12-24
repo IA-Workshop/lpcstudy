@@ -17,8 +17,8 @@ known without the tool. No reference is the output of the tool:
 
 * The correction table ("v1 / code" to "v3") of
   ``docs/study/decision_log_lpc.md``, typed here. Also
-  ``lpcstudy.identifiers.V1_KEY_MAP``, as a consistency guard. The tool does
-  not import it.
+  ``lpcstudy.hypotheses.identifiers.V1_KEY_MAP``, as a consistency guard. The
+  tool does not import it.
 * v3 paths written by hand for a hand-built v1 tree.
 * Small synthetic trees with outcomes decided by hand: IEEE byte equality,
   the switch rule of ROADMAP.md with 1e-12 relative, the closed bound of the
@@ -111,7 +111,7 @@ def test_t1_correction_table_is_the_decision_log_table() -> None:
     The key map is ``identifiers.V1_KEY_MAP``.
     """
     assert cp.V1_TO_V3 == EXPECTED_V1_TO_V3
-    from lpcstudy.identifiers import V1_KEY_MAP
+    from lpcstudy.hypotheses.identifiers import V1_KEY_MAP
 
     assert cp.V1_TO_V3 == V1_KEY_MAP
 
@@ -1818,7 +1818,7 @@ def test_gate_rows_flag_each_false_or_missing_value() -> None:
 def test_robustness_v3_keys_classify() -> None:
     """Make sure that each leaf of the v3 robustness block is classified.
 
-    Its keys are read from ``experiments._variant_summary`` and
+    Its keys are read from ``robustness._variant_summary`` and
     ``_perturbation_scale_variant`` and typed here.
     """
     variant = {
@@ -2429,7 +2429,7 @@ def platform_block(
 ) -> dict:
     """Build a hand-made provenance block with the keys that the tool reads.
 
-    The keys are those of ``provenance.collect``.
+    The keys are those of ``record.collect``.
     """
     libs = [
         {

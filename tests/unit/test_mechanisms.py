@@ -1,4 +1,4 @@
-"""Test ``lpcstudy/mechanisms.py``, experiment E (mechanisms) of phase J.
+"""Test ``lpcstudy/phase_j/mechanisms/``, experiment E (mechanisms) of phase J.
 
 Phase J is the follow-on study of docs/study/preregistration_phase_j.md.
 The rules come from the mathematics specification
@@ -24,8 +24,11 @@ import numpy as np
 import pytest
 from scipy.stats import spearmanr
 
-from lpcstudy import contribution as cb
-from lpcstudy import mechanisms as me
+from lpcstudy.phase_j import estimates
+from lpcstudy.phase_j.mechanisms import descriptions
+from lpcstudy.phase_j.mechanisms import noise_matching
+from lpcstudy.phase_j.mechanisms import regimes
+from lpcstudy.phase_j.mechanisms import separation
 
 
 # The amplification mismatch m(H).
@@ -48,7 +51,7 @@ def test_amplification_mismatch_is_exact_on_exponential_growth() -> None:
     e_c = a[:, None] * np.exp(2 * lc[:, None] * h)
     e_p = b[:, None] * np.exp(2 * lp[:, None] * h)
     ref = 29
-    m, kept = me.amplification_mismatch(e_c, e_p, ref)
+    m, kept = separation.amplification_mismatch(e_c, e_p, ref)
     exact = 2 * (lc - lp)[:, None] * (h - h[ref])
     np.testing.assert_allclose(m, exact, rtol=0, atol=1e-12)
     small = (np.sqrt(e_c) <= 0.5) & (np.sqrt(e_p) <= 0.5)
@@ -63,7 +66,7 @@ def test_error_correlation_is_the_uncentered_ratio() -> None:
     It is 1 for equal errors and NaN for a zero moment.
     """
     e = np.array([[0.04, 0.0]])
-    out = me.error_correlation(
+    out = separation.error_correlation(
         e, np.array([[0.04, 0.1]]), np.array([[0.04, 0.0]])
     )
     assert out[0, 0] == pytest.approx(1.0, rel=1e-15) and np.isnan(out[0, 1])
@@ -80,14 +83,14 @@ def test_spearman_matches_scipy_with_ties_and_counts_failures() -> None:
     rng = np.random.default_rng(4911)
     x = rng.integers(0, 20, 300).astype(float)
     y = x + rng.standard_normal(300) * 5
-    assert abs(me.spearman(x, y) - spearmanr(x, y).statistic) <= 1e-12
-    index = cb.resample_indices(300, 40, 5, rng)
-    row = me.spearman_row(x, y, index)
+    assert abs(descriptions.spearman(x, y) - spearmanr(x, y).statistic) <= 1e-12
+    index = estimates.resample_indices(300, 40, 5, rng)
+    row = descriptions.spearman_row(x, y, index)
     assert abs(row["estimate"] - spearmanr(x, y).statistic) <= 1e-12
     assert row["n_failed_resamples"] == 0
     mask = np.zeros(300, bool)
     mask[0] = True  # one state: every resample is constant or too small
-    sparse = me.spearman_row(x, y, index, mask)
+    sparse = descriptions.spearman_row(x, y, index, mask)
     assert sparse["estimate"] is None and sparse["n_failed_resamples"] == 40
 
 
@@ -99,7 +102,7 @@ def test_median_row_counts_empty_resamples() -> None:
     )
     mask = np.zeros(10, bool)
     mask[:3] = True
-    row = me.median_row(values, index, mask, level=0.5)
+    row = descriptions.median_row(values, index, mask, level=0.5)
     assert row["estimate"] == 1.0 and row["n_failed_resamples"] == 1
 
 
@@ -114,18 +117,18 @@ def test_tail_share_autocorrelation_and_variance_split() -> None:
     * within + between = total (law of total variance), 1e-12 relative, and
       the between part equals a direct sum over the group means.
     """
-    assert me.tail_share(np.r_[np.ones(99), 99.0]) == 0.5
+    assert descriptions.tail_share(np.r_[np.ones(99), 99.0]) == 0.5
     with pytest.raises(ValueError):
-        me.tail_share(np.array([1.0, -1.0]))
+        descriptions.tail_share(np.array([1.0, -1.0]))
     n = 100
     alt = (-1.0) ** np.arange(n)
-    ac = me.autocorrelation(alt, 2)
+    ac = descriptions.autocorrelation(alt, 2)
     assert ac[0] == pytest.approx(-(n - 1) / n, rel=1e-14)
     assert ac[1] == pytest.approx((n - 2) / n, rel=1e-14)
     rng = np.random.default_rng(4912)
     groups = rng.integers(0, 5, 400)
     values = groups * 0.3 + rng.standard_normal(400)
-    split = me.variance_split(values, groups)
+    split = descriptions.variance_split(values, groups)
     assert split["within"] + split["between"] == pytest.approx(
         split["total"], rel=1e-12
     )
@@ -153,12 +156,14 @@ def test_bimodality_coefficient_of_known_shapes() -> None:
     up to O(1/n) = 1e-4 corrections.
     """
     rng = np.random.default_rng(4913)
-    assert me.bimodality_coefficient(
+    assert descriptions.bimodality_coefficient(
         rng.standard_normal(200_000)
     ) == pytest.approx(1 / 3, abs=0.01)
     two = np.r_[np.full(5000, -1.0), np.full(5000, 1.0)]
-    assert me.bimodality_coefficient(two) == pytest.approx(1.0, abs=0.01)
-    assert me.bimodality_coefficient(two) > me.UNIMODAL_BC
+    assert descriptions.bimodality_coefficient(two) == pytest.approx(
+        1.0, abs=0.01
+    )
+    assert descriptions.bimodality_coefficient(two) > regimes.UNIMODAL_BC
 
 
 def test_terciles_split_distinct_values_evenly() -> None:
@@ -167,7 +172,7 @@ def test_terciles_split_distinct_values_evenly() -> None:
     The cut points are quantiles.
     """
     values = np.random.default_rng(4914).permutation(300).astype(float)
-    groups, cuts = me.terciles(values)
+    groups, cuts = descriptions.terciles(values)
     assert np.bincount(groups).tolist() == [100, 100, 100]
     assert cuts == pytest.approx(np.quantile(values, [1 / 3, 2 / 3]).tolist())
 
@@ -194,22 +199,24 @@ def test_h2a_reading_rule() -> None:
         "30": _h2a_row([None, None], 0, 0),
         "60": _h2a_row([0.12, 0.3], 0.1, 0.2),
     }
-    assert me.h2a_reading(rows, 30)["reading"] == "consistent"
+    assert separation.h2a_reading(rows, 30)["reading"] == "consistent"
     rows["60"] = _h2a_row([-0.3, -0.12], 0.1, 0.2)
-    assert me.h2a_reading(rows, 30)["reading"] == "consistent"
+    assert separation.h2a_reading(rows, 30)["reading"] == "consistent"
     for inside in ([0.05, 0.3], [0.1, 0.3], [-0.3, -0.05], [-0.3, -0.1]):
         # excludes 0 but not beyond the margin: no longer supports
         rows["60"] = _h2a_row(inside, 0.1, 0.2)
-        assert me.h2a_reading(rows, 30)["reading"] == "not determined", inside
+        assert (
+            separation.h2a_reading(rows, 30)["reading"] == "not determined"
+        ), inside
     rows["60"] = _h2a_row([0.12, 0.3], 0.3, 0.2)  # drift not larger in high-I
-    assert me.h2a_reading(rows, 30)["reading"] == "not determined"
+    assert separation.h2a_reading(rows, 30)["reading"] == "not determined"
     rows["60"] = _h2a_row([-0.05, 0.08], 0.1, 0.2)
     rows["120"] = _h2a_row([-0.09, 0.02], 0.1, 0.2)
-    assert me.h2a_reading(rows, 30)["reading"] == "not consistent"
+    assert separation.h2a_reading(rows, 30)["reading"] == "not consistent"
     rows["120"] = _h2a_row([-0.2, 0.02], 0.1, 0.2)
-    assert me.h2a_reading(rows, 30)["reading"] == "not determined"
+    assert separation.h2a_reading(rows, 30)["reading"] == "not determined"
     few = {"60": _h2a_row([0.1, 0.3], 0.1, 0.2, kept=49)}
-    assert me.h2a_reading(few, 30)["reading"].startswith(
+    assert separation.h2a_reading(few, 30)["reading"].startswith(
         "not determined (fewer"
     )
 
@@ -227,17 +234,25 @@ def test_h2e_reading_rule() -> None:
             "spearman_delta_corr_delta_R": {"ci": s_ci},
         }
 
-    assert me.h2e_part_reading(part([0.1, 0.2], [-0.3, -0.1])) == "consistent"
-    assert me.h2e_part_reading(part([0.1, 0.2], [0.1, 0.3])) == "not consistent"
     assert (
-        me.h2e_part_reading(part([-0.2, -0.1], [-0.3, -0.1]))
+        noise_matching.h2e_part_reading(part([0.1, 0.2], [-0.3, -0.1]))
+        == "consistent"
+    )
+    assert (
+        noise_matching.h2e_part_reading(part([0.1, 0.2], [0.1, 0.3]))
         == "not consistent"
     )
     assert (
-        me.h2e_part_reading(part([0.1, 0.2], [-0.3, 0.1])) == "not determined"
+        noise_matching.h2e_part_reading(part([-0.2, -0.1], [-0.3, -0.1]))
+        == "not consistent"
     )
     assert (
-        me.h2e_part_reading(part([None, 0.2], [-0.3, -0.1])) == "not determined"
+        noise_matching.h2e_part_reading(part([0.1, 0.2], [-0.3, 0.1]))
+        == "not determined"
+    )
+    assert (
+        noise_matching.h2e_part_reading(part([None, 0.2], [-0.3, -0.1]))
+        == "not determined"
     )
 
 
@@ -261,9 +276,9 @@ def test_h3c_reading_rule() -> None:
     The rules are fixed in advance.
     """
     blocks = {"lorenz63": _h3c(0.4), "rossler": _h3c(0.05), "chua": _h3c(0.2)}
-    assert me.h3c_reading(blocks)["reading"] == "consistent"
+    assert regimes.h3c_reading(blocks)["reading"] == "consistent"
     blocks["chua"] = _h3c(0.5)
-    out = me.h3c_reading(blocks)
+    out = regimes.h3c_reading(blocks)
     assert out["reading"] == "not determined (pattern not reproduced)"
     assert out["lorenz63_part"] == "consistent"
     blocks = {
@@ -271,17 +286,17 @@ def test_h3c_reading_rule() -> None:
         "rossler": _h3c(0.05),
         "chua": _h3c(0.2),
     }
-    assert me.h3c_reading(blocks)["reading"] == "not consistent"
+    assert regimes.h3c_reading(blocks)["reading"] == "not consistent"
     blocks = {
         "lorenz63": _h3c(0.4),
         "rossler": _h3c(0.05, bc=0.6),
         "chua": _h3c(0.2),
     }
-    assert me.h3c_reading(blocks)["rossler_part"] == "not consistent"
+    assert regimes.h3c_reading(blocks)["rossler_part"] == "not consistent"
     blocks = {
         "lorenz63": _h3c(0.4, share=0.07),
         "rossler": _h3c(0.05),
         "chua": _h3c(0.2),
     }
-    assert me.h3c_reading(blocks)["reading"] == "not determined"
-    assert math.isclose(me.UNIMODAL_BC, 5 / 9)
+    assert regimes.h3c_reading(blocks)["reading"] == "not determined"
+    assert math.isclose(regimes.UNIMODAL_BC, 5 / 9)

@@ -1,4 +1,4 @@
-"""Test ``lpcstudy.dynamics``: the observability factor and the delay map.
+"""Test ``lpc.conditions``: the observability factor and the delay map.
 
 The observability factor ``nu`` says how strongly observation noise is
 magnified when a state is recovered from a delay vector. The delay map takes
@@ -15,9 +15,10 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from lpcstudy.dynamics import delay_map_forward, make_observability
-from lpcstudy.embedding import delay_vectors
-from lpcstudy.systems import SYSTEMS, make_flow_step, simulate_trajectory
+from lpc.conditions.observability import delay_map_forward, make_observability
+from lpc.signal.delay_vectors import delay_vectors
+from lpc.systems.catalog import SYSTEMS
+from lpc.systems.orbits import make_flow_step, simulate_trajectory
 
 
 def test_regression_observability_matches_ad_jacobians() -> None:

@@ -1,17 +1,18 @@
 """Test that the start states drawn from a seed are safe and well distributed.
 
 Each study run starts its three chaotic systems (Lorenz-63, Rossler, Chua) from
-states that are drawn from the run's seed by ``lpcstudy.data.draw_starts``. Two
-things could go wrong. First, a start could make the trajectory blow up or
-leave a sensible region, and then the run would be refused by the orbit guard
-(``systems.guard_orbit``). Second, the starts could be concentrated in the
-wrong part of the attractor (the set the system settles onto) instead of
-looking like typical states. The safety test (S-D1) runs 400 starts from 200
-made-up seeds for the full run length and counts refusals. The distribution
-test (S-D2) uses the Kolmogorov-Smirnov (KS) statistic, the largest gap between
-two cumulative distribution curves. It compares the starts after the burn-in
-(the initial stretch that is discarded) with a long reference orbit. The helper
-functions at the top advance a whole batch of starts at once.
+states that are drawn from the run's seed by
+``lpcstudy.data.starts.draw_starts``. Two things could go wrong. First, a start
+could make the trajectory blow up or leave a sensible region, and then the run
+would be refused by the orbit guard (``orbits.guard_orbit``). Second, the
+starts could be concentrated in the wrong part of the attractor (the set the
+system settles onto) instead of looking like typical states. The safety test
+(S-D1) runs 400 starts from 200 made-up seeds for the full run length and
+counts refusals. The distribution test (S-D2) uses the Kolmogorov-Smirnov (KS)
+statistic, the largest gap between two cumulative distribution curves. It
+compares the starts after the burn-in (the initial stretch that is discarded)
+with a long reference orbit. The helper functions at the top advance a whole
+batch of starts at once.
 
 The tests use synthetic seeds only (62-bit integers from
 ``numpy.random.default_rng(14002)``), never a registry seed and never the
@@ -22,10 +23,10 @@ for about 7.1e5 steps. Each takes a few seconds on one CPU core.
 What is checked (the plan and its mathematics check fixed the numbers):
 
 * **S-D1 safety.** For N = 200 synthetic seeds the 400 starts of a system (main
-  and estimator), drawn by ``data.draw_starts`` on the production statistics
+  and estimator), drawn by ``starts.draw_starts`` on the production statistics
   orbit, are run for ``burn + 705 000`` steps (the burn-in plus the full-preset
   main length, which is longer than the estimator's) under the orbit guard of
-  ``systems.guard_orbit`` (finite, ``|x| <= B``, the start included),
+  ``orbits.guard_orbit`` (finite, ``|x| <= B``, the start included),
   vectorized over the starts. **0 refusals.** The rule of three alone gives
   only a 1.5 % bound at 95 %. The bound for a confirmatory seed comes from the
   mathematics check, not from this test. A **stress arm** repeats the same
@@ -60,19 +61,16 @@ import numpy as np
 import pytest
 from scipy import stats as sps
 
-from lpcstudy.config import PILOT
-from lpcstudy.data import (
-    START_PERTURBATION,
-    _symmetric_root,
-    draw_starts,
-    lyapunov_record,
-)
-from lpcstudy.systems import (
-    SYSTEMS,
+from lpc.systems.catalog import SYSTEMS
+from lpc.systems.orbits import (
     checked_bound,
     make_flow_step,
     simulate_trajectory,
 )
+from lpcstudy.config import PILOT
+from lpcstudy.data.build import _symmetric_root
+from lpcstudy.data.lyapunov_cache import lyapunov_record
+from lpcstudy.data.starts import START_PERTURBATION, draw_starts
 
 N_SEEDS = 200
 SYNTHETIC_SEEDS = [
@@ -126,7 +124,7 @@ def _start_batch(state: np.ndarray):
 
 
 def _refused(largest, finite, bound: float) -> np.ndarray:
-    """Apply the rule of ``systems.guard_orbit`` to a batch.
+    """Apply the rule of ``orbits.guard_orbit`` to a batch.
 
     A start is refused if it is not finite, or if its largest ``|x|`` exceeds
     the bound ``B``.

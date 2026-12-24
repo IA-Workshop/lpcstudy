@@ -1,4 +1,4 @@
-"""Test ``lpcstudy.window_fit``: the window fit and the misfit test.
+"""Test ``lpc.diagnosis.window_fit``: the window fit and the misfit test.
 
 The references are independent of the code under test: ``scipy.linalg.expm``
 and ``numpy.linalg.lstsq`` for a linear system, where the fit is a linear
@@ -14,8 +14,7 @@ import numpy as np
 import pytest
 from scipy.linalg import expm
 
-from lpcstudy.systems import SYSTEMS, SystemSpec
-from lpcstudy.window_fit import (
+from lpc.diagnosis.window_fit import (
     WindowFit,
     fit_windows,
     make_trace,
@@ -25,6 +24,7 @@ from lpcstudy.window_fit import (
     take_windows,
     window_stages,
 )
+from lpc.systems.catalog import SYSTEMS, SystemSpec
 
 NOISE = 0.01
 LENGTH = 61

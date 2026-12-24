@@ -5,7 +5,7 @@ Several unit tests (oracle, allocation, experiments, dump) need an
 products of the errors of the analog forecaster CP and the physics-based
 forecaster PLP) that the code under test turns into a blend weight. These
 helpers build one directly from simple inputs, without running the real
-``lpcstudy.ensemble`` code, so the tests have an independent route to the
+``lpc.forecast`` code, so the tests have an independent route to the
 numbers. Test modules import them with ``from unit_helpers import ...``.
 """
 
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from lpcstudy.ensemble import EnsembleMoments
+from lpc.forecast.moments import EnsembleMoments
 
 
 def _moments_from_draws(cp: np.ndarray, plp: np.ndarray) -> EnsembleMoments:

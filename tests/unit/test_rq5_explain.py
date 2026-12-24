@@ -19,8 +19,8 @@ import pytest
 from scipy.stats import spearmanr
 from sklearn.tree import DecisionTreeRegressor
 
-from lpcstudy.allocation import RegimeMap
-from lpcstudy.data import make_rng
+from lpc.blend.regimes import RegimeMap
+from lpc.randomness import make_rng
 from lpcstudy.rq5 import explain
 
 

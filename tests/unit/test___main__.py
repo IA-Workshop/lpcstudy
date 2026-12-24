@@ -27,24 +27,27 @@ from pathlib import Path
 import pytest
 
 from lpcstudy import __main__ as cli
-from lpcstudy import provenance
-from lpcstudy.__main__ import (
+from lpcstudy import seeds
+from lpcstudy.__main__ import main
+from lpcstudy.config import PRESETS
+from lpcstudy.dump.state_dump import StateDump
+from lpcstudy.provenance import git as provenance_git
+from lpcstudy.provenance import record as provenance_record
+from lpcstudy.run import options as run_options
+from lpcstudy.run.options import (
     build_parser,
     check_tree_unchanged,
     choose_clean_tree,
     choose_refine_steps,
     choose_seed,
     choose_states_dump,
-    main,
 )
-from lpcstudy.config import PRESETS
-from lpcstudy.dump import StateDump
 from lpcstudy.seeds import REGISTRY_PATH, SeedRefusal
 
 PREFIX = "lpcstudy: refused (LPC.PC.7): "
 CLEAN_COMMIT = "a" * 40
 REAL_GIT_STATE = (
-    provenance.git_state
+    provenance_git.git_state
 )  # the production reader, kept before any test patches it
 
 
@@ -59,7 +62,7 @@ def own_git_env() -> dict[str, str]:
     return {
         k: v
         for k, v in os.environ.items()
-        if k not in provenance.GIT_REDIRECT_VARIABLES
+        if k not in provenance_git.GIT_REDIRECT_VARIABLES
     }
 
 
@@ -80,7 +83,10 @@ def _clean_tree(monkeypatch: pytest.MonkeyPatch) -> None:
     a throwaway ledger. Tests of the guard itself replace this state.
     """
     monkeypatch.setattr(
-        provenance, "git_state", lambda root: (CLEAN_COMMIT, False, None)
+        provenance_record, "git_state", lambda root: (CLEAN_COMMIT, False, None)
+    )
+    monkeypatch.setattr(
+        provenance_git, "git_state", lambda root: (CLEAN_COMMIT, False, None)
     )
 
 
@@ -422,7 +428,7 @@ def test_failed_platform_probe_is_logged_as_one_warning(
     that names 1 probe. Tolerance: none (exact).
     """
     monkeypatch.setattr(
-        provenance,
+        provenance_record,
         "blas_record",
         lambda: {"libraries": [], "error": "OSError: no maps"},
     )
@@ -1023,7 +1029,7 @@ def test_states_dump_with_the_sealed_flag_is_accepted_and_writes_no_seed(
         monkeypatch,
         ledger_path=ledger_with(tmp_path / "l.jsonl", SEED),
     )
-    root = provenance.ROOT
+    root = provenance_record.ROOT
     assert calls == [("git", root), "seed", "collect", ("git", root)]
     assert isinstance(created[0].dump, StateDump)
     last = saves[-1]
@@ -1052,7 +1058,14 @@ def test_states_dump_with_the_sealed_flag_on_a_dirty_tree_meets_the_tree_guard(
     monkeypatch.setenv("LPC_CONF_SALT", SALT)
     calls = spy_calls(monkeypatch)
     monkeypatch.setattr(
-        provenance,
+        provenance_record,
+        "git_state",
+        lambda root: (calls.append(("git", root)), (CLEAN_COMMIT, True, None))[
+            1
+        ],
+    )
+    monkeypatch.setattr(
+        provenance_git,
         "git_state",
         lambda root: (calls.append(("git", root)), (CLEAN_COMMIT, True, None))[
             1
@@ -1065,7 +1078,7 @@ def test_states_dump_with_the_sealed_flag_on_a_dirty_tree_meets_the_tree_guard(
     )
     err = capsys.readouterr().err
     assert code == 64 and err == DIRTY_LINE + "\n"
-    assert calls == [("git", provenance.ROOT)] and not out.exists()
+    assert calls == [("git", provenance_record.ROOT)] and not out.exists()
 
 
 def test_states_dump_with_report_only_is_refused(
@@ -1211,9 +1224,9 @@ def spy_calls(monkeypatch: pytest.MonkeyPatch) -> list:
     """
     calls: list = []
     real_git, real_seed, real_collect = (
-        provenance.git_state,
-        cli.confirmatory_seed,
-        provenance.collect,
+        provenance_git.git_state,
+        seeds.confirmatory_seed,
+        provenance_record.collect,
     )
 
     def git_state(root: Path) -> tuple:
@@ -1228,9 +1241,10 @@ def spy_calls(monkeypatch: pytest.MonkeyPatch) -> list:
         calls.append("collect")
         return real_collect(*args, **kwargs)
 
-    monkeypatch.setattr(provenance, "git_state", git_state)
-    monkeypatch.setattr(cli, "confirmatory_seed", seed)
-    monkeypatch.setattr(provenance, "collect", collect)
+    monkeypatch.setattr(provenance_record, "git_state", git_state)
+    monkeypatch.setattr(provenance_git, "git_state", git_state)
+    monkeypatch.setattr(run_options, "confirmatory_seed", seed)
+    monkeypatch.setattr(provenance_record, "collect", collect)
     return calls
 
 
@@ -1256,7 +1270,7 @@ def test_sealed_flag_refused_on_dirty_tree_or_unknown_commit(
     with hand-written expected strings. Valid-looking synthetic variables and a
     valid synthetic ledger are given, so that if the guard let the request
     through, the seed would be read (recorded in ``calls``) and the run would
-    start. Expected ``calls`` is exactly one git read of ``provenance.ROOT``: no
+    start. Expected ``calls`` is exactly one git read of ``record.ROOT``: no
     sealed-seed read and no ``collect``. The abbreviated hash, the word
     ``unknown`` and the empty string are not object names; a failed git read
     must not echo its text (a newline in it would break the one-line contract).
@@ -1266,7 +1280,12 @@ def test_sealed_flag_refused_on_dirty_tree_or_unknown_commit(
     ledger = ledger_with(tmp_path / "l.jsonl", SEED)
     calls = spy_calls(monkeypatch)
     monkeypatch.setattr(
-        provenance,
+        provenance_record,
+        "git_state",
+        lambda root: (calls.append(("git", root)), state)[1],
+    )
+    monkeypatch.setattr(
+        provenance_git,
         "git_state",
         lambda root: (calls.append(("git", root)), state)[1],
     )
@@ -1275,7 +1294,7 @@ def test_sealed_flag_refused_on_dirty_tree_or_unknown_commit(
     err = capsys.readouterr().err
     assert code == 64
     assert err == line + "\n"
-    assert calls == [("git", provenance.ROOT)]
+    assert calls == [("git", provenance_record.ROOT)]
     assert not out.exists()
     for secret in (str(SEED), SALT, "boom", "second line"):
         assert secret not in err
@@ -1303,7 +1322,7 @@ def test_sealed_flag_on_a_clean_known_commit_reads_git_first_then_the_seed(
         monkeypatch,
         ledger_path=ledger_with(tmp_path / "l.jsonl", SEED),
     )
-    root = provenance.ROOT
+    root = provenance_record.ROOT
     assert calls == [("git", root), "seed", "collect", ("git", root)]
     assert saves[-1]["provenance"]["commit"] == CLEAN_COMMIT
     assert saves[-1]["provenance"]["dirty"] is False
@@ -1323,12 +1342,17 @@ def test_development_run_on_a_dirty_tree_is_unchanged(
     dirty = (CLEAN_COMMIT, True, None)
     calls = spy_calls(monkeypatch)
     monkeypatch.setattr(
-        provenance,
+        provenance_record,
+        "git_state",
+        lambda root: (calls.append(("git", root)), dirty)[1],
+    )
+    monkeypatch.setattr(
+        provenance_git,
         "git_state",
         lambda root: (calls.append(("git", root)), dirty)[1],
     )
     saves = run_with_fakes(["--preset", "smoke"], tmp_path, monkeypatch)
-    assert calls == ["collect", ("git", provenance.ROOT)]
+    assert calls == ["collect", ("git", provenance_record.ROOT)]
     assert saves[-1]["provenance"]["dirty"] is True
     assert saves[-1]["config"]["seed"] == 20261005
 
@@ -1359,7 +1383,14 @@ def test_existing_sealed_guards_still_come_first_on_a_dirty_tree(
     monkeypatch.setenv("LPC_CONF_SALT", SALT)
     calls = spy_calls(monkeypatch)
     monkeypatch.setattr(
-        provenance,
+        provenance_record,
+        "git_state",
+        lambda root: (calls.append(("git", root)), (CLEAN_COMMIT, True, None))[
+            1
+        ],
+    )
+    monkeypatch.setattr(
+        provenance_git,
         "git_state",
         lambda root: (calls.append(("git", root)), (CLEAN_COMMIT, True, None))[
             1
@@ -1398,17 +1429,24 @@ def test_choose_clean_tree_function_level(
     def forbidden(root: Path) -> tuple:
         raise AssertionError("git read for a development run")
 
-    monkeypatch.setattr(provenance, "git_state", forbidden)
+    monkeypatch.setattr(provenance_record, "git_state", forbidden)
+    monkeypatch.setattr(provenance_git, "git_state", forbidden)
     assert choose_clean_tree(parse([])) is None
     assert choose_clean_tree(parse(["--seed-id", "DEV-1"])) is None
     monkeypatch.setattr(
-        provenance, "git_state", lambda root: (CLEAN_COMMIT, False, None)
+        provenance_record, "git_state", lambda root: (CLEAN_COMMIT, False, None)
+    )
+    monkeypatch.setattr(
+        provenance_git, "git_state", lambda root: (CLEAN_COMMIT, False, None)
     )
     assert (
         choose_clean_tree(parse([FLAG])) == CLEAN_COMMIT
     )  # returns the commit that it checked
     monkeypatch.setattr(
-        provenance, "git_state", lambda root: (CLEAN_COMMIT, True, None)
+        provenance_record, "git_state", lambda root: (CLEAN_COMMIT, True, None)
+    )
+    monkeypatch.setattr(
+        provenance_git, "git_state", lambda root: (CLEAN_COMMIT, True, None)
     )
     with pytest.raises(SeedRefusal) as caught:
         choose_clean_tree(parse([FLAG]))
@@ -1475,8 +1513,9 @@ def test_guard_with_the_real_git_reader_on_a_throwaway_repository(
         (repo / "new.txt").write_text("x\n")
     if setup == "modified":
         (repo / "tracked.txt").write_text("two\n")
-    monkeypatch.setattr(provenance, "git_state", REAL_GIT_STATE)
-    monkeypatch.setattr(provenance, "ROOT", repo)
+    monkeypatch.setattr(provenance_record, "git_state", REAL_GIT_STATE)
+    monkeypatch.setattr(provenance_git, "git_state", REAL_GIT_STATE)
+    monkeypatch.setattr(provenance_record, "ROOT", repo)
     args = build_parser().parse_known_args([FLAG])[0]
     if line is None:
         head = subprocess.run(
@@ -1493,7 +1532,7 @@ def test_guard_with_the_real_git_reader_on_a_throwaway_repository(
         assert PREFIX + caught.value.reason == line
 
 
-# The second git read, which ``provenance.collect`` does for the block, must
+# The second git read, which ``record.collect`` does for the block, must
 # equal the read of the guard. The sealed seed has been read by then, and the
 # one-time draw cannot be undone. That is the reason for the first guard. The
 # second check refuses a run whose own block would give a different commit
@@ -1558,14 +1597,15 @@ def test_sealed_run_is_refused_when_the_second_git_read_differs(
         reads.append(root)
         return (CLEAN_COMMIT, False, None) if len(reads) == 1 else second
 
-    monkeypatch.setattr(provenance, "git_state", stub)
+    monkeypatch.setattr(provenance_record, "git_state", stub)
+    monkeypatch.setattr(provenance_git, "git_state", stub)
     out = tmp_path / "out"
     code = main(
         [FLAG, "--preset", "smoke", *extra, "--out", str(out)],
         ledger_path=ledger,
     )
     captured = capsys.readouterr()
-    root = provenance.ROOT
+    root = provenance_record.ROOT
     assert code == 64
     assert captured.err == CHANGED_LINE + "\n" and captured.out == ""
     assert calls == (

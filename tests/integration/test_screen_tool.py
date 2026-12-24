@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lpcstudy.screening import CPU_FLAG
+from lpc.alignment.kernels import CPU_FLAG
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "screen.py"

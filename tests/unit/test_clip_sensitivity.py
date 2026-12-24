@@ -1,4 +1,4 @@
-"""Test the clip-sensitivity report of ``lpcstudy/clip_sensitivity.py``.
+"""Test the clip-sensitivity report of ``lpcstudy/sensitivity/error_clip/``.
 
 The study design is docs/study/proposal_and_methods_v3.md (v3). The study
 clips each forecast error at L = 10 sigma_x, with sigma_x the standard
@@ -50,43 +50,41 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from lpcstudy.criteria import H1_LEVEL
-from lpcstudy.h1 import H1B_BAND, h1b_seed_amplifier, h1c_horizon_law
-from lpcstudy.h2 import (
-    h2a_separation,
-    h2b_knob_response,
-    h2c_state_dependence,
-    h2d_empirical_comparison,
-    h2e_noise_matching,
-)
-from lpcstudy.h3 import h3c_ratio
-from lpcstudy import clip_sensitivity as cs
-from lpcstudy.allocation import (
-    ProfileProxies,
-    SeedProxy,
-    calibrate_regimes,
-    deployable_profile,
-    fit_regime_tree,
-    global_weight,
-    regime_weight,
-)
-from lpcstudy.config import SMOKE
-from lpcstudy.ensemble import (
+from lpc.blend.constant import global_weight
+from lpc.blend.profile import ProfileProxies, SeedProxy, deployable_profile
+from lpc.blend.regimes import calibrate_regimes, fit_regime_tree, regime_weight
+from lpc.blend.weight import oracle_weight
+from lpc.forecast.clipping import (
     DRAW_COLUMN,
     DRAW_COUNTERS,
     ENTRY_COUNTERS,
-    DrawBatch,
-    EnsembleMoments,
-    EvaluationDraws,
     clip_errors,
+)
+from lpc.forecast.draws import DrawBatch, forecast_draws
+from lpc.forecast.evaluation import EvaluationDraws, evaluation_draws
+from lpc.forecast.moments import (
+    EnsembleMoments,
     draw_correlation,
     ensemble_moments,
-    evaluation_draws,
-    forecast_draws,
 )
-from lpcstudy.oracle import oracle_weight
-from lpcstudy.scoring import rule_weights, score_rules
+from lpcstudy.cells.scoring import rule_weights, score_rules
+from lpcstudy.config import SMOKE
+from lpcstudy.hypotheses.criteria import H1_LEVEL
+from lpcstudy.hypotheses.h1.horizon_law import h1c_horizon_law
+from lpcstudy.hypotheses.h1.seed_amplifier import H1B_BAND, h1b_seed_amplifier
+from lpcstudy.hypotheses.h2.knob_response import h2b_knob_response
+from lpcstudy.hypotheses.h2.learned_comparison import h2d_empirical_comparison
+from lpcstudy.hypotheses.h2.noise_matching import h2e_noise_matching
+from lpcstudy.hypotheses.h2.separation import h2a_separation
+from lpcstudy.hypotheses.h2.state_dependence import h2c_state_dependence
+from lpcstudy.hypotheses.h3.regime_cost import h3c_ratio
 from lpcstudy.records import FittedRules, SplitData
+from lpcstudy.sensitivity.error_clip import block as error_clip_block
+from lpcstudy.sensitivity.error_clip import criteria
+from lpcstudy.sensitivity.error_clip import entries as error_clip_entries
+from lpcstudy.sensitivity.error_clip import flags
+from lpcstudy.sensitivity.error_clip import invariance
+from lpcstudy.sensitivity.error_clip import perturb
 
 LEVEL = 10.0
 
@@ -147,7 +145,7 @@ def _planned_batch(cp_err, plp_err, sign, handled) -> DrawBatch:
 
 
 def _planned_lm(n_flat: int):
-    from lpcstudy.estimation import LMDiagnostics
+    from lpc.state.fit_quality import LMDiagnostics
 
     rows = np.arange(n_flat)
     return LMDiagnostics(
@@ -171,8 +169,9 @@ def _fake_world(
     """
     from scipy.spatial import cKDTree
 
-    from lpcstudy.embedding import delay_vectors
-    from lpcstudy.ensemble import AnalogLibrary, ForecastSetup
+    from lpc.signal.delay_vectors import delay_vectors
+    from lpc.forecast.analog import AnalogLibrary
+    from lpc.forecast.draws import ForecastSetup
 
     rng = np.random.default_rng(777)
     horizons = np.asarray(horizons)
@@ -254,7 +253,9 @@ def test_t1_moments_and_increments_to_the_doubled_clip_by_hand(
     cp_err, plp_err, masks = clip_errors(cp_raw, plp_raw, np.zeros((2, 1, 1)))
     sign = np.array([[0, 0, 0, 1], [0, 0, 0, -1]], dtype=np.int8)
     handled = _handled([0, 1], [1, 0])
-    import lpcstudy.ensemble as ensemble
+    from lpc.forecast import draws
+    from lpc.forecast import evaluation
+    from lpc.forecast import moments as forecast_moments
 
     def planned(
         setup, library, split, rows, noise, horizons, reference_horizon=None
@@ -263,7 +264,9 @@ def test_t1_moments_and_increments_to_the_doubled_clip_by_hand(
             cp_err[rows], plp_err[rows], sign[rows], handled[rows]
         )
 
-    monkeypatch.setattr(ensemble, "forecast_draws", planned)
+    monkeypatch.setattr(forecast_moments, "forecast_draws", planned)
+    monkeypatch.setattr(evaluation, "forecast_draws", planned)
+    monkeypatch.setattr(draws, "forecast_draws", planned)
     for chunk in (
         4,
         10**6,
@@ -289,8 +292,8 @@ def test_t1_moments_and_increments_to_the_doubled_clip_by_hand(
     assert moments.sq_plp[:, 0].tolist() == [25.046875, 25.1875]
     assert moments.cross[:, 0].tolist() == [1.34375, -0.71875]
     assert moments.clip_cross_ref.tolist() == [0.125, -0.0625]
-    assert cs.clipped_draws(moments.handled).tolist() == [1, 1]
-    after = cs.perturb_moments(moments, 0, 4)
+    assert perturb.clipped_draws(moments.handled).tolist() == [1, 1]
+    after = perturb.perturb_moments(moments, 0, 4)
     assert after.sq_plp[:, 0].tolist() == [100.046875, 100.1875]
     assert after.cross[:, 0].tolist() == [2.59375, -1.34375]
     assert after.sq_cp.tolist() == moments.sq_cp.tolist()
@@ -347,7 +350,7 @@ def test_t2_increment_path_equals_a_direct_clip_at_twice_the_level() -> None:
         moments.clip_cross_ref is not None
         and moments.handled[:, 4:6].sum() > 100
     )
-    after = cs.perturb_moments(moments, 1, n_draws)
+    after = perturb.perturb_moments(moments, 1, n_draws)
     raw = diff.reshape(n_states, n_draws, 2)
     _, plp2, _ = clip_errors(
         batch.cp_err, raw, np.zeros((n_states, 1, 2)), clip=20.0
@@ -410,9 +413,10 @@ def test_t11_forecast_draws_signs_and_chi_are_consistent_with_the_counts() -> (
     )
     np.testing.assert_array_equal(batch.clip_sign_ref, expected)
     np.testing.assert_array_equal(
-        np.abs(batch.clip_sign_ref).sum(axis=1), cs.clipped_draws(batch.handled)
+        np.abs(batch.clip_sign_ref).sum(axis=1),
+        perturb.clipped_draws(batch.handled),
     )
-    assert cs.clipped_draws(batch.handled).tolist() == [2, 0, 0, 1]
+    assert perturb.clipped_draws(batch.handled).tolist() == [2, 0, 0, 1]
     e_c = batch.cp_err[:, :, 1]
     chi = [
         (1.0 * e_c[0, 0] + -1.0 * e_c[0, 1]) / 3,
@@ -449,7 +453,9 @@ def test_t11_evaluation_draws_carry_and_subset_the_sign_array(
     mapped to -1, 0, 1) that a stub ``forecast_draws`` returns. The expected
     array is the plan itself. Tolerance: exact.
     """
-    import lpcstudy.ensemble as ensemble
+    from lpc.forecast import draws
+    from lpc.forecast import evaluation
+    from lpc.forecast import moments as forecast_moments
 
     n_states, n_draws, dim, n_hor = 6, 4, 2, 3
     rng = np.random.default_rng(91)
@@ -489,7 +495,9 @@ def test_t11_evaluation_draws_carry_and_subset_the_sign_array(
         batch.analog_vecs = np.zeros((len(rows), n_draws, dim))
         return batch
 
-    monkeypatch.setattr(ensemble, "forecast_draws", fake)
+    monkeypatch.setattr(forecast_moments, "forecast_draws", fake)
+    monkeypatch.setattr(evaluation, "forecast_draws", fake)
+    monkeypatch.setattr(draws, "forecast_draws", fake)
     gains = np.ones((n_states * n_draws, 5))
     setup = SimpleNamespace(
         noise=0.01,
@@ -540,8 +548,10 @@ def test_t3_hybrid_squared_error_is_not_bounded_by_three_h_squared() -> None:
     )  # the stored error of a +inf PLP forecast
     sign = np.array([[1]], dtype=np.int8)
     weight = np.array([[0.5]])
-    before = cs.rule_state_mse(weight, cp, plp)[0]
-    after = cs.rule_state_mse(weight, cp, cs.perturb_errors(plp, sign))[0]
+    before = perturb.rule_state_mse(weight, cp, plp)[0]
+    after = perturb.rule_state_mse(
+        weight, cp, perturb.perturb_errors(plp, sign)
+    )[0]
     assert (before, after) == (6.25, 56.25)
     assert (
         after - before
@@ -597,7 +607,7 @@ def test_t4_global_and_regime_weights_equal_exact_rationals() -> None:
         _handled([0, 1, 0], [1, 0, 0]),
         [0.125, -0.0625, 0.0],
     )
-    after = cs.perturb_moments(moments, 0, 4)
+    after = perturb.perturb_moments(moments, 0, 4)
     pool = [
         (global_weight(after)[0], exact([0, 1, 2])),
         (
@@ -634,7 +644,7 @@ def test_t5_h1b_increment_for_one_clipped_draw_at_m_200_is_one_and_a_half() -> (
     moments = _moments(
         [1.0, 1.0], [4.0, 4.0], [0.0, 0.0], _handled([0, 1], [0, 0]), [0.0, 0.0]
     )
-    after = cs.perturb_moments(moments, 0, 200)
+    after = perturb.perturb_moments(moments, 0, 200)
     assert after.sq_plp[:, 0].tolist() == [4.0, 5.5]
     assert after.sq_plp[0, 0].tobytes() == moments.sq_plp[0, 0].tobytes()
     assert after.cross[:, 0].tolist() == [0.0, 0.0]
@@ -647,11 +657,13 @@ def test_perturb_moments_refuses_moments_without_the_arrays() -> None:
     ``clip_cross_ref``. The moments are built by hand.
     """
     with pytest.raises(ValueError, match="clip_cross_ref"):
-        cs.perturb_moments(
+        perturb.perturb_moments(
             _moments([1.0], [1.0], [0.0], _handled([0], [0]), None), 0, 4
         )
     with pytest.raises(ValueError, match="handled"):
-        cs.perturb_moments(_moments([1.0], [1.0], [0.0], None, [0.0]), 0, 4)
+        perturb.perturb_moments(
+            _moments([1.0], [1.0], [0.0], None, [0.0]), 0, 4
+        )
 
 
 # The flag rule and the median bound.
@@ -673,22 +685,40 @@ def test_t7_flag_edge_is_exact_and_degenerate_intervals_are_handled() -> None:
     exact.
     """
     edge = (-0.625, 0.625)
-    assert cs.flag_rule(0.0625, *edge, "pass", "pass") == (False, 0.1)
+    assert error_clip_entries.flag_rule(0.0625, *edge, "pass", "pass") == (
+        False,
+        0.1,
+    )
     above = math.nextafter(0.0625, 1.0)
-    assert cs.flag_rule(above, *edge, "pass", "pass")[0] is True
-    assert cs.flag_rule(-0.0625, *edge, "pass", "pass")[0] is False
-    assert cs.flag_rule(-above, *edge, "pass", "pass")[0] is True
-    assert cs.flag_rule(1e-300, 1.0, 1.0, "pass", "pass") == (
+    assert error_clip_entries.flag_rule(above, *edge, "pass", "pass")[0] is True
+    assert (
+        error_clip_entries.flag_rule(-0.0625, *edge, "pass", "pass")[0] is False
+    )
+    assert (
+        error_clip_entries.flag_rule(-above, *edge, "pass", "pass")[0] is True
+    )
+    assert error_clip_entries.flag_rule(1e-300, 1.0, 1.0, "pass", "pass") == (
         True,
         None,
     )  # hw = 0, delta != 0
-    assert cs.flag_rule(0.0, 1.0, 1.0, "pass", "pass") == (False, None)
-    assert cs.flag_rule(0.0, *edge, "pass", "inconclusive") == (True, 0.0)
-    assert cs.flag_rule(5.0, -math.inf, math.inf, "pass", "pass") == (
+    assert error_clip_entries.flag_rule(0.0, 1.0, 1.0, "pass", "pass") == (
+        False,
+        None,
+    )
+    assert error_clip_entries.flag_rule(0.0, *edge, "pass", "inconclusive") == (
+        True,
+        0.0,
+    )
+    assert error_clip_entries.flag_rule(
+        5.0, -math.inf, math.inf, "pass", "pass"
+    ) == (
         False,
         None,
     )  # only clause 2
-    assert cs.flag_rule(5.0, 0.0, math.inf, "pass", "fail") == (True, None)
+    assert error_clip_entries.flag_rule(5.0, 0.0, math.inf, "pass", "fail") == (
+        True,
+        None,
+    )
 
 
 def test_part_entry_reports_what_cannot_be_computed() -> None:
@@ -702,7 +732,9 @@ def test_part_entry_reports_what_cannot_be_computed() -> None:
     computable: status = not_computed, flag absent: visible, not False").
     Tolerance: exact.
     """
-    good = cs.part_entry(1.0, [0.5, 1.5], "pass", 1.25, [0.6, 1.6], "pass", 3)
+    good = error_clip_entries.part_entry(
+        1.0, [0.5, 1.5], "pass", 1.25, [0.6, 1.6], "pass", 3
+    )
     assert good == {
         "status": "computed",
         "reason": None,
@@ -718,7 +750,7 @@ def test_part_entry_reports_what_cannot_be_computed() -> None:
         (1.0, [0, 1], "pass", math.inf, [0, 1], "pass"),
         (1.0, [0, 1], "pass", None, None, "pass"),
     ):
-        entry = cs.part_entry(*args, 0)
+        entry = error_clip_entries.part_entry(*args, 0)
         assert (
             entry["status"] == "not_computed"
             and entry["reason"]
@@ -726,14 +758,19 @@ def test_part_entry_reports_what_cannot_be_computed() -> None:
         )
         assert entry["delta"] is None and entry["verdict_2L"] is None
     assert (
-        cs.aggregate_flag({"a": good, "b": entry}) is True
+        error_clip_entries.aggregate_flag({"a": good, "b": entry}) is True
     )  # a fired part decides
-    unfired = cs.part_entry(1.0, [0.0, 2.0], "pass", 1.0, [0.0, 2.0], "pass", 0)
-    assert unfired["flag"] is False and cs.part_state(unfired) == "none"
+    unfired = error_clip_entries.part_entry(
+        1.0, [0.0, 2.0], "pass", 1.0, [0.0, 2.0], "pass", 0
+    )
     assert (
-        cs.aggregate_flag({"a": unfired, "b": entry}) is None
+        unfired["flag"] is False
+        and error_clip_entries.part_state(unfired) == "none"
+    )
+    assert (
+        error_clip_entries.aggregate_flag({"a": unfired, "b": entry}) is None
     )  # not computed is not False
-    assert cs.aggregate_flag({"a": unfired}) is False
+    assert error_clip_entries.aggregate_flag({"a": unfired}) is False
 
 
 def test_t12_median_bound_by_hand_and_by_brute_force() -> None:
@@ -759,10 +796,22 @@ def test_t12_median_bound_by_hand_and_by_brute_force() -> None:
     Tolerance: exact. The arithmetic is on short dyadic or random floats with
     the same order statistics, so there is no rounding difference.
     """
-    assert cs.median_bound(np.array([-1.0, 0.0, 1.0, 2.0, 3.0]), 1) == 1.0
-    assert cs.median_bound(np.array([11.0, 0.0, 7.0, 1.0, 4.0, 2.0]), 1) == 2.5
-    assert cs.median_bound(np.array([-1.5, -1.0, -0.5]), 2) == 3.0
-    assert cs.median_bound(np.array([-1.5, -1.0, -0.5]), 0) == 0.0
+    assert (
+        error_clip_entries.median_bound(np.array([-1.0, 0.0, 1.0, 2.0, 3.0]), 1)
+        == 1.0
+    )
+    assert (
+        error_clip_entries.median_bound(
+            np.array([11.0, 0.0, 7.0, 1.0, 4.0, 2.0]), 1
+        )
+        == 2.5
+    )
+    assert (
+        error_clip_entries.median_bound(np.array([-1.5, -1.0, -0.5]), 2) == 3.0
+    )
+    assert (
+        error_clip_entries.median_bound(np.array([-1.5, -1.0, -0.5]), 0) == 0.0
+    )
     import itertools
 
     rng = np.random.default_rng(1212)
@@ -780,14 +829,16 @@ def test_t12_median_bound_by_hand_and_by_brute_force() -> None:
                         best,
                         abs(float(np.median(changed)) - float(np.median(d))),
                     )
-        assert cs.median_bound(d, a) == pytest.approx(best, rel=0, abs=1e-15), (
+        assert error_clip_entries.median_bound(d, a) == pytest.approx(
+            best, rel=0, abs=1e-15
+        ), (
             d,
             a,
         )
     with pytest.raises(ValueError):
-        cs.median_bound(np.array([0.0, math.nan]), 1)
+        error_clip_entries.median_bound(np.array([0.0, math.nan]), 1)
     with pytest.raises(ValueError):
-        cs.median_bound(np.array([]), 1)
+        error_clip_entries.median_bound(np.array([]), 1)
 
 
 def test_bound_entry_flags_ten_times_the_bound_and_refuses_infinite() -> None:
@@ -801,15 +852,22 @@ def test_bound_entry_flags_ten_times_the_bound_and_refuses_infinite() -> None:
     infinite half-width gives ``not_computed``, never False, because a bound
     has no verdict to compare. Tolerance: exact.
     """
-    assert cs.bound_entry([-0.625, 0.625], 0.0625, 2)["flag"] is False
     assert (
-        cs.bound_entry([-0.625, 0.625], math.nextafter(0.0625, 1.0), 2)["flag"]
+        error_clip_entries.bound_entry([-0.625, 0.625], 0.0625, 2)["flag"]
+        is False
+    )
+    assert (
+        error_clip_entries.bound_entry(
+            [-0.625, 0.625], math.nextafter(0.0625, 1.0), 2
+        )["flag"]
         is True
     )
-    entry = cs.bound_entry([-math.inf, 1.0], 0.0625, 2)
+    entry = error_clip_entries.bound_entry([-math.inf, 1.0], 0.0625, 2)
     assert entry["status"] == "not_computed" and entry["flag"] is None
     assert entry["delta_bound"] is None and "verdict_2L" not in entry
-    assert cs.bound_entry(None, 0.1, 0)["status"] == "not_computed"
+    assert (
+        error_clip_entries.bound_entry(None, 0.1, 0)["status"] == "not_computed"
+    )
 
 
 # Recomputed verdicts.
@@ -846,7 +904,9 @@ def test_t8_h3c_flips_when_one_clipped_draw_doubles() -> None:
     sign = np.tile(np.array([1, 0], dtype=np.int8), (n, 1))
     config = _config()
     w5, w4 = np.full((n, 2), 0.5), np.full((n, 2), 0.75)
-    a5, a4 = cs.rule_state_mse(w5, cp, plp), cs.rule_state_mse(w4, cp, plp)
+    a5, a4 = perturb.rule_state_mse(w5, cp, plp), perturb.rule_state_mse(
+        w4, cp, plp
+    )
     original = h3c_ratio(a5, a4, config, "mini")
     assert abs(original["A5_over_A4_mse"] - 41 / 42.25) <= 2 * np.spacing(
         41 / 42.25
@@ -854,11 +914,11 @@ def test_t8_h3c_flips_when_one_clipped_draw_doubles() -> None:
     assert (
         original["verdict"] == "pass" and original["ci"][0] == original["ci"][1]
     )
-    plp2 = cs.perturb_errors(plp, sign)
-    entry = cs.h3c_part(
+    plp2 = perturb.perturb_errors(plp, sign)
+    entry = criteria.h3c_part(
         original,
-        cs.rule_state_mse(w5, cp, plp2),
-        cs.rule_state_mse(w4, cp, plp2),
+        perturb.rule_state_mse(w5, cp, plp2),
+        perturb.rule_state_mse(w4, cp, plp2),
         config,
         "mini",
         n,
@@ -868,7 +928,7 @@ def test_t8_h3c_flips_when_one_clipped_draw_doubles() -> None:
     assert abs(entry["delta"] - (116 / 61 - 41 / 42.25)) <= 4 * np.spacing(2.0)
     # the same arrays with no clipped entry: delta is 0.0 exactly, the
     # verdict is the same, no flag
-    null = cs.h3c_part(original, a5, a4, config, "mini", 0)
+    null = criteria.h3c_part(original, a5, a4, config, "mini", 0)
     assert (
         null["delta"] == 0.0
         and null["verdict_2L"] == "pass"
@@ -936,7 +996,7 @@ def test_t9_h2c_best_single_changes_at_twice_the_level() -> None:
         )
     )
     counts = {"A4_minus_A2": 5, "A4_minus_A1": 3}
-    out = cs.h2c_parts(original, mse, shifted, config, "mini", counts)
+    out = criteria.h2c_parts(original, mse, shifted, config, "mini", counts)
     assert out["best_single_2L"] == "A0" and out["flag"] is True
     part = out["parts"]["A4_minus_A1"]
     assert (
@@ -953,7 +1013,9 @@ def test_t9_h2c_best_single_changes_at_twice_the_level() -> None:
     assert (
         out["parts"]["A4_minus_A2"]["delta"] == 0.0
     )  # the test errors are unchanged here
-    null = cs.h2c_parts(original, mse, calibration, config, "mini", counts)
+    null = criteria.h2c_parts(
+        original, mse, calibration, config, "mini", counts
+    )
     assert null["best_single_2L"] == "A1" and null["flag"] is False
     assert null["parts"]["A4_minus_A1"]["delta"] == 0.0
     assert (
@@ -1296,7 +1358,7 @@ def _world(
 
 
 def _run(world):
-    return cs.clip_sensitivity_block(
+    return error_clip_block.clip_sensitivity_block(
         world.cell,
         world.rules,
         world.weights,
@@ -1692,7 +1754,7 @@ def test_world_without_a_clipped_entry_is_bitwise_unchanged() -> None:
         for n, p in block["by_hypothesis"]["H2a"]["parts"].items()
     )
     assert (
-        cs.log_flags("mini", block) == 0
+        flags.log_flags("mini", block) == 0
     )  # nothing fired, nothing held fixed: no WARNING
 
 
@@ -1723,7 +1785,7 @@ def test_world_with_a_clipped_cp_error_is_not_computed_and_says_why(
             assert part["reason"] == block["reason"]
     assert block["affected_states"] == {"Q-N": None, "H3b": None}
     with caplog.at_level(logging.WARNING, logger="lpcstudy"):
-        assert cs.log_flags("mini", block) == 1
+        assert flags.log_flags("mini", block) == 1
     assert "NOT COMPUTED" in caplog.text and "CP clip sentinel" in caplog.text
 
 
@@ -1785,7 +1847,7 @@ def test_world_log_flags_writes_one_warning_per_fired_flag(caplog) -> None:
         fired + extra + 1 + (block["held_fixed_entries"] > 0)
     )  # + H3a not guaranteed
     with caplog.at_level(logging.WARNING, logger="lpcstudy"):
-        assert cs.log_flags("mini", block) == expected
+        assert flags.log_flags("mini", block) == expected
     assert caplog.text.count("CLIP-SENSITIVE") >= fired > 0
     assert "H3a: invariance not guaranteed: test evaluation: " in caplog.text
     assert "not recomputed" in caplog.text
@@ -1816,11 +1878,13 @@ def test_invariance_outside_the_hypothesis_when_l_squared_over_m_is_small() -> (
             "construction_oracle",
         )
     }
-    assert cs.invariance(
+    assert invariance.invariance(
         dataclasses.replace(SMOKE, n_oracle_draws=399), zero
     ) == {"H1c": "exact", "H2a_i": "exact", "H3a": "exact"}
     held = {**zero, "test_eval": (3, 2)}
-    out = cs.invariance(dataclasses.replace(SMOKE, n_oracle_draws=400), held)
+    out = invariance.invariance(
+        dataclasses.replace(SMOKE, n_oracle_draws=400), held
+    )
     assert out == {
         "H1c": "outside the invariance hypothesis",
         "H2a_i": "outside the invariance hypothesis",
@@ -1945,7 +2009,7 @@ def _tiny_config():
 
 
 def _tiny_block(world, results=None):
-    return cs.clip_sensitivity_block(
+    return error_clip_block.clip_sensitivity_block(
         world.cell,
         world.rules,
         world.weights,
@@ -2211,7 +2275,7 @@ def test_every_tier_a_recomputation_draws_the_resamples_of_its_verdict(
     label gives a different interval. Tolerance: none (``==`` on the floats).
     """
     seen: list[tuple] = []
-    real = cs.part_entry
+    real = error_clip_entries.part_entry
 
     def spy(
         estimate,
@@ -2233,7 +2297,7 @@ def test_every_tier_a_recomputation_draws_the_resamples_of_its_verdict(
             n_clipped,
         )
 
-    monkeypatch.setattr(cs, "part_entry", spy)
+    monkeypatch.setattr(criteria, "part_entry", spy)
     world = _world(1102, inject=False, with_reference=False)
     block = _run(world)
     n_expected = 1 + 1 + 2 + 1 + len(world.results["H2a"]["part_ii"]) + 2
@@ -2334,10 +2398,10 @@ def test_an_exception_inside_the_block_is_recorded_not_raised(
     def boom(*args, **kwargs):
         raise RuntimeError("injected")
 
-    monkeypatch.setattr(cs, "_compute", boom)
+    monkeypatch.setattr(error_clip_block, "_compute", boom)
     with caplog.at_level(logging.WARNING, logger="lpcstudy"):
         block = _run(world)
-        assert cs.log_flags("mini", block) == 1
+        assert flags.log_flags("mini", block) == 1
     assert (
         block["status"] == "not_computed"
         and block["reason"] == "error: RuntimeError('injected')"
@@ -2363,7 +2427,7 @@ def test_an_exception_inside_the_block_is_recorded_not_raised(
     assert "Traceback" in caplog.text and "injected" in caplog.text
     assert "NOT COMPUTED: error: RuntimeError('injected')" in caplog.text
     monkeypatch.undo()
-    broken = cs.clip_sensitivity_block(
+    broken = error_clip_block.clip_sensitivity_block(
         SimpleNamespace(splits={}),
         world.rules,
         world.weights,
@@ -2376,7 +2440,7 @@ def test_an_exception_inside_the_block_is_recorded_not_raised(
     assert broken["status"] == "not_computed" and broken["reason"].startswith(
         "error: KeyError"
     )
-    worse = cs.clip_sensitivity_block(
+    worse = error_clip_block.clip_sensitivity_block(
         SimpleNamespace(splits={}),
         None,
         None,
@@ -2456,7 +2520,7 @@ def test_h1b_part_counts_the_floor_exactly_a1() -> None:
     test also checks ``n_floored_2L <= n_floored``.
     """
     sq, q, sq_2, gain, seed_err = _h1b_hand_inputs()
-    part = cs.h1b_part(
+    part = criteria.h1b_part(
         _h1b_original(),
         sq,
         sq_2,
@@ -2474,7 +2538,7 @@ def test_h1b_part_counts_the_floor_exactly_a1() -> None:
     assert part["n_floored_2L"] <= part["n_floored"]
     # the strict edge: a lone state at exactly 1e-12 is not floored
     edge = np.array([1e-12, 2.0, 3.0, 4.0, 5.0, 6.0])
-    got = cs.h1b_part(
+    got = criteria.h1b_part(
         _h1b_original(),
         edge,
         edge,
@@ -2495,12 +2559,10 @@ def _h1b_before(
 
     It is a copy from commit c89ebe5, and it is the regression reference.
     """
-    from lpcstudy.data import make_rng
-    from lpcstudy.statistics import (
-        block_bootstrap_counted,
-        criterion_verdict,
-        ols_slope,
-    )
+    from lpc.randomness import make_rng
+    from lpcstudy.statistics.bootstrap import block_bootstrap_counted
+    from lpcstudy.statistics.correlation import ols_slope
+    from lpcstudy.statistics.verdicts import criterion_verdict
 
     x_all = np.log(gain * seed_err / np.sqrt(dim))
     keep = np.isfinite(x_all) & np.isfinite(
@@ -2508,12 +2570,12 @@ def _h1b_before(
     )
     y_2 = 0.5 * np.log(np.maximum(sq_plp_2, 1e-12))
     if not np.array_equal(keep, np.isfinite(x_all) & np.isfinite(y_2)):
-        return cs.not_computed(
+        return error_clip_entries.not_computed(
             "regression states change at 20 sigma_x", n_clipped
         )
     x, y = x_all[keep], y_2[keep]
     if len(x) == 0:
-        return cs.not_computed("no regression state", n_clipped)
+        return error_clip_entries.not_computed("no regression state", n_clipped)
     boot = block_bootstrap_counted(
         lambda idx: ols_slope(x[idx], y[idx]),
         len(x),
@@ -2526,7 +2588,7 @@ def _h1b_before(
         boot.estimate, boot.lower, boot.upper, H1B_BAND, n_states=len(x)
     )
     plp = original["PLP"]
-    return cs.part_entry(
+    return error_clip_entries.part_entry(
         plp["slope"],
         plp["ci"],
         original["verdict"],
@@ -2569,7 +2631,7 @@ def test_regression_h1b_part_values_are_unchanged_by_the_counters_a3() -> None:
     statuses = {}
     for name, (a, b, g, e) in cases.items():
         args = (_h1b_original(), a, b, g, e, 3, _config(), "mini", 7)
-        old, new = _h1b_before(*args), cs.h1b_part(*args)
+        old, new = _h1b_before(*args), criteria.h1b_part(*args)
         assert set(new) - set(old) == (
             _NEW_COMPUTED_KEYS
             if new["status"] == "computed"
@@ -2599,12 +2661,12 @@ def test_h1b_part_counts_survive_a_part_that_is_not_computed_a4() -> None:
     sq, q, sq_2, gain, seed_err = _h1b_hand_inputs()
     changing = sq_2.copy()
     changing[2] = np.nan
-    part = cs.h1b_part(
+    part = criteria.h1b_part(
         _h1b_original(), sq, changing, gain, seed_err, 3, _config(), "mini", 7
     )
     assert part["status"] == "not_computed" and part["n_clipped_inputs"] == 7
     assert (part["n_floored"], part["n_floored_2L"]) == (4, 2)
-    empty = cs.h1b_part(
+    empty = criteria.h1b_part(
         _h1b_original(),
         sq,
         sq_2,
@@ -2636,7 +2698,7 @@ def _world_with_floored_h1b(seed: int, floored: bool):
     split = world.cell.splits["test"]
     moments = split.moments
     col = moments.at(world.config.reference_horizon)
-    q = cs.clipped_draws(moments.handled)
+    q = perturb.clipped_draws(moments.handled)
     picks = [
         int(np.nonzero(q > 0)[0][0]),
         *(int(i) for i in np.nonzero(q == 0)[0][:2]),
@@ -2663,20 +2725,20 @@ def test_n_floored_equals_the_h1b_verdict_count_a2() -> None:
     The verdict count is ``results["H1b"]["PLP"]["n_floored"]``. The test
     also checks the case where both are 0.
 
-    Reference: the production ``h1.h1b_seed_amplifier`` run on the same
-    moments (its count is ``((sq - 0) < 1e-12)[keep].sum()``, a different code
-    path), on a world with three floored states (one with a clipped draw) and on
-    the world as built (no floored state). With the floored states, the counts
-    are 3 and 2: P2 lifts the state with the clipped draw by 15, and it leaves
-    the count. Tolerance: exact integers.
+    Reference: the production ``seed_amplifier.h1b_seed_amplifier`` run on the
+    same moments (its count is ``((sq - 0) < 1e-12)[keep].sum()``, a different
+    code path), on a world with three floored states (one with a clipped draw)
+    and on the world as built (no floored state). With the floored states, the
+    counts are 3 and 2: P2 lifts the state with the clipped draw by 15, and it
+    leaves the count. Tolerance: exact integers.
     """
     for floored, expected in ((True, (3, 2)), (False, (0, 0))):
         world, cell, moments, col, _ = _world_with_floored_h1b(2024, floored)
         original = h1b_seed_amplifier(cell, world.config)
-        perturbed = cs.perturb_moments(
+        perturbed = perturb.perturb_moments(
             moments, col, world.config.n_oracle_draws
         )
-        part = cs.h1b_part(
+        part = criteria.h1b_part(
             original,
             moments.sq_plp[:, col],
             perturbed.sq_plp[:, col],
@@ -2728,9 +2790,9 @@ def test_block_counts_caught_exceptions_a5(monkeypatch, caplog) -> None:
         raise RuntimeError("injected")
 
     with monkeypatch.context() as patch:
-        patch.setattr(cs, "_compute", boom)
+        patch.setattr(error_clip_block, "_compute", boom)
         assert _run(world)["n_caught_exceptions"] == 1
-    worse = cs.clip_sensitivity_block(
+    worse = error_clip_block.clip_sensitivity_block(
         SimpleNamespace(splits={}),
         None,
         None,
@@ -2743,7 +2805,7 @@ def test_block_counts_caught_exceptions_a5(monkeypatch, caplog) -> None:
     assert worse["n_caught_exceptions"] == 2
     caplog.clear()
     with caplog.at_level(logging.ERROR, logger="lpcstudy"):
-        cs.clip_sensitivity_block(
+        error_clip_block.clip_sensitivity_block(
             SimpleNamespace(splits={}),
             None,
             None,
@@ -2768,12 +2830,12 @@ def test_block_counts_caught_exceptions_a5(monkeypatch, caplog) -> None:
         r.exc_info is not None for r in caplog.records
     )  # LOG.exception: with a traceback
     with monkeypatch.context() as patch:
-        patch.setattr(cs, "h2d_part", boom)
+        patch.setattr(error_clip_block, "h2d_part", boom)
         one = _run(world)
-        patch.setattr(cs, "h3c_part", boom)
+        patch.setattr(error_clip_block, "h3c_part", boom)
         two = _run(world)
         patch.setattr(
-            cs,
+            error_clip_block,
             "invariance",
             lambda *a, **k: dict.fromkeys(("H1c", "H2a_i", "H3a"), "exact"),
         )
@@ -2810,7 +2872,7 @@ def test_failed_blocks_without_an_exception_count_zero() -> None:
             },
         }
     )
-    block = cs.clip_sensitivity_block(
+    block = error_clip_block.clip_sensitivity_block(
         cell,
         world.rules,
         world.weights,
@@ -2842,7 +2904,7 @@ def test_p2_parts_report_the_counts_they_recompute_o1() -> None:
     """
     config = _config()
     sq, q, sq_2, gain, _ = _h1b_hand_inputs()
-    good = cs.h1b_part(
+    good = criteria.h1b_part(
         _h1b_original(),
         sq,
         sq_2,
@@ -2857,7 +2919,7 @@ def test_p2_parts_report_the_counts_they_recompute_o1() -> None:
     with pytest.warns(
         RuntimeWarning, match="invalid value"
     ):  # the 0/0 slope is the point
-        flat = cs.h1b_part(
+        flat = criteria.h1b_part(
             _h1b_original(),
             sq,
             sq_2,

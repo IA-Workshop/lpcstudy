@@ -16,8 +16,8 @@ import numpy as np
 import pytest
 from sklearn.tree import DecisionTreeRegressor
 
-from lpcstudy.contribution import Learner, Setting
-from lpcstudy.data import make_rng
+from lpc.randomness import make_rng
+from lpcstudy.phase_j.learner import Learner, Setting
 from lpcstudy.rq5 import explain, policy
 
 
