@@ -1,6 +1,6 @@
 ---
 name: verify-citation
-description: "Confirms that a cited source supports a specific claim, or finds a published reference value, using the researcher agent, the only agent with web access (VV.2, LPC.AUTH.2)."
+description: "Confirms that a cited source supports a specific claim, or finds a published reference value, using the researcher agent."
 argument-hint: "[claim] -- [source or what to find]"
 context: fork
 agent: researcher

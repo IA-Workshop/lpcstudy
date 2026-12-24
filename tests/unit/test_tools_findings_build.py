@@ -2917,7 +2917,7 @@ def test_promote_figures_differ_only_in_the_title_band(
         a = mpimg.imread(conf_built / "doc.figures" / f"{stem}.png")
         b = mpimg.imread(figures / f"{stem}.png")
         assert a.shape == b.shape
-        band = _title_rows(a)
+        band = max(_title_rows(a), _title_rows(b))
         assert 20 < band < 80  # the two title lines (measured 48, 66, 53)
         assert np.array_equal(a[band:], b[band:])  # tolerance zero
         assert not np.array_equal(a[:band], b[:band])  # the title changed

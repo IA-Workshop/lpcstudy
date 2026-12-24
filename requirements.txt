@@ -8,3 +8,5 @@ scipy==1.18.1
 scikit-learn==1.9.1
 matplotlib==3.11.2
 pytest==9.1.1
+# Runs the test tiers in parallel processes (tools/run_tests.sh); not used by the study code.
+pytest-xdist==3.9.0
