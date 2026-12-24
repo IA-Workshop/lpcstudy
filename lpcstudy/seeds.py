@@ -41,6 +41,8 @@ LEDGER_PATH = REPO_ROOT / "docs" / "agent" / "governance" / "ledger.jsonl"
 SEED_LIMIT = 2**64
 SEED_ID_PATTERN = re.compile(r"DEV-(0|[1-9][0-9]*)")
 SEALED_ID_PATTERN = re.compile(r"CONF-[1-9][0-9]*")
+HELD_OUT_IDS = frozenset(f"DEV-{n}" for n in range(10, 15))
+"""RQ5 held-out ids. Only RQ5 code, at its freeze tag, may read them."""
 SEED_VARIABLE = "LPC_CONF_SEED"
 SALT_VARIABLE = "LPC_CONF_SALT"
 

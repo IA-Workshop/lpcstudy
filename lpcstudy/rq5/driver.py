@@ -106,7 +106,6 @@ import jax
 import numpy as np
 
 from lpcstudy.allocation import deployable_profile
-from lpcstudy.analysis import _oracle_profile
 from lpcstudy.config import PRESETS
 from lpcstudy.contribution import LABEL
 from lpcstudy.data import make_rng
@@ -117,6 +116,7 @@ from lpcstudy.ensemble import (
 )
 from lpcstudy.oracle import oracle_weight
 from lpcstudy.pipeline import Study
+from lpcstudy.records import oracle_profile
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.baseline import HybridResult, run_hybrid
 from lpcstudy.rq5.guard import resolve_seed
@@ -339,7 +339,7 @@ def _moment_rows(
             deployable_profile(evals, result.rules.proxies, noise, lt)[:count]
         )
         rows["delay"].append(evals.inputs[:count])
-        profile = _oracle_profile(cell, split, cfg)[:count]
+        profile = oracle_profile(cell, split, cfg)[:count]
         rows["oracle"].append(np.repeat(profile[:, None, :], draws, axis=1))
     deployable = {
         "state_index": np.concatenate(rows["index"]),

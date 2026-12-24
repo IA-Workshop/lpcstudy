@@ -71,7 +71,7 @@ from lpcstudy.dump import StateDump
 from lpcstudy.ensemble import EnsembleMoments, EvaluationDraws
 from lpcstudy.identifiers import HYPOTHESIS_TABLE
 from lpcstudy.oracle import inverse_dimension
-from lpcstudy.pipeline import Cell, FittedRules, RuleScores, SplitData
+from lpcstudy.records import Cell, FittedRules, RuleScores, SplitData
 from lpcstudy.seeds import REGISTRY_PATH
 from lpcstudy.statistics import (
     block_bootstrap,
@@ -5575,7 +5575,7 @@ def test_qn_profiles_share_one_resample_set_from_a_fresh_generator_each(
 
     monkeypatch.setattr(an, "qn_profile_block", record)
     monkeypatch.setattr(
-        an, "_oracle_profile", lambda cell, split, config: np.zeros((n, 4))
+        an, "oracle_profile", lambda cell, split, config: np.zeros((n, 4))
     )
     monkeypatch.setattr(
         an,
@@ -5637,7 +5637,7 @@ def test_qn_noise_redundancy_records_the_dump_keys_without_a_key_that_is_also_a_
 
     monkeypatch.setattr(an, "qn_profile_block", stub)
     monkeypatch.setattr(
-        an, "_oracle_profile", lambda cell, split, config: np.zeros((n, 4))
+        an, "oracle_profile", lambda cell, split, config: np.zeros((n, 4))
     )
     monkeypatch.setattr(
         an,

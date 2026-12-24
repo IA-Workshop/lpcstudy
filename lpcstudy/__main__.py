@@ -37,6 +37,7 @@ from .experiments import run_handling, run_robustness, run_system
 from .pipeline import Study
 from .report import make_figures, save_json, verdicts, write_markdown
 from .seeds import (
+    HELD_OUT_IDS,
     LEDGER_PATH,
     REGISTRY_PATH,
     SeedRefusal,
@@ -396,10 +397,10 @@ def choose_seed(
         )
         return sealed_id, confirmatory_seed(os.environ, ledger_path, sealed_id)
     seed_id = args.seed_id if args.seed_id is not None else DEFAULT_SEED_ID
-    from lpcstudy.rq5 import guard as rq5_guard
-
-    if seed_id in rq5_guard.FROZEN_IDS and not rq5_guard.freeze_exists():
-        raise SeedRefusal(f"{seed_id} is held out for RQ5 until the freeze holds")
+    if seed_id in HELD_OUT_IDS:
+        raise SeedRefusal(
+            f"{seed_id} is held out for RQ5; run it from the tag rq5-freeze-2"
+        )
     return seed_id, resolve_dev_seed(seed_id, load_registry(registry_path))
 
 

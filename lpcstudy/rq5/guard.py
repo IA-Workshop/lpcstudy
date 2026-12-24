@@ -39,7 +39,7 @@ ALLOWED_2: frozenset[str] = frozenset({
     "tools/rq5_freeze_check.py", "tools/rq5_heldout.py", FROZEN_2_RELATIVE,
 })
 """The only files of ``CODE_PATHS`` that may differ between the two tags (AM-44)."""
-FROZEN_IDS: frozenset[str] = frozenset(f"DEV-{n}" for n in range(10, 15))
+FROZEN_IDS: frozenset[str] = seeds.HELD_OUT_IDS
 """Held-out ids, readable only after the joint freeze (AM-2)."""
 
 REFUSED_DEV_IDS: frozenset[str] = frozenset(f"DEV-{n}" for n in range(5, 10))

@@ -984,7 +984,7 @@ def test_split_oracle_profile_is_the_formula_of_its_own_dumped_columns() -> (
     Reference: the formula of the plan (section 3.1, "exactly as Q-N builds
     it") written here from the dumped ``eps_s``, ``delta``, ``Lambda_bar``,
     ``N``, ``meta/core_noise`` and ``meta/steps_per_lyapunov``, not from
-    ``analysis._oracle_profile``.
+    ``records.oracle_profile``.
 
     Tolerance: exact (the same four elementwise IEEE operations on the same
     float64 values; ``0.01`` is the double of ``NOISE_SENS_FLOOR = 1e-2``).

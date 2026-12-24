@@ -129,6 +129,7 @@ The modules of the v3 study:
 | `ensemble.py` | CP library; per-draw forecasts; oracle moments; evaluation draws with deployable features |
 | `oracle.py` | oracle state quantities; w*, curvature; characteristic and realized horizons |
 | `allocation.py` | rules A0–A5, A4o, A*; seed proxies; regime trees |
+| `records.py` | record types that the stages pass to one another |
 | `pipeline.py` | `Study` (caches, cells), rule fitting, scoring |
 | `analysis.py` | statistics behind every hypothesis; estimator check V7 |
 | `ablation.py` | ablation estimates of the follow-on study (no verdicts) |

@@ -236,7 +236,7 @@ File format
       ``core/``.
     * ``profile_oracle`` (``(n_s, 4)``): the oracle profile as Q-N builds it,
       ``(ln(eps_s/rho), ln(delta/rho), Lambda_bar x steps_per_lyapunov,
-      ln(N + 0.01))`` (``analysis._oracle_profile``).
+      ln(N + 0.01))`` (``records.oracle_profile``).
     * ``profile_deployable`` (``(n_s, E, 4)``): the deployable profile of every
       evaluation draw (``deployable_profile``; ``core/profile`` for the test
       split).
@@ -292,6 +292,7 @@ from .data import SPLITS
 from .embedding import delay_vectors
 from .ensemble import DRAW_COUNTERS, ENTRY_COUNTERS
 from .oracle import characteristic_horizon, hybrid_mse, oracle_weight
+from .records import oracle_profile
 
 SCHEMA = "lpcstudy.states/3"
 """Schema version key (``meta/schema``).
@@ -743,9 +744,6 @@ def split_arrays(
         ``characteristic_horizon`` differs from ``state_horizon_target`` (a
         defect of the dump, not a tolerance).
     """
-    # analysis imports this module, so its oracle profile is imported here.
-    from .analysis import _oracle_profile
-
     horizons = np.asarray(core.horizons)
     if not np.array_equal(horizons, np.arange(1, cfg.horizon_max + 1)):
         raise ValueError("the core horizons are not 1..H_max")
@@ -770,7 +768,7 @@ def split_arrays(
         out[f"{group}/delta"] = m.est_seed
         out[f"{group}/N"] = m.noise_sens
         out[f"{group}/Lambda_bar"] = oracles.growth
-        out[f"{group}/profile_oracle"] = _oracle_profile(core, split, cfg)
+        out[f"{group}/profile_oracle"] = oracle_profile(core, split, cfg)
         out[f"{group}/profile_deployable"] = deployable_profile(
             ev, rules.proxies, core.noise, lt
         )

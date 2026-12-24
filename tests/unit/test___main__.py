@@ -1012,7 +1012,9 @@ def test_states_dump_with_the_sealed_flag_is_accepted_and_writes_no_seed(
     last = saves[-1]
     assert last["provenance"]["states_dump"] is True
     assert last["provenance"]["seed_kind"] == "confirmatory"
-    assert last["config"]["seed"] is None and last["config"]["seed_id"] == "CONF-1"
+    assert (
+        last["config"]["seed"] is None and last["config"]["seed_id"] == "CONF-1"
+    )
     text = (tmp_path / "out" / "smoke" / "results.json").read_text()
     assert text.count(str(SEED)) == 1  # only the fake's own 'seed_seen' echo
     del last["systems"]
@@ -1586,3 +1588,16 @@ def test_rq5hd_preset_is_selectable_and_sets_the_gate(
     assert config["name"] == "rq5hd"
     assert config["embedding_dim"] == 10
     assert list(config["core_systems"]) == ["rossler_hyper"]
+
+
+@pytest.mark.parametrize("number", range(10, 15))
+def test_the_study_command_refuses_the_rq5_held_out_ids(number: int) -> None:
+    """DEV-10 to DEV-14 are refused before the registry is read.
+
+    Reference: the held-out ids of the RQ5 plan, written literally here, and
+    the decision of 2026-12-24 that they run only from their freeze tag.
+    """
+    argv = ["--seed-id", f"DEV-{number}"]
+    args, extras = build_parser().parse_known_args(argv)
+    with pytest.raises(SeedRefusal, match="held out for RQ5"):
+        choose_seed(args, extras, Path("does-not-exist.json"))

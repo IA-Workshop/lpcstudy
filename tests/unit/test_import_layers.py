@@ -30,7 +30,7 @@ LAYERS = (
         "ensemble",
         "oracle",
     ),
-    ("allocation", "dump", "pipeline"),
+    ("allocation", "records", "dump", "pipeline"),
     ("analysis", "validation"),
     (
         "experiments",
@@ -47,8 +47,6 @@ LAYERS = (
 LAYER_OF = {name: i for i, layer in enumerate(LAYERS) for name in layer}
 
 KNOWN_EXCEPTIONS = {
-    ("__main__", "lpcstudy.rq5"),
-    ("dump", "lpcstudy.analysis"),
     ("seeds", "tools.ledger"),
     ("seeds", "tools.seal_confirmatory_seed"),
 }

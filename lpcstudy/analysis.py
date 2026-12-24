@@ -50,7 +50,6 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.tree import DecisionTreeRegressor
 
 from .allocation import (
-    NOISE_SENS_FLOOR,
     deployable_profile,
     regime_regret,
     state_horizon_target,
@@ -66,7 +65,13 @@ from .oracle import (
     inverse_dimension,
     oracle_weight,
 )
-from .pipeline import Cell, FittedRules, RuleScores, SplitData
+from .records import (
+    Cell,
+    FittedRules,
+    RuleScores,
+    SplitData,
+    oracle_profile,
+)
 from .statistics import (
     MIN_STATES,
     block_bootstrap_counted,
@@ -584,7 +589,6 @@ def h1a_library_scaling(
     )  # time order kept; one state set for every rho
     n_states = len(keep)
     inverse = inverse_all[keep]
-    nan_pair = [float("nan"), float("nan")]
     out: dict = {
         "inverse_dim_reference": (
             float(inverse.mean()) if n_states else float("nan")
@@ -1124,24 +1128,6 @@ def h1d_proxies(cell: Cell, rules: FittedRules, config: StudyConfig) -> dict:
     return out
 
 
-def _oracle_profile(cell: Cell, split: str, config: StudyConfig) -> np.ndarray:
-    """Oracle four-coordinate profile of one split, one row per state.
-
-    The coordinates are ``ln(eps_s/rho)``, ``ln(delta/rho)``, the growth rate
-    per Lyapunov time, and the log noise sensitivity (with a floor so the log
-    is defined).
-    """
-    m, o = cell.splits[split].moments, cell.oracles[split]
-    return np.column_stack(
-        [
-            np.log(m.analog_seed / cell.noise),
-            np.log(m.est_seed / cell.noise),
-            o.growth * config.steps_per_lyapunov,
-            np.log(m.noise_sens + NOISE_SENS_FLOOR),
-        ]
-    )
-
-
 QN_SMALL = 0.05
 """Upper bound that separates a small from a substantial Q-N gain (v3 s. 7)."""
 
@@ -1527,7 +1513,7 @@ def qn_data(cell: Cell, rules: FittedRules, config: StudyConfig) -> dict:
     test split. The targets are ``w*(H_ref)`` and the log characteristic
     horizon of the oracle hybrid at ``primary_threshold``
     (:func:`state_horizon_target`). The oracle profile is
-    :func:`_oracle_profile`; the deployable one is the first evaluation draw
+    :func:`oracle_profile`; the deployable one is the first evaluation draw
     of :func:`deployable_profile`. Shared by :func:`qn_noise_redundancy` and
     the profile ablation of WU-0039b, so both see the same arrays. No random
     number is drawn.
@@ -1557,7 +1543,7 @@ def qn_data(cell: Cell, rules: FittedRules, config: StudyConfig) -> dict:
 
     def profiles(kind: str, split: str) -> np.ndarray:
         if kind == "oracle":
-            return _oracle_profile(cell, split, config)
+            return oracle_profile(cell, split, config)
         ev = cell.splits[split].evals
         return deployable_profile(ev, rules.proxies, cell.noise, lt)[:, 0, :]
 

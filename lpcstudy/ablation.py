@@ -67,8 +67,8 @@ from .analysis import (
 from .config import StudyConfig
 from .data import make_rng
 from .oracle import oracle_weight
-from .pipeline import Cell, FittedRules, RuleScores, SplitData, fit_regime_maps
-from .pipeline import score_rules
+from .pipeline import fit_regime_maps, score_rules
+from .records import Cell, FittedRules, RuleScores, SplitData
 from .statistics import (
     MIN_STATES,
     bootstrap_values,
