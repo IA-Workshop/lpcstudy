@@ -44,6 +44,8 @@ def context() -> SimpleNamespace:
         interval=INTERVAL,
         obs_mean=0.0,
         obs_scale=1.0,
+        state_mean=np.zeros(3),
+        whiten=np.eye(3),
         unwhiten=np.eye(3),
     )
 
@@ -77,9 +79,9 @@ def test_predicted_horizons_match_the_closed_form() -> None:
 
     *Equations.* From x = 1 at the window end, the gap is
     exp(a t) |exp(a d t) - 1|. The first step above 0.2 is found on the exact
-    curve. *Start.* The window is fitted in x only through the first column of
-    the design, with sum of squares s, so the start error is
-    noise / sqrt(s) times a normal z. Its median horizon is that of
+    curve. *Start.* The window fixes x only, and its reading at time t is
+    x0 exp(a t). With s the sum of the squares of exp(a t), the error of x0
+    is noise / sqrt(s) times a normal z. Its median horizon is that of
     |z| = 0.6745. With 4000 windows the median of |z| has a standard error of
     1.25 * 0.6 / sqrt(4000) = 0.012, which is 0.02 in ln|z|, or 0.4 steps. The
     bound is 2 steps.
@@ -89,19 +91,11 @@ def test_predicted_horizons_match_the_closed_form() -> None:
     past = INTERVAL * np.arange(length)
     first = np.exp(-RATE * past[-1])
     states = np.tile([first, 1.0, 1.0], (count, 1))
-    # The columns of y and z only make the design regular.
-    design = np.stack(
-        [np.exp(RATE * past), np.cos(9 * past), np.sin(9 * past)], axis=1
-    )
-    column = design[:, 0] - design[:, 1:] @ (
-        np.linalg.pinv(design[:, 1:]) @ design[:, 0]
-    )
     draws = np.array([[0.01], [-0.03]])
     found = predict_horizons(
         ctx,
         ctx.spec.params,
         WindowFit(states, np.zeros(count), length),
-        np.broadcast_to(design, (count, length, 3)),
         draws,
         NOISE,
         np.random.default_rng(5),
@@ -113,7 +107,7 @@ def test_predicted_horizons_match_the_closed_form() -> None:
     np.testing.assert_array_equal(
         found.equation, np.argmax(gap > TOLERANCE, axis=1) + 1
     )
-    error = NOISE * stats.norm.ppf(0.75) / np.linalg.norm(column)
+    error = NOISE * stats.norm.ppf(0.75) / np.linalg.norm(np.exp(RATE * past))
     grown = error * np.exp(RATE * (past[-1] + times))
     assert found.start == pytest.approx(np.argmax(grown > TOLERANCE) + 1, abs=2)
     assert np.all(found.both <= found.equation + 2)

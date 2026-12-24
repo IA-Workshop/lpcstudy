@@ -9,8 +9,12 @@ Version 1 (``correction.diagnose``) says if the equations explain the window.
 Two errors are still left after that: the start state has an error from the
 noise of the window, and the parameters have an error from the noise of the
 library. Both grow, and the one that reaches the tolerance first ends the
-forecast. ``assess`` draws both errors from their covariance matrices and
-follows them forward:
+forecast. ``assess`` draws both errors and follows them forward. The parameter
+errors come from the covariance of the library fit. The start errors come from
+new fits to synthetic windows: the fitted orbit plus new noise. A draw from the
+linear covariance of the window fit is not enough, because the states that
+explain a long window lie on a curved valley, and a straight step leaves it.
+The three results are:
 
 * the *equation horizon* of a parameter draw: when the drawn equations leave
   the corrected ones, from the same states (median over the states);
@@ -47,15 +51,13 @@ from .window_fit import (
     MISFIT_LIMIT,
     WindowFit,
     make_trace,
+    make_window_fit,
     model_orbit,
     parameter_values,
 )
 
 DRAWS: int = 100
 """Number of parameter sets drawn from the covariance."""
-
-STATES: int = 100
-"""Number of windows whose states carry the parameter draws."""
 
 TRUST_LEVEL: float = 0.05
 """Probability that the equation horizon is below the trust horizon."""
@@ -214,7 +216,6 @@ def predict_horizons(
     ctx: SystemContext,
     params: dict[str, float],
     fit: WindowFit,
-    d_state: np.ndarray,
     draws: np.ndarray,
     noise: float,
     rng: np.random.Generator,
@@ -231,52 +232,44 @@ def predict_horizons(
         The parameters of the forecast.
     fit : WindowFit
         The fitted windows for these parameters.
-    d_state : np.ndarray
-        The first output of ``window_designs``.
     draws : np.ndarray
         Relative parameter errors, shape ``(k, p)``.
     noise : float
         Noise level ``rho``.
     rng : np.random.Generator
-        Source of the start errors.
+        Source of the synthetic noise.
     steps : int
         Largest horizon.
     tolerance : float
         Error that ends a forecast (units of ``sigma_x``).
     """
     values = np.asarray(parameter_values(ctx, params))
-    count, dim = fit.states.shape
-    # With d_state = Q R, the covariance is noise^2 (R^T R)^-1, so a draw is
-    # noise R^-1 z for a standard normal z.
-    upper = np.linalg.qr(d_state, mode="r")
-    normal = rng.standard_normal((count, dim, 1))
-    shift = noise * np.linalg.solve(upper, normal)[:, :, 0]
-    moved = fit.states + shift @ ctx.unwhiten.T
-
-    def same(states: np.ndarray) -> np.ndarray:
-        """Return the parameters, repeated for each state."""
-        return np.broadcast_to(values, (len(states), len(values)))
-
+    same = np.broadcast_to(values, (len(fit.states), len(values)))
     to_end = make_paths(ctx, fit.length - 1)
     ahead = make_paths(ctx, steps)
-    end = np.asarray(to_end(fit.states, same(fit.states))[1])
-    moved_end = np.asarray(to_end(moved, same(moved))[1])
-    base = np.asarray(ahead(end, same(end))[0])
-    start_gap = np.asarray(ahead(moved_end, same(end))[0]) - base
-    start = float(np.median(divergence_steps(start_gap, tolerance)))
 
-    used = min(STATES, count)
+    later, end = map(np.asarray, to_end(fit.states, same))
+    first = fit.states[:, ctx.spec.observed_index, None]
+    window = np.hstack([(first - ctx.obs_mean) / ctx.obs_scale, later])
+    synthetic = window + noise * rng.standard_normal(window.shape)
+    # The fit starts at the state that made the window, so it ends in the
+    # same valley. Jumps to a different valley are not part of the prediction.
+    moved, _ = make_window_fit(ctx, fit.length)(
+        fit.states, synthetic, jnp.asarray(values)
+    )
+    moved_end = np.asarray(to_end(moved, same)[1])
+    base = np.asarray(ahead(end, same)[0])
 
-    def drawn(states: np.ndarray, change: np.ndarray) -> float:
-        """Return the median horizon for one parameter error."""
-        many = np.broadcast_to(values * (1.0 + change), (used, len(values)))
-        gap = np.asarray(ahead(states[:used], many)[0]) - base[:used]
+    def horizon(states: np.ndarray, many: np.ndarray) -> float:
+        """Return the median step at which the forecasts leave the base."""
+        gap = np.asarray(ahead(states, many)[0]) - base
         return float(np.median(divergence_steps(gap, tolerance)))
 
+    drawn = [np.broadcast_to(values * (1 + d), same.shape) for d in draws]
     return Horizons(
-        equation=np.array([drawn(end, change) for change in draws]),
-        start=start,
-        both=np.array([drawn(moved_end, change) for change in draws]),
+        equation=np.array([horizon(end, many) for many in drawn]),
+        start=horizon(moved_end, same),
+        both=np.array([horizon(moved_end, many) for many in drawn]),
     )
 
 
@@ -327,6 +320,6 @@ def assess(
     if verdict == CANNOT_TELL:
         return Assessment(verdict, result, correction, allowance, None)
     horizons = predict_horizons(
-        ctx, final, fit, d_state, draws, noise, rng, steps, tolerance
+        ctx, final, fit, draws, noise, rng, steps, tolerance
     )
     return Assessment(verdict, result, correction, allowance, horizons)

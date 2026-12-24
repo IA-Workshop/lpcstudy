@@ -44,3 +44,28 @@ The measured quantities use the truth, which the method never sees. All use the 
 A parameter cell with a wrong verdict has no statement, so it counts as a miss in E1 and E4 and is left out of E2.
 
 The share has no criterion, because these cells may not include one that the equations clearly end. It is reported.
+
+## Results of version 2, DEV-3 to DEV-5
+
+All 24 cells ran once with the code of commit f9368dd. Two small runs on DEV-1 (40 states) checked the program before that.
+
+| Criterion | Result |
+|---|---|
+| E1, the bound holds | Pass, 17 of 18 cells |
+| E2, no systematic error of the equation horizon | Pass, mean difference +0.19 LT |
+| E3, the start horizon | **Fail**, close in 7 of 9 cells |
+| E4, both together | **Fail**, inside in 14 of 18 cells |
+| E5, the verdicts | Pass, 18 of 18 corrected and 6 of 6 refused |
+
+All four misses of E4 and both misses of E3 were predictions that were too *short*. The predicted start horizon was on average 0.3 LT below the measured one with the large library.
+
+**Cause.** Version 2 drew the start errors on a straight line around the fitted state at the start of the window. The states that explain the window equally well do not lie on a straight line but on a curved, narrow valley. A straight step along the valley leaves it, and 4 LT of growth turns that small mistake into a forecast error that a real fit does not have. A check after the result replaced the straight draw by a new fit to a synthetic window (the fitted orbit plus new noise). The predicted start horizon became 4.7 to 4.9 LT on Rössler, DEV-4 (measured 4.77, straight draw 4.32), 4.8 to 5.0 LT on Chua, DEV-5 (measured 4.98, straight draw 4.71) and 4.1 to 4.3 LT on Lorenz-63, DEV-5 (measured 4.43, straight draw 4.06).
+
+## Version 2.1, defined before its runs
+
+Two changes, and no other:
+
+1. The start errors come from new fits to synthetic windows, not from the linear covariance.
+2. The parameter draws use all calibration windows, not the first 100, which reduces the sampling error of the medians by half.
+
+The cells, the criteria E1 to E5 and their limits stay the same. The seeds are DEV-6, DEV-7 and DEV-8, which this method has not used. This is the only repetition: if a criterion fails again, that is the reported result.

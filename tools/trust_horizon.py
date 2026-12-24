@@ -39,7 +39,9 @@ from tools.long_window import (  # noqa: E402
     believed_equations,
 )
 
-SEEDS = ("DEV-3", "DEV-4", "DEV-5")
+SEEDS = ("DEV-6", "DEV-7", "DEV-8")
+"""Version 2 ran on DEV-3 to DEV-5 at commit f9368dd, version 2.1 on these."""
+
 LIBRARIES = (10_000, 1_000)
 STATES = 400
 CASES = {"parameters": SYSTEMS, "extra term": ("chua",)}
