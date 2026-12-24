@@ -1,259 +1,117 @@
-# lpcstudy: when should a forecaster trust the past, and when the physics?
+# lpcstudy: when to trust the past, and when the physics
 
 <!-- techlint: ste flavored -->
+<!-- techlint: allow DEV REPRODUCE ROADMAP CONF-1 -->
 
-`lpcstudy` holds the research code, records and results of a science-fair mathematics study. The study compares two forecasters of chaotic systems:
+Some moments in chaos are easier to forecast than others. This project measures why, and uses the answer to combine two kinds of forecast. It is a science-fair study in mathematics, with its code, its data and its results.
 
-- *CP*: the analog forecaster (context parroting). It copies the future of the nearest past delay vector. A *delay vector* is the vector of the most recent observations of the measured variable, at a fixed delay between them.
-- *PLP*: the physics-based forecaster (latent-state propagation). It estimates the hidden state, then integrates the known equations.
+## The idea
 
-The study tests whether four *local predictability conditions* (LPC) decide how to blend the two forecasts. The four conditions are recurrence, observability, instability and noise sensitivity. The study uses three chaotic systems: Lorenz-63, Rössler and Chua's circuit.
+Suppose that you measure one quantity of a chaotic system, with some noise. There are two natural ways to forecast it:
 
-**Start here:** [`docs/results_guide.md`](docs/results_guide.md) explains both confirmatory results below, what each verdict word allows you to say, and the common misreadings. The [Glossary of terms](#glossary-of-terms) at the end of this file defines the terms of this README.
+- **Copy the past.** Find the past moment that looks most like the present one, and copy what happened next.
+- **Solve the equations.** Estimate the full state of the system, and solve its equations from there.
 
-The study has two confirmatory results. A *confirmatory result* comes from a design that was written down and frozen before the run, on a *sealed seed*: a random-number seed that the owner drew after the freeze and recorded only as a hash. The two results answer different questions on different sealed seeds. They are never combined or compared number for number.
+Which one can you trust at this moment, and for how long? The study asks four questions about each moment. The answers are the four *local predictability conditions* (LPC):
 
-## Result 1: the v3 hypotheses (CONF-1, promoted 2026-10-23)
-
-The design was written down and frozen before the confirmatory run (git tag `freeze-1`, `docs/study/proposal_and_methods_v3.md`). This design is called v3. The run used one sealed seed, CONF-1. The result was *promoted*: the owner recorded it in the ledger as an official result of the study. The three primary hypotheses read:
-
-| Hypothesis | Overall word | Lorenz-63 | Rössler | Chua |
-|---|---|---|---|---|
-| H2a | **not supported** | fail | fail | fail |
-| H2b | **supported** | pass | pass | pass |
-| H3c | **inconclusive** | inconclusive | pass | inconclusive |
-
-In plain words, the three hypotheses predicted this (v3 section 2):
-
-- H2a, separation: when the starting errors of the two forecasters are fixed, the best blend weight does not depend on the forecast horizon or on instability.
-- H2b: the best weight on CP increases with the noise level, and with library size below saturation.
-- H3c: a few regimes defined by the conditions cost almost nothing against the closed-form rule.
-
-"Not supported" is not "disproved", and "inconclusive" does not mean "no effect". "Supported" means that, on these three systems, with an exact physics model and one measured variable, the pre-registered prediction held in this run. It does not show the same for other models, real data, higher-dimensional systems or other seeds.
-
-**Read the promoted report:** [`promoted/CONF-1/report.md`](promoted/CONF-1/report.md), with its figures in `promoted/CONF-1/report.figures/`, and the report that the code itself wrote, [`promoted/CONF-1/RESULTS.md`](promoted/CONF-1/RESULTS.md). All numbers are in [`promoted/CONF-1/results.json`](promoted/CONF-1/results.json).
-
-### Limitations, as ruled
-
-- Three low-dimensional systems, one measured variable, one sealed seed (one realization for each system).
-- The second part of H2a has low power: it can be refuted, but it essentially cannot pass.
-- The same person regenerated the run on the same computer. This shows determinism (bitwise equal results), not an independent reproduction. The results depend on the thread count and on the linear-algebra library of the computer.
-- The owner's code review was waived. The owner spot-checked the results, and independent AI-agent reviews covered the code.
-- The secondary and reported rows carry no estimate of numerical error for each quantity, and no verification status.
-- The four built-in report figures name no experiment or hypothesis, and they show no interval.
-- A later pre-registered study will need different intervals and sample sizes.
-
-## Result 2: which conditions carry information (phase J, CONF-5 to CONF-9, promoted 2026-10-28)
-
-A follow-on study, phase J, asked which of the four conditions carry information for the blend and for the forecast horizon. The four conditions have these letters:
-
-- recurrence R
-- observability O, labeled "separation" in the phase J claims
-- instability I
-- noise sensitivity N.
-
-The *blend* is the weighted combination of the two forecasts. The *horizon* is the number of steps until the error of a forecast first exceeds the tolerance. Time is in steps, and 30 steps = 1 Lyapunov time (LT). The *profile* is the four conditions together. The *oracle* profile uses the true state, and the *deployable* profile uses only the observations.
-
-Twelve claims, found on development seeds, were pre-registered in `docs/study/preregistration_phase_j.md`, with the code frozen at git tag `freeze-j`. A *development seed* (DEV-n) is a registered random seed for exploration, never for a hypothesis test. The claims were tested one time on five new sealed seeds. A claim is confirmed on a system if at least 4 of the 5 seeds support every one of its rows and no two seeds contradict each other. A *row* is one case of a claim, such as one system and one profile.
-
-| Claim | Statement | Verdict |
+| Question | Condition | If the answer is bad |
 |---|---|---|
-| J-H1 | Dropping instability (I) raises the horizon loss by more than 5% | **confirmed** on each system |
-| J-H2 | Dropping separation (O) raises the horizon loss | **confirmed** on each system |
-| J-H3 | Dropping noise (N) changes the horizon loss by at most 5% | **confirmed** on each system |
-| J-H4 | O and I interact in the horizon | **confirmed** on each system |
-| J-H5 | The four-condition profile predicts the horizon better than the Lyapunov rank by more than 5% | **confirmed** on each system |
-| J-H6 | Adding the raw delay vector to the profile lowers the horizon loss | **confirmed** on each system |
-| J-A1 | Rössler, oracle, 1 LT: dropping R raises the allocation MSE by more than 5% | **confirmed** |
-| J-A2 | Rössler, deployable, 1 LT: the profile improves the allocation MSE over a fitted constant by at most 5% | **confirmed** |
-| J-A3 | 4 LT: a fitted constant weight has a lower MSE than the separation formula | **confirmed** on each system |
-| J-A4 | Lorenz-63, deployable, 1 LT: the raw delay vector alone has a lower allocation MSE than the profile | **not confirmed** |
-| J-I1 | Instability adds information about the logit weight given R, O and N (deployable profile) | **confirmed** on Lorenz-63 and Chua |
-| J-C2 | Rössler: the full deployable system's realized false-trust rate is above the 10% target | **confirmed** |
+| Have we been here before? | recurrence | The copied past starts far from the truth |
+| Do we know exactly where we are? | observability | The equations start from a wrong state |
+| How fast do small errors grow? | instability | Both forecasts fail sooner |
+| Can a little noise fool us? | noise sensitivity | Noise makes us copy a different past |
 
-The terms in the table are defined in [Part 3 of the results guide](docs/results_guide.md#part-3-phase-j-which-conditions-carry-information): the horizon loss (pinball loss), the Lyapunov rank, the allocation MSE, the separation formula and the false-trust rate.
+The page [The method](docs/method.md) explains each step, with the formulas and the place of each one in the code.
 
-"Not confirmed" does not mean "no effect". The claims are about prediction, not cause. Phase J does not test, confirm or revise any v3 hypothesis or the CONF-1 result.
+## Try it
 
-**Read the promoted report:** [`promoted/phase-J/report.md`](promoted/phase-J/report.md), the readings of each seed in [`promoted/phase-J/confirm/confirm.md`](promoted/phase-J/confirm/confirm.md), and the figures in [`docs/archive/notes/2026-10-28-phase-j-figures/`](docs/archive/notes/2026-10-28-phase-j-figures/).
-
-**Limitations** (section 6 of the phase J report):
-
-- The claims were chosen after the development seeds were seen.
-- Five seeds, each one realization for each system, never pooled.
-- The blend below 2 Lyapunov times on Lorenz-63 and Chua is mostly unreadable.
-- Three systems only.
-- The regeneration repeated each run on the same machine. GPU runs are not bitwise reproducible, and no reading changed.
-- Agents built and tested the phase J code, and the owner did not review it.
-
-## How the results were checked
-
-- The *ledger* is a hash-chained, append-only record of every decision: `docs/agent/governance/ledger.jsonl`. To check the chain, run `python3 tools/ledger.py verify`.
-- The official CPU run and a regeneration at the same commit gave bitwise-equal results (20766 of 20766 leaves equal). A *leaf* is one stored value in `results.json`. A GPU cross-check agreed statistically. The records are in `docs/agent/records/results-manifest.md`.
-- Every number in the findings document is traced to a leaf of `results.json`. The findings document is `docs/archive/notes/2026-10-20-prelim-findings-conf1.md`, with its `.trace.csv` and `.sources.json`. The file keeps its name from before the promotion, and `promoted/CONF-1/report.md` is the promoted copy. To check the trace, run `python3 tools/findings_build.py check docs/archive/notes --stem 2026-10-20-prelim-findings-conf1 --td "$PWD/docs/archive/notes/2026-10-20-prelim-findings-conf1.compare.txt"`. The check works only in the folder where the document was built, because the document records absolute paths.
-- Two audits: `docs/archive/notes/2026-10-21-audit-pre-promotion-conf1.md` and `docs/archive/notes/2026-10-22-audit-promotion-conf1.md`.
-- Phase J:
-  - The validation gate passed for all three systems on all five official runs, so no row is missing.
-  - Each seed was run a second time from the same frozen code. The regeneration gave the same reading on every seed of all 48 claim rows (section 3 of `promoted/phase-J/report.md`).
-  - One audit found zero blockers: `docs/archive/records/audits/2026-10-28-phase-j-confirmatory.md`.
-  - The figures and the results guide check every plotted or quoted reading again against `promoted/phase-J/confirm/confirm.json` (`python tools/phasej_figures.py promoted/phase-J --out <dir>`).
-
-## Development context (not part of the results)
-
-After the pre-registered run, the team ran six more chaotic systems and a development ensemble on other seeds, as an exploration. These runs are on **development seeds only, exploratory, never confirmatory**. They have readings for each system only and no overall verdict. Five of the six extension systems failed a validity check and are marked PROVISIONAL. The notes `docs/archive/notes/2026-10-23-appendix-a-standalone.md` and `docs/archive/notes/2026-10-23-extension-ensemble-summary.md` describe them. They never appear beside the result above.
-
-The phase J claims were found on development seeds: DEV-1, DEV-3 and DEV-4, then DEV-5 to DEV-9 as a held-out set. The development report is `docs/archive/notes/2026-10-26-phase-j-report.md`. Those numbers are for development only, and they never appear beside the phase J result.
-
-A later development campaign, RQ5 (the Central Fair campaign), is also development work only, on development seeds, with provisional thresholds and no verdict. Its report is `docs/agent/notes/rq5/report.md`, and its release is `docs/release/rq5-central-fair/`. It is kept apart from the sealed results.
-
-The extension code is in `lpcstudy/systems.py` and `lpcstudy/report.py`, as entries that add to the code and change nothing in it. The three studied systems are unchanged from the frozen pipeline.
-
-## Reproduce
+You need Linux and Python 3.13.
 
 ```bash
-uv pip install -r requirements.txt      # or pip install, without uv
-python -m lpcstudy --preset smoke --out results        # plumbing check (about 1 min)
+git clone https://github.com/IA-Workshop/lpcstudy.git
+cd lpcstudy
+uv venv --python 3.13          # or: python3.13 -m venv .venv
+source .venv/bin/activate
+uv pip install -e .            # or: pip install -e .
+python examples/first_forecast.py
 ```
 
-The official full-size run took about 4.3 hours on a CPU. The sealed seed itself is not in this repository. Only its hash commitment is in the ledger.
+The example takes less than a minute. It measures the four conditions at 400 moments of a chaotic system, and compares the two forecasts. [The examples page](examples/README.md) shows its output and how to read it.
+
+## What the study found
+
+The study used three simulated systems (Lorenz-63, Rössler and Chua's circuit) with exact equations. It has two *confirmatory results*: tests whose design was written down and frozen before the data existed.
+
+**CONF-1 tested the theory of the best mix** (2026-10-23). Its three primary hypotheses are:
+
+| Hypothesis | Prediction | Result |
+|---|---|---|
+| H2a | If the starting errors are known, the best mix does not depend on how fast errors grow | **not supported** |
+| H2b | The copied past earns more weight if the signal is noisier or the record is longer | **supported** |
+| H3c | A few groups of moments are almost as good as the formula for each moment | **inconclusive** |
+
+**Phase J tested which conditions carry information** (2026-10-28). Instability helps most to predict how long a forecast lasts, and observability also helps. Noise sensitivity adds almost nothing to that prediction. These claims were confirmed on each system. One claim about the mix, J-A4 (the raw signal alone sets a better mix than the four conditions on Lorenz-63), was not confirmed.
+
+"Not supported" does not mean "disproved", and "inconclusive" does not mean "no effect". The results hold for these three systems and exact equations. They do not show the same for real data. The [results guide](docs/results_guide.md) gives every claim, verdict and limit, and the common misreadings.
+
+## Reproduce the results
+
+```bash
+tools/check_results.sh
+```
+
+This command rebuilds the reported verdicts from the stored records in a few seconds. [REPRODUCE.md](REPRODUCE.md) tells you how to repeat the study on new data and how long that takes. It also explains why other people cannot make an exact repeat at this time.
 
 ## Where things are
 
-| Path | Contents |
+| If you want to | Go to |
 |---|---|
-| `lpcstudy/` | The study code |
-| `docs/study/` | The frozen design (v3), methods, pilot results |
-| `docs/results_guide.md` | How to read both results |
-| `promoted/CONF-1/` | The promoted v3 result |
-| `promoted/phase-J/` | The promoted phase J result |
-| `runs/confirmatory/` | The official run, the GPU cross-check and the regeneration (outputs added to git on purpose) |
-| `docs/agent/` | Governance, decisions, defects, and notes of current work |
-| [`docs/archive/`](docs/archive/README.md) | Closed notes, work records and old procedures, with plain-language guides |
-| `tools/` | Ledger, findings builder, run wrappers |
-| `tests/` | Unit, integration, slow and GPU tests |
+| Understand the method | [docs/method.md](docs/method.md) |
+| Read the results | [docs/results_guide.md](docs/results_guide.md), then the reports in [promoted/CONF-1](promoted/CONF-1/report.md) and [promoted/phase-J](promoted/phase-J/report.md) |
+| Repeat the results | [REPRODUCE.md](REPRODUCE.md) |
+| Find a function in the code | [docs/code_map.md](docs/code_map.md) |
+| Read the exact design | [docs/study/proposal_and_methods_v3.md](docs/study/proposal_and_methods_v3.md) and the [phase J plan](docs/study/preregistration_phase_j.md) |
+| See what is planned next | [ROADMAP.md](ROADMAP.md) |
+| Change the code | [DEVELOPMENT_WORKFLOW.md](DEVELOPMENT_WORKFLOW.md) |
+| Read the history of the study | [docs/archive/README.md](docs/archive/README.md) |
 
-## Install and run
+The folders of the repository are:
 
-```bash
-uv venv --python 3.13                             # one time; creates .venv
-uv pip install -r requirements.txt                # pinned (LPC.PC.17)
-tools/run_tests.sh unit tests/unit/test_oracle.py # tests of one module
-python -m lpcstudy --preset smoke --out results   # end-to-end plumbing check (about 1 min)
-python -m lpcstudy --preset pilot --out results   # pilot sample sizes (about 70 min, 2 CPU cores)
-python -m lpcstudy --preset full  --out results   # study sample sizes (hours on CPU; use a GPU)
-python -m lpcstudy --preset pilot --out results --report-only   # rebuild report from results.json
-```
-
-`tools/run_tests.sh` sets the device and runs a tier in parallel processes. `python3 tools/test_impact.py --run` runs only the tests that a change can affect, and `tools/run_tests.sh gate` runs all unit and integration tests. See `DEVELOPMENT_WORKFLOW.md`.
-
-Useful options of `python -m lpcstudy`:
-
-- `--systems lorenz63 rossler` limits the run to the named core systems.
-- `--skip-robustness` skips the robustness stage (stage (v) in `lpcstudy/experiments.py`).
-
-Without `uv`, use `python3.13 -m venv .venv` and `pip install`. On a CUDA machine, also run `uv pip install "jax[cuda12]==0.11.2"`; the code runs unchanged. All computations use float64.
-
-## Layout
-
-The modules of the v3 study:
-
-| Module | Contents |
+| Folder | Contents |
 |---|---|
-| `config.py` | `StudyConfig`; presets `full`, `pilot`, `smoke` |
-| `seeds.py` | seed registry; guard of the confirmatory seed |
-| `provenance.py` | what a result came from: commit, platform, seed, versions |
-| `identifiers.py` | names, roles and pass rules of the hypotheses |
-| `systems.py` | Lorenz-63, Rössler, Chua; RK4 flow maps; Benettin λ_max |
-| `embedding.py` | delay vectors; AMI delay selection; autocorrelation time |
-| `data.py` | trajectories, normalization, whitening, library/construction/calibration/test splits |
-| `networks.py` | MLP training (learned initial guess of ψ; error-predictor allocator) |
-| `estimation.py` | ψ = learned initial guess + Levenberg–Marquardt refinement with the model |
-| `dynamics.py` | batched forecasts; amplifier g_H; growth exponents; observability ν (forward formula) |
-| `ensemble.py` | CP library; per-draw forecasts; oracle moments; evaluation draws with deployable features |
-| `oracle.py` | oracle state quantities; w*, curvature; characteristic and realized horizons |
-| `allocation.py` | rules A0–A5, A4o, A*; seed proxies; regime trees |
-| `records.py` | record types that the stages pass to one another |
-| `pipeline.py` | `Study`: caches and forecast cells |
-| `rules.py` | fitting of the allocation rules |
-| `scoring.py` | rule weights, errors and horizons |
-| `handling.py` | counts of clipped, replaced and failed values |
-| `criteria.py` | levels and result helpers shared by the hypothesis modules |
-| `h1.py`, `h2.py`, `h3.py` | statistics of the hypotheses H1a–H1d, H2a–H2e and H3a–H3c |
-| `qn.py` | secondary question Q-N |
-| `gain_bound.py` | reported gain bound |
-| `v7.py` | estimator check V7 |
-| `summaries.py` | reported summaries of the rule scores |
-| `ablation.py` | ablation estimates of the follow-on study (no verdicts) |
-| `clip_sensitivity.py` | sensitivity of the verdicts to the error clip |
-| `experiments.py` | stage orchestration; convergence check V4; robustness |
-| `validation.py` | validation checks V1–V3, V5 and V6; the gate over V1, V2 and V4–V7 (V3 is reported only) |
-| `statistics.py` | Kaplan–Meier, log-rank, Holm, block bootstrap, partial correlation |
-| `budget.py` | fixed report texts: interval labels, captions, uncertainty budget |
-| `report.py` | verdicts, `RESULTS.md`, figures |
-| `dump.py` | optional archive of per-state arrays (`--states-dump`) |
+| `lpcstudy/` | The code of the method and of the study |
+| `examples/` | Short programs to start with |
+| `docs/` | The explanations, the design documents and the archive |
+| `promoted/` | The official results. These files never change |
+| `runs/confirmatory/` | The complete output of the CONF-1 runs |
+| `seeds/` | The public random seeds for exploration |
+| `tests/` | The tests of the code |
+| `tools/` | Programs to run, compare and check the study |
 
-The modules of the later studies, which build on the v3 modules:
+## Names in the code
 
-| Module | Contents |
-|---|---|
-| `contribution.py` | phase J experiments A, B and D |
-| `joint_decisions.py` | phase J experiment C: one profile, two decisions |
-| `mechanisms.py` | phase J experiment E: mechanisms |
-| `screening.py` | fast exploratory screens (alignment, gain at the horizon); arithmetic modes; used by `tools/screen.py` |
-| `rq5/` | the RQ5 "Central Fair" experiments (development seeds only); report in `docs/agent/notes/rq5/report.md` |
+The code and the study documents use short names. The forecast that copies the past is *context parroting* (CP). The forecast that solves the equations is *latent-state propagation* (PLP). The weight *w* is always the weight on CP. Time is in steps. One *Lyapunov time* (LT) is 30 steps. In that time, a small error grows by a factor of about 2.7 on average.
 
-## Outputs
+## License
 
-`results/<preset>/` contains:
-
-- `results.json`: all numbers.
-- `RESULTS.md`: hypothesis table, rule scores, validation and robustness tables.
-- `figures/*.png`
-- `run.log`
-
-## Conventions
-
-- Time is in observation steps. 1 Lyapunov time = 30 steps for every system.
-- Observations are in units of σ_x, the standard deviation of the measured variable. Latent quantities are in whitened coordinates. Thus the error seeds, ν, g_H and the profile are dimensionless.
-- The weight w is always the weight on CP.
-- Errors are measured against the noise-free truth. Realized horizons use the noisy verifying observation.
+The [MIT License](LICENSE) applies to this repository. You may use, change and share the code if you keep the copyright notice.
 
 ## Glossary of terms
 
+The [method page](docs/method.md#glossary-of-terms) and the [results guide](docs/results_guide.md#glossary-of-terms) have longer glossaries.
+
 | Term | Definition | First use |
 |---|---|---|
-| AMI | Average mutual information, a method to select the delay of the delay vector. | [Layout](#layout) |
-| blend | The weighted combination of the CP and PLP forecasts, with weight w on CP. | [Result 2](#result-2-which-conditions-carry-information-phase-j-conf-5-to-conf-9-promoted-2026-10-28) |
-| confirmatory result | A result from a design that was written down and frozen before the run, on a sealed seed. | [Introduction](#lpcstudy-when-should-a-forecaster-trust-the-past-and-when-the-physics) |
-| CONF-1, CONF-5 to CONF-9 | The sealed seeds of the CONF-1 run and of the phase J round. | [Result 1](#result-1-the-v3-hypotheses-conf-1-promoted-2026-10-23) |
-| CP | The analog forecaster (context parroting). It copies the future of the nearest past delay vector. | [Introduction](#lpcstudy-when-should-a-forecaster-trust-the-past-and-when-the-physics) |
-| delay vector | The vector of the most recent observations of the measured variable, at a fixed delay between them. | [Introduction](#lpcstudy-when-should-a-forecaster-trust-the-past-and-when-the-physics) |
-| deployable | Values that use only the observations. | [Result 2](#result-2-which-conditions-carry-information-phase-j-conf-5-to-conf-9-promoted-2026-10-28) |
-| development seed | A registered random seed (DEV-n) for exploration, never for a hypothesis test. | [Result 2](#result-2-which-conditions-carry-information-phase-j-conf-5-to-conf-9-promoted-2026-10-28) |
-| error seed | The starting error of a forecaster, before the dynamics amplify it (v3 section 3). | [Conventions](#conventions) |
-| horizon | The number of steps until the error of a forecast first exceeds the tolerance. Time is in steps, and 30 steps = 1 Lyapunov time. | [Result 2](#result-2-which-conditions-carry-information-phase-j-conf-5-to-conf-9-promoted-2026-10-28) |
-| leaf | One stored value in `results.json`. | [How the results were checked](#how-the-results-were-checked) |
-| ledger | The hash-chained, append-only record of every decision, `docs/agent/governance/ledger.jsonl`. | [How the results were checked](#how-the-results-were-checked) |
-| LPC | Local predictability conditions: recurrence, observability, instability and noise sensitivity. | [Introduction](#lpcstudy-when-should-a-forecaster-trust-the-past-and-when-the-physics) |
-| LT | Lyapunov time: the mean time in which small errors grow by a factor of e. 1 LT = 30 steps. | [Result 2](#result-2-which-conditions-carry-information-phase-j-conf-5-to-conf-9-promoted-2026-10-28) |
-| MLP | Multilayer perceptron, a feed-forward neural network. | [Layout](#layout) |
-| oracle | Values that use the true state. They are not available in practice. | [Result 2](#result-2-which-conditions-carry-information-phase-j-conf-5-to-conf-9-promoted-2026-10-28) |
-| PLP | The physics-based forecaster (latent-state propagation). It estimates the hidden state, then integrates the known equations. | [Introduction](#lpcstudy-when-should-a-forecaster-trust-the-past-and-when-the-physics) |
-| profile | The four conditions together, (R, O, I, N). | [Result 2](#result-2-which-conditions-carry-information-phase-j-conf-5-to-conf-9-promoted-2026-10-28) |
-| promoted | Recorded by the owner in the ledger as an official result of the study. | [Result 1](#result-1-the-v3-hypotheses-conf-1-promoted-2026-10-23) |
-| RK4 | The classical fourth-order Runge–Kutta integrator. | [Layout](#layout) |
-| row | One case of a phase J claim, such as one system and one profile. | [Result 2](#result-2-which-conditions-carry-information-phase-j-conf-5-to-conf-9-promoted-2026-10-28) |
-| sealed seed | A random-number seed that the owner drew after the freeze and recorded only as a hash. | [Introduction](#lpcstudy-when-should-a-forecaster-trust-the-past-and-when-the-physics) |
-| v3 | The frozen study design, `docs/study/proposal_and_methods_v3.md`. | [Result 1](#result-1-the-v3-hypotheses-conf-1-promoted-2026-10-23) |
+| confirmatory result | The result of a test whose design was written down and frozen before the data existed. | [What the study found](#what-the-study-found) |
+| CONF-1 | The first confirmatory result, a test of the theory of the best mix. | [What the study found](#what-the-study-found) |
+| CP | Context parroting, the forecast that copies the past. | [Names in the code](#names-in-the-code) |
+| LPC | Local predictability condition: a property of one moment that affects how well we can forecast from it. | [The idea](#the-idea) |
+| LT | Lyapunov time: the time in which a small error grows by a factor of about 2.7, on average. 1 LT = 30 steps. | [Names in the code](#names-in-the-code) |
+| phase J | The second confirmatory result, about which conditions carry information. | [What the study found](#what-the-study-found) |
+| PLP | Latent-state propagation, the forecast that solves the equations. | [Names in the code](#names-in-the-code) |
 
 ## Glossary of symbols
 
 | Symbol | Meaning | Units | First use |
 |---|---|---|---|
-| g_H | Amplifier: the factor by which the dynamics multiply a starting error after H steps | 1 | [Layout](#layout) |
-| w | Weight on CP in the blended forecast | 1 | [Conventions](#conventions) |
-| w\* | Best weight on CP: it minimizes the mean squared error of the blended forecast over the noise draws (Theorem P1) | 1 | [Layout](#layout) |
-| λ_max | Largest Lyapunov exponent of a system | 1/(time unit of the equations) | [Layout](#layout) |
-| ν | Observability of a state, ν² = tr[(JᵀJ)⁻¹] with the Jacobian J of v3 section 5, calculated by a forward formula | 1 | [Layout](#layout) |
-| σ_x | Standard deviation of the measured variable | units of the measured variable | [Conventions](#conventions) |
-| ψ | Estimate of the hidden state | whitened units | [Layout](#layout) |
+| *w* | Weight on CP in the mix of the two forecasts, from 0 to 1 | 1 | [Names in the code](#names-in-the-code) |

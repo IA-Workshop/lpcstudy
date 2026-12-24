@@ -22,5 +22,6 @@
 | Tools | Result | Reproduce from |
 |---|---|---|
 | `findings_build.py`, `findings/`, `compare_pilot.py`, `rehearsal_*.py`, `lm_doubling.py` | CONF-1 and its rehearsals | tag `v3-conf1-promoted` |
-| `lpc_contrib.py`, `lpc_contrib_ce.py`, `lpc_replicate.py`, `lpc_confirm.py`, `phasej_figures.py` | Phase J, CONF-5 to CONF-9 | tag `freeze-j` |
+| `lpc_contrib.py`, `lpc_contrib_ce.py`, `lpc_replicate.py`, `lpc_confirm.py` | Phase J, CONF-5 to CONF-9 | tag `freeze-j` |
+| `phasej_figures.py` | Figures of phase J, made after the freeze | tag `phase-j-promoted` |
 | `rq5_*.py` | RQ5 Central Fair | tag `rq5-freeze-2` |
