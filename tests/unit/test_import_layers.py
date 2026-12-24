@@ -64,6 +64,7 @@ LAYERS = (
         "correction",
         "trust",
         "error_budget",
+        "error_law",
     ),
     ("__main__",),
 )

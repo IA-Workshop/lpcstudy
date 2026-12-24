@@ -326,13 +326,14 @@ def test_switch_off_never_enters_the_multi_start_code(monkeypatch) -> None:
 
 
 def test_frozen_and_unfixed_systems_keep_the_single_start() -> None:
-    """Only four systems use the pair start, and none the continuation start.
+    """Six systems use the pair start, and none the continuation start.
 
-    The four systems are lorenz63_r166, hindmarsh_rose, hyper_jha and
-    lorenz96_4. The continuation start is off by default. Reference: section 6
+    They are lorenz63_r166, hindmarsh_rose, hyper_jha and lorenz96_4, and the
+    two systems added for methods version 4, lorenz84 and thomas. The continuation start is off by default. Reference: section 6
     item 1 of the V7 diagnosis note, typed here. Tolerance: none.
     """
     fixed = {"lorenz63_r166", "hindmarsh_rose", "hyper_jha", "lorenz96_4"}
+    fixed |= {"lorenz84", "thomas"}
     for name, spec in SYSTEMS.items():
         expected = F1_STARTS if name in fixed else SINGLE_START
         assert spec.estimator_starts == expected, name

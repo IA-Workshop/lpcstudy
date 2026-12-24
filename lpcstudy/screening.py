@@ -590,7 +590,7 @@ def screen_system(
     # ``lift`` splits a float64 state into a pair. That transfer is the only
     # float64 value on the device in the paired mode.
     precise = jnp.float32 if settings.precision == "single" else jnp.float64
-    rows = _host(kernels.geometry(jnp.asarray(old, precise)))
+    rows = to_host(kernels.geometry(jnp.asarray(old, precise)))
     gain = np.linalg.norm(rows["rows"], axis=2)
 
     draw = make_rng(seed, ctx.spec.name, "screen-noise").standard_normal(
@@ -613,7 +613,7 @@ def screen_system(
         - ctx.whiten_states(ctx.eval_states[times])[None]
     )
     # The same geometry at the estimate of the first draw. It uses no truth.
-    guess = _host(kernels.geometry(fitted[: len(times)]))
+    guess = to_host(kernels.geometry(fitted[: len(times)]))
 
     lead = list(settings.horizons)
     arrays = {
@@ -628,7 +628,7 @@ def screen_system(
         "analog_directional": _rms(
             np.einsum("nhi,kni->knh", rows["rows"], offset)
         )[:, lead],
-        "curvature": _curvature(ctx, kernels, old, rows, noise, precise)[
+        "curvature": curvature_ratio(ctx, kernels, old, rows, noise, precise)[
             :, lead
         ],
     }
@@ -646,7 +646,7 @@ def screen_system(
     return scores, arrays
 
 
-def _host(values: dict[str, jnp.ndarray]) -> dict[str, np.ndarray]:
+def to_host(values: dict[str, jnp.ndarray]) -> dict[str, np.ndarray]:
     """Copy device arrays to float64 arrays on the host."""
     return {k: np.asarray(v, np.float64) for k, v in values.items()}
 
@@ -656,7 +656,7 @@ def _rms(errors: np.ndarray) -> np.ndarray:
     return np.sqrt(np.mean(errors**2, axis=0))
 
 
-def _curvature(
+def curvature_ratio(
     ctx: SystemContext,
     kernels: Kernels,
     old: np.ndarray,

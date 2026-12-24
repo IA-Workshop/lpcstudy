@@ -426,6 +426,61 @@ class SystemSpec:
         check_starts(self.estimator_starts)
 
 
+def lorenz84_field(state: jnp.ndarray, params: dict[str, float]) -> jnp.ndarray:
+    """Evaluate the Lorenz-84 model of the atmospheric circulation.
+
+    The equations are ``x' = -y^2 - z^2 - a x + a F``,
+    ``y' = x y - b x z - y + G``, ``z' = b x y + x z - z``. ``x`` is the
+    strength of the westerly wind, and ``y`` and ``z`` are the phases of a
+    large wave. The source is arXiv:2507.04921, equation 4. The divergence
+    ``2 x - a - 2`` changes along the orbit.
+
+    Parameters
+    ----------
+    state : jnp.ndarray
+        State ``(x, y, z)``.
+    params : dict[str, float]
+        Keys ``a``, ``b``, ``F``, ``G``.
+
+    Returns
+    -------
+    jnp.ndarray
+        Time derivative of the state.
+    """
+    x, y, z = state[0], state[1], state[2]
+    a, b = params["a"], params["b"]
+    return jnp.stack(
+        [
+            -y * y - z * z - a * x + a * params["F"],
+            x * y - b * x * z - y + params["G"],
+            b * x * y + x * z - z,
+        ]
+    )
+
+
+def thomas_field(state: jnp.ndarray, params: dict[str, float]) -> jnp.ndarray:
+    """Evaluate the cyclically symmetric system of Thomas.
+
+    The equations are ``x' = sin(y) - b x``, ``y' = sin(z) - b y``,
+    ``z' = sin(x) - b z``. The source is Thomas (1999), Int. J. Bifurc. Chaos
+    9(10), 1889-1905, as quoted in arXiv:1810.06137. The divergence is
+    ``-3 b``.
+
+    Parameters
+    ----------
+    state : jnp.ndarray
+        State ``(x, y, z)``.
+    params : dict[str, float]
+        Key ``b``.
+
+    Returns
+    -------
+    jnp.ndarray
+        Time derivative of the state.
+    """
+    return jnp.sin(jnp.roll(state, -1)) - params["b"] * state
+
+
 SYSTEMS: dict[str, SystemSpec] = {
     "lorenz63": SystemSpec(
         name="lorenz63",
@@ -545,7 +600,41 @@ SYSTEMS: dict[str, SystemSpec] = {
         lyapunov_steps=1_000_000,
         estimator_starts=F1_STARTS,
     ),
+    # The next two are in UNSCREENED_SYSTEMS.
+    "lorenz84": SystemSpec(
+        name="lorenz84",
+        field_fn=lorenz84_field,
+        params={"a": 0.25, "b": 4.0, "F": 8.0, "G": 1.0},
+        dim=3,
+        observed_index=0,
+        initial_state=(1.0, 1.0, 1.0),
+        max_dt=0.01,
+        orbit_bound=5.0,
+        lyapunov_steps=1_000_000,
+        estimator_starts=F1_STARTS,
+    ),
+    # |x| <= 1 / b = 5.56 on the attractor, because |sin| <= 1.
+    "thomas": SystemSpec(
+        name="thomas",
+        field_fn=thomas_field,
+        params={"b": 0.18},
+        dim=3,
+        observed_index=0,
+        initial_state=(1.0, 0.0, 0.5),
+        max_dt=0.05,
+        orbit_bound=6.0,
+        lyapunov_steps=1_000_000,
+        estimator_starts=F1_STARTS,
+    ),
 }
+
+
+UNSCREENED_SYSTEMS = ("lorenz84", "thomas")
+"""Systems that the exploratory tools refuse.
+
+They test methods version 4 on systems that did not help to choose it. So
+nobody may see its conditions on them before the sealed run.
+"""
 
 
 def make_flow_step(

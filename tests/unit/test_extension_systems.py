@@ -63,6 +63,11 @@ EXTENSION = (
     "hindmarsh_rose",
     "hyper_jha",
     "lorenz96_4",
+    # Added for methods version 4 (2026-12-24), not in the notes above. The
+    # equations and parameters come from arXiv:2507.04921, equation 4
+    # (Lorenz-84), and arXiv:1810.06137 (Thomas, b = 0.18).
+    "lorenz84",
+    "thomas",
 )
 
 # Cached largest Lyapunov exponents, specification note section 0 (1 / time
@@ -75,6 +80,11 @@ LAMBDA = {
     "hindmarsh_rose": 0.21688316515721046,
     "hyper_jha": 0.3603046265219353,
     "lorenz96_4": 1.2018430962199733,
+    # From ``lyapunov_record``. An independent Benettin run of 2e6 RK4 steps
+    # gave 0.1654 +- 0.0033 (Lorenz-84), and 0.0338 +- 0.0008 and 0.0359 +-
+    # 0.0009 from two starts (Thomas).
+    "lorenz84": 0.16716867537070465,
+    "thomas": 0.03442754688990761,
 }
 # Standard deviation of the observed coordinate (units of the coordinate),
 # specification note section 1 (S1 21.58, S2 20.34, S3 2.850). A relative
@@ -86,6 +96,8 @@ SIGMA_X = {
     "hindmarsh_rose": 0.3057,
     "hyper_jha": 9.656,
     "lorenz96_4": 6.961,
+    "lorenz84": 0.5873,
+    "thomas": 2.269,
 }
 # (S4 0.3057, S5 9.656, S6 6.961, specification note 2 section 1; the V6 margins
 # are 48, 26 and 180, so a 10% error changes nothing.)
@@ -267,6 +279,26 @@ def test_extension_specs_equal_the_specification_values() -> None:
             lyapunov_steps=1_000_000,
             estimator_starts=("network", "pair"),
         ),
+        "lorenz84": dict(
+            params={"a": 0.25, "b": 4.0, "F": 8.0, "G": 1.0},
+            dim=3,
+            observed_index=0,
+            initial_state=(1.0, 1.0, 1.0),
+            max_dt=0.01,
+            orbit_bound=5.0,
+            lyapunov_steps=1_000_000,
+            estimator_starts=("network", "pair"),
+        ),
+        "thomas": dict(
+            params={"b": 0.18},
+            dim=3,
+            observed_index=0,
+            initial_state=(1.0, 0.0, 0.5),
+            max_dt=0.05,
+            orbit_bound=6.0,
+            lyapunov_steps=1_000_000,
+            estimator_starts=("network", "pair"),
+        ),
     }
     for name, fields in expected.items():
         spec = SYSTEMS[name]
@@ -278,6 +310,8 @@ def test_extension_specs_equal_the_specification_values() -> None:
     assert SYSTEMS["hindmarsh_rose"].field_fn is systems.hindmarsh_rose_field
     assert SYSTEMS["hyper_jha"].field_fn is systems.hyper_jha_field
     assert SYSTEMS["lorenz96_4"].field_fn is systems.lorenz96_ring_field
+    assert SYSTEMS["lorenz84"].field_fn is systems.lorenz84_field
+    assert SYSTEMS["thomas"].field_fn is systems.thomas_field
 
 
 # Fields and Jacobians of the extension systems.
@@ -286,6 +320,20 @@ def test_extension_specs_equal_the_specification_values() -> None:
 # product of two coordinates is exact and the only round-off is in the sums
 # and in the products with the non-dyadic parameters).
 STATES = {
+    "lorenz84": [
+        (1.0, 1.0, 1.0),
+        (2.25, -0.5, 0.125),
+        (-0.5, 2.0, -1.75),
+        (0.0, 0.375, 2.125),
+        (1.5, -2.0, -0.625),
+    ],
+    "thomas": [
+        (1.0, 0.0, 0.5),
+        (-4.125, 3.5, 0.25),
+        (2.0, -2.25, 4.0),
+        (0.125, 1.5, -3.0),
+        (3.75, -0.5, -1.25),
+    ],
     "rossler_hyper": [
         (-10.0, -6.0, 0.0, 10.0),
         (0.5, 1.25, -2.0, 0.125),
@@ -340,6 +388,9 @@ STATES = {
 # (``a x^3 / tx`` is four operations, five terms) it is 8.
 TOLERANCE_FACTOR = {name: 4.0 for name in EXTENSION}
 TOLERANCE_FACTOR["hindmarsh_rose"] = 8.0
+# Lorenz-84 sums four terms of up to two operations. Thomas has a sine, and the
+# sines of XLA and NumPy can each be wrong by a few units in the last place.
+TOLERANCE_FACTOR["lorenz84"] = TOLERANCE_FACTOR["thomas"] = 8.0
 
 
 def reference_field(name: str, state: np.ndarray, p: dict) -> tuple:
@@ -396,6 +447,22 @@ def reference_field(name: str, state: np.ndarray, p: dict) -> tuple:
             [-x * z, b * x, -y],
             [x * y, -c * z],
             [-x * z, d * w],
+        ]
+    elif name == "lorenz84":
+        x, y, z = s
+        a, b = p["a"], p["b"]
+        terms = [
+            [-(y**2), -(z**2), -a * x, a * p["F"]],
+            [x * y, -b * x * z, -y, p["G"]],
+            [b * x * y, x * z, -z],
+        ]
+    elif name == "thomas":
+        x, y, z = s
+        b = p["b"]
+        terms = [
+            [np.sin(y), -b * x],
+            [np.sin(z), -b * y],
+            [np.sin(x), -b * z],
         ]
     else:
         # Relay of Dysts ``Lorenz96.rhs`` (same note), lines 4 to 7, written out
@@ -510,6 +577,28 @@ def analytic_jacobian(name: str, state: tuple, p: dict) -> tuple:
             [abs(y), abs(x), abs(c), 0.0],
             [abs(z), 0.0, abs(x), abs(d)],
         ]
+    elif name == "lorenz84":
+        x, y, z = state
+        a, b = p["a"], p["b"]
+        jac = [
+            [-a, -2 * y, -2 * z],
+            [y - b * z, x - 1.0, -b * x],
+            [b * y + z, b * x, x - 1.0],
+        ]
+        scale = [
+            [a, 2 * abs(y), 2 * abs(z)],
+            [abs(y) + b * abs(z), abs(x) + 1.0, b * abs(x)],
+            [b * abs(y) + abs(z), b * abs(x), abs(x) + 1.0],
+        ]
+    elif name == "thomas":
+        x, y, z = state
+        b = p["b"]
+        jac = [
+            [-b, np.cos(y), 0.0],
+            [0.0, -b, np.cos(z)],
+            [np.cos(x), 0.0, -b],
+        ]
+        scale = np.abs(jac)
     else:
         # X_k' = (X_{k+1} - X_{k-2}) X_{k-1} - X_k + F, indices mod 4:
         # d/dX_{k+1} = X_{k-1}; d/dX_{k-2} = -X_{k-1}; d/dX_{k-1} =
@@ -654,6 +743,10 @@ COARSE_SUBSTEPS = {
     "hindmarsh_rose": 160,
     "hyper_jha": 320,
     "lorenz96_4": 80,
+    # The same scan (n = 10 ... 2560). Lorenz-84: 320 gave 3.78, and 640
+    # gives 3.90 to 4.03. Thomas: 80 is the first count with e1 below 1e-3.
+    "lorenz84": 640,
+    "thomas": 80,
 }
 
 
