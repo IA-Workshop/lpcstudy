@@ -77,7 +77,7 @@ from .handling import (
     check_record,
 )
 from .pipeline import Study
-from .records import Cell, FittedRules, SplitData
+from .records import Cell, FittedRules, RuleScores, SplitData
 from .rules import fit_rules
 from .scoring import rule_weights, score_rules
 from .provenance import array_digest
@@ -157,153 +157,38 @@ def convergence_check(study: Study, cell: Cell) -> dict:
         ``H_ref`` count there.
     """
     cfg = study.config
-    ctx = cell.ctx
-    n = min(cfg.convergence_states, cfg.n_test)
-    noise = study.unit_noise(
-        ctx, "test", "convergence", max(cfg.convergence_draws), ctx.embed_dim
-    )[:n]
-    library = AnalogLibrary.build(
-        ctx, cell.noise, cell.library_size, cfg.horizon_max
-    )
-    horizons = np.array([cfg.reference_horizon])
-    cp, plp = [], []
-    lm_parts: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
-    handled = dict.fromkeys(DRAW_COUNTERS, 0)
-    clipped = dict.fromkeys(ENTRY_COUNTERS, 0)
-    for start in range(0, n, 5):
-        rows = np.arange(start, min(n, start + 5))
-        batch = forecast_draws(
-            cell.setup,
-            library,
-            "test",
-            rows,
-            noise[rows],
-            horizons,
-            cfg.reference_horizon,
-        )
-        cp.append(batch.cp_err[:, :, 0])
-        plp.append(batch.plp_err[:, :, 0])
-        lm_parts.append((batch.lm_residual, batch.lm_accepted, batch.lm_late))
-        for name in DRAW_COUNTERS:
-            handled[name] += int(batch.handled[:, DRAW_COLUMN[name]].sum())
-        for name in ENTRY_COUNTERS:
-            clipped[name] += batch.clip_entries[name]
-    cp, plp = np.concatenate(cp), np.concatenate(plp)
-    extra = (
-        None
-        if study.dump is None
-        else _v4_extra_forecasts(cell, library, noise, n, cp, plp, cfg)
-    )
-    if extra is not None and extra["clip_entries"].any():
-        # The dump counts these clips, and the log shows them. The second
-        # call covers three horizons (H_ref, 2 and 4 LT), so its totals and
-        # the denominator cover all three. The production handling also
-        # counts an H_ref clip.
-        LOG.warning(
-            "%s V4 dump forecasts (H_ref, 2 and 4 LT): clipped entries %s of "
-            "%d; counted in states/%s.npz only, not in handling",
-            cell.system,
-            dict(zip(ENTRY_COUNTERS, extra["clip_entries"].tolist())),
-            cp.size * len(extra["horizons"]),
-            cell.system,
-        )
-    if extra is not None and extra["href_diff"]:
-        # Then the 2 and 4 LT columns of the dump are not reliable.
-        LOG.warning(
-            "%s V4 dump: the H_ref errors of the second forecast differ from "
-            "production in %d of %d entries (bit patterns; a NaN counts as "
-            "different); the 2 and 4 LT arrays come from that second forecast",
-            cell.system,
-            extra["href_diff"],
-            cp.size * 2,
-        )
-    study.record_cell(
-        cell.system,
-        cell.label,
-        "V4-convergence",
-        check_record(
-            handled,
-            clipped,
-            n,
-            noise.shape[1],
-            1,
-            cell.noise,
-            ctx.embed_dim - ctx.spec.dim,
-            tuple(
-                np.concatenate([part[i].ravel() for part in lm_parts])
-                for i in range(3)
-            ),
-        ),
-    )
-
-    def weight(c: np.ndarray, p: np.ndarray) -> np.ndarray:
-        """Return the best weight w* over the last axis (Theorem P1)."""
-        # The clip to [0, 1] defines the admissible weight (Theorem P1), and
-        # 1e-300 is the curvature floor of oracle_weight. This function
-        # counts neither, by design. The errors come from forecast_draws,
-        # and the V4-convergence block counts their clips.
-        num = np.mean(p * (p - c), axis=-1)
-        den = np.mean((c - p) ** 2, axis=-1)
-        return np.clip(num / np.maximum(den, 1e-300), 0, 1)
-
+    cp, plp, extra = _v4_forecasts(study, cell)
+    # The production errors, then those at 2 and 4 LT for the dump only.
+    curves = [(cp, plp)]
+    if extra is not None:
+        curves += list(zip(extra["cp"], extra["plp"]))
+    references = [_v4_weight(c, p) for c, p in curves]
     # One random stream for the whole loop over M.
     rng = make_rng(cfg.seed, cell.system, "V4-convergence")
-    reference = weight(cp, plp)
-    out = {}
-    v4: dict[str, list] = {"w_hat": [], "half_width": [], "signed_dev": []}
+    out: dict = {}
+    dumped: dict[str, list] = {"w_hat": [], "half_width": [], "signed_dev": []}
     for m_draws in cfg.convergence_draws:
-        base = weight(cp[:, :m_draws], plp[:, :m_draws])
         resamples = rng.integers(0, m_draws, (200, m_draws))
-        boots = np.stack([weight(cp[:, idx], plp[:, idx]) for idx in resamples])
-        half = 0.5 * (
-            np.percentile(boots, 97.5, axis=0)
-            - np.percentile(boots, 2.5, axis=0)
-        )
+        weights = [
+            _v4_weight(c[:, :m_draws], p[:, :m_draws]) for c, p in curves
+        ]
+        halves = [_v4_half_width(c, p, resamples) for c, p in curves]
+        deviations = [w - ref for w, ref in zip(weights, references)]
         out[str(m_draws)] = {
-            "median_half_width": float(np.median(half)),
-            "mean_abs_dev_from_max": float(np.mean(np.abs(base - reference))),
+            "median_half_width": float(np.median(halves[0])),
+            "mean_abs_dev_from_max": float(np.mean(np.abs(deviations[0]))),
         }
-        if study.dump is not None and extra is not None:
-            # Copies for the dump, and the same values at 2 and 4 LT from the
-            # second forecast. They use the production resample indices, so
-            # there is no new random draw.
-            later = []
-            for j in range(extra["cp"].shape[0]):
-                c, p = extra["cp"][j], extra["plp"][j]
-                later_base = weight(c[:, :m_draws], p[:, :m_draws])
-                later_boots = np.stack(
-                    [weight(c[:, idx], p[:, idx]) for idx in resamples]
-                )
-                later_half = 0.5 * (
-                    np.percentile(later_boots, 97.5, axis=0)
-                    - np.percentile(later_boots, 2.5, axis=0)
-                )
-                later.append(
-                    (later_base, later_half, later_base - weight(c, p))
-                )
-            v4["w_hat"].append(np.column_stack([base, *[t[0] for t in later]]))
-            v4["half_width"].append(
-                np.column_stack([half, *[t[1] for t in later]])
-            )
-            v4["signed_dev"].append(
-                np.column_stack([base - reference, *[t[2] for t in later]])
-            )
-    if study.dump is not None and extra is not None:
+        dumped["w_hat"].append(np.column_stack(weights))
+        dumped["half_width"].append(np.column_stack(halves))
+        dumped["signed_dev"].append(np.column_stack(deviations))
+    if extra is not None:
         study.dump.record_v4(
             cell.system,
             {
                 "M": np.array(cfg.convergence_draws),
                 "horizons": extra["horizons"],
-                **{k: np.stack(v) for k, v in v4.items()},
-                "w_ref": np.column_stack(
-                    [
-                        reference,
-                        *[
-                            weight(extra["cp"][j], extra["plp"][j])
-                            for j in range(extra["cp"].shape[0])
-                        ],
-                    ]
-                ),
+                **{k: np.stack(v) for k, v in dumped.items()},
+                "w_ref": np.column_stack(references),
                 "extra_href_equal": extra["href_equal"],
                 "extra_href_diff": extra["href_diff"],
                 "extra_handled": extra["handled"],
@@ -315,6 +200,129 @@ def convergence_check(study: Study, cell: Cell) -> dict:
     out["used_M"] = cfg.n_oracle_draws
     out["pass"] = bool(used is not None and used["median_half_width"] <= 0.05)
     return out
+
+
+def _v4_weight(cp: np.ndarray, plp: np.ndarray) -> np.ndarray:
+    """Return the best weight per state from per-draw errors ``(n, M)``.
+
+    The clip to [0, 1] is the definition of the admissible weight (P1), and
+    1e-300 is the floor of ``oracle_weight``. Neither is counted here
+    (DEF-0001, J). The errors come from ``forecast_draws``, whose clips are
+    counted in the V4-convergence block.
+    """
+    num = np.mean(plp * (plp - cp), axis=-1)
+    den = np.mean((cp - plp) ** 2, axis=-1)
+    return np.clip(num / np.maximum(den, 1e-300), 0, 1)
+
+
+def _v4_half_width(
+    cp: np.ndarray, plp: np.ndarray, resamples: np.ndarray
+) -> np.ndarray:
+    """Return the half-width of the 95% bootstrap interval per state."""
+    boots = np.stack([_v4_weight(cp[:, idx], plp[:, idx]) for idx in resamples])
+    return 0.5 * (
+        np.percentile(boots, 97.5, axis=0) - np.percentile(boots, 2.5, axis=0)
+    )
+
+
+def _v4_forecasts(
+    study: Study, cell: Cell
+) -> tuple[np.ndarray, np.ndarray, dict | None]:
+    """Forecast the V4 draws at ``H_ref`` and record their handling counts.
+
+    Returns
+    -------
+    tuple
+        The CP and PLP errors ``(n, M)``, and the second forecast at ``H_ref``,
+        2 and 4 Lyapunov times that only the state dump uses (None without a
+        dump).
+    """
+    cfg, ctx = study.config, cell.ctx
+    n = min(cfg.convergence_states, cfg.n_test)
+    noise = study.unit_noise(
+        ctx, "test", "convergence", max(cfg.convergence_draws), ctx.embed_dim
+    )[:n]
+    library = AnalogLibrary.build(
+        ctx, cell.noise, cell.library_size, cfg.horizon_max
+    )
+    horizons = np.array([cfg.reference_horizon])
+    batches = []
+    for start in range(0, n, 5):
+        rows = np.arange(start, min(n, start + 5))
+        batches.append(
+            forecast_draws(
+                cell.setup,
+                library,
+                "test",
+                rows,
+                noise[rows],
+                horizons,
+                cfg.reference_horizon,
+            )
+        )
+    cp = np.concatenate([b.cp_err[:, :, 0] for b in batches])
+    plp = np.concatenate([b.plp_err[:, :, 0] for b in batches])
+    extra = None
+    if study.dump is not None:
+        extra = _v4_extra_forecasts(cell, library, noise, n, cp, plp, cfg)
+        _log_extra_forecasts(cell.system, extra, cp.size)
+    study.record_cell(
+        cell.system,
+        cell.label,
+        "V4-convergence",
+        check_record(
+            {
+                name: sum(
+                    int(b.handled[:, DRAW_COLUMN[name]].sum()) for b in batches
+                )
+                for name in DRAW_COUNTERS
+            },
+            {
+                name: sum(b.clip_entries[name] for b in batches)
+                for name in ENTRY_COUNTERS
+            },
+            n,
+            noise.shape[1],
+            1,
+            cell.noise,
+            ctx.embed_dim - ctx.spec.dim,
+            tuple(
+                np.concatenate([getattr(b, name).ravel() for b in batches])
+                for name in ("lm_residual", "lm_accepted", "lm_late")
+            ),
+        ),
+    )
+    return cp, plp, extra
+
+
+def _log_extra_forecasts(system: str, extra: dict, n_entries: int) -> None:
+    """Warn if the dump's second V4 forecast was clipped or differs.
+
+    ``n_entries`` is the number of errors per forecaster and horizon.
+    """
+    if extra["clip_entries"].any():
+        # The dump counts these clips, and the log shows them. The second call
+        # covers three horizons (H_ref, 2 and 4 LT), so its totals and the
+        # denominator cover all three. The production handling also counts an
+        # H_ref clip.
+        LOG.warning(
+            "%s V4 dump forecasts (H_ref, 2 and 4 LT): clipped entries %s of "
+            "%d; counted in states/%s.npz only, not in handling",
+            system,
+            dict(zip(ENTRY_COUNTERS, extra["clip_entries"].tolist())),
+            n_entries * len(extra["horizons"]),
+            system,
+        )
+    if extra["href_diff"]:
+        # Then the 2 and 4 LT columns of the dump are not reliable.
+        LOG.warning(
+            "%s V4 dump: the H_ref errors of the second forecast differ from "
+            "production in %d of %d entries (bit patterns; a NaN counts as "
+            "different); the 2 and 4 LT arrays come from that second forecast",
+            system,
+            extra["href_diff"],
+            n_entries * 2,
+        )
 
 
 def _v4_extra_forecasts(
@@ -993,36 +1001,10 @@ def run_system(study: Study, system: str) -> dict:
     t0 = time.time()
     ctx = study.context(system)
     res: dict = {"context": context_record(ctx)}
-
-    # Core cell and validation gate.
     core = study.run_cell(
         system, cfg.core_noise, cfg.core_library, core=True, with_evals=True
     )
-    library = AnalogLibrary.build(
-        ctx, cfg.core_noise, cfg.core_library, cfg.horizon_max
-    )
-    vt = study.unit_noise(ctx, "test", "eval", 1, ctx.embed_dim)
-    vv = study.unit_noise(ctx, "test", "verify", 1, cfg.horizon_max)
-    res["validation"] = {
-        **check_jacobians(ctx),
-        **check_cramer_rao(ctx),
-        **check_kaplan_meier(),
-        **check_integrator(ctx),
-        **_cp_horizon_check(study, core, library, vt, vv),
-        "convergence": convergence_check(study, core),
-        "estimators": {
-            k: v for k, v in study.estimator_log.items() if system in k
-        },
-    }
-    LOG.info(
-        "%s validation (V1-V6; the gate is set after V7): %s",
-        system,
-        res["validation"],
-    )
-    # Verification, not validation: it is reported only and is not in the
-    # gate.
-    res["verification"] = {"P2c": p2c_verification(study, core, library)}
-
+    res.update(_mechanism_checks(study, core))
     rules = fit_rules([core], cfg)
     study.record_rules(system, core, rules)
     weights, scores = _evaluate(core, rules, cfg)
@@ -1030,47 +1012,126 @@ def run_system(study: Study, system: str) -> dict:
     res["scores"] = summarize_scores(scores, core.horizons, cfg)
     res["km_curves"] = km_curves(scores, cfg.horizon_max)
     res["weight_profile"] = weight_profiles(core, cfg)
+    noise_cells, library_cells = _sweep_cells(study, core)
+    res["V7"] = v7_noise_scaling(noise_cells, cfg)
+    res["V7"]["invariant_mean_replacements"] = v7_replacements(noise_cells)
+    _set_gate(system, res)
+    res.update(
+        _hypothesis_results(
+            study, core, rules, scores, noise_cells, library_cells
+        )
+    )
+    check_keys(res)
+    # How far each verdict would move if the clip level doubled. It is
+    # reported next to the verdicts, changes none of them and draws no random
+    # number.
+    res["clip_sensitivity"] = clip_sensitivity.clip_sensitivity_block(
+        core, rules, weights, scores, noise_cells, library_cells, res, cfg
+    )
+    clip_sensitivity.log_flags(system, res["clip_sensitivity"])
+    res["handling"] = study.system_handling(system, collect_result_counts(res))
+    log_handling(system, res["handling"])
+    if study.dump is not None:
+        _write_dump(
+            study, core, rules, weights, scores, noise_cells, library_cells
+        )
+    res["seconds"] = time.time() - t0
+    study.core_cells[system] = core
+    study.fitted[system] = rules
+    LOG.info("%s finished in %.0fs", system, res["seconds"])
+    return res
 
-    # Sweeps, with common random numbers: each level uses the same noise
-    # draws, so a difference comes from the changed setting, not from chance.
-    core_sub = _sweep_subset(core, cfg)
-    noise_cells = {cfg.core_noise: core_sub}
+
+def _mechanism_checks(study: Study, core: Cell) -> dict[str, dict]:
+    """Return the validation checks V1-V6 and the P2(c) verification."""
+    cfg, ctx, system = study.config, core.ctx, core.system
+    library = AnalogLibrary.build(
+        ctx, cfg.core_noise, cfg.core_library, cfg.horizon_max
+    )
+    eval_noise = study.unit_noise(ctx, "test", "eval", 1, ctx.embed_dim)
+    verify_noise = study.unit_noise(ctx, "test", "verify", 1, cfg.horizon_max)
+    checks = {
+        **check_jacobians(ctx),
+        **check_cramer_rao(ctx),
+        **check_kaplan_meier(),
+        **check_integrator(ctx),
+        **_cp_horizon_check(study, core, library, eval_noise, verify_noise),
+        "convergence": convergence_check(study, core),
+        "estimators": {
+            k: v for k, v in study.estimator_log.items() if system in k
+        },
+    }
+    LOG.info(
+        "%s validation (V1-V6; the gate is set after V7): %s", system, checks
+    )
+    # Verification, not validation: it is reported only and is not in the gate.
+    return {
+        "validation": checks,
+        "verification": {"P2c": p2c_verification(study, core, library)},
+    }
+
+
+def _sweep_cells(
+    study: Study, core: Cell
+) -> tuple[dict[float, Cell], dict[tuple[float, int], Cell]]:
+    """Return the noise sweep and the library sweep.
+
+    The levels share random numbers: the same noise draws are reused at every
+    level, so that differences come from the knob, not luck. A cell that both
+    sweeps contain is computed once.
+    """
+    cfg = study.config
+
+    def sweep_cell(rho: float, size: int) -> Cell:
+        """Run one cell of the sweeps, with no evaluation draws."""
+        return study.run_cell(
+            core.system, rho, size, core=False, with_evals=False
+        )
+
+    noise_cells = {cfg.core_noise: _sweep_subset(core, cfg)}
     for rho in cfg.noise_levels:
         if rho != cfg.core_noise:
-            noise_cells[rho] = study.run_cell(
-                system, rho, cfg.core_library, core=False, with_evals=False
-            )
+            noise_cells[rho] = sweep_cell(rho, cfg.core_library)
     library_cells = {}
     for rho in cfg.library_sweep_noises:
         for size in cfg.library_sizes:
-            if rho == cfg.core_noise and size == cfg.core_library:
-                library_cells[(rho, size)] = core_sub
-                continue
-            if size == cfg.core_library and rho in noise_cells:
-                library_cells[(rho, size)] = noise_cells[rho]
-                continue
-            library_cells[(rho, size)] = study.run_cell(
-                system, rho, size, core=False, with_evals=False
+            shared = size == cfg.core_library and rho in noise_cells
+            library_cells[(rho, size)] = (
+                noise_cells[rho] if shared else sweep_cell(rho, size)
             )
+    return noise_cells, library_cells
 
-    # Hypotheses.
-    res["V7"] = v7_noise_scaling(noise_cells, cfg)
-    res["V7"]["invariant_mean_replacements"] = v7_replacements(noise_cells)
-    # V7 needs E1.
-    res["validation"]["gate"] = gate_status(res["validation"], res["V7"])
-    if not res["validation"]["gate"]["gate_pass"]:
+
+def _set_gate(system: str, res: dict) -> None:
+    """Set the validation gate in ``res`` in place (V7 needs E1)."""
+    gate = gate_status(res["validation"], res["V7"])
+    res["validation"]["gate"] = gate
+    if not gate["gate_pass"]:
         LOG.warning(
             "%s: VALIDATION GATE FAILED %s; results are flagged as provisional",
             system,
-            res["validation"]["gate"],
+            gate,
         )
-    LOG.info("%s validation gate: %s", system, res["validation"]["gate"])
+    LOG.info("%s validation gate: %s", system, gate)
+
+
+def _hypothesis_results(
+    study: Study,
+    core: Cell,
+    rules: FittedRules,
+    scores: dict[str, RuleScores],
+    noise_cells: dict[float, Cell],
+    library_cells: dict[tuple[float, int], Cell],
+) -> dict[str, dict]:
+    """Return every hypothesis result and the reported estimates."""
+    cfg, system = study.config, core.system
+    res: dict[str, dict] = {}
     h1a_capture: dict | None = None if study.dump is None else {}
     res["H1a"] = h1a_library_scaling(library_cells, cfg, capture=h1a_capture)
     res["H1b"] = h1b_seed_amplifier(core, cfg)
     h1c_capture: dict | None = None if study.dump is None else {}
     res["H1c"] = h1c_horizon_law(core, cfg, capture=h1c_capture)
-    if study.dump is not None:  # Copies, for the dump only.
+    if study.dump is not None:  # Copies, for the dump only (WU-0003.7c).
         study.dump.record_extra(
             system,
             {
@@ -1090,9 +1151,9 @@ def run_system(study: Study, system: str) -> dict:
     res["gain_bound"] = gain_horizon_bound(core, cfg)
     res.update(h3_regimes(core, rules, scores, cfg))
     res["oracle_recovery"] = oracle_recovery(scores, cfg)
-    # WU-0039b: the ablation estimate rows (no verdict). They read the fitted
-    # rules and the test scores and draw only from their own bootstrap labels
-    # (and fresh Q-N generators), so no result above changes.
+    # The ablation estimate rows, with no verdict. They read the fitted rules
+    # and the test scores. They draw only from their own bootstrap labels and
+    # from new Q-N generators, so no result above changes.
     res["ablation"] = ablation_block(core, rules, scores, cfg)
     LOG.info(
         "%s ablation rows in %.1fs",
@@ -1103,43 +1164,41 @@ def run_system(study: Study, system: str) -> dict:
             if isinstance(part, dict) and "seconds" in part
         ),
     )
-    check_keys(res)
-    # How far each verdict would move if the clip level doubled. It is
-    # reported next to the verdicts, changes none of them and draws no random
-    # number.
-    res["clip_sensitivity"] = clip_sensitivity.clip_sensitivity_block(
-        core, rules, weights, scores, noise_cells, library_cells, res, cfg
-    )
-    clip_sensitivity.log_flags(system, res["clip_sensitivity"])
-    res["handling"] = study.system_handling(system, collect_result_counts(res))
-    log_handling(system, res["handling"])
-    if study.dump is not None:
-        # The dump is optional and only reads the results. Nothing below
-        # reads the dump.
-        arrays = study.dump.collect(
-            system,
-            core,
-            rules,
-            weights,
-            scores,
-            noise_cells,
-            library_cells,
-            cfg,
-        )
-        path = study.out_dir / "states" / f"{system}.npz"
-        size = StateDump.write(path, arrays)
-        LOG.info(
-            "%s state dump: %d arrays, %d bytes, %s",
-            system,
-            len(arrays),
-            size,
-            path,
-        )
-    res["seconds"] = time.time() - t0
-    study.core_cells[system] = core
-    study.fitted[system] = rules
-    LOG.info("%s finished in %.0fs", system, res["seconds"])
     return res
+
+
+def _write_dump(
+    study: Study,
+    core: Cell,
+    rules: FittedRules,
+    weights: dict[str, np.ndarray],
+    scores: dict[str, RuleScores],
+    noise_cells: dict[float, Cell],
+    library_cells: dict[tuple[float, int], Cell],
+) -> None:
+    """Write the state dump of one system (opt-in, WU-0003.7b).
+
+    Nothing in the run reads the file.
+    """
+    arrays = study.dump.collect(
+        core.system,
+        core,
+        rules,
+        weights,
+        scores,
+        noise_cells,
+        library_cells,
+        study.config,
+    )
+    path = study.out_dir / "states" / f"{core.system}.npz"
+    size = StateDump.write(path, arrays)
+    LOG.info(
+        "%s state dump: %d arrays, %d bytes, %s",
+        core.system,
+        len(arrays),
+        size,
+        path,
+    )
 
 
 def _variant_summary(

@@ -135,79 +135,25 @@ def h3a_logrank(
     ``mean_iqr_lyapunov``, None if no regime has 2 states).
     """
     n_regimes = len(horizons_km)
-    n_states = len(first_regime)
-    counts = [int(np.sum(first_regime == k)) for k in range(n_regimes)]
+    members = [first_regime == k for k in range(n_regimes)]
+    counts = [int(np.sum(m)) for m in members]
     # The events and the censored states of each regime, reported beside the
     # p-values. Only reported: no code below uses them.
-    events_per_regime = [
-        int(np.count_nonzero(events[first_regime == k]))
-        for k in range(n_regimes)
-    ]
-    censored_per_regime = [c - e for c, e in zip(counts, events_per_regime)]
-    iqr: list[float | None] = []
-    for k in range(n_regimes):
-        members = first_regime == k
-        if members.sum() >= 2:
-            q75, q25 = np.percentile(horizon_target[members] / lt, [75, 25])
-            iqr.append(float(q75 - q25))
-        else:
-            iqr.append(None)
-    n_empty_regimes = int(sum(c == 0 for c in counts))
-    spread = [(v, c) for v, c in zip(iqr, counts) if v is not None]
-    iqr_mean = (
-        float(
-            np.average([v for v, _ in spread], weights=[c for _, c in spread])
-        )
-        if spread
-        else None
-    )
-
+    events_per_regime = [int(np.count_nonzero(events[m])) for m in members]
+    iqr, iqr_mean = _regime_spread(horizon_target / lt, members)
     order = np.argsort(np.nan_to_num(horizons_km, nan=np.inf), kind="stable")
     pairs = [(int(a), int(b)) for a, b in zip(order[:-1], order[1:])]
-    raw: list[float | None] = []
-    why: list[str] = []
-    n_degenerate_pairs = 0
-    for a, b in pairs:
-        in_a, in_b = first_regime == a, first_regime == b
-        if not (in_a.any() and in_b.any()):
-            raw.append(None)
-            why.append(f"pair ({a}, {b}): empty regime")
-        elif (
-            logrank_parts(
-                durations[in_a], events[in_a], durations[in_b], events[in_b]
-            )[1]
-            <= 0
-        ):
-            raw.append(None)
-            why.append(f"pair ({a}, {b}): zero log-rank variance")
-            n_degenerate_pairs += 1
-        else:
-            raw.append(
-                logrank_test(
-                    durations[in_a], events[in_a], durations[in_b], events[in_b]
-                )
-            )
+    tests = [_pair_logrank(durations, events, members, pair) for pair in pairs]
+    raw = [p for p, _ in tests]
+    why = [
+        f"pair ({a}, {b}): {cause}"
+        for (a, b), (_, cause) in zip(pairs, tests)
+        if cause is not None
+    ]
     adjusted = (
         holm_adjust([1.0 if p is None else p for p in raw]) if pairs else []
     )
-    decided = bool(pairs) and not why
-    if (
-        n_states < MIN_STATES
-    ):  # the minimum applies to the full sample, not to each regime
-        verdict, reason = "inconclusive", f"n_states < {MIN_STATES}"
-    elif decided and max(adjusted) < H3A_ALPHA:
-        verdict, reason = "pass", None
-    elif not pairs:
-        verdict, reason = (
-            "inconclusive",
-            "fewer than two regimes: no pair to test",
-        )
-    elif why:
-        verdict, reason = "inconclusive", "; ".join(why)
-    else:
-        verdict, reason = "inconclusive", (
-            f"largest Holm-adjusted p {max(adjusted):.3g} " f">= {H3A_ALPHA}"
-        )
+    verdict, reason = _h3a_verdict(len(first_regime), adjusted, why)
     return {
         "chosen_K": chosen_k,
         "pairs": [list(pair) for pair in pairs],
@@ -215,10 +161,12 @@ def h3a_logrank(
         "logrank_p_holm": adjusted,
         "n_per_regime": counts,
         "n_events_per_regime": events_per_regime,
-        "n_censored_per_regime": censored_per_regime,
+        "n_censored_per_regime": [
+            c - e for c, e in zip(counts, events_per_regime)
+        ],
         "n_km_not_reached": int(np.isnan(horizons_km).sum()),
-        "n_empty_regimes": n_empty_regimes,
-        "n_degenerate_pairs": n_degenerate_pairs,
+        "n_empty_regimes": counts.count(0),
+        "n_degenerate_pairs": sum(cause == ZERO_VARIANCE for _, cause in tests),
         "iqr_lt": iqr,
         "iqr_lt_mean": iqr_mean,
         "threshold": (
@@ -227,6 +175,69 @@ def h3a_logrank(
         ),
         **_decision(verdict, reason),
     }
+
+
+def _regime_spread(
+    horizons: np.ndarray, members: list[np.ndarray]
+) -> tuple[list[float | None], float | None]:
+    """Return the interquartile range per regime and its weighted mean.
+
+    ``horizons`` are in Lyapunov times. A regime below two states has no range,
+    and the weights of the mean are the regime sizes.
+    """
+    iqr: list[float | None] = []
+    for m in members:
+        if m.sum() >= 2:
+            q75, q25 = np.percentile(horizons[m], [75, 25])
+            iqr.append(float(q75 - q25))
+        else:
+            iqr.append(None)
+    spread = [(v, int(m.sum())) for v, m in zip(iqr, members) if v is not None]
+    if not spread:
+        return iqr, None
+    values, weights = zip(*spread)
+    return iqr, float(np.average(values, weights=weights))
+
+
+ZERO_VARIANCE = "zero log-rank variance"
+
+
+def _pair_logrank(
+    durations: np.ndarray,
+    events: np.ndarray,
+    members: list[np.ndarray],
+    pair: tuple[int, int],
+) -> tuple[float | None, str | None]:
+    """Return the log-rank p of two regimes, or None and why there is none."""
+    in_a, in_b = (members[k] for k in pair)
+    if not (in_a.any() and in_b.any()):
+        return None, "empty regime"
+    groups = (durations[in_a], events[in_a], durations[in_b], events[in_b])
+    if logrank_parts(*groups)[1] <= 0:
+        return None, ZERO_VARIANCE
+    return logrank_test(*groups), None
+
+
+def _h3a_verdict(
+    n_states: int, adjusted: list[float], why: list[str]
+) -> tuple[str, str | None]:
+    """Return the H3a verdict and its reason (H3a cannot fail; DEC-0008 A3).
+
+    ``adjusted`` are the Holm-adjusted p values and ``why`` names each pair
+    that was not computed.
+    """
+    # The full-sample minimum of DEC-0008 A3 (DEC-0011 O1).
+    if n_states < MIN_STATES:
+        return "inconclusive", f"n_states < {MIN_STATES}"
+    if not adjusted:
+        return "inconclusive", "fewer than two regimes: no pair to test"
+    if why:
+        return "inconclusive", "; ".join(why)
+    if max(adjusted) < H3A_ALPHA:
+        return "pass", None
+    return "inconclusive", (
+        f"largest Holm-adjusted p {max(adjusted):.3g} >= {H3A_ALPHA}"
+    )
 
 
 def _h3b_trees(
@@ -366,36 +377,13 @@ def h3b_importances(
             f"targets; got {con_profile.shape}, {w_target.shape}, "
             f"{curvature_ref.shape}, {t_target.shape}"
         )
-    flat = con_profile.reshape(-1, n_coords)
     lam = PROFILE_NAMES.index("lambda_tilde")
     others = np.array([j for j in range(n_coords) if j != lam])
 
     def importances(idx: np.ndarray) -> np.ndarray:
-        """Return the importances of the two trees fit on the states ``idx``."""
-        rows = _state_rows(idx, n_draws)
-        tree_w, tree_t = _h3b_trees(config.seed)
-        tree_w.fit(
-            flat[rows],
-            np.repeat(w_target[idx], n_draws),
-            sample_weight=np.repeat(curvature_ref[idx], n_draws),
-        )
-        tree_t.fit(flat[rows], np.repeat(t_target[idx], n_draws))
-        failed = np.full(
-            n_coords, np.nan
-        )  # a single-leaf tree has no importance (0/0)
-        return np.concatenate(
-            [
-                (
-                    tree_w.feature_importances_
-                    if tree_w.tree_.n_leaves > 1
-                    else failed
-                ),
-                (
-                    tree_t.feature_importances_
-                    if tree_t.tree_.n_leaves > 1
-                    else failed
-                ),
-            ]
+        """Return the importances of the two trees fit on ``idx``."""
+        return _tree_importances(
+            con_profile, w_target, curvature_ref, t_target, idx, config
         )
 
     point, values = bootstrap_values(
@@ -412,26 +400,36 @@ def h3b_importances(
     d_point = imp_t[lam] - imp_t[others].max()
     w_lo, w_hi, w_failed = percentile_interval(values[:, lam], 0.95)
     d_lo, d_hi, d_failed = percentile_interval(d_values, 0.95)
-    parts = {
-        "weight_lambda": criterion_verdict(
-            imp_w[lam], w_lo, w_hi, (0.0, 0.2), (True, False), n_states=n_states
-        ),
-        "D": criterion_verdict(
-            d_point, d_lo, d_hi, (0.0, np.inf), (False, True), n_states=n_states
-        ),
-    }
     degenerate_point = {
         "weight_tree": bool(np.isnan(imp_w).all()),
         "horizon_tree": bool(np.isnan(imp_t).all()),
     }
-    for name, tree in (("weight_lambda", "weight_tree"), ("D", "horizon_tree")):
-        verdict, reason = parts[name]
-        if reason == "not computable" and degenerate_point[tree]:
-            parts[name] = (
-                verdict,
-                f"not computable: degenerate full-data fit ({tree} has a "
-                "single leaf)",
-            )
+    parts = {
+        "weight_lambda": _named_degeneracy(
+            criterion_verdict(
+                imp_w[lam],
+                w_lo,
+                w_hi,
+                (0.0, 0.2),
+                (True, False),
+                n_states=n_states,
+            ),
+            "weight_tree",
+            degenerate_point,
+        ),
+        "D": _named_degeneracy(
+            criterion_verdict(
+                d_point,
+                d_lo,
+                d_hi,
+                (0.0, np.inf),
+                (False, True),
+                n_states=n_states,
+            ),
+            "horizon_tree",
+            degenerate_point,
+        ),
+    }
     stability = (
         float(np.count_nonzero(d_values > 0.0) / len(d_values))
         if len(d_values)
@@ -481,6 +479,52 @@ def h3b_importances(
     }
     out.update(_combined_decision(parts))
     return out
+
+
+def _tree_importances(
+    profile: np.ndarray,
+    w_target: np.ndarray,
+    curvature: np.ndarray,
+    t_target: np.ndarray,
+    idx: np.ndarray,
+    config: StudyConfig,
+) -> np.ndarray:
+    """Fit both H3b trees on the states ``idx`` and join their importances.
+
+    A tree with a single leaf has no importance (0/0): its entries are NaN.
+    """
+    n_draws, n_coords = profile.shape[1:]
+    x = profile.reshape(-1, n_coords)[_state_rows(idx, n_draws)]
+    tree_w, tree_t = _h3b_trees(config.seed)
+    tree_w.fit(
+        x,
+        np.repeat(w_target[idx], n_draws),
+        sample_weight=np.repeat(curvature[idx], n_draws),
+    )
+    tree_t.fit(x, np.repeat(t_target[idx], n_draws))
+    return np.concatenate(
+        [
+            (
+                tree.feature_importances_
+                if tree.tree_.n_leaves > 1
+                else np.full(n_coords, np.nan)
+            )
+            for tree in (tree_w, tree_t)
+        ]
+    )
+
+
+def _named_degeneracy(
+    decision: tuple[str, str | None], tree: str, degenerate: dict[str, bool]
+) -> tuple[str, str | None]:
+    """Name the single-leaf tree in the reason of a part it made undefined."""
+    verdict, reason = decision
+    if reason == "not computable" and degenerate[tree]:
+        reason = (
+            f"not computable: degenerate full-data fit ({tree} has a "
+            "single leaf)"
+        )
+    return verdict, reason
 
 
 def h3c_ratio(

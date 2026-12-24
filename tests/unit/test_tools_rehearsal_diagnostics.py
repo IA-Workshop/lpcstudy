@@ -71,8 +71,8 @@ import numpy as np
 import pytest
 from scipy import stats as sps
 
-from lpcstudy.h1 import _fit_seed_law
 from lpcstudy.data import make_rng
+from lpcstudy.h1 import _fit_seed_law
 
 ROOT = Path(__file__).resolve().parents[2]
 _SPEC = importlib.util.spec_from_file_location(

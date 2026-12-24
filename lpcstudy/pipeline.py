@@ -55,6 +55,7 @@ from .data import SPLITS, SystemContext, build_context, make_rng
 from .dump import StateDump
 from .ensemble import (
     AnalogLibrary,
+    EvaluationDraws,
     ForecastSetup,
     ensemble_moments,
     evaluation_draws,
@@ -571,19 +572,10 @@ class Study:
             if core
             else np.array(cfg.eval_horizons)
         )
-        split_names = SPLITS if core else ("test",)
+        rows = slice(None) if core else slice(0, cfg.n_test_sweep)
         splits: dict[str, SplitData] = {}
         oracles: dict[str, StateOracles] = {}
-        for split in split_names:
-            rows = slice(None) if core else slice(0, cfg.n_test_sweep)
-            oracle_noise = self.unit_noise(
-                ctx, split, "oracle", cfg.n_oracle_draws, ctx.embed_dim
-            )[rows]
-            keep = (
-                allocator_grid(cfg)
-                if (core and split == "construction")
-                else None
-            )
+        for split in SPLITS if core else ("test",):
             halves = (
                 {}
                 if (
@@ -597,9 +589,15 @@ class Study:
                 setup,
                 library,
                 split,
-                oracle_noise,
+                self.unit_noise(
+                    ctx, split, "oracle", cfg.n_oracle_draws, ctx.embed_dim
+                )[rows],
                 horizons,
-                keep_horizons=keep,
+                keep_horizons=(
+                    allocator_grid(cfg)
+                    if (core and split == "construction")
+                    else None
+                ),
                 keep_draws=cfg.allocator_draws,
                 reference_horizon=cfg.reference_horizon,
                 half_out=halves,
@@ -609,38 +607,11 @@ class Study:
                 self.dump.record_halves(
                     system, noise, library_size, core, horizons, halves
                 )
-            evals = None
-            if with_evals:
-                eval_noise = self.unit_noise(
-                    ctx, split, "eval", cfg.n_eval_draws, ctx.embed_dim
-                )[rows]
-                verify = self.unit_noise(
-                    ctx, split, "verify", cfg.n_eval_draws, cfg.horizon_max
-                )[rows]
-                synth = self.unit_noise(
-                    ctx,
-                    split,
-                    "noise-sensitivity",
-                    cfg.n_eval_draws * cfg.noise_sensitivity_draws,
-                    ctx.embed_dim,
-                )[rows]
-                synth = synth.reshape(
-                    synth.shape[0],
-                    cfg.n_eval_draws,
-                    cfg.noise_sensitivity_draws,
-                    ctx.embed_dim,
-                )
-                evals = evaluation_draws(
-                    setup,
-                    library,
-                    split,
-                    eval_noise,
-                    verify,
-                    horizons,
-                    cfg.steps_per_lyapunov,
-                    synth,
-                    reference_horizon=cfg.reference_horizon,
-                )
+            evals = (
+                self._evaluation_draws(setup, library, split, rows, horizons)
+                if with_evals
+                else None
+            )
             splits[split] = SplitData(moments=moments, evals=evals)
             full_oracles = self.state_oracles(ctx, split)
             oracles[split] = (
@@ -678,4 +649,36 @@ class Study:
             splits=splits,
             oracles=oracles,
             horizons=horizons,
+        )
+
+    def _evaluation_draws(
+        self,
+        setup: ForecastSetup,
+        library: AnalogLibrary,
+        split: str,
+        rows: slice,
+        horizons: np.ndarray,
+    ) -> EvaluationDraws:
+        """Forecast the evaluation draws of the states ``rows`` of a split.
+
+        They use their own noise streams for the query, the verification and
+        the noise-sensitivity draws.
+        """
+        cfg, ctx = self.config, setup.ctx
+        n_draws, n_synth = cfg.n_eval_draws, cfg.noise_sensitivity_draws
+        synth = self.unit_noise(
+            ctx, split, "noise-sensitivity", n_draws * n_synth, ctx.embed_dim
+        )[rows]
+        return evaluation_draws(
+            setup,
+            library,
+            split,
+            self.unit_noise(ctx, split, "eval", n_draws, ctx.embed_dim)[rows],
+            self.unit_noise(ctx, split, "verify", n_draws, cfg.horizon_max)[
+                rows
+            ],
+            horizons,
+            cfg.steps_per_lyapunov,
+            synth.reshape(len(synth), n_draws, n_synth, ctx.embed_dim),
+            reference_horizon=cfg.reference_horizon,
         )

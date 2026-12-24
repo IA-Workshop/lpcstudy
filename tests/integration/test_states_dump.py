@@ -158,9 +158,9 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
     MSE agrees to the rounding bound ``gamma_nE`` of the module docstring. The
     others agree bitwise.
     """
-    from lpcstudy.qn import delta_r2
     from lpcstudy.config import SMOKE
     from lpcstudy.handling import lm_block
+    from lpcstudy.qn import delta_r2
     from lpcstudy.statistics import ols_slope
 
     a, res = runs["arrays"], runs["results"]["on"]["systems"][SYSTEM]
@@ -215,8 +215,8 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
     # schema /2: H1c from the dumped per-state ratios, H1a from the dumped seed
     # errors
     # (dump-fidelity check: the reference is the production statistic itself)
-    from lpcstudy.h1 import _median_fit_stats, h1c_ratio_block
     from lpcstudy.data import make_rng
+    from lpcstudy.h1 import _median_fit_stats, h1c_ratio_block
     from lpcstudy.statistics import bootstrap_values
 
     assert str(a["meta/schema"]) == "lpcstudy.states/3"

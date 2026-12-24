@@ -310,27 +310,9 @@ def h1a_library_scaling(
     """
     noises = sorted({k[0] for k in library_cells})
     sizes = np.array(sorted({k[1] for k in library_cells}), dtype=float)
-    first = library_cells[(noises[0], int(sizes[0]))]
-    local_dim = first.oracles["test"].local_dim
-    for key, cell in library_cells.items():
-        if not np.array_equal(
-            cell.oracles["test"].local_dim, local_dim, equal_nan=True
-        ):
-            raise ValueError(
-                f"cell {key} has a different local_dim: the library cells "
-                f"must share the test-sweep states"
-            )
+    local_dim = _shared_dimension(library_cells)
     inverse_all = inverse_dimension(local_dim)
-    seed_sq = {
-        rho: np.column_stack(
-            [
-                library_cells[(rho, int(n))].splits["test"].moments.analog_seed
-                ** 2
-                for n in sizes
-            ]
-        )
-        for rho in noises
-    }
+    seed_sq = _seed_errors(library_cells, noises, sizes, len(local_dim))
     if capture is not None:
         capture.update(
             {
@@ -342,91 +324,138 @@ def h1a_library_scaling(
             }
         )
     finite = np.isfinite(inverse_all)
-    for rho, sq in seed_sq.items():
-        if sq.shape[0] != len(local_dim):
-            raise ValueError(
-                f"rho={rho:g}: {sq.shape[0]} seed errors for {len(local_dim)} "
-                f"local dimensions"
-            )
+    for sq in seed_sq.values():
         finite &= np.all(np.isfinite(sq), axis=1)
-    keep = np.flatnonzero(
-        finite
-    )  # time order kept; one state set for every rho
-    n_states = len(keep)
+    keep = np.flatnonzero(finite)  # time order; one state set for every rho
     inverse = inverse_all[keep]
-    out: dict = {
+    system = next(iter(library_cells.values())).system
+    parts = {
+        f"{rho:g}": _scaling_part(
+            sq[keep],
+            inverse,
+            sizes,
+            config,
+            make_rng(config.seed, system, "bootstrap", "H1a", f"{rho:g}"),
+        )
+        for rho, sq in seed_sq.items()
+    }
+    verdict = combine_verdicts(v["verdict"] for v in parts.values())
+    return {
         "inverse_dim_reference": (
-            float(inverse.mean()) if n_states else float("nan")
+            float(inverse.mean()) if len(keep) else float("nan")
         ),
         "reference_estimator": (
             "mean over states of S/(k-1), S = sum_j ln(T_k/T_j), k = 20 "
             "(Levina-Bickel with the k-1 normalization; exactly unbiased for "
             "1/d under the Poisson law)"
         ),
-        "n_states": int(n_states),
-        "n_excluded_nonfinite": int(len(local_dim) - n_states),
+        "n_states": int(len(keep)),
+        "n_excluded_nonfinite": int(len(local_dim) - len(keep)),
         "band": list(H1A_BAND),
         "level": H1_LEVEL,
-        "by_noise": {},
+        "by_noise": parts,
+        "verdict": verdict,
+        "reason": (
+            "; ".join(
+                f"rho={k}: {v['reason']}"
+                for k, v in parts.items()
+                if v["verdict"] == "inconclusive"
+            )
+            if verdict == "inconclusive"
+            else None
+        ),
+        "pass": bool(verdict == "pass"),
     }
-    system = first.system
+
+
+def _shared_dimension(
+    library_cells: dict[tuple[float, int], Cell],
+) -> np.ndarray:
+    """Return the local dimension per state, which every cell must share."""
+    local_dim = library_cells[min(library_cells)].oracles["test"].local_dim
+    for key, cell in library_cells.items():
+        if not np.array_equal(
+            cell.oracles["test"].local_dim, local_dim, equal_nan=True
+        ):
+            raise ValueError(
+                f"cell {key} has a different local_dim: the library cells "
+                f"must share the test-sweep states"
+            )
+    return local_dim
+
+
+def _seed_errors(
+    library_cells: dict[tuple[float, int], Cell],
+    noises: list[float],
+    sizes: np.ndarray,
+    n_states: int,
+) -> dict[float, np.ndarray]:
+    """Return the squared analog seed errors ``(n, sizes)`` per noise level."""
+    seed_sq = {}
     for rho in noises:
-        sq = seed_sq[rho][keep]
-        if n_states:
-            point, values = bootstrap_values(
-                lambda idx: _median_fit_stats(sq, inverse, sizes, idx),
-                n_states,
-                config.bootstrap_resamples,
-                config.bootstrap_block,
-                make_rng(config.seed, system, "bootstrap", "H1a", f"{rho:g}"),
-            )
-            ratio_lo, ratio_hi, n_failed = percentile_interval(
-                values[:, 0], H1_LEVEL
-            )
-            inv_lo, inv_hi, _ = percentile_interval(values[:, 1], H1_LEVEL)
-            medians = np.median(sq, axis=0)
-        else:
-            point = np.array([np.nan, np.nan, np.nan, 0.0, 0.0])
-            values = np.zeros((0, 5))
-            ratio_lo = ratio_hi = inv_lo = inv_hi = float("nan")
-            n_failed, medians = 0, np.full(len(sizes), np.nan)
-        verdict, reason = criterion_verdict(
-            float(point[0]), ratio_lo, ratio_hi, H1A_BAND, n_states=n_states
+        cells = [library_cells[(rho, int(n))] for n in sizes]
+        seed_sq[rho] = np.column_stack(
+            [cell.splits["test"].moments.analog_seed**2 for cell in cells]
         )
-        out["by_noise"][f"{rho:g}"] = {
-            "fitted_inverse_dim": float(point[1]),
-            "ci_inverse_dim": [inv_lo, inv_hi],
-            "ratio": float(point[0]),
-            "ratio_ci": [ratio_lo, ratio_hi],
-            "n_failed_resamples": int(n_failed),
-            "n_exponent_at_bound": {
-                "point": int(point[3]),
-                "resamples": int(values[:, 3].sum()),
-            },
-            "n_covariance_warnings": {
-                "point": int(point[4]),
-                "resamples": int(values[:, 4].sum()),
-            },
-            "verdict": verdict,
-            "reason": reason,
-            "floor_rms": float(np.sqrt(point[2])),
-            "median_seed_by_n_lib": {
-                str(int(n)): float(np.sqrt(v)) for n, v in zip(sizes, medians)
-            },
-        }
-    parts = out["by_noise"]
-    out["verdict"] = combine_verdicts(v["verdict"] for v in parts.values())
-    out["reason"] = (
-        "; ".join(
-            f"rho={k}: {v['reason']}"
-            for k, v in parts.items()
-            if v["verdict"] == "inconclusive"
+        if len(seed_sq[rho]) != n_states:
+            raise ValueError(
+                f"rho={rho:g}: {len(seed_sq[rho])} seed errors for {n_states} "
+                f"local dimensions"
+            )
+    return seed_sq
+
+
+def _scaling_part(
+    seed_sq: np.ndarray,
+    inverse: np.ndarray,
+    sizes: np.ndarray,
+    config: StudyConfig,
+    rng: np.random.Generator,
+) -> dict:
+    """Return the H1a fit, its intervals and its verdict at one noise level."""
+    n_states = len(seed_sq)
+    if n_states:
+        point, values = bootstrap_values(
+            lambda idx: _median_fit_stats(seed_sq, inverse, sizes, idx),
+            n_states,
+            config.bootstrap_resamples,
+            config.bootstrap_block,
+            rng,
         )
-        if out["verdict"] == "inconclusive"
-        else None
+        ratio_lo, ratio_hi, n_failed = percentile_interval(
+            values[:, 0], H1_LEVEL
+        )
+        inv_lo, inv_hi, _ = percentile_interval(values[:, 1], H1_LEVEL)
+        medians = np.median(seed_sq, axis=0)
+    else:
+        point = np.array([np.nan, np.nan, np.nan, 0.0, 0.0])
+        values = np.zeros((0, 5))
+        ratio_lo = ratio_hi = inv_lo = inv_hi = float("nan")
+        n_failed, medians = 0, np.full(len(sizes), np.nan)
+    verdict, reason = criterion_verdict(
+        float(point[0]), ratio_lo, ratio_hi, H1A_BAND, n_states=n_states
     )
-    out["pass"] = bool(out["verdict"] == "pass")
-    return out
+    return {
+        "fitted_inverse_dim": float(point[1]),
+        "ci_inverse_dim": [inv_lo, inv_hi],
+        "ratio": float(point[0]),
+        "ratio_ci": [ratio_lo, ratio_hi],
+        "n_failed_resamples": int(n_failed),
+        "n_exponent_at_bound": {
+            "point": int(point[3]),
+            "resamples": int(values[:, 3].sum()),
+        },
+        "n_covariance_warnings": {
+            "point": int(point[4]),
+            "resamples": int(values[:, 4].sum()),
+        },
+        "verdict": verdict,
+        "reason": reason,
+        "floor_rms": float(np.sqrt(point[2])),
+        "median_seed_by_n_lib": {
+            str(int(n)): float(np.sqrt(v)) for n, v in zip(sizes, medians)
+        },
+    }
 
 
 def h1b_seed_amplifier(cell: Cell, config: StudyConfig) -> dict:
