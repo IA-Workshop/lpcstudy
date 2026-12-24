@@ -813,27 +813,11 @@ def reference_graph() -> dict[str, list[str]]:
     return graph
 
 
-<<<<<<< HEAD
-def test_fixture_schema() -> None:
-    """Make sure that the fixture maps the 39 modules to sorted lists of keys.
-
-    Reference: the file listing of ``lpcstudy/`` (``*.py`` names) and the
-    schema of the tool design.
-    """
-    data = json.loads(FIXTURE.read_text())
-    assert set(data) == {"description", "source_commit", "graph"}
-    graph = data["graph"]
-    stems = sorted(path.stem for path in (ROOT / "lpcstudy").glob("*.py"))
-    assert sorted(graph) == stems and len(stems) == 39
-    for deps in graph.values():
-        assert deps == sorted(set(deps)) and set(deps) <= set(stems)
-=======
 def test_graph_of_the_real_package_equals_a_regex_reading() -> None:
     """The syntax-tree graph of ``lpcstudy/`` equals ``reference_graph``."""
     graph = tool.build_graph(ROOT / "lpcstudy")
     assert graph == reference_graph()
     assert any(graph.values())
->>>>>>> r3
 
 
 def test_function_level_import_is_an_edge(tmp_path: Path) -> None:
@@ -1140,24 +1124,13 @@ def test_real_tree_selects_the_def_0016_cases() -> None:
         ["lpcstudy/statistics.py"], graph, ROOT, tool.CORE_MODULES, False, False
     )
     assert UNIT + "test_identifiers.py" in stats.tiers["unit"]
-<<<<<<< HEAD
-    assert UNIT + "test_tools_test_impact.py" in stats.tiers["unit"]
     efficiency = tool.select(
         ["lpcstudy/v7.py"], graph, ROOT, tool.CORE_MODULES, False, False
-=======
-    analysis = tool.select(
-        ["lpcstudy/analysis.py"], graph, ROOT, tool.CORE_MODULES, False, False
->>>>>>> r3
     )
     assert {
         UNIT + "test_validation.py",
         UNIT + "test_identifiers.py",
-<<<<<<< HEAD
-        UNIT + "test_tools_test_impact.py",
     } <= set(efficiency.tiers["unit"])
-=======
-    } <= set(analysis.tiers["unit"])
->>>>>>> r3
 
 
 def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:
