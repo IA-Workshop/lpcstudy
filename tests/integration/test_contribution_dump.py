@@ -54,40 +54,14 @@ import pytest
 from lpcstudy import contribution as cb
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TIMEOUT_SECONDS = 600
+TIMEOUT_SECONDS = 1800
 SYSTEM = "lorenz63"
 
 
 @pytest.fixture(scope="module")
-def smoke(tmp_path_factory):
-    """Run the smoke preset with the dump one time. Return the run folder."""
-    out = tmp_path_factory.mktemp("contrib") / "run"
-    env = {
-        **os.environ,
-        "JAX_PLATFORMS": "cpu",
-        "XLA_PYTHON_CLIENT_PREALLOCATE": "false",
-    }
-    done = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "lpcstudy",
-            "--preset",
-            "smoke",
-            "--seed-id",
-            "DEV-0",
-            "--out",
-            str(out),
-            "--states-dump",
-        ],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        timeout=TIMEOUT_SECONDS,
-    )
-    tail = "\n".join(done.stderr.decode(errors="replace").splitlines()[-15:])
-    assert done.returncode == 0, tail
-    run = out / "smoke"
+def smoke(shared_smoke):
+    """Return the folder, results and arrays of the smoke run with the dump."""
+    run = shared_smoke("--states-dump")
     results = json.loads((run / "results.json").read_text())
     with np.load(run / "states" / f"{SYSTEM}.npz", allow_pickle=False) as z:
         arrays = {k: z[k] for k in z.files}

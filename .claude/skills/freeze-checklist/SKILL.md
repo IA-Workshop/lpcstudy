@@ -9,21 +9,21 @@ Prepare the freeze checklist. The freeze itself is the owner's ledger transactio
 Open blocking defects:
 !`grep -n -A2 "Blocking:\*\* yes" docs/agent/records/defects.md || echo "none"`
 
-Queue:
-!`cat docs/agent/records/work/queue.md`
+Status:
+!`cat ROADMAP.md`
 
 Write `docs/agent/notes/<today>-freeze-checklist.md`, with each item marked done or not done and its evidence:
 
 - [ ] All blocking defects resolved (`defects.md`).
-- [ ] WU-0001 to WU-0003 and WU-0005 to WU-0008 done, or their gaps recorded as known limitations.
+- [ ] Known limitations listed.
 - [ ] Owner has reviewed the verdict and statistics code, the seed and provenance code, and new dependencies (LPC.PC.11).
-- [ ] Full test suite passes. Paste the output.
+- [ ] All four test tiers pass on the commit to freeze (`tools/run_tests.sh gate`, `slow`, `gpu`). Paste the summary lines.
 - [ ] Validation gate V1–V7 passes on all three systems in the development rehearsal.
-- [ ] Reproducibility tolerance declared (WU-0003).
-- [ ] Precision report and sample-size decision recorded (WU-0003).
+- [ ] Reproducibility tolerance declared.
+- [ ] Precision report and sample-size decision recorded.
 - [ ] Proposal and methods v3 exported to `docs/study/`, with its SHA-256 computed.
 - [ ] `requirements.txt` pins reviewed (LPC.PC.17).
-- [ ] Audit by the critical-elite-auditor with no open blockers (`/audit freeze`).
+- [ ] Independent review of the freeze package with no open blocker (`/review freeze`).
 
 Then give the owner the commands for the freeze transaction:
 

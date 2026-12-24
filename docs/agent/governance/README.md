@@ -1,5 +1,19 @@
 # Governance: LPC Study
 
+## What applies now
+
+The owner retired most of the formality on 2026-10-23 (ledger entry 42) and asked on 2026-12-24 to streamline the rest. For daily work, `DEVELOPMENT_WORKFLOW.md` is the procedure. The files below stay unchanged as the record of the rules under which CONF-1 and phase J were made.
+
+| Still applies | Retired |
+|---|---|
+| Sealed seeds belong to the owner (LPC.PC.7) | Unit files, the work queue and session start checks (LPC.PC.9, LPC.AI.1) |
+| Freeze, regeneration and promotion (LPC.PC.8, LPC.PC.13) | Independent review before each merge (LPC.PC.11) |
+| Criteria fixed before results; no test loosened to pass | Decision, incident, defect and network records during development |
+| No silent handling of special values; float64; `make_rng` | Referral statements (LPC.AI.13) |
+| The ledger chain is append-only; merges to `main` by the owner | Agent roles for planning, development and audit (LPC.AI.14) |
+
+## The files
+
 This folder is the project's governance corpus (GOV.35). The files are plain Markdown and the ledger is JSON lines; both are readable without special software.
 
 | File | What it is | Identifiers |

@@ -10,10 +10,6 @@
       "Bash(pytest *)",
       "Bash(python -m lpcstudy --preset smoke *)",
       "Bash(python3 -m lpcstudy --preset smoke *)",
-      "Bash(python tools/ledger.py verify)",
-      "Bash(python3 tools/ledger.py verify)",
-      "Bash(python tools/ledger.py status)",
-      "Bash(python3 tools/ledger.py status)",
       "Bash(ruff *)",
       "Bash(python -m pyflakes *)",
       "Bash(git status *)",
@@ -37,24 +33,12 @@
       "Bash(bash tools/run_tests.sh *)",
       "Bash(tools/run_preset.sh *)",
       "Bash(bash tools/run_preset.sh *)",
-      "Bash(python3 tools/test_impact.py *)",
-      "Bash(python tools/test_impact.py *)",
-      "Bash(python3 tools/gpu_hours.py *)",
-      "Bash(flock -n /tmp/lpcstudy-gpu.lock env JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false python -m lpcstudy --preset *)",
       "Bash(git worktree *)",
       "Bash(pgrep *)",
       "Bash(tail *)",
-      "Bash(nohup flock -n /tmp/lpcstudy-gpu.lock env JAX_PLATFORMS=cuda XLA_PYTHON_CLIENT_PREALLOCATE=false timeout 12h python -m lpcstudy --preset *)",
       "Bash(git tag -l*)",
       "Bash(python3 -m lpcstudy --report-only *)",
       "Bash(python -m lpcstudy --report-only *)",
-      "Bash(python3 tools/compare_runs.py *)",
-      "Bash(python3 tools/leafdiff.py *)",
-      "Bash(python3 tools/rehearsal_report.py *)",
-      "Bash(python3 tools/rehearsal_diagnostics.py *)",
-      "Bash(python3 tools/compare_pilot.py *)",
-      "Bash(python3 tools/findings_build.py *)",
-      "Bash(python3 -I tools/gpu_hours.py *)",
       "Bash(sha256sum *)",
       "Bash(cmp *)",
       "Edit(/ROADMAP.md)",
@@ -62,9 +46,18 @@
       "Edit(/.claude/CLAUDE.md)",
       "Edit(/.claude/rules/**)",
       "Edit(/.claude/skills/**)",
-      "Edit(/.claude/agents/**)"
+      "Edit(/.claude/agents/**)",
+      "Bash(python tools/*)",
+      "Bash(python3 tools/*)",
+      "Bash(python3 -I tools/*)",
+      "Bash(git push -u origin wu/*)",
+      "Bash(git push origin wu/*)"
     ],
     "ask": [
+      "Bash(python tools/rq5_heldout.py *)",
+      "Bash(python3 tools/rq5_heldout.py *)",
+      "Bash(python3 -I tools/rq5_heldout.py *)",
+      "Bash(python3 -I tools/ledger.py append *)",
       "Bash(pip install *)",
       "Bash(python -m pip install *)",
       "Bash(python3 -m pip install *)",
@@ -82,7 +75,15 @@
       "Edit(/promoted/**)"
     ],
     "deny": [
-      "Bash(git push *)",
+      "Bash(git push *--force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * -f*)",
+      "Bash(git push *+*)",
+      "Bash(git push *--mirror*)",
+      "Bash(git push *--all*)",
+      "Bash(git push *--delete*)",
+      "Bash(git push * main*)",
+      "Bash(git push *:*)",
       "Bash(git commit --amend *)",
       "Bash(git commit -m * --amend*)",
       "Bash(git rebase *)",
@@ -99,7 +100,8 @@
       "Bash(python3 tools/seal_confirmatory_seed.py)",
       "Bash(python -m lpcstudy * --confirmatory *)",
       "Bash(python3 -m lpcstudy * --confirmatory *)",
-      "Edit(/docs/agent/governance/ledger.jsonl)"
+      "Edit(/docs/agent/governance/ledger.jsonl)",
+      "Bash(python3 -I tools/seal_confirmatory_seed.py*)"
     ]
   },
   "env": {
@@ -115,26 +117,13 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "WebFetch|WebSearch",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/web_gate.py"
-            ],
-            "timeout": 10
-          }
-        ]
-      },
-      {
         "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
             "command": "python3",
             "args": [
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/test_gate.py"
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/run_guard.py"
             ],
             "timeout": 10
           }

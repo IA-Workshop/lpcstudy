@@ -4127,7 +4127,7 @@ def verify_title_only(original_png: Path, promoted_png: Path) -> list[str]:
     """Return problems unless two figure PNGs differ only in the title band.
 
     The function reads both files as arrays (matplotlib ``imread``). The
-    band comes from the original image (``title_band_end``). Outside the
+    band covers the title of both images (``title_band_end``). Outside the
     band, the pixel arrays must be exactly equal (tolerance zero). Inside
     the band, they must differ.
     """
@@ -4138,7 +4138,10 @@ def verify_title_only(original_png: Path, promoted_png: Path) -> list[str]:
     a, b = mpimg.imread(original_png), mpimg.imread(promoted_png)
     if a.shape != b.shape:
         return [f"{promoted_png.name}: shape {b.shape} differs from {a.shape}"]
-    band = title_band_end(a)
+    # The two titles have different letters, so the soft edge of one can end a
+    # row below the other. The band covers both titles.
+    bands = title_band_end(a), title_band_end(b)
+    band = max(bands) if all(bands) else 0
     problems = []
     if band == 0:
         problems.append(f"{original_png.name}: no title band found")
