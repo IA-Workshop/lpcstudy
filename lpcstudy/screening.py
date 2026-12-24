@@ -57,6 +57,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from .data import SystemContext, make_rng
+from .dynamics import growth_exponent
 from .embedding import delay_vectors
 from .systems import SystemSpec
 
@@ -70,7 +71,7 @@ FIT_STEPS: int = 20
 """Number of Levenberg-Marquardt iterations of the state fit."""
 
 SHARE_BAR: float = 0.05
-"""Smallest share of the variance for which alignment counts as useful.
+"""Smallest share of the variance for which a condition counts as useful.
 
 The exploratory test of 2026-12-24 fixed this value and the R^2 rule of
 ``alignment_rule`` before its runs."""
@@ -94,6 +95,9 @@ class ScreenSettings:
         Forecast horizons (steps), in increasing order.
     precision : str
         One of ``PRECISIONS``.
+    window : int
+        Steps of the fit of the growth rate (30 steps = 1 Lyapunov time). If
+        the last horizon is shorter, the fit uses the last horizon.
     """
 
     noise: float = 0.01
@@ -102,6 +106,7 @@ class ScreenSettings:
     starts: int = 3
     horizons: tuple[int, ...] = (8, 15, 30, 60)
     precision: str = "paired"
+    window: int = 30
 
     def __post_init__(self) -> None:
         """Refuse an unknown precision and an invalid size."""
@@ -514,6 +519,39 @@ def alignment_rule(cell: dict) -> bool:
     )
 
 
+def gain_rule(cell: dict) -> bool:
+    """Apply the fixed rule for the gain at the horizon.
+
+    The study describes growth by one number for each state: the mean rate
+    ``L`` over one Lyapunov time. The gain that it implies at ``H`` steps is
+    ``exp(L H)``. The gain at the horizon ``g_H`` is useful if it gives a
+    higher R^2 than ``exp(L H)`` for both forecasters, with no fitted
+    coefficient, and if its Shapley share of the variation of the log error
+    of PLP is at least ``SHARE_BAR``.
+    """
+    return bool(
+        cell["physics"]["without"] > cell["physics"]["with_rate"]
+        and cell["analog"]["without"] > cell["analog"]["with_rate"]
+        and cell["physics"]["shares"]["gain"] >= SHARE_BAR
+    )
+
+
+def curvature_rule(cell: dict) -> bool:
+    """Apply the fixed rule for the curvature.
+
+    The curvature ``c`` is the second-order part of the PLP error over the
+    first-order part. The two parts add in squares, so the predicted error
+    grows by ``sqrt(1 + c^2)``. The curvature is useful if this factor raises
+    the R^2 of PLP over the prediction with alignment, and if its Shapley
+    share is at least ``SHARE_BAR``. The rule does not use CP, because ``c``
+    is computed at the error size of PLP.
+    """
+    return bool(
+        cell["physics"]["with_curvature"] > cell["physics"]["with_alignment"]
+        and cell["physics"]["shares"]["curvature"] >= SHARE_BAR
+    )
+
+
 def screen_system(
     ctx: SystemContext, seed: int, settings: ScreenSettings, split: str = "test"
 ) -> tuple[dict, dict[str, np.ndarray]]:
@@ -583,6 +621,7 @@ def screen_system(
         "analog_error": _rms(analog - truth)[:, lead],
         "observability": rows["observability"],
         "gain": gain[:, lead],
+        "growth": growth_exponent(gain[:, 1:], min(settings.window, last)),
         "physics_directional": noise * rows["directional"][:, lead],
         "physics_directional_guess": noise * guess["directional"][:, lead],
         "mismatch": np.sqrt(np.mean(np.sum(offset**2, axis=2), axis=0)),
@@ -601,7 +640,7 @@ def screen_system(
         "fits": int(len(queries)),
         "fits_without_step": int(np.sum(np.asarray(accepted) == 0)),
         "horizons": {
-            str(h): _score(arrays, j, noise) for j, h in enumerate(lead)
+            str(h): _score(arrays, j, h, noise) for j, h in enumerate(lead)
         },
     }
     return scores, arrays
@@ -650,11 +689,14 @@ def _curvature(
     return np.sqrt(total) / (noise * rows["directional"])
 
 
-def _score(arrays: dict[str, np.ndarray], j: int, noise: float) -> dict:
-    """Score both forecasters at horizon number ``j``."""
+def _score(
+    arrays: dict[str, np.ndarray], j: int, horizon: int, noise: float
+) -> dict:
+    """Score both forecasters at horizon number ``j``, ``horizon`` steps."""
     gain = arrays["gain"][:, j]
     physics_size = noise * arrays["observability"] * gain
     analog_size = arrays["mismatch"] * gain
+    implied = np.exp(arrays["growth"] * horizon)
     parts = {
         "physics_error": arrays["physics_error"][:, j],
         "analog_error": arrays["analog_error"][:, j],
@@ -670,7 +712,12 @@ def _score(arrays: dict[str, np.ndarray], j: int, noise: float) -> dict:
         ),
         "alignment": arrays["physics_directional"][:, j] / physics_size,
         "curvature": arrays["curvature"][:, j],
+        "physics_rate": noise * arrays["observability"] * implied,
+        "analog_rate": np.hypot(arrays["mismatch"] * implied, noise),
     }
+    parts["physics_curved"] = parts["physics_directional"] * np.sqrt(
+        1.0 + parts["curvature"] ** 2
+    )
     table = np.column_stack(list(parts.values()))
     keep = (np.isfinite(table) & (table > 0)).all(axis=1)
     logs = {k: np.log(v[keep]) for k, v in parts.items()}
@@ -687,6 +734,8 @@ def _score(arrays: dict[str, np.ndarray], j: int, noise: float) -> dict:
             "with_alignment": explained_share(
                 logs["physics_directional"], physics
             ),
+            "with_rate": explained_share(logs["physics_rate"], physics),
+            "with_curvature": explained_share(logs["physics_curved"], physics),
             "with_alignment_at_estimate": explained_share(
                 logs["guess"], physics
             ),
@@ -703,7 +752,10 @@ def _score(arrays: dict[str, np.ndarray], j: int, noise: float) -> dict:
             "with_alignment": explained_share(
                 logs["analog_directional"], analog
             ),
+            "with_rate": explained_share(logs["analog_rate"], analog),
         },
     }
     cell["alignment_useful"] = alignment_rule(cell)
+    cell["gain_useful"] = gain_rule(cell)
+    cell["curvature_useful"] = curvature_rule(cell)
     return cell

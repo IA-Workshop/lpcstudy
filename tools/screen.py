@@ -218,7 +218,10 @@ def print_scores(scores: dict) -> None:
             f"  H={horizon:>3}  R^2 physics {physics['without']:.3f} -> "
             f"{physics['with_alignment']:.3f}, analog {analog['without']:.3f}"
             f" -> {analog['with_alignment']:.3f}, alignment share "
-            f"{physics['shares']['alignment']:.3f}, dropped {cell['dropped']}",
+            f"{physics['shares']['alignment']:.3f}, dropped {cell['dropped']}, "
+            f"useful: alignment {cell['alignment_useful']}, "
+            f"gain {cell['gain_useful']}, "
+            f"curvature {cell['curvature_useful']}",
             flush=True,
         )
 
