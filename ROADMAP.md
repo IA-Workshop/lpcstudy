@@ -50,5 +50,4 @@ The owner approved this plan on 2026-12-24. The goal is a repository that others
 | Phase I, the confirmatory study of the extension systems (paused) | Resume stages P3 to P6, or retire it |
 | T5c library-direction result of RQ5 | Plan a pre-registered confirmatory round on new sealed seeds, or none |
 | WU-0019, close-out of the first study | Retention of the records and a review of the governance |
-| License of the public repository | BSD 3-Clause (recommended), or another one. Without a license, others have no clear permission to use the code |
 | Sealed seeds that are already used (CONF-1, CONF-5 to CONF-9) | Publish them, so that others can make an exact repeat, or keep them private. Publishing cannot be undone |

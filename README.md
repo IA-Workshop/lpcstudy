@@ -92,6 +92,10 @@ The folders of the repository are:
 
 The code and the study documents use short names. The forecast that copies the past is *context parroting* (CP). The forecast that solves the equations is *latent-state propagation* (PLP). The weight *w* is always the weight on CP. Time is in steps. One *Lyapunov time* (LT) is 30 steps. In that time, a small error grows by a factor of about 2.7 on average.
 
+## License
+
+The [MIT License](LICENSE) applies to this repository. You may use, change and share the code if you keep the copyright notice.
+
 ## Glossary of terms
 
 The [method page](docs/method.md#glossary-of-terms) and the [results guide](docs/results_guide.md#glossary-of-terms) have longer glossaries.
