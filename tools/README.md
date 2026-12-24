@@ -8,6 +8,7 @@
 | `run_tests.sh` | Run tests: one file, one tier, or the merge gate |
 | `run_preset.sh`, `gpu_hours.py` | Start a study run; add up the weekly GPU hours |
 | `long_window.py` | Compare the long-window method (fit, misfit test, parameter correction) with the study method on development seeds; exploratory |
+| `trust_horizon.py` | State how far ahead the long-window method can trust its corrected equations, and test that on development seeds; exploratory |
 | `screen.py` | Fast exploratory screen of the predictability conditions; `--repeat` checks that runs repeat bit for bit; `--study budget` splits errors between the start state and the equations |
 | `ngrc.py` | Fit and score the NGRC benchmark with GPU rollouts; `--check` compares them with the NumPy code |
 | `leafdiff.py`, `compare_runs.py` | Compare the numbers of two runs |

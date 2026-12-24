@@ -25,6 +25,7 @@ from lpcstudy.correction import (
     library_segments,
 )
 from lpcstudy.systems import SYSTEMS
+from lpcstudy.trust import assess
 from lpcstudy.window_fit import model_orbit, take_windows
 
 NOISE = 0.01
@@ -131,3 +132,31 @@ def test_segments_and_zero_parameters(data) -> None:
         correct_parameters(
             data.ctx, SPEC.params | {"beta": 0.0}, data.segments, NOISE, orbit
         )
+
+
+@pytest.mark.parametrize("believed", [SPEC.params, WRONG])
+def test_assess_gives_a_range(data, believed) -> None:
+    """A passing verdict comes with horizons, for right and wrong beliefs.
+
+    An error of the parameters grows from zero in the forecast, so no horizon
+    is shorter than 1 step or longer than the limit. A tolerance 100 times
+    smaller must shorten each horizon.
+    """
+    found = {}
+    for tolerance in (0.2, 0.002):
+        result = assess(
+            data.ctx,
+            believed,
+            data.windows,
+            data.segments,
+            NOISE,
+            np.random.default_rng(4),
+            240,
+            tolerance,
+        )
+        assert result.verdict == (
+            ADEQUATE if believed is SPEC.params else CORRECTED
+        )
+        found[tolerance] = result.horizons
+    assert 1 <= found[0.002].trust < found[0.2].trust <= 240
+    assert 1 <= found[0.002].start < found[0.2].start < 240
