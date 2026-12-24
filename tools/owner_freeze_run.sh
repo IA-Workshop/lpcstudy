@@ -5,7 +5,6 @@
 # Usage:  tools/owner_freeze_run.sh <step>
 #   preflight   read-only checks; prints what blocks the freeze (run first, run often)
 #   tests       the freeze gate: unit, integration, slow, gpu (LPC_GATE=freeze); appends summary lines to a GATE record
-#   merge       merge develop into main with a merge commit (needs a clean main checkout)
 #   lock        write requirements.lock from the installed packages and commit it
 #   ledger      append a `ruling` entry (DEC-0028 to DEC-0033) and the freeze `classification` entry (asks for your name; you enter the other entries yourself)
 #   tag         commit pending ledger changes, hash the v3 export, create the annotated tag freeze-1
@@ -19,9 +18,9 @@
 # In plain words: this script is the owner's checklist for the freeze, the point after which
 # the study code and design may no longer change and the sealed confirmatory run can be
 # prepared. Each step above is a shell function below. It checks the state of the repository,
-# runs the tests, merges, records the exact package versions, writes the governance ledger
+# runs the tests, records the exact package versions, writes the governance ledger
 # entry and creates the tag freeze-1. The usage text that the script prints for a missing or
-# unknown step is lines 2 to 18 of this file, so those lines must stay as they are.
+# unknown step is lines 2 to 17 of this file, so those lines must stay as they are.
 set -euo pipefail
 
 REPO="${REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -42,9 +41,9 @@ preflight() {
   [ -z "$(git status --porcelain)" ] && ok "working tree clean" \
     || { bad "working tree not clean (a sealed run is refused on a dirty tree):"; git status --short | head -20; }
   local n
-  n="$(git branch --no-merged develop --list 'wu/*' 2>/dev/null | wc -l)"
-  [ "$n" = 0 ] && ok "every wu/* branch is merged into develop" \
-    || { say "warning: $n wu/* branches are not merged into develop:"; git branch --no-merged develop --list 'wu/*' | head -20; }
+  n="$(git branch --no-merged main --list 'wu/*' 2>/dev/null | wc -l)"
+  [ "$n" = 0 ] && ok "every wu/* branch is merged into main" \
+    || { say "warning: $n wu/* branches are not merged into main:"; git branch --no-merged main --list 'wu/*' | head -20; }
   "$PY" tools/ledger.py verify >/dev/null 2>&1 && ok "ledger chain verifies" || bad "ledger verify failed"
   "$PY" - <<'EOF' || fail=1
 import importlib.metadata as m, re, sys
@@ -79,18 +78,6 @@ tests() {
   done
   say "gate record appended to $GATE_FILE (commit it). Slow tier timeout is 3600 s; if it times out that is a finding, not a pass."
   return "$rc"
-}
-
-merge() {
-  local branch; branch="$(git rev-parse --abbrev-ref HEAD)"
-  [ "$branch" = main ] || { say "run this in the main checkout, on main (now on $branch)"; exit 2; }
-  if [ -n "$(git status --porcelain)" ]; then
-    say "BLOCKED: main is dirty. A sealed run is refused on a dirty tree, so these must be committed (or discarded) by you first:"
-    git status --short
-    exit 2
-  fi
-  git merge --no-ff develop -m "Merge develop into main: freeze candidate (owner-authorized 2026-10-18)"
-  say "merged; main is at $(git rev-parse --short HEAD)"
 }
 
 lock() {
@@ -183,10 +170,9 @@ EOF
 case "${1:-}" in
   preflight) preflight ;;
   tests) tests ;;
-  merge) merge ;;
   lock) lock ;;
   ledger) ledger ;;
   tag) tag ;;
   prerun) prerun ;;
-  *) sed -n 2,18p "$0"; exit 64 ;;
+  *) sed -n 2,17p "$0"; exit 64 ;;
 esac
