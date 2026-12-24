@@ -60,6 +60,8 @@ CORE_MODULES = frozenset(
         "oracle",
     }
 )
+# Modules that run the study end to end. A change to one selects its direct
+# dependents and the integration tier.
 PIPELINE_MODULES = frozenset(
     {
         "pipeline",
