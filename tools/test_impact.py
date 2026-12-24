@@ -69,7 +69,7 @@ CPU_TIERS = ("unit", "integration", "slow")
 ALL_TIERS = (*CPU_TIERS, "gpu")
 # Files that no test reads.
 NO_TEST_FILES = frozenset(
-    {"README.md", "ROADMAP.md", "DEVELOPMENT_WORKFLOW.md", "seeds/README.md"}
+    {"README.md", "ROADMAP.md", "DEVELOPMENT_WORKFLOW.md", "seeds/README.md", "tools/README.md"}
 )
 # Directories that no test reads.
 NO_TEST_DIRS = ("docs/", ".claude/", ".github/")
@@ -505,6 +505,9 @@ def _map_file(
     no rule covers gets the default rule and a warning.
     """
     parts = Path(path).parts
+    if path.startswith(".claude/hooks/") and path.endswith(".py"):
+        test = f"tests/unit/test_{Path(path).stem}.py"
+        return "agent hook: its test file", _exists(root, test)
     if path in NO_TEST_FILES or path.startswith(NO_TEST_DIRS):
         return "no tests (docs, .claude, readme)", []
     if path in {"pytest.ini", "tests/conftest.py"}:

@@ -327,6 +327,14 @@ def test_c_docs_and_agent_changes_select_nothing(
     assert recorder.calls == []
 
 
+def test_agent_hook_selects_its_own_test(repo: Path) -> None:
+    """A hook in ``.claude/hooks/`` selects ``tests/unit/test_<hook>.py``."""
+    write(repo, "tests/unit/test_guard.py", "def test_a():\n    pass\n")
+    sel = pick(repo, [".claude/hooks/guard.py"])
+    assert sel.tiers["unit"] == ["tests/unit/test_guard.py"]
+    assert sel.tiers["integration"] == []
+
+
 def test_d_test_file_change_selects_that_file_only(repo: Path) -> None:
     """Make sure that a change to ``tests/unit/test_mid.py`` selects only it.
 
