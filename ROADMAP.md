@@ -38,7 +38,7 @@ The owner approved this plan on 2026-12-24. The goal is a repository that others
 | Step | Work | Starts when |
 |---|---|---|
 | 1 | Front door: README, [method page](docs/method.md), [reproduction guide](REPRODUCE.md), first example, installable package | Done |
-| 2 | Remove the finished tools and their tests from `main`. Each one stays in a tag (list in `tools/README.md`) | The open pull requests are merged |
+| 2 | Remove the finished tools and their tests from `main`. Each one stays in a tag (list in `tools/README.md`) | Done |
 | 3 | Move the method into its own package, `lpc`, which `lpcstudy` then uses | The new method version is frozen (step 4 above) |
 | 4 | Sort the rest of `lpcstudy/` into folders: design, run, hypotheses, checks, report | Step 3 of this table is done |
 | 5 | Use `lpc` on a problem outside the study | Step 3 of this table is done |
