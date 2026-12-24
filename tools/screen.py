@@ -148,6 +148,21 @@ def development_seed(seed_id: str) -> int:
     return resolve_dev_seed(seed_id, registry)
 
 
+def refuse_unscreened(systems: list[str]) -> None:
+    """Refuse the systems that are kept for the sealed run of version 4.
+
+    Raises
+    ------
+    ValueError
+        If a system is in ``systems.UNSCREENED_SYSTEMS``.
+    """
+    from lpcstudy.systems import UNSCREENED_SYSTEMS
+
+    kept = [name for name in systems if name in UNSCREENED_SYSTEMS]
+    if kept:
+        raise ValueError(f"{kept} must stay unseen until the sealed run")
+
+
 def run_screen(args: argparse.Namespace) -> dict:
     """Screen each system and seed in this process and write the results."""
     import jax
@@ -160,6 +175,7 @@ def run_screen(args: argparse.Namespace) -> dict:
     from lpcstudy.screening import ScreenSettings, screen_system
     from lpcstudy.seeds import with_seed
 
+    refuse_unscreened(args.systems)
     settings = ScreenSettings(
         noise=args.noise,
         library=args.library,

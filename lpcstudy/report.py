@@ -163,6 +163,8 @@ EXTENSION_SYSTEMS: tuple[str, ...] = (
     "hindmarsh_rose",
     "hyper_jha",
     "lorenz96_4",
+    "lorenz84",
+    "thomas",
 )
 # Overall word of a decided row in an extension run. It cannot be read as
 # "supported" or "not supported".
@@ -981,6 +983,8 @@ LYAPUNOV_REFERENCES: dict[str, list[tuple[float, float, str]]] = {
     "hindmarsh_rose": [],
     "hyper_jha": [],
     "lorenz96_4": [],
+    "lorenz84": [],
+    "thomas": [],
 }
 # Reference for a different Chua parameter set (alpha 9, beta 100/7,
 # m0 -8/7, m1 -5/7): (exponent per natural time unit, relative tolerance,

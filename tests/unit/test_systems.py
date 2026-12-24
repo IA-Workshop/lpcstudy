@@ -214,6 +214,8 @@ def test_registry_holds_exactly_the_three_v3_systems() -> None:
         "hindmarsh_rose",
         "hyper_jha",
         "lorenz96_4",
+        "lorenz84",
+        "thomas",
     }
     assert frozen <= set(SYSTEMS)
     assert set(SYSTEMS) - frozen == extension
@@ -359,6 +361,8 @@ def test_registry_bounds_are_the_ratified_ones() -> None:
         "hindmarsh_rose": 5.0,
         "hyper_jha": 80.0,
         "lorenz96_4": 60.0,
+        "lorenz84": 5.0,
+        "thomas": 6.0,
     }
 
 

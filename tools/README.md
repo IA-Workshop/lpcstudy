@@ -8,6 +8,7 @@
 | `run_tests.sh` | Run tests: one file, one tier, or the merge gate |
 | `run_preset.sh`, `gpu_hours.py` | Start a study run; add up the weekly GPU hours |
 | `screen.py` | Fast exploratory screen of the predictability conditions; `--repeat` checks that runs repeat bit for bit; `--study budget` splits errors between the start state and the equations |
+| `error_law.py` | Test the error law of the draft methods version 4 (hypotheses G1 to G6) on development seeds |
 | `ngrc.py` | Fit and score the NGRC benchmark with GPU rollouts; `--check` compares them with the NumPy code |
 | `leafdiff.py`, `compare_runs.py` | Compare the numbers of two runs |
 | `ledger.py` | Append to and verify the ledger |
