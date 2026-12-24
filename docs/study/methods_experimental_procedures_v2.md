@@ -506,7 +506,7 @@ Dated amendment log (all 10 October 2026 unless noted). Changes marked † were 
 | M = 200 oracle draws (v1, 5 Oct)† | V4: at M = 50 the half-width was 0.055–0.073; at M = 200 it was 0.031–0.039 (criterion ≤ 0.05). *v1 wrongly said M = 100 had been tried.* |
 | Analog proxy built from R·ν̂ (v1, 5 Oct)† | Chosen on pilot data: Spearman with ε_s rose from 0.50–0.64 to 0.71–0.73. The confirmatory run on fresh seeds tests it. |
 
-**Amendments after the v3 export (code v3, 11 to 18 October 2026).** The code follows v3 and these entries; where they differ from §M1 to §M13 above, these entries govern.
+**Amendments after the v3 export (code v3, 11 October to 24 December 2026).** The code follows v3 and these entries; where they differ from §M1 to §M13 above, these entries govern.
 
 | # | Date | Change | Reason and source |
 |---|---|---|---|
@@ -525,7 +525,7 @@ Dated amendment log (all 10 October 2026 unless noted). Changes marked † were 
 | 13 | 11 Oct | Verdicts: bands strict for H2a, H2b, H2c, H2e (v2 H2f), H3a, closed for the others; endpoints unrounded; percentile intervals; a failed resample is counted at the unfavourable tail, the bound infinite iff failures ≥ ⌊(B − 1)a⌋ + 1, a = (1 − level)/2; an uncomputable statistic or one on fewer than 50 states is inconclusive with the reason; overall verdict over the three fixed systems, a missing system inconclusive; verdicts are not conditioned on the gate, a gate failure shows "results provisional" | DEC-0008 A1, A3; DEC-0012; DEC-0016 O1, O4; DEF-0019 (WU-0002.9, .9b) |
 | 14 | 11 Oct | V7 is a plumbing check: the smoke preset need not pass it; it is judged at pilot size and above and may be retired once superseded | Owner ruling DEC-0015 (DEF-0014) |
 | 15 | 11 Oct | E6 (E7) robustness: parameters scaled by (1 + p·s), one sign s ∈ {−1, +1} per parameter from make_rng(seed, system, "misspec"); a variant with D not above the state dimension is skipped and counted | DEC-0008 A4(g); DEF-0025 |
-| 16 | 11–14 Oct | Randomness: every stream comes from make_rng(seed, labels); scikit-learn seeds are the raw seed below 2³² and a derived 32-bit value otherwise; the oracle pool is seed-labelled† | DEF-0010, DEF-0011; DEC-0008 B; DEC-0012 (WU-0002.6, WU-0002.14) |
+| 16 | 11–14 Oct | Randomness: every stream comes from make_rng(seed, labels), except the state choice of the validation checks V2 and V5, which use a generator with a fixed seed; scikit-learn seeds are the raw seed below 2³² and a derived 32-bit value otherwise; the oracle pool is seed-labelled† | DEF-0010, DEF-0011; DEC-0008 B; DEC-0012 (WU-0002.6, WU-0002.14) |
 | 17 | 14 Oct | Start states of the main and separate trajectories are seed-dependent (text in §M2) | DEF-0017; DEC-0026 item 3 (WU-0002.14) |
 | 18 | 12 Oct | A Lyapunov orbit that leaves a fixed bound (Lorenz-63 40, Rössler 25, Chua 3) stops the run | DEF-0015; DEC-0017 Q1 (WU-0002.11c) |
 | 19 | 11–17 Oct | Every silent handling of a bad value (replacement, clip, fallback, zero variance) is counted in the results under `handling` | DEF-0001 (WU-0002.11) |
@@ -535,7 +535,15 @@ Dated amendment log (all 10 October 2026 unless noted). Changes marked † were 
 | 23 | 17–18 Oct | Block length 5 and percentile intervals kept; their undercoverage is a stated limitation; a report-only "block-sensitive" label† | DEF-0020; owner ruling of 17 Oct and B6a (WU-0003.8d) |
 | 24 | 18 Oct | The confirmatory run is on the CPU at LPC_THREADS = 8; a GPU run of the same seed is a cross-check judged by the away-arm TD statistic (bound 3.4) and informs only; the regeneration is on the CPU, bitwise at equal contexts, else by the declared tolerances† | Owner rulings B4 and WU-0003.6 (DEC-0031, DEC-0028 drafts); OF-5 (WU-0003.9c) |
 | 25 | 18 Oct | A confirmatory run is refused on a dirty tree or an unknown commit | Owner ruling B8 (WU-0004a) |
-| 26 | — | H2e (gain bound, v3 "reported"): the screen is the raw C ≥ 0 at every horizon, with the per-screen counts (WU-0002.15) | DEC-0016 O2; concordance D-21; owner ruling (pending) |
+| 26 | 24 Dec | H2e (gain bound, v3 "reported"): the numbers of the first screen stay as they were. Beside them: the gain from the envelope min(E_C, E_P), its subset with raw C ≥ 0 at every horizon with the count of each screen, and the exact form P1(d′) as a verification row (`verification.P1d_prime`), where any violation is a code defect. A change after the freeze to a reported-only quantity; CONF-1 does not have the new rows | DEC-0016 O2; DEC-0033; concordance D-21; owner ruling of 21 Oct, option C (DEC-0040) (WU-0002.15, WU-0031) |
+| 27 | 24 Dec | A3 trains on 50 of the oracle draws of each construction state. A4 and A5 use the 4 evaluation draws. §M7 says that the rules see the same draws, so H2d compares A4 with a rule that has more data | Documents existing behavior. Development check on DEV-1 (600 construction states): the MSE of A3 with 4 draws, over its MSE with 50 draws, is 1.02 [0.89, 1.19] on Lorenz-63, 0.97 [0.93, 1.02] on Rössler and 1.01 [0.97, 1.09] on Chua at equal epochs |
+| 28 | 24 Dec | E2: the paired change of w* between the two largest libraries, its mean and its median, with 95% intervals, is reported at every ρ (`H2b.library_change_largest`). Reported only; CONF-1 does not have it | §M12 asks for it, and the code did not compute it |
+| 29 | 24 Dec | E6 (E7): the finite-growth variant Λ_fin recomputes H2a(ii) only. H2a(i) uses no growth rate, and A5 is not fitted again with Λ_fin | Documents existing behavior; §M10 says that each variant reruns the core cell |
+| 30 | 24 Dec | H2b(i): a state with the same weight at every noise level scores 0. This moves the mean toward 0, which is conservative | Documents existing behavior |
+| 31 | 24 Dec | H1b (H1c), CP slope: the copied noise variance is subtracted from the squared error, with a floor of 10⁻¹². The states at the floor are counted. Reported only | Documents existing behavior |
+| 32 | 24 Dec | H1c (H1d): a state needs at least 3 observed crossings after the first step, positive growth, and horizons that vary. The excluded states are counted | Documents existing behavior |
+| 33 | 24 Dec | A3 fits the mean of log e², so exp of its output estimates the geometric mean of the squared error, not the expected squared error. A4 fits its coefficients to the median of each condition over the evaluation draws | Documents existing behavior |
+| 34 | 24 Dec | State estimator: 10% of the 10⁵ training pairs are held out for validation, so it trains on 9 × 10⁴ pairs | Documents existing behavior |
 
 Changes from the proposal's §6 that v1 introduced, and that remain (ψ refinement, deployable proxies, delay cap, Chua step, θ rule), are listed in Methods v1 §M12.
 
