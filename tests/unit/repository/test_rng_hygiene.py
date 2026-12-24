@@ -41,7 +41,7 @@ from lpcstudy.config import FULL
 from lpcstudy.data.build import SPLITS
 from lpcstudy.hypotheses.h1.estimated_conditions import H1D_REPORTED, H1D_TESTED
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 PACKAGES = (ROOT / "lpc", ROOT / "lpcstudy")
 
 DEFAULT_RNG_ALLOWLIST = {

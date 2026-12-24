@@ -22,7 +22,7 @@ Safety rules:
 * It never builds a command that can run the whole suite.
 
 No module of the packages imports the tool. Its tests are in
-``tests/unit/test_tools_test_impact.py``. It uses the standard library only.
+``tests/unit/tools/test_tools_test_impact.py``. It uses the standard library only.
 
 Exit codes:
 
@@ -97,7 +97,7 @@ WHOLE_SUITE = frozenset({"", ".", "./", "tests", "tests/"})
 PYTEST_FLAGS = ("-q", "--tb=short", "-rfE")
 # The two tests that read the development seeds file.
 SEEDS_TESTS = (
-    "tests/unit/test_seeds.py",
+    "tests/unit/lpcstudy/test_seeds.py",
     "tests/integration/test_cli_seeds.py",
 )
 # Scan-the-source rule: a test whose text holds one of these markers reads
@@ -378,6 +378,14 @@ def _dependents(
     return sorted(found)
 
 
+def _named(root: Path, tier: str, pattern: str) -> list[str]:
+    """Return the test files of a tier with a name pattern, in any folder."""
+    return sorted(
+        path.relative_to(root).as_posix()
+        for path in (root / "tests" / tier).rglob(pattern)
+    )
+
+
 def _exists(root: Path, relative: str) -> list[str]:
     """Return ``[relative]`` if the file exists under ``root``, else ``[]``."""
     return [relative] if (root / relative).is_file() else []
@@ -395,13 +403,12 @@ def _convention(root: Path, tier: str, module: str) -> list[str]:
     ``test_rq5_store*.py``. The result holds only files that exist.
     """
     parts = module.split(".")
-    names = set()
+    found = set()
     for stem in (parts[-1], "_".join(parts[-2:])):
-        folder = root / "tests" / tier
-        names |= {p.name for p in folder.glob(f"test_{stem}.py")}
+        found |= set(_named(root, tier, f"test_{stem}.py"))
         if tier != "unit":
-            names |= {p.name for p in folder.glob(f"test_{stem}_*.py")}
-    return [f"tests/{tier}/{name}" for name in sorted(names)]
+            found |= set(_named(root, tier, f"test_{stem}_*.py"))
+    return sorted(found)
 
 
 def _test_files(root: Path) -> list[str]:
@@ -437,7 +444,7 @@ def scan_tests(
     The owner accepted these rules as they are. They do not find a test
     that reads one package file by path, or that uses
     ``importlib.import_module`` or ``inspect.getsource``. Example:
-    ``tests/unit/test_budget.py`` reads
+    ``tests/unit/lpcstudy/test_budget.py`` reads
     ``lpcstudy/validation/convergence.py`` with ``read_text`` and looks for
     ``(200, m_draws)``. Add such a test by hand. A third marker would make the
     rules wider than the accepted rules. See DEF-0016 (missed direct importers)
@@ -593,8 +600,8 @@ def _map_file(
     """
     parts = Path(path).parts
     if path.startswith(".claude/hooks/") and path.endswith(".py"):
-        test = f"tests/unit/test_{Path(path).stem}.py"
-        return "agent hook: its test file", _exists(root, test)
+        found = _named(root, "unit", f"test_{Path(path).stem}.py")
+        return "agent hook: its test file", found
     if path in NO_TEST_FILES or path.startswith(NO_TEST_DIRS):
         return "no tests (docs, .claude, readme)", []
     if path in {"pytest.ini", "tests/conftest.py"}:
@@ -619,10 +626,11 @@ def _map_file(
         and parts[0] == "tools"
         and path.endswith((".py", ".sh"))
     ):
-        test = f"tests/unit/test_tools_{Path(path).stem}.py"
-        if not (root / test).is_file():
-            warnings.append(f"{path} has no test ({test})")
-        return "tool: its test file", _exists(root, test)
+        name = f"test_tools_{Path(path).stem}.py"
+        found = _named(root, "unit", name)
+        if not found:
+            warnings.append(f"{path} has no test ({name})")
+        return "tool: its test file", found
     tier = _tier_of(path)
     if (
         tier is not None
@@ -640,8 +648,8 @@ def _map_file(
             module, graph, reverse, root, core, warnings, imports
         )
     warnings.append(f"unmapped file {path}: default rule used")
-    test = f"tests/unit/test_{Path(path).stem}.py"
-    return "default: the test with its name", _exists(root, test)
+    found = _named(root, "unit", f"test_{Path(path).stem}.py")
+    return "default: the test with its name", found
 
 
 def select(

@@ -9,7 +9,7 @@ the two ``results.json`` files leaf by leaf. A "leaf" is one value at the end
 of the nested results dictionary. Before it can run, a small probe decides
 whether a usable CUDA GPU (NVIDIA's computing platform) exists. The decision
 rules, ``classify_probe`` and ``cuda_plugin_installed``, are tested without a
-GPU in ``tests/unit/test_gpu_reproducibility_probe.py``. The comparison is this
+GPU in ``tests/unit/repository/test_gpu_reproducibility_probe.py``. The comparison is this
 file's own code and does not reuse ``tools/compare_runs.py`` for the main
 check, so the two readings of the files are independent.
 

@@ -46,7 +46,7 @@ from lpcstudy.provenance import hardware
 from lpcstudy.provenance import record as provenance_record
 from lpcstudy.seeds import with_seed
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 SYNTHETIC_SEED = 987654321987654321
 KEYS = (
     "schema",

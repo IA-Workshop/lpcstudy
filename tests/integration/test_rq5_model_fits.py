@@ -2,7 +2,7 @@
 
 These tests fit gradient-boosting classifiers of test T5b (the failure
 diagnosis of docs/agent/notes/rq5/plan-t5bde.md). They were in
-``tests/unit/test_rq5_diagnosis.py``, ``test_rq5_prefreeze.py`` and
+``tests/unit/lpcstudy/rq5/test_rq5_diagnosis.py``, ``test_rq5_prefreeze.py`` and
 ``test_rq5_t5b_train.py``. They moved here without change because each one
 takes 6 to 70 s, and the unit tier allows 5 s for one test. The references
 and tolerances are in the docstring of each test.

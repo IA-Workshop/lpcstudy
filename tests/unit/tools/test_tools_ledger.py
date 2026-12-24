@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 _SPEC = importlib.util.spec_from_file_location("ledger", ROOT / "tools" / "ledger.py")
 assert _SPEC is not None and _SPEC.loader is not None
 ledger = importlib.util.module_from_spec(_SPEC)

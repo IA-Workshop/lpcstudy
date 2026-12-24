@@ -377,7 +377,7 @@ def test_every_random_state_keyword_is_a_sklearn_seed_call() -> None:
     review and the ``make_rng`` rule in numerical-code.md cover that case.
     """
 
-    root = Path(__file__).resolve().parents[2]
+    root = Path(__file__).resolve().parents[3]
     sources = {
         path.as_posix(): path.read_text()
         for package in ("lpc", "lpcstudy")

@@ -109,7 +109,7 @@ inside the consistency range is a finding of class "method", not a defect.
   not asserted. They are asserted only under Option K (True). A4 does not
   tell open and closed edges apart, because no ties occur. Deterministic tie
   tests do that (``test_wu0006_harness.py`` and
-  ``tests/unit/test_analysis.py``).
+  ``tests/unit/lpcstudy/test_analysis.py``).
 
 Characterization rows C2h and C4h (sigma 1.5 and 2, c 0.8, phi 0) are reported
 against the reference (C2h 0.9298 / 0.9734 and 0.9214 / 0.9695; C4h 0.9331 /

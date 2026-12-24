@@ -47,7 +47,7 @@ SYNTHETIC_SEED = 123456789012345
 SYNTHETIC_SALT = "0f" * 16
 OTHER_SEED = 222222222222222
 GENESIS = "0" * 64
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture(autouse=True)

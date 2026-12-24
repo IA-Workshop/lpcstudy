@@ -29,7 +29,7 @@ No plan file, log, review round, audit or decision record is needed. Ask for a r
 |---|---|
 | `python3 tools/test_impact.py --explain` | nothing; lists the tests that the change can affect, with the reasons |
 | `python3 tools/test_impact.py --run` | those tests |
-| `tools/run_tests.sh unit tests/unit/test_oracle.py` | one file |
+| `tools/run_tests.sh unit tests/unit/lpc/test_oracle.py` | one file |
 | `tools/run_tests.sh gate` | all unit and integration tests |
 | `tools/run_tests.sh slow` | the simulations of coverage and test size |
 | `tools/run_tests.sh gpu` | the GPU reproducibility check, under the GPU lock |

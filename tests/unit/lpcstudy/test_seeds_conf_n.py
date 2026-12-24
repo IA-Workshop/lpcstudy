@@ -37,7 +37,7 @@ from lpcstudy.seeds import REGISTRY_PATH, SeedRefusal, confirmatory_seed
 PREFIX = "lpcstudy: refused (LPC.PC.7): "
 FLAG = "--confirmatory"
 GENESIS = "0" * 64
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 # Synthetic pairs: never a real confirmatory seed or salt.
 SEED_1, SALT_1 = 123456789012345, "0f" * 16

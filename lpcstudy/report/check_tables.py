@@ -99,7 +99,7 @@ def _v7_rows(
 
 # Published largest Lyapunov exponents of each system: (exponent per
 # natural time unit, relative tolerance of the comparison (dimensionless),
-# source). The tolerances come from tests/unit/test_data.py, and are not
+# source). The tolerances come from tests/unit/lpcstudy/test_data.py, and are not
 # tuned. The Chua parameters of the study have no confirmed published
 # value. This is a known limitation. See DEC-0010 (Chua reference) in
 # docs/agent/records/decisions.md.
@@ -164,7 +164,7 @@ LYAPUNOV_MEMO = (
 )
 # Test that compares the code with LYAPUNOV_MEMO.
 LYAPUNOV_MEMO_TEST = (
-    "tests/unit/test_data.py::"
+    "tests/unit/lpcstudy/test_data.py::"
     "test_lyapunov_cached_matches_published_reference[chua_memo]"
 )
 

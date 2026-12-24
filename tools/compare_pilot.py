@@ -8,7 +8,7 @@ for bit, and if each change was intended. It reads statistics and computes
 none of the statistics of the study. It imports only the standard library,
 and no ``lpcstudy`` module. ``tools/compare_runs.py`` imports this file for
 its flattening and for the chain tags of the rule table.
-``tests/unit/test_tools_compare_pilot.py`` tests it. The study design is
+``tests/unit/tools/test_tools_compare_pilot.py`` tests it. The study design is
 docs/study/proposal_and_methods_v3.md (v3).
 
 Usage::

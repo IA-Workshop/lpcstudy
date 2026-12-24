@@ -55,7 +55,7 @@ from lpcstudy.sensitivity.ablation import conditions
 from lpcstudy.sensitivity.ablation import readings
 from lpcstudy.sensitivity.ablation import regimes as ablation_regimes
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "slow"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "slow"))
 import wu0006_harness as wu  # noqa: E402  (the null design of Q-N)
 
 NOISE = 0.01
