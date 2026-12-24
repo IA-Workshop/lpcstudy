@@ -10,7 +10,7 @@ reported), and a criterion: the statistic and the pass rule. The verdict
 of the study is "supported" only if all three systems pass.
 
 This module holds the one table, so that no other module spells an
-identifier of its own. ``analysis`` and ``experiments`` use it for the keys
+identifier of its own. ``h3`` and ``experiments`` use it for the keys
 of their results. ``report`` uses it for the verdicts, the Markdown table
 and the figure keys. ``budget`` uses it for the declaration of each
 quantity of interest. ``check_keys`` makes a remaining old identifier a

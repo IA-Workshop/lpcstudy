@@ -29,7 +29,7 @@ sigma_x, library size 10^4) and the reference horizon ``H_ref`` (steps):
   nothing against the closed form" (v3, section 2).
 * (b) The four profile conditions R, O, I, N (the profile coordinates),
   by the procedure of the estimate Q-N, "how much does N add to the other
-  three?" (v3, section 2), in ``analysis.qn_profile_block``. The regressor,
+  three?" (v3, section 2), in ``qn.qn_profile_block``. The regressor,
   hyperparameters and splits are those of Q-N. The models stay fixed in
   the resamples. Targets and rows share the resample index sets with Q-N.
   Row (b1) is the leave-one-out gain ``Delta R^2_X``, row (b2) the Shapley
@@ -77,7 +77,7 @@ from .allocation import (
     log_scale_fit,
     state_horizon_target,
 )
-from .analysis import (
+from .qn import (
     QN_PROFILES,
     _qn_reading_reason,
     _r2,
@@ -730,7 +730,7 @@ def profile_ablation_block(
     """Compute rows (b1) and (b2) for one profile: leave-one-out and Shapley.
 
     The targets, domains and regressor are those of
-    :func:`lpcstudy.analysis.qn_profile_block` (``qn_targets``,
+    :func:`lpcstudy.qn.qn_profile_block` (``qn_targets``,
     ``qn_regressor(seed)``). For each target, a model is fitted on each
     non-empty subset ``S`` of the four coordinates, on the training rows of
     the domain of the target. It is scored on the test rows of that domain.
@@ -750,15 +750,15 @@ def profile_ablation_block(
     generator of Q-N. The models stay fixed in the resamples. The interior
     filter applies in each resample, as in Q-N. A resample with a value
     that is not finite fails and is counted. The Q-N table
-    (``analysis.qn_reading``) reads each interval, also for the horizon
+    (``qn.qn_reading``) reads each interval, also for the horizon
     target (draft section 7.2).
 
     Parameters
     ----------
     x_train, x_test, w_train, w_test, log_t_train, log_t_test
-        As in :func:`lpcstudy.analysis.qn_profile_block`.
+        As in :func:`lpcstudy.qn.qn_profile_block`.
     seed : int
-        Master seed for :func:`lpcstudy.analysis.qn_regressor`.
+        Master seed for :func:`lpcstudy.qn.qn_regressor`.
     n_resamples, block : int
         Number of bootstrap resamples, and block length in states.
     boot_seed : int or np.random.Generator
@@ -895,7 +895,7 @@ def profile_ablation(
     """Compute rows (b1) and (b2) for the oracle and deployable profiles.
 
     The oracle profile is primary. The data are those of Q-N
-    (``analysis.qn_data``). Each profile gets a new Q-N generator,
+    (``qn.qn_data``). Each profile gets a new Q-N generator,
     ``make_rng(config.seed, system, "bootstrap", "Q-N")``, so the resamples
     are those of Q-N. This sharing is intentional: the row that drops N is
     Q-N.

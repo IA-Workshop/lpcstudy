@@ -20,7 +20,7 @@ deployed forecaster does not have. They are the reference answers.
 ``e_C`` and ``e_P`` are the CP and PLP forecast errors against the
 noise-free truth. ``ensemble.py`` supplies their moments, and
 ``dynamics.py`` supplies the amplification factors. ``allocation.py``,
-``pipeline.py`` and ``analysis.py`` use the results to score the allocation
+``pipeline.py`` and ``h1.py`` use the results to score the allocation
 rules and to test the hypotheses. Whitened states make all errors
 dimensionless (v3, section 5).
 """

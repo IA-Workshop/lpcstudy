@@ -19,7 +19,7 @@ E1 (the noise sweep):
   step.
 
 Other modules compute V4, the draw-count convergence check, and V7, the
-estimator efficiency (``analysis.py``). ``gate_status`` turns the numbers
+estimator efficiency (``v7.py``). ``gate_status`` turns the numbers
 into pass or fail flags.
 
 The module also verifies Theorem P2(c) of v3, section 3
@@ -401,7 +401,7 @@ def gate_status(validation: dict, v7: dict) -> dict[str, bool]:
     """Return the pass flags of the validation gate.
 
     The gate covers V1, V2, V4, V5, V6 and V7. V3 is only reported. V7, the
-    estimator efficiency (:func:`lpcstudy.analysis.v7_efficiency`), needs
+    estimator efficiency (:func:`v7.v7_efficiency`), needs
     the noise sweep of E1, so the gate is final only after E1. The limits
     are those of v3, section 6:
 

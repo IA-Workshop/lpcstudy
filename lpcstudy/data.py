@@ -3,7 +3,7 @@
 The study needs long, noise-free time series of three chaotic systems. This
 module makes them one time for each system. It puts them in a
 ``SystemContext``, which ``pipeline``, ``ensemble``, ``oracle``,
-``estimation``, ``validation``, ``experiments`` and ``analysis`` read. The
+``estimation``, ``validation``, ``experiments`` and ``h1`` to ``h3`` read. The
 design is docs/study/proposal_and_methods_v3.md (v3), with the data
 procedures of docs/study/methods_experimental_procedures_v2.md (Methods v2).
 

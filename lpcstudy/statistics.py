@@ -15,7 +15,7 @@ forecast is the number of steps until its error first exceeds the tolerance.
 
 Each bootstrap function except ``block_bootstrap`` returns the count of
 failed resamples (NaN only, for ``block_bootstrap_dropped``). The callers
-are ``analysis``, ``allocation``, ``validation``, ``clip_sensitivity``,
+are ``h1`` to ``h3``, ``allocation``, ``validation``, ``clip_sensitivity``,
 ``budget``, ``report``, and ``pipeline`` (only ``kaplan_meier``).
 """
 
@@ -205,7 +205,7 @@ def logrank_test(
     -----
     ``p = 1.0`` at ``V <= 0`` is a convention, not a measurement. ``V`` is
     a sum of non-negative terms, so ``V < 0`` cannot occur and ``V = 0`` is
-    exact. The only caller, ``analysis.h3a_logrank``, reads ``logrank_parts``
+    exact. The only caller, ``h3.h3a_logrank``, reads ``logrank_parts``
     first. For a pair with ``V = 0`` it does not call this function. It
     records the reason and counts the pair in ``H3a.n_degenerate_pairs``.
     """

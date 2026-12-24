@@ -774,7 +774,7 @@ def test_h2a_parts_are_read_one_by_one_and_a_part_in_one_arm_only_is_structural(
 ):
     """H2a(i) and the parts of H2a(ii) are separate rows. A lone part is U.
 
-    Reference: the stored shape of ``analysis.h2a_initial_segments`` and
+    Reference: the stored shape of ``h2.h2a_initial_segments`` and
     ``h2a_part_ii`` (keys typed by hand from their docstrings). The point of (i)
     is ``median_range`` with ``range_ci``, and that of each part of (ii) is
     ``partial_corr`` with ``ci``.
@@ -1170,8 +1170,7 @@ def test_report_halts_on_a_c0_violation_and_on_no_difference() -> None:
     broken["systems"]["lorenz63"]["H3c"]["n_states"] = 499
     report = lm.build_comparison({15: arm(15, est(1.0)), 30: broken})
     assert [h for h in report["halt"] if h.startswith("C0: ")] == [
-        "C0: systems/lorenz63/H3c/n_states "
-        "(analysis.h3c_ratio: len(a5_state_mse))"
+        "C0: systems/lorenz63/H3c/n_states " "(h3.h3c_ratio: len(a5_state_mse))"
     ]
 
 

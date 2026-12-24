@@ -1222,7 +1222,7 @@ def test_lambda_fin_variant_shares_the_h2a_two_part_generator_and_the_directions
     ``Lambda_tilde`` of the cell for each window step. Then the statistic of
     the variant is the same two-part statistic on the same index sets, so its
     partial correlations and both intervals equal the ones that
-    ``analysis.h2a_separation`` reports, bit for bit (``==``). There is no
+    ``h2.h2a_separation`` reports, bit for bit (``==``). There is no
     tolerance, because the operations are identical, on identical arrays,
     from identical generators.
 
@@ -1232,7 +1232,7 @@ def test_lambda_fin_variant_shares_the_h2a_two_part_generator_and_the_directions
     same directions. That state differs from a generator with the label of a
     different system.
     """
-    from lpcstudy import analysis as an
+    from lpcstudy.h2 import h2a_separation
     from lpcstudy import experiments
     from lpcstudy.data import make_rng
 
@@ -1253,7 +1253,7 @@ def test_lambda_fin_variant_shares_the_h2a_two_part_generator_and_the_directions
 
     monkeypatch.setattr(experiments, "make_finite_growth", stub)
     study = SimpleNamespace(config=config)
-    h2a = an.h2a_separation(cell, config)["part_ii"]
+    h2a = h2a_separation(cell, config)["part_ii"]
     assert not np.isnan(h2a["zero"]["partial_corr"])
     assert not np.isnan(h2a["interior"]["partial_corr"])
     for scale in (1.0, 3.0):

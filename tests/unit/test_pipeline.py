@@ -404,7 +404,7 @@ def test_moment_counters_a4_union_and_h2e_slice() -> None:
 
     Tolerance: exact integers.
     """
-    from lpcstudy.analysis import h2e_noise_matching
+    from lpcstudy.h2 import h2e_noise_matching
     from lpcstudy.handling import moment_counters
     from lpcstudy.records import Cell
 

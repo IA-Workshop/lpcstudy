@@ -23,7 +23,7 @@ The modules of the package:
   (trajectories, units and splits).
 * Forecasts and experiments: ``ensemble``, ``oracle``, ``estimation``,
   ``allocation``, ``dynamics``, ``networks``, ``pipeline``, ``experiments``,
-  ``analysis``, ``validation``, ``statistics``.
+  ``h1``, ``h2``, ``h3``, ``qn``, ``validation``, ``statistics``.
 * Records and reports: ``identifiers`` (hypothesis names), ``provenance``
   (what made a result), ``report`` and ``budget`` (verdicts, tables and
   figures), ``dump`` (arrays with one value for each state).

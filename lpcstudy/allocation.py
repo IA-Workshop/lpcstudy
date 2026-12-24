@@ -21,7 +21,7 @@ use only deployable values.
 
 The inputs come from ``ensemble`` (moments, evaluation draws) and
 ``oracle`` (the exact best weights). ``pipeline`` fits and scores the
-rules, and ``analysis`` tests the hypotheses. The moments are defined in
+rules, and ``h1`` to ``h3`` test the hypotheses. The moments are defined in
 ``ensemble`` and ``oracle``.
 """
 

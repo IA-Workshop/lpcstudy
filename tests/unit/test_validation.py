@@ -17,7 +17,7 @@ the state. The ratio ``delta / (rho * nu)`` is the *efficiency*
 * the median log-log slope of ``delta`` against ``rho`` is in [0.9, 1.1],
   because the error should grow in proportion to the noise.
 
-``lpcstudy.analysis.v7_efficiency`` computes this from arrays.
+``v7.v7_efficiency`` computes this from arrays.
 ``v7_noise_scaling`` only takes the arrays from the result cells of the
 study and calls it. ``gate_status`` combines V7 with the other checks into
 the flag ``gate_pass``. The file also tests ``check_cp_horizon`` and the
@@ -52,7 +52,7 @@ import pytest
 from scipy import integrate, special
 from scipy.spatial import cKDTree
 
-from lpcstudy.analysis import v7_efficiency, v7_noise_scaling
+from lpcstudy.v7 import v7_efficiency, v7_noise_scaling
 from lpcstudy.config import SMOKE
 from lpcstudy.ensemble import AnalogLibrary, retrieval_spread
 from lpcstudy.validation import (

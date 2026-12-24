@@ -32,7 +32,7 @@ statistic is right. The checks:
   the provenance blocks compared here by hand.
 * Summaries: the production summary function applied to each dumped array
   reproduces its leaf in the results. The summaries are the V4 median and
-  mean absolute deviation, the Q-N Delta R^2 (``analysis.delta_r2``), the
+  mean absolute deviation, the Q-N Delta R^2 (``qn.delta_r2``), the
   H1b PLP slope (``statistics.ols_slope``), the median weight profile, the
   H2b median weights, the per-rule MSE at ``H_ref`` and the
   Levenberg-Marquardt (LM) block of the cell (``handling.lm_block``). The
@@ -47,7 +47,7 @@ statistic is right. The checks:
   summed and compared exactly with
   ``handling/cells/<core>/by_kind/<oracle|eval>/counts`` (the eight
   ``handled`` columns and the three clipped-entry totals).
-* Schema version 2, a dump-fidelity check: ``analysis.h1c_ratio_block``
+* Schema version 2, a dump-fidelity check: ``h1.h1c_ratio_block``
   applied to the dumped per-state H1c ratios of the eligible states
   reproduces the PLP and CP leaves (bitwise). The H1a medians
   ``median_seed_by_n_lib``, the reference ``inverse_dim_reference`` and,
@@ -194,7 +194,7 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
     MSE agrees to the rounding bound ``gamma_nE`` of the module docstring. The
     others agree bitwise.
     """
-    from lpcstudy import analysis as an
+    from lpcstudy.qn import delta_r2
     from lpcstudy.config import SMOKE
     from lpcstudy.handling import lm_block
     from lpcstudy.statistics import ols_slope
@@ -218,7 +218,7 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
         for target in ("logit_w_interior", "w_zero_indicator", "log_horizon"):
             key = f"qn/{kind}/{target}"
             rows = np.flatnonzero(a[f"{key}/domain"])
-            got = an.delta_r2(
+            got = delta_r2(
                 a[f"{key}/y"], a[f"{key}/pred3"], a[f"{key}/pred4"], rows
             )
             assert got == res["Q-N"][kind][target]["delta_r2"], key
@@ -248,9 +248,10 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
         assert mean_state == pytest.approx(
             score["mse_href"], rel=2 * n_states * n_draws * 2.0**-52, abs=0.0
         ), rule
-    # Schema version 2: H1c from the dumped per-state ratios, H1a from the
-    # dumped seed errors. This is a dump-fidelity check.
-    from lpcstudy.analysis import _median_fit_stats, h1c_ratio_block
+    # schema /2: H1c from the dumped per-state ratios, H1a from the dumped seed
+    # errors
+    # (dump-fidelity check: the reference is the production statistic itself)
+    from lpcstudy.h1 import _median_fit_stats, h1c_ratio_block
     from lpcstudy.data import make_rng
     from lpcstudy.statistics import bootstrap_values
 

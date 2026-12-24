@@ -807,7 +807,7 @@ def test_graph_equals_hand_derived_fixture() -> None:
 
 
 def test_fixture_schema() -> None:
-    """Make sure that the fixture maps the 32 modules to sorted lists of keys.
+    """Make sure that the fixture maps the 39 modules to sorted lists of keys.
 
     Reference: the file listing of ``lpcstudy/`` (``*.py`` names) and the
     schema of the tool design.
@@ -816,7 +816,7 @@ def test_fixture_schema() -> None:
     assert set(data) == {"description", "source_commit", "graph"}
     graph = data["graph"]
     stems = sorted(path.stem for path in (ROOT / "lpcstudy").glob("*.py"))
-    assert sorted(graph) == stems and len(stems) == 32
+    assert sorted(graph) == stems and len(stems) == 39
     for deps in graph.values():
         assert deps == sorted(set(deps)) and set(deps) <= set(stems)
 
@@ -1155,14 +1155,14 @@ def test_fixture_graph_on_the_real_tree_selects_the_def_0016_cases() -> None:
     )
     assert UNIT + "test_identifiers.py" in stats.tiers["unit"]
     assert UNIT + "test_tools_test_impact.py" in stats.tiers["unit"]
-    analysis = tool.select(
-        ["lpcstudy/analysis.py"], graph, ROOT, tool.CORE_MODULES, False, False
+    efficiency = tool.select(
+        ["lpcstudy/v7.py"], graph, ROOT, tool.CORE_MODULES, False, False
     )
     assert {
         UNIT + "test_validation.py",
         UNIT + "test_identifiers.py",
         UNIT + "test_tools_test_impact.py",
-    } <= set(analysis.tiers["unit"])
+    } <= set(efficiency.tiers["unit"])
 
 
 def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:

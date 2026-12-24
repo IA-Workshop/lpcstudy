@@ -1,8 +1,8 @@
 """Record types that the stages of the study pass to one another.
 
-``pipeline`` creates these records, and ``analysis``, ``ablation``, ``dump``
-and ``experiments`` read them. They live here so that a reader of the records
-does not import the pipeline.
+``pipeline`` creates these records, and the hypothesis modules,
+``ablation``, ``dump`` and ``experiments`` read them. They live here so that
+a reader of the records does not import the pipeline.
 """
 
 from __future__ import annotations

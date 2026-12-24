@@ -2215,7 +2215,7 @@ def production_model(
 ) -> np.ndarray:
     """Return ``log(c^2 n^-b + f^2)``, the power law with a floor.
 
-    The code is a copy of ``analysis._floor_power_law``.
+    The code is a copy of ``h1._floor_power_law``.
     """
     return np.log(
         np.exp(log_c2) * np.exp(log_n) ** (-exponent) + np.exp(log_f2)
@@ -2225,7 +2225,7 @@ def production_model(
 def production_fit(sizes: np.ndarray, medians: np.ndarray) -> np.ndarray:
     """Return the three parameters of the production H1a fit.
 
-    The fit is a copy of ``analysis._fit_seed_law``: ``curve_fit``, the
+    The fit is a copy of ``h1._fit_seed_law``: ``curve_fit``, the
     trust-region reflective (TRF) method, default tolerances, a 2-point
     Jacobian, and the same initial guess and bounds.
 

@@ -1435,13 +1435,13 @@ def erfc_p(chi: float) -> float:
 
 
 def test_production_alpha_is_read_from_the_source() -> None:
-    """Read the H3a bar from ``lpcstudy/analysis.py`` as text.
+    """Read the H3a bar from ``lpcstudy/h3.py`` as text.
 
     The value equals the imported constant.
     """
-    from lpcstudy import analysis
+    from lpcstudy.h3 import H3A_ALPHA
 
-    assert rr.production_constant("H3A_ALPHA") == analysis.H3A_ALPHA == 0.01
+    assert rr.production_constant("H3A_ALPHA") == H3A_ALPHA == 0.01
     with pytest.raises(rr.NotComputable, match="not assigned"):
         rr.production_constant("NO_SUCH_CONSTANT")
 

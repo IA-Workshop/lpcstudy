@@ -28,7 +28,7 @@ The main parts are these:
   counts in the ``handling`` block of ``results.json``. Thus no special
   case is silent.
 
-``experiments`` calls this module. ``analysis``, ``clip_sensitivity``,
+``experiments`` calls this module. ``h1`` to ``h3``, ``clip_sensitivity``,
 ``report`` and ``dump`` read its results. Read ``Study.run_cell`` first,
 then ``rules.fit_rules`` and ``scoring.score_rules``.
 

@@ -12,8 +12,8 @@ and the experiments E1 to E6 are those of v3, section 6. The stages are:
 * Stage (iv), state abstraction and benchmarks: :func:`run_system` (E5).
 * Stage (v), robustness: :func:`run_robustness`.
 
-``pipeline`` builds the cells and fits the rules. ``analysis`` tests the
-hypotheses, ``validation`` does the mechanism checks, and ``__main__`` calls
+``pipeline`` builds the cells and fits the rules. ``h1`` to ``h3`` test
+the hypotheses, ``validation`` does the mechanism checks, and ``__main__`` calls
 this module. Each count of a clipped, replaced or dropped case goes into the
 ``handling`` block of the results and into WARNING lines of the run log.
 Read ``pipeline`` first: ``Study``, ``Cell`` and ``FittedRules`` come from it.
@@ -27,7 +27,31 @@ import time
 import jax.numpy as jnp
 import numpy as np
 
-from . import analysis as an
+from .criteria import PRIMARY_LEVEL
+from .gain_bound import gain_horizon_bound
+from .h1 import (
+    h1a_library_scaling,
+    h1b_seed_amplifier,
+    h1c_horizon_law,
+    h1d_proxies,
+)
+from .h2 import (
+    h2a_part_ii,
+    h2a_separation,
+    h2b_knob_response,
+    h2c_state_dependence,
+    h2d_empirical_comparison,
+    h2e_noise_matching,
+)
+from .h3 import h3_regimes
+from .qn import qn_noise_redundancy
+from .summaries import (
+    km_curves,
+    oracle_recovery,
+    summarize_scores,
+    weight_profiles,
+)
+from .v7 import v7_noise_scaling
 from . import clip_sensitivity
 from .ablation import ablation_block
 from .allocation import deployable_profile, regime_regret
@@ -1003,9 +1027,9 @@ def run_system(study: Study, system: str) -> dict:
     study.record_rules(system, core, rules)
     weights, scores = _evaluate(core, rules, cfg)
     res["fitted"] = fitted_record(core, rules, cfg)
-    res["scores"] = an.summarize_scores(scores, core.horizons, cfg)
-    res["km_curves"] = an.km_curves(scores, cfg.horizon_max)
-    res["weight_profile"] = an.weight_profiles(core, cfg)
+    res["scores"] = summarize_scores(scores, core.horizons, cfg)
+    res["km_curves"] = km_curves(scores, cfg.horizon_max)
+    res["weight_profile"] = weight_profiles(core, cfg)
 
     # Sweeps, with common random numbers: each level uses the same noise
     # draws, so a difference comes from the changed setting, not from chance.
@@ -1030,7 +1054,7 @@ def run_system(study: Study, system: str) -> dict:
             )
 
     # Hypotheses.
-    res["V7"] = an.v7_noise_scaling(noise_cells, cfg)
+    res["V7"] = v7_noise_scaling(noise_cells, cfg)
     res["V7"]["invariant_mean_replacements"] = v7_replacements(noise_cells)
     # V7 needs E1.
     res["validation"]["gate"] = gate_status(res["validation"], res["V7"])
@@ -1042,10 +1066,10 @@ def run_system(study: Study, system: str) -> dict:
         )
     LOG.info("%s validation gate: %s", system, res["validation"]["gate"])
     h1a_capture: dict | None = None if study.dump is None else {}
-    res["H1a"] = an.h1a_library_scaling(library_cells, cfg, capture=h1a_capture)
-    res["H1b"] = an.h1b_seed_amplifier(core, cfg)
+    res["H1a"] = h1a_library_scaling(library_cells, cfg, capture=h1a_capture)
+    res["H1b"] = h1b_seed_amplifier(core, cfg)
     h1c_capture: dict | None = None if study.dump is None else {}
-    res["H1c"] = an.h1c_horizon_law(core, cfg, capture=h1c_capture)
+    res["H1c"] = h1c_horizon_law(core, cfg, capture=h1c_capture)
     if study.dump is not None:  # Copies, for the dump only.
         study.dump.record_extra(
             system,
@@ -1054,21 +1078,21 @@ def run_system(study: Study, system: str) -> dict:
                 **{f"h1c/{k}": v for k, v in h1c_capture.items()},
             },
         )
-    res["H1d"] = an.h1d_proxies(core, rules, cfg)
-    res["Q-N"] = an.qn_noise_redundancy(core, rules, cfg, dump=study.dump)
-    res["H2a"] = an.h2a_separation(core, cfg)
-    res["H2b"] = an.h2b_knob_response(noise_cells, library_cells, cfg)
-    res["H2c"] = an.h2c_state_dependence(
+    res["H1d"] = h1d_proxies(core, rules, cfg)
+    res["Q-N"] = qn_noise_redundancy(core, rules, cfg, dump=study.dump)
+    res["H2a"] = h2a_separation(core, cfg)
+    res["H2b"] = h2b_knob_response(noise_cells, library_cells, cfg)
+    res["H2c"] = h2c_state_dependence(
         scores, core.splits["calibration"], cfg, system
     )
-    res["H2d"] = an.h2d_empirical_comparison(scores, cfg, system)
-    res["H2e"] = an.h2e_noise_matching(library_cells, cfg)
-    res["gain_bound"] = an.gain_horizon_bound(core, cfg)
-    res.update(an.h3_regimes(core, rules, scores, cfg))
-    res["oracle_recovery"] = an.oracle_recovery(scores, cfg)
-    # The ablation estimate rows, with no verdict. They read the fitted rules
-    # and the test scores. They draw only from their own bootstrap labels and
-    # from new Q-N generators, so no result above changes.
+    res["H2d"] = h2d_empirical_comparison(scores, cfg, system)
+    res["H2e"] = h2e_noise_matching(library_cells, cfg)
+    res["gain_bound"] = gain_horizon_bound(core, cfg)
+    res.update(h3_regimes(core, rules, scores, cfg))
+    res["oracle_recovery"] = oracle_recovery(scores, cfg)
+    # WU-0039b: the ablation estimate rows (no verdict). They read the fitted
+    # rules and the test scores and draw only from their own bootstrap labels
+    # (and fresh Q-N generators), so no result above changes.
     res["ablation"] = ablation_block(core, rules, scores, cfg)
     LOG.info(
         "%s ablation rows in %.1fs",
@@ -1123,8 +1147,8 @@ def _variant_summary(
 ) -> dict:
     """Return the main statistics of a robustness variant."""
     _, scores = _evaluate(cell, rules, config)
-    h2a = an.h2a_separation(cell, config)
-    h2c = an.h2c_state_dependence(
+    h2a = h2a_separation(cell, config)
+    h2c = h2c_state_dependence(
         scores, cell.splits["calibration"], config, cell.system
     )
     profile = deployable_profile(
@@ -1141,7 +1165,7 @@ def _variant_summary(
     )[1]
     ref = config.reference_horizon - 1
     out = {
-        "H1b": an.h1b_seed_amplifier(cell, config),
+        "H1b": h1b_seed_amplifier(cell, config),
         "H2a_median_range": h2a["median_range"],
         "H2a_partial_corr_zero": h2a["part_ii"]["zero"]["partial_corr"],
         "H2a_partial_corr_interior": h2a["part_ii"]["interior"]["partial_corr"],
@@ -1211,17 +1235,17 @@ def _perturbation_scale_variant(
     seeds = np.column_stack(
         [np.log(m.analog_seed / cell.noise), np.log(m.est_seed / cell.noise)]
     )
-    # The two-part statistic and index sets of H2a(ii), with Lambda_fin in
-    # place of Lambda_tilde. The generator labels are those of
-    # analysis.h2a_separation, so the resamples are the same.
-    two = an.h2a_part_ii(
+    # The same two-part statistic and index sets as H2a(ii), with Lambda_fin
+    # for Lambda_tilde: the generator labels are those of
+    # h2.h2a_separation, so the resamples are shared.
+    two = h2a_part_ii(
         w_ref,
         oracle_growth * window,
         seeds,
         n_resamples=cfg.bootstrap_resamples,
         block=cfg.bootstrap_block,
         seed=make_rng(cfg.seed, cell.system, "h2a-two-part"),
-        level=an.PRIMARY_LEVEL,
+        level=PRIMARY_LEVEL,
     )
     agreement = float(
         np.corrcoef(oracle_growth, cell.oracles["test"].growth)[0, 1]

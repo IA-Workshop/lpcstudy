@@ -115,7 +115,19 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from . import analysis as an
+from .criteria import H1_LEVEL, PRIMARY_LEVEL
+from .h1 import H1B_BAND
+from .h2 import (
+    H2B_LIBRARY_SIZES,
+    H2E_LIBRARY_SIZES,
+    H2E_NOISES,
+    _paired_change,
+    _per_state_spearman_counted,
+    h2a_part_ii,
+    h2c_state_dependence,
+    h2d_empirical_comparison,
+)
+from .h3 import h3c_ratio
 from .allocation import deployable_profile, global_weight, regime_weight
 from .config import StudyConfig
 from .data import make_rng
@@ -565,12 +577,12 @@ def h3c_part(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H3c under the doubled clip, from ``an.h3c_ratio``.
+    """Return H3c under the doubled clip, from ``h3.h3c_ratio``.
 
     The inputs are the new MSEs of A5 and A4 for each state. The bootstrap
     generator has the same labels as the original verdict.
     """
-    out = an.h3c_ratio(a5_2, a4_2, config, system)
+    out = h3c_ratio(a5_2, a4_2, config, system)
     return _counted(
         part_entry(
             original["A5_over_A4_mse"],
@@ -593,12 +605,12 @@ def h2d_part(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H2d under the doubled clip, from ``an.h2d_empirical_comparison``.
+    """Return H2d under the doubled clip, from ``h2.h2d_empirical_comparison``.
 
     The inputs are the new MSEs of A3 and A4 for each state. The generator
     labels are the same as in the original verdict.
     """
-    out = an.h2d_empirical_comparison(
+    out = h2d_empirical_comparison(
         {
             "A3": SimpleNamespace(state_mse_ref=a3_2),
             "A4": SimpleNamespace(state_mse_ref=a4_2),
@@ -628,7 +640,7 @@ def h2c_parts(
     system: str,
     n_clipped: dict[str, int],
 ) -> dict:
-    """Return H2c under the doubled clip, from ``an.h2c_state_dependence``.
+    """Return H2c under the doubled clip, from ``h2.h2c_state_dependence``.
 
     The better single forecaster on the calibration split can change
     (``best_single_2L``). Then the second part no longer compares the same
@@ -657,7 +669,7 @@ def h2c_parts(
     dict
         ``parts``, ``best_single_2L`` and ``flag``.
     """
-    out = an.h2c_state_dependence(
+    out = h2c_state_dependence(
         {k: SimpleNamespace(state_mse_ref=v) for k, v in mse_2.items()},
         calibration_2,
         config,
@@ -710,7 +722,7 @@ def h1b_part(
     The statistic is the ordinary least squares (OLS) slope of
     ``y = 0.5 ln max(E e_P^2, 1e-12)`` on ``x = ln(g d / sqrt(m))``. The
     statistic, the generator and the verdict are those of the PLP regression
-    in ``analysis.h1b_seed_amplifier``. The generator is a fresh
+    in ``h1.h1b_seed_amplifier``. The generator is a fresh
     ``make_rng(config.seed, system, "bootstrap", "H1b")``. The regressor
     ``x`` does not depend on the errors. If the set of regression states
     with finite values changes, or is empty, the part is not computed.
@@ -769,10 +781,10 @@ def h1b_part(
         config.bootstrap_resamples,
         config.bootstrap_block,
         make_rng(config.seed, system, "bootstrap", "H1b"),
-        an.H1_LEVEL,
+        H1_LEVEL,
     )
     verdict_2, _ = criterion_verdict(
-        boot.estimate, boot.lower, boot.upper, an.H1B_BAND, n_states=len(x)
+        boot.estimate, boot.lower, boot.upper, H1B_BAND, n_states=len(x)
     )
     plp = original["PLP"]
     return {
@@ -801,7 +813,7 @@ def h2a_parts(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H2a(ii) under the doubled clip, from ``an.h2a_part_ii``.
+    """Return H2a(ii) under the doubled clip, from ``h2.h2a_part_ii``.
 
     The input is the new best weight ``w*(H_ref)``. The generator labels are
     those of the original verdict. The ``w* = 1`` part exists only if
@@ -811,14 +823,14 @@ def h2a_parts(
     doubled clip has gets no entry, but it fires the flag of the criterion.
     ``parts_2L`` lists the parts under the doubled clip.
     """
-    out = an.h2a_part_ii(
+    out = h2a_part_ii(
         w_ref_2,
         growth_scaled,
         seeds,
         n_resamples=config.bootstrap_resamples,
         block=config.bootstrap_block,
         seed=make_rng(config.seed, system, "h2a-two-part"),
-        level=an.PRIMARY_LEVEL,
+        level=PRIMARY_LEVEL,
     )
     parts = {}
     for name, old in original["part_ii"].items():
@@ -860,9 +872,9 @@ def h2b_noise_part(
     ``w*(H_ref)`` with the noise level ``rho``. The statistic, the generator
     ``make_rng(config.seed, system, "bootstrap", "H2b-noise")``, the level
     ``1 - 0.05/3`` and the verdict rule are those of
-    ``analysis.h2b_knob_response``.
+    ``h2.h2b_knob_response``.
     """
-    rho_corr, n_constant = an._per_state_spearman_counted(levels, w_by_noise_2)
+    rho_corr, n_constant = _per_state_spearman_counted(levels, w_by_noise_2)
     point, values = bootstrap_values(
         lambda idx: float(np.mean(rho_corr[idx])),
         len(rho_corr),
@@ -870,7 +882,7 @@ def h2b_noise_part(
         config.bootstrap_block,
         make_rng(config.seed, system, "bootstrap", "H2b-noise"),
     )
-    lower, upper, n_failed = percentile_interval(values, an.PRIMARY_LEVEL)
+    lower, upper, n_failed = percentile_interval(values, PRIMARY_LEVEL)
     verdict_2, _ = criterion_verdict(
         float(point),
         lower,
@@ -903,17 +915,16 @@ def h2b_library_part(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H2b(ii) under the doubled clip, from ``an._paired_change``.
+    """Return H2b(ii) under the doubled clip, from ``h2._paired_change``.
 
     The inputs are the new weights. The labels and the level are the same as
     in the original verdict.
     """
-
-    fields, verdict_2, _ = an._paired_change(
+    fields, verdict_2, _ = _paired_change(
         low_2,
         high_2,
         config,
-        an.PRIMARY_LEVEL,
+        PRIMARY_LEVEL,
         (system, "h2b-library-change", f"{rho:g}"),
         "mean_change",
         mc_error=True,
@@ -1703,7 +1714,7 @@ def _h2b(
         int(sum(p[1].sum() for p in pieces)),
     )
     rho = config.core_noise
-    wanted = [(rho, n) for n in an.H2B_LIBRARY_SIZES]
+    wanted = [(rho, n) for n in H2B_LIBRARY_SIZES]
     old = original["library_change"]
     if old["mean_change"] is None:
         library = not_computed(
@@ -1734,9 +1745,9 @@ def _h2e(original: dict, library_cells: dict, config: StudyConfig) -> dict:
     """
     ref = config.reference_horizon
     parts = {}
-    for rho in an.H2E_NOISES:
+    for rho in H2E_NOISES:
         entry = original["by_noise"][f"{rho:g}"]
-        wanted = [(rho, n) for n in an.H2E_LIBRARY_SIZES]
+        wanted = [(rho, n) for n in H2E_LIBRARY_SIZES]
         if entry["median_change"] is None:
             parts[f"{rho:g}"] = not_computed(
                 f"the verdict itself is not computed ({entry['reason']})",
