@@ -86,25 +86,21 @@ from scipy.signal import lfilter
 from scipy.special import expit
 from scipy.stats import chi2, norm
 
-from lpcstudy.analysis import (
-    H1D_BAND,
+from lpcstudy.criteria import PRIMARY_LEVEL
+from lpcstudy.h1 import H1D_BAND, h1d_correlations
+from lpcstudy.h2 import (
     H2A_PARTIAL_BAND,
     H2C_BAND,
     H2C_CLOSED,
     H2D_BAND,
-    H3C_BOUND,
-    PRIMARY_LEVEL,
     _paired_change,
-    h1d_correlations,
     h2a_part_ii,
     h2c_state_dependence,
     h2d_empirical_comparison,
-    h3a_logrank,
-    h3c_ratio,
-    qn_profile_block,
-    qn_regressor,
     quadratic_controls,
 )
+from lpcstudy.h3 import H3C_BOUND, h3a_logrank, h3c_ratio
+from lpcstudy.qn import qn_profile_block, qn_regressor
 from lpcstudy.config import FULL
 from lpcstudy.data import make_rng
 from lpcstudy.statistics import (

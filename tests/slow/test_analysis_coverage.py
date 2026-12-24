@@ -29,7 +29,7 @@ a pool of single-thread workers.
 **Procedure and call sites.** For each case the harness runs
 ``bootstrap_values`` and ``percentile_interval`` at 95% and 1 - 0.05/3 from the
 same resamples (blocks of 5, B = 2000), reads the criterion's verdict with
-``criterion_verdict`` and the band constants of ``analysis``, and, in the first
+``criterion_verdict`` and the band constants of ``criteria``, and, in the first
 10 replications (3 for C6), calls the production function and requires the same
 estimate, interval, failed count and verdict bitwise:
 

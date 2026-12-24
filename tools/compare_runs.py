@@ -1313,29 +1313,28 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "fixture",
             f"{S}/H1a/band/[] {S}/H1a/level",
-            CONSTANT
-            + "analysis.py:h1a_library_scaling writes H1A_BAND and H1_LEVEL",
+            CONSTANT + "h1.py:h1a_library_scaling writes H1A_BAND and H1_LEVEL",
         )
     )
     add(
         _tags(
             "fixture",
             f"{S}/H1b/threshold/[] robustness/*/*/H1b/threshold/[]",
-            CONSTANT + "analysis.py:h1b_seed_amplifier writes H1B_BAND",
+            CONSTANT + "h1.py:h1b_seed_amplifier writes H1B_BAND",
         )
     )
     add(
         _tags(
             "fixture",
             f"{S}/H1c/threshold/[]",
-            CONSTANT + "analysis.py:h1c_horizon_law writes H1C_BAND",
+            CONSTANT + "h1.py:h1c_horizon_law writes H1C_BAND",
         )
     )
     add(
         _tags(
             "fixture",
             f"{S}/H1c/thresholds/[]",
-            CONSTANT + "analysis.py:h1c_horizon_law writes "
+            CONSTANT + "h1.py:h1c_horizon_law writes "
             "config.py:admissible_thresholds, a function of the "
             "configuration and the noise level",
         )
@@ -1344,22 +1343,21 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "fixture",
             f"{S}/H1d/level {S}/H1d/threshold",
-            CONSTANT
-            + "analysis.py:h1d_correlations writes H1_LEVEL and H1D_BAND[0]",
+            CONSTANT + "h1.py:h1d_correlations writes H1_LEVEL and H1D_BAND[0]",
         )
     )
     add(
         _tags(
             "fixture",
             f"{S}/V7/threshold/[]",
-            CONSTANT + "analysis.py:v7_efficiency writes the band [0.9, 1.1]",
+            CONSTANT + "v7.py:v7_efficiency writes the band [0.9, 1.1]",
         )
     )
     add(
         _tags(
             "fixture",
             f"{S}/H2b/library_change/{{level,rho}}",
-            CONSTANT + "analysis.py:h2b_knob_response writes PRIMARY_LEVEL and "
+            CONSTANT + "h2.py:h2b_knob_response writes PRIMARY_LEVEL and "
             "config.core_noise",
         )
     )
@@ -1368,8 +1366,7 @@ def _build_tags() -> list[cp.Rule]:
             "fixture",
             f"{S}/H2b/library_change_reported/*/level "
             f"{S}/H2b/library_curves/*/*/level",
-            CONSTANT
-            + "analysis.py:h2b_knob_response writes the literal level 0.95",
+            CONSTANT + "h2.py:h2b_knob_response writes the literal level 0.95",
         )
     )
     add(
@@ -1377,7 +1374,7 @@ def _build_tags() -> list[cp.Rule]:
             "fixture",
             f"{S}/H2c/A4o_minus_A2/level",
             CONSTANT
-            + "analysis.py:h2c_state_dependence writes the literal level 0.95",
+            + "h2.py:h2c_state_dependence writes the literal level 0.95",
         )
     )
     add(
@@ -1385,7 +1382,7 @@ def _build_tags() -> list[cp.Rule]:
             "fixture",
             f"{S}/H2e/by_noise/*/level",
             CONSTANT
-            + "analysis.py:h2e_noise_matching passes the literal level 0.95 to "
+            + "h2.py:h2e_noise_matching passes the literal level 0.95 to "
             "_paired_change",
         )
     )
@@ -1395,7 +1392,7 @@ def _build_tags() -> list[cp.Rule]:
             f"{S}/H3b/D/level {S}/H3b/weight_lambda/level "
             f"{S}/H3b/weight_lambda/band/[]",
             CONSTANT
-            + "analysis.py:h3b_importances writes the literal level 0.95 and "
+            + "h3.py:h3b_importances writes the literal level 0.95 and "
             "the band [0, 0.2]",
         )
     )
@@ -1403,8 +1400,7 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "fixture",
             f"{S}/H3c/level {S}/H3c/threshold",
-            CONSTANT
-            + "analysis.py:h3c_ratio writes PRIMARY_LEVEL and H3C_BOUND",
+            CONSTANT + "h3.py:h3c_ratio writes PRIMARY_LEVEL and H3C_BOUND",
         )
     )
     add(
@@ -1461,7 +1457,7 @@ def _build_tags() -> list[cp.Rule]:
             "cp",
             f"{S}/H1a/inverse_dim_reference "
             f"{S}/H1a/by_noise/*/median_seed_by_n_lib/*",
-            "analysis.py:h1a_library_scaling: direct arithmetic (a median, a "
+            "h1.py:h1a_library_scaling: direct arithmetic (a median, a "
             "mean of log ratios) on the CP seed "
             "errors (ensemble.py:forecast_draws analog_seed: analog retrieval "
             "against the true states, no estimator) "
@@ -1474,7 +1470,7 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "cp",
             f"{S}/H1a/by_noise/*/ratio {S}/H1a/by_noise/*/ratio_ci/[]",
-            "analysis.py:_median_fit_stats via h1a_library_scaling: depends on "
+            "h1.py:_median_fit_stats via h1a_library_scaling: depends on "
             "the CP seed errors and the oracle local "
             "dimension only (cp). It is an output of the tolerance-stopped "
             "curve_fit, like the three sibling fit leaves "
@@ -1489,12 +1485,12 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "cp",
             f"{S}/H1d/rows/nhat/interval/[]",
-            "analysis.py:h1d_proxies: the pair (nhat, N) is ev.noise_sens "
+            "h1.py:h1d_proxies: the pair (nhat, N) is ev.noise_sens "
             "against moments.noise_sens, both from analog "
             "retrieval on the noisy library (ensemble.py:evaluation_draws, "
             "ensemble_moments, retrieval_spread): no "
             "estimator and no PLP; the bootstrap is "
-            "analysis.py:h1d_correlations. The sibling rows/nhat/spearman is "
+            "h1.py:h1d_correlations. The sibling rows/nhat/spearman is "
             "tagged network in compare_pilot (looser than this leaf)",
         )
     )
@@ -1502,7 +1498,7 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "cp",
             f"{S}/H2c/calibration_mse/A0",
-            "analysis.py:h2c_state_dependence: mean of evals.cp_err**2 at "
+            "h2.py:h2c_state_dependence: mean of evals.cp_err**2 at "
             "H_ref on the calibration split "
             "(ensemble.py:forecast_draws cp_err: analog retrieval, no "
             "estimator)",
@@ -1566,7 +1562,7 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "network",
             f"{S}/V7/efficiency_ci_by_noise/*/[]",
-            "analysis.py:v7_efficiency: bootstrap of the median efficiency of "
+            "v7.py:v7_efficiency: bootstrap of the median efficiency of "
             "the PLP estimation seed "
             "(moments.est_seed: the psi state estimate)",
         )
@@ -1575,7 +1571,7 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "network",
             f"{S}/H1d/rows/{{analog_seed,estimation_seed,growth}}/interval/[]",
-            "analysis.py:h1d_proxies: the proxies come from "
+            "h1.py:h1d_proxies: the proxies come from "
             "allocation.py:ProfileProxies.fit on the estimated nu and "
             "the model growth at the estimated state "
             "(ensemble.py:evaluation_draws est_nu, growth_proxy)",
@@ -1586,7 +1582,7 @@ def _build_tags() -> list[cp.Rule]:
             "network",
             f"{S}/Q-N/{{deployable,oracle}}/{{logit_w_interior,"
             f"w_zero_indicator}}/{{ci/[],delta_r2,r2_four,r2_three}}",
-            "analysis.py:qn_profile_block: the targets are "
+            "qn.py:qn_profile_block: the targets are "
             + NETWORK_W
             + ", also for the oracle profile",
         )
@@ -1598,7 +1594,7 @@ def _build_tags() -> list[cp.Rule]:
             "complete_case/range_ci/[],"
             "range_by_span/*/median,part_ii/*/ci/[],part_ii/*/ci_mc_se/[],"
             "part_ii/*/partial_corr}",
-            "analysis.py:h2a_initial_segments and h2a_part_ii: "
+            "h2.py:h2a_initial_segments and h2a_part_ii: "
             + NETWORK_W
             + ", and the PLP seed est_seed "
             "(ci_mc_se: statistics.py:endpoint_mc_error of the same bootstrap "
@@ -1613,7 +1609,7 @@ def _build_tags() -> list[cp.Rule]:
             f"{S}/H2b/library_change_reported/*/{{ci/[],mean_change}} "
             f"{S}/H2b/library_curves/*/*/{{mean,median,mean_ci/[],"
             f"median_ci/[]}}",
-            "analysis.py:h2b_knob_response: " + NETWORK_W,
+            "h2.py:h2b_knob_response: " + NETWORK_W,
         )
     )
     add(
@@ -1622,7 +1618,7 @@ def _build_tags() -> list[cp.Rule]:
             f"{S}/H2c/A4o_minus_A2/{{ci/[],mean,relative}} "
             f"{S}/H2c/calibration_mse/A1 "
             f"{S}/H2c/re:A4_minus_(?!A1$|A2$)\\w+/{{ci/[],mean,relative}}",
-            "analysis.py:h2c_state_dependence: per-state MSE at H_ref of A4 "
+            "h2.py:h2c_state_dependence: per-state MSE at H_ref of A4 "
             "and A4o (closed-form weights from the "
             "fitted proxies and from est_seed) against A2 or a single "
             "forecaster (pipeline.py:score_rules); "
@@ -1634,7 +1630,7 @@ def _build_tags() -> list[cp.Rule]:
             "network",
             f"{S}/H2e/by_noise/*/{{ci/[],median_change}} "
             f"{S}/H2e/corr_curve/*/*",
-            "analysis.py:h2e_noise_matching: the CP-PLP error correlation over "
+            "h2.py:h2e_noise_matching: the CP-PLP error correlation over "
             "the oracle draws "
             "(ensemble.py:draw_correlation of cp_err and plp_err)",
         )
@@ -1643,7 +1639,7 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "network",
             f"{S}/H3a/{{iqr_lt/[],logrank_p_raw/[]}}",
-            "analysis.py:h3a_logrank: regimes of the deployable profile "
+            "h3.py:h3a_logrank: regimes of the deployable profile "
             "(allocation.py:RegimeMap.assign, fitted by "
             "pipeline.py:fit_rules), realized horizons of A5 and the horizon "
             "target of the oracle hybrid "
@@ -1655,7 +1651,7 @@ def _build_tags() -> list[cp.Rule]:
             "network",
             f"{S}/H3b/D/{{ci/[],value}} {S}/H3b/stability "
             f"{S}/H3b/weight_lambda/{{ci/[],importance}}",
-            "analysis.py:h3b_importances: trees fitted on the deployable "
+            "h3.py:h3b_importances: trees fitted on the deployable "
             "profile (proxies from the estimated nu) "
             "with targets w* and the oracle-hybrid horizon",
         )
@@ -1664,7 +1660,7 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "network",
             f"{S}/H3c/{{ci/[],ci_mc_se/[]}}",
-            "analysis.py:h3c_ratio: ratio of the per-state MSE of A5 over A4 "
+            "h3.py:h3c_ratio: ratio of the per-state MSE of A5 over A4 "
             "(pipeline.py:score_rules, PLP errors)",
         )
     )
@@ -1719,7 +1715,7 @@ def _build_tags() -> list[cp.Rule]:
             "H2a_partial_corr_zero_fin,"
             "H2a_partial_corr_interior_fin,ci_zero/[],ci_interior/[]}",
             "experiments.py:_variant_summary and _perturbation_scale_variant: "
-            "analysis.py:h2a_part_ii on w* and the "
+            "h2.py:h2a_part_ii on w* and the "
             "PLP seed (" + NETWORK_W + ")",
         )
     )
@@ -1776,7 +1772,7 @@ def _build_tightenings() -> list[cp.Rule]:
     return _tags(
         "cp",
         "systems/*/H1d/rows/nhat/spearman",
-        "analysis.py:h1d_proxies: the pair (nhat, N) is ev.noise_sens against "
+        "h1.py:h1d_proxies: the pair (nhat, N) is ev.noise_sens against "
         "moments.noise_sens, both from analog "
         "retrieval on the noisy library (ensemble.py:evaluation_draws, "
         "ensemble_moments, retrieval_spread): no "
@@ -1824,7 +1820,7 @@ def _build_retags() -> list[Retag]:
     """
     common = (
         "OF-7 ruled 2026-10-18: output of the tolerance-stopped curve_fit in "
-        "analysis.py:_fit_seed_law "
+        "h1.py:_fit_seed_law "
         "(TRF, ftol = xtol = gtol = 1e-8, 2-point Jacobian), for which the "
         "1e-12 premise of N1 (direct arithmetic) "
         "fails; "

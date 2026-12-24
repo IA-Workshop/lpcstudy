@@ -57,6 +57,7 @@ ranges, and ``np.polyfit`` for the slope. A full run thus gives MATCH for each
 leaf, and a perturbed leaf gives exit 1. Each test takes less than 5 s (n = 80
 states, 100 resamples, 50 permutations).
 """
+
 from __future__ import annotations
 
 import copy
@@ -70,7 +71,7 @@ import numpy as np
 import pytest
 from scipy import stats as sps
 
-from lpcstudy.analysis import _fit_seed_law
+from lpcstudy.h1 import _fit_seed_law
 from lpcstudy.data import make_rng
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1321,7 +1322,7 @@ def lm_cells() -> dict:
 def h1a_leaves(d: dict) -> dict:
     """Compute the H1a leaves by the production fit and plain NumPy.
 
-    The production fit is ``analysis._fit_seed_law``.
+    The production fit is ``h1._fit_seed_law``.
     """
     inverse_all = d["h1a/inverse_dim"]
     keep = np.isfinite(inverse_all)
@@ -5303,12 +5304,14 @@ def test_wu0003_8d_the_verdict_bands_are_the_production_ones() -> None:
     bands); the closed or open edges are exercised by the hand-worked cases
     above.
     """
-    from lpcstudy import analysis
+    from lpcstudy.h1 import H1A_BAND
+    from lpcstudy.h2 import H2A_PARTIAL_BAND, H2A_RANGE_BAND
+    from lpcstudy.h3 import H3C_BOUND
 
-    assert rd.VERDICT_RULES["H2a(i)"][0] == tuple(analysis.H2A_RANGE_BAND)
-    assert rd.VERDICT_RULES["H2a(ii)"][0] == tuple(analysis.H2A_PARTIAL_BAND)
-    assert rd.VERDICT_RULES["H3c"][0] == (-math.inf, analysis.H3C_BOUND)
-    assert rd.VERDICT_RULES["H1a"][0] == tuple(analysis.H1A_BAND)
+    assert rd.VERDICT_RULES["H2a(i)"][0] == tuple(H2A_RANGE_BAND)
+    assert rd.VERDICT_RULES["H2a(ii)"][0] == tuple(H2A_PARTIAL_BAND)
+    assert rd.VERDICT_RULES["H3c"][0] == (-math.inf, H3C_BOUND)
+    assert rd.VERDICT_RULES["H1a"][0] == tuple(H1A_BAND)
     assert (
         rd.VERDICT_RULES["H2b(i)"][0]
         == rd.VERDICT_RULES["H2b(ii)"][0]

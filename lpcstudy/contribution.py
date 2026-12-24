@@ -227,7 +227,7 @@ GRID: tuple[Setting, ...] = (
 )
 """The settings of the learner, from least to most regularized.
 
-Setting ``qn`` is ``analysis.qn_regressor``. The grid was fixed on
+Setting ``qn`` is ``qn.qn_regressor``. The grid was fixed on
 2026-10-26, before any phase J data were read.
 """
 

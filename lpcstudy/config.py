@@ -22,7 +22,7 @@ The five presets are these:
 
 ``__main__`` selects a preset by name, and ``seeds.with_seed`` puts a master
 seed on it. Most other modules (``data``, ``pipeline``, ``experiments``,
-``analysis``, ``report``) read their settings from it. ``provenance`` writes
+``h1`` to ``h3``, ``report``) read their settings from it. ``provenance`` writes
 a copy of it in each ``results.json``.
 
 Time is in observation steps. One *Lyapunov time* is the time in which

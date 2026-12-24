@@ -769,16 +769,16 @@ C0_PATTERNS: tuple[tuple[tuple, str], ...] = (
     ),
     (
         (*SYS, "H1a", REST),
-        "analysis.h1a_library_scaling: moments.analog_seed only",
+        "h1.h1a_library_scaling: moments.analog_seed only",
     ),
     (
         (*SYS, "H1b", "CP", REST),
-        "analysis.h1b_seed_amplifier: CP seed and sq_cp",
+        "h1.h1b_seed_amplifier: CP seed and sq_cp",
     ),
-    ((*SYS, "H1c", "CP", REST), "analysis.h1c_horizon_law: sq_cp"),
+    ((*SYS, "H1c", "CP", REST), "h1.h1c_horizon_law: sq_cp"),
     (
         (*SYS, "H1d", "rows", "nhat", REST),
-        "analysis.h1d_proxies: pair (ev.noise_sens, m.noise_sens), built from "
+        "h1.h1d_proxies: pair (ev.noise_sens, m.noise_sens), built from "
         "inputs and library",
     ),
     (
@@ -821,13 +821,13 @@ C0_PATTERNS: tuple[tuple[tuple, str], ...] = (
     ),
     (
         (*SYS, "H2a", "part_ii", "zero", "n_states"),
-        "analysis.h2a_part_ii: all states",
+        "h2.h2a_part_ii: all states",
     ),
     (
         (*SYS, "H2b", "library_change", "n_states"),
-        "analysis._paired_change: len(diff)",
+        "h2._paired_change: len(diff)",
     ),
-    ((*SYS, "H3c", "n_states"), "analysis.h3c_ratio: len(a5_state_mse)"),
+    ((*SYS, "H3c", "n_states"), "h3.h3c_ratio: len(a5_state_mse)"),
     (
         ("robustness", ANY, ANY, "H1b", "CP", REST),
         "the H1b CP block inside a variant summary",

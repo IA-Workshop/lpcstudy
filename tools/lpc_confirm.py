@@ -42,7 +42,7 @@ claims. Their claims enter the same rule.
 
 * J-I1, "instability adds information about the logit weight given R, O
   and N", reads the stored word of the frozen Q-N reading
-  (``lpcstudy.analysis.qn_reading``).
+  (``lpcstudy.qn.qn_reading``).
 * J-C2, "Rossler: the full deployable system's realized false-trust rate
   is above the 10% target", makes its word from the stored interval: "above
   target" if ``ci[0] > 0.10``, "below target" if ``ci[1] < 0.10``, else

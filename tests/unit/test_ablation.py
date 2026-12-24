@@ -47,7 +47,7 @@ from lpcstudy.allocation import (
     log_scale_fit,
     state_horizon_target,
 )
-from lpcstudy.analysis import qn_profile_block
+from lpcstudy.qn import qn_profile_block
 from lpcstudy.config import SMOKE
 from lpcstudy.data import make_rng
 from lpcstudy.ensemble import EnsembleMoments, EvaluationDraws
@@ -630,7 +630,7 @@ def _bits(value: object) -> object:
 def test_drop_n_row_reproduces_qn_bitwise(profile_rows) -> None:
     """Make sure that the leave-one-out row of N has the Q-N leaves, bitwise.
 
-    Reference: ``analysis.qn_profile_block`` on the same inputs, model seed and
+    Reference: ``qn.qn_profile_block`` on the same inputs, model seed and
     resample labels. Compared per target: ``delta_r2``, ``ci``,
     ``n_failed_resamples``, ``n_train``, ``n_test``, ``r2_three`` (as
     ``r2_without``), ``r2_four`` (as the full subset), and for the two weight

@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lpcstudy.analysis import H1D_REPORTED, H1D_TESTED
+from lpcstudy.h1 import H1D_REPORTED, H1D_TESTED
 from lpcstudy.config import FULL
 from lpcstudy.data import SPLITS, make_rng
 
@@ -57,27 +57,27 @@ DEFAULT_RNG_ALLOWLIST = {
 
 PAIRINGS = {
     ("bootstrap", "H1b"): {
-        ("analysis.py", "h1b_seed_amplifier"),  # CP and PLP
+        ("h1.py", "h1b_seed_amplifier"),  # CP and PLP
         ("clip_sensitivity.py", "h1b_part"),
     },  # the clip recomputation
     ("bootstrap", "H2b-noise"): {
-        ("analysis.py", "h2b_knob_response"),
+        ("h2.py", "h2b_knob_response"),
         ("clip_sensitivity.py", "h2b_noise_part"),
     },
     ("bootstrap", "H2c"): {
-        ("analysis.py", "h2c_state_dependence")
+        ("h2.py", "h2c_state_dependence")
     },  # the three differences
     ("h2a-two-part",): {
-        ("analysis.py", "h2a_separation"),
+        ("h2.py", "h2a_separation"),
         ("clip_sensitivity.py", "h2a_parts"),
         ("experiments.py", "_perturbation_scale_variant"),
     },  # H2a(ii), its variants
     ("h2b-library-change", "f'{rho:g}'"): {
-        ("analysis.py", "h2b_knob_response"),
+        ("h2.py", "h2b_knob_response"),
         ("clip_sensitivity.py", "h2b_library_part"),
     },
     ("bootstrap", "Q-N"): {
-        ("analysis.py", "qn_noise_redundancy"),
+        ("qn.py", "qn_noise_redundancy"),
         ("ablation.py", "profile_ablation"),
         ("contribution.py", "qn_cross_check"),
     },  # the profile ablation draws the Q-N resamples (its drop-N row is
@@ -158,9 +158,9 @@ callee that receives a seed-named value is a finding."""
 
 PASS_THROUGH = frozenset(
     {
-        ("analysis.py", "h2a_initial_segments"),
-        ("analysis.py", "h2a_part_ii"),
-        ("analysis.py", "qn_profile_block"),
+        ("h2.py", "h2a_initial_segments"),
+        ("h2.py", "h2a_part_ii"),
+        ("qn.py", "qn_profile_block"),
         ("ablation.py", "profile_ablation_block"),
         ("contribution.py", "analyze_system"),
     }

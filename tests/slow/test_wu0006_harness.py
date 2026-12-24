@@ -58,7 +58,7 @@ import warnings
 
 import numpy as np
 import pytest
-from lpcstudy.analysis import quadratic_controls
+from lpcstudy.h2 import quadratic_controls
 from lpcstudy.config import FULL
 from lpcstudy.data import make_rng
 from lpcstudy.statistics import criterion_verdict, partial_correlation, spearman

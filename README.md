@@ -176,7 +176,12 @@ The modules of the v3 study:
 | `rules.py` | fitting of the allocation rules |
 | `scoring.py` | rule weights, errors and horizons |
 | `handling.py` | counts of clipped, replaced and failed values |
-| `analysis.py` | statistics behind every hypothesis; estimator check V7 |
+| `criteria.py` | levels and result helpers shared by the hypothesis modules |
+| `h1.py`, `h2.py`, `h3.py` | statistics of the hypotheses H1a–H1d, H2a–H2e and H3a–H3c |
+| `qn.py` | secondary question Q-N |
+| `gain_bound.py` | reported gain bound |
+| `v7.py` | estimator check V7 |
+| `summaries.py` | reported summaries of the rule scores |
 | `ablation.py` | ablation estimates of the follow-on study (no verdicts) |
 | `clip_sensitivity.py` | sensitivity of the verdicts to the error clip |
 | `experiments.py` | stage orchestration; convergence check V4; robustness |

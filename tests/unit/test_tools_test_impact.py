@@ -1149,13 +1149,13 @@ def test_real_tree_selects_the_def_0016_cases() -> None:
         ["lpcstudy/statistics.py"], graph, ROOT, tool.CORE_MODULES, False, False
     )
     assert UNIT + "test_identifiers.py" in stats.tiers["unit"]
-    analysis = tool.select(
-        ["lpcstudy/analysis.py"], graph, ROOT, tool.CORE_MODULES, False, False
+    efficiency = tool.select(
+        ["lpcstudy/v7.py"], graph, ROOT, tool.CORE_MODULES, False, False
     )
     assert {
         UNIT + "test_validation.py",
         UNIT + "test_identifiers.py",
-    } <= set(analysis.tiers["unit"])
+    } <= set(efficiency.tiers["unit"])
 
 
 def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:

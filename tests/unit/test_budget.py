@@ -71,17 +71,17 @@ def markdown(tmp_path: Path, mutate=None) -> list[str]:  # noqa: ANN001
 def test_constants_equal_their_sources() -> None:
     """Make sure that the level and V4 constants equal their sources.
 
-    The level literal equals ``analysis.PRIMARY_LEVEL``. The 200 of gate
+    The level literal equals ``criteria.PRIMARY_LEVEL``. The 200 of gate
     check V4 is the literal in the source. Reference: v3, section 7 (level
     1 - 0.05/3, the Bonferroni split of 0.05 over three primary hypotheses)
     and the text of ``experiments.py`` (``(200, m_draws)`` in the V4
     bootstrap). The budget module keeps copies of these numbers, so that it
-    does not import ``analysis``. This test keeps the copies correct.
+    does not import ``criteria``. This test keeps the copies correct.
     """
-    from lpcstudy import analysis
+    from lpcstudy.criteria import H1_LEVEL, PRIMARY_LEVEL
 
-    assert budget.PRIMARY_LEVEL == analysis.PRIMARY_LEVEL == 1.0 - 0.05 / 3.0
-    assert budget.SECONDARY_LEVEL == analysis.H1_LEVEL == 0.95
+    assert budget.PRIMARY_LEVEL == PRIMARY_LEVEL == 1.0 - 0.05 / 3.0
+    assert budget.SECONDARY_LEVEL == H1_LEVEL == 0.95
     source = (ROOT / "lpcstudy" / "experiments.py").read_text()
     assert (
         f"({budget.V4_RESAMPLES}, m_draws)" in source
@@ -156,7 +156,7 @@ def test_every_label_has_the_four_elements_and_reads_its_config() -> None:
     )
     h3b = budget.interval_label(rows["H3b"], 0.95, config)
     # The coverage of these intervals is not measured (DEC-0008 A4
-    # (definitions), and the docstring of h3b in analysis.py).
+    # (definitions), and the docstring of h3b in h3.py).
     assert "coverage not measured" in h3b and "not guaranteed to cover" in h3b
     assert all(
         "coverage not measured" not in budget.interval_label(r, 0.95, config)

@@ -49,7 +49,16 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from lpcstudy import analysis as an
+from lpcstudy.criteria import H1_LEVEL
+from lpcstudy.h1 import H1B_BAND, h1b_seed_amplifier, h1c_horizon_law
+from lpcstudy.h2 import (
+    h2a_separation,
+    h2b_knob_response,
+    h2c_state_dependence,
+    h2d_empirical_comparison,
+    h2e_noise_matching,
+)
+from lpcstudy.h3 import h3c_ratio
 from lpcstudy import clip_sensitivity as cs
 from lpcstudy.allocation import (
     ProfileProxies,
@@ -837,7 +846,7 @@ def test_t8_h3c_flips_when_one_clipped_draw_doubles() -> None:
     config = _config()
     w5, w4 = np.full((n, 2), 0.5), np.full((n, 2), 0.75)
     a5, a4 = cs.rule_state_mse(w5, cp, plp), cs.rule_state_mse(w4, cp, plp)
-    original = an.h3c_ratio(a5, a4, config, "mini")
+    original = h3c_ratio(a5, a4, config, "mini")
     assert abs(original["A5_over_A4_mse"] - 41 / 42.25) <= 2 * np.spacing(
         41 / 42.25
     )
@@ -916,7 +925,7 @@ def test_t9_h2c_best_single_changes_at_twice_the_level() -> None:
     sign = np.zeros((n, 2), dtype=np.int8)
     sign[0, 0] = 1
     mse, scores, calibration = _h2c_fixture(n, cal_cp, cal_plp, config)
-    original = an.h2c_state_dependence(scores, calibration, config, "mini")
+    original = h2c_state_dependence(scores, calibration, config, "mini")
     assert original["best_single"] == "A1"
     shifted = SimpleNamespace(
         evals=SimpleNamespace(
@@ -1252,16 +1261,16 @@ def _world(
             horizons=horizons,
         )
         results = {
-            "H1b": an.h1b_seed_amplifier(cell, config),
-            "H1c": an.h1c_horizon_law(cell, config),
-            "H2a": an.h2a_separation(cell, config),
-            "H2b": an.h2b_knob_response(noise_cells, library_cells, config),
-            "H2c": an.h2c_state_dependence(
+            "H1b": h1b_seed_amplifier(cell, config),
+            "H1c": h1c_horizon_law(cell, config),
+            "H2a": h2a_separation(cell, config),
+            "H2b": h2b_knob_response(noise_cells, library_cells, config),
+            "H2c": h2c_state_dependence(
                 scores, cell.splits["calibration"], config, "mini"
             ),
-            "H2d": an.h2d_empirical_comparison(scores, config, "mini"),
-            "H2e": an.h2e_noise_matching(library_cells, config),
-            "H3c": an.h3c_ratio(
+            "H2d": h2d_empirical_comparison(scores, config, "mini"),
+            "H2e": h2e_noise_matching(library_cells, config),
+            "H3c": h3c_ratio(
                 scores["A5"].state_mse_ref,
                 scores["A4"].state_mse_ref,
                 config,
@@ -2115,7 +2124,7 @@ def _t14_world(test_growth: float):
         config, raws, growth, 2 * LEVEL, False, tree=world.tree
     )
     results = {
-        "H3c": an.h3c_ratio(
+        "H3c": h3c_ratio(
             world.scores["A5"].state_mse_ref,
             world.scores["A4"].state_mse_ref,
             config,
@@ -2234,7 +2243,7 @@ def test_every_tier_a_recomputation_draws_the_resamples_of_its_verdict(
         assert [float(v) for v in interval_2l] == [
             float(v) for v in interval
         ], (interval, interval_2l)
-    other = an.h3c_ratio(
+    other = h3c_ratio(
         world.scores["A5"].state_mse_ref,
         world.scores["A4"].state_mse_ref,
         world.config,
@@ -2510,10 +2519,10 @@ def _h1b_before(
         config.bootstrap_resamples,
         config.bootstrap_block,
         make_rng(config.seed, system, "bootstrap", "H1b"),
-        an.H1_LEVEL,
+        H1_LEVEL,
     )
     verdict_2, _ = criterion_verdict(
-        boot.estimate, boot.lower, boot.upper, an.H1B_BAND, n_states=len(x)
+        boot.estimate, boot.lower, boot.upper, H1B_BAND, n_states=len(x)
     )
     plp = original["PLP"]
     return cs.part_entry(
@@ -2653,7 +2662,7 @@ def test_n_floored_equals_the_h1b_verdict_count_a2() -> None:
     The verdict count is ``results["H1b"]["PLP"]["n_floored"]``. The test
     also checks the case where both are 0.
 
-    Reference: the production ``analysis.h1b_seed_amplifier`` run on the same
+    Reference: the production ``h1.h1b_seed_amplifier`` run on the same
     moments (its count is ``((sq - 0) < 1e-12)[keep].sum()``, a different code
     path), on a world with three floored states (one with a clipped draw) and on
     the world as built (no floored state). With the floored states, the counts
@@ -2662,7 +2671,7 @@ def test_n_floored_equals_the_h1b_verdict_count_a2() -> None:
     """
     for floored, expected in ((True, (3, 2)), (False, (0, 0))):
         world, cell, moments, col, _ = _world_with_floored_h1b(2024, floored)
-        original = an.h1b_seed_amplifier(cell, world.config)
+        original = h1b_seed_amplifier(cell, world.config)
         perturbed = cs.perturb_moments(
             moments, col, world.config.n_oracle_draws
         )

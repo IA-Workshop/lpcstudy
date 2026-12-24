@@ -57,10 +57,9 @@ from statistics import NormalDist
 from .config import StudyConfig
 from .identifiers import HYPOTHESIS_TABLE, QOI_DECLARATIONS, Hypothesis
 
-# Level of the primary intervals H2a, H2b and H3c: a Bonferroni adjustment
-# over the three (v3, section 7) (dimensionless). This is a literal copy of
-# ``analysis.PRIMARY_LEVEL``, because this module does not import
-# ``analysis``. A test makes sure that the two are equal.
+# Level of the primary intervals H2a, H2b, H3c (v3 section 7: Bonferroni over
+# the three). A literal copy of ``criteria.PRIMARY_LEVEL`` (this module does
+# not import ``criteria``); a test pins the equality.
 PRIMARY_LEVEL = 1.0 - 0.05 / 3.0
 # Level of every other interval (v3, section 7) (dimensionless).
 SECONDARY_LEVEL = 0.95

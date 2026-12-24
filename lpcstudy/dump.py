@@ -11,7 +11,7 @@ and writes one file for each core system. Only the command-line flag
 flag (ledger seq 51 in docs/agent/governance/ledger.jsonl). The ``meta/``
 group holds the seed ID, never the seed value.
 
-``pipeline.Study.run_cell``, ``experiments`` and ``analysis`` give arrays
+``pipeline.Study.run_cell``, ``experiments`` and ``qn`` give arrays
 to ``StateDump``. ``__main__`` writes the file, and
 ``tools/rehearsal_diagnostics.py`` reads it.
 
@@ -216,7 +216,7 @@ File format
       ratio ``Lambda_bar x slope``. It is NaN where the state is not
       eligible. ``<name>/eligible`` is bool ``(n,)``.
     * The ratios of the eligible states, in order, are the array that
-      ``analysis.h1c_ratio_block`` receives. Its median and interval are
+      ``h1.h1c_ratio_block`` receives. Its median and interval are
       the H1c leaves.
 
 ``h1a/``

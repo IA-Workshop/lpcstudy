@@ -79,7 +79,7 @@ H3a: each pair is a log-rank test with one degree of freedom, so
 ``chi2_pilot = chi2.isf(logrank_p_raw, 1)``. The projection scales it by the
 ratio of the test-state counts and applies the Holm step-down correction. It
 reads "pass reachable at full size" if every adjusted p is below
-``H3A_ALPHA`` (read from ``lpcstudy/analysis.py``). The reading is
+``H3A_ALPHA`` (read from ``lpcstudy/h3.py``). The reading is
 conditional on ``K``, the number of regimes that the pilot chose.
 
 Exit codes:
@@ -503,7 +503,7 @@ def kappa_estimate(
 
 
 def production_constant(name: str) -> float:
-    """Return a numeric constant of ``lpcstudy/analysis.py``, from its source.
+    """Return a numeric constant of ``lpcstudy/h3.py``, from its source.
 
     The tool parses the source and does not import it, so it does not load
     jax.
@@ -513,7 +513,7 @@ def production_constant(name: str) -> float:
     NotComputable
         If the file or the assignment is absent or not a literal number.
     """
-    path = ROOT / "lpcstudy" / "analysis.py"
+    path = ROOT / "lpcstudy" / "h3.py"
     try:
         tree = ast.parse(path.read_text())
     except (OSError, SyntaxError) as exc:

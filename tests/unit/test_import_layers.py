@@ -39,7 +39,17 @@ LAYERS = (
         "scoring",
         "pipeline",
     ),
-    ("analysis", "validation"),
+    (
+        "criteria",
+        "h1",
+        "h2",
+        "h3",
+        "qn",
+        "gain_bound",
+        "v7",
+        "summaries",
+        "validation",
+    ),
     (
         "experiments",
         "ablation",
