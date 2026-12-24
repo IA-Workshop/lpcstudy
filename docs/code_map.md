@@ -82,6 +82,7 @@ These modules build on the modules above. The first four are for phase J and lat
 | `mechanisms.py` | phase J experiment E: mechanisms |
 | `screening.py` | fast exploratory screens (alignment, gain at the horizon), arithmetic modes, used by `tools/screen.py` |
 | `error_budget.py` | split of the PLP error between the start state and the equations (exploratory) |
+| `error_law.py` | test of the error law of the draft methods version 4: predicts the error of both forecasts from the conditions (no fitted coefficient), used by `tools/error_law.py` |
 | `rq5/` | the RQ5 "Central Fair" experiments (development seeds only), report in `docs/agent/notes/rq5/report.md` |
 
 ### The long-window method
