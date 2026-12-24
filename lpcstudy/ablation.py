@@ -794,6 +794,7 @@ def profile_ablation_block(
     }
 
     def r2_all(name: str, idx: np.ndarray) -> dict[tuple[int, ...], float]:
+        """Return the R^2 of each subset for target ``name`` on ``idx``."""
         return {s: _r2(targets[name][3], preds[name][s], idx) for s in SUBSETS}
 
     def stat(idx: np.ndarray) -> np.ndarray:

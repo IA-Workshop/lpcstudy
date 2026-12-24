@@ -1119,6 +1119,7 @@ def _sweep_cells(
     cfg = study.config
 
     def sweep_cell(rho: float, size: int) -> Cell:
+        """Run one cell of the sweeps, with no evaluation draws."""
         return study.run_cell(
             core.system, rho, size, core=False, with_evals=False
         )

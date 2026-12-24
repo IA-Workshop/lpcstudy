@@ -1465,6 +1465,7 @@ def _refit_weights(cell, rules, config: StudyConfig) -> _Refit:
     def regime_weights(
         fallback: np.ndarray, moments: EnsembleMoments
     ) -> np.ndarray:
+        """Return the weights of calibrate_regimes, one row per regime."""
         # An empty regime keeps the fallback. The others get regime_weight.
         table = np.tile(fallback, (rmap.n_regimes, 1)).astype(float)
         for k in np.nonzero(~empty)[0]:
@@ -1530,6 +1531,7 @@ def _rescore_rules(
     clipped = evals.clip_sign_ref != 0
 
     def share(rule: str) -> float | None:
+        """Return the share of the squared error on clipped test draws."""
         h2 = (w_0[rule] * cp + (1 - w_0[rule]) * plp) ** 2
         return float(h2[clipped].sum() / h2.sum()) if h2.sum() > 0 else None
 
@@ -1549,6 +1551,7 @@ def _state_rule_builders(
     draws = counts.draws
 
     def build_h3c() -> dict:
+        """Return H3c, with the new regime and A4 errors."""
         n_clipped = (
             draws["test_eval"]
             + draws["calibration_oracle"]
@@ -1565,6 +1568,7 @@ def _state_rule_builders(
         return _hypothesis({"A5_over_A4": part})
 
     def build_h2d() -> dict:
+        """Return H2d, with the new A3 and A4 errors."""
         part = h2d_part(
             results["H2d"],
             mse_2["A3"],
@@ -1576,6 +1580,7 @@ def _state_rule_builders(
         return _hypothesis({"A4_over_A3": part})
 
     def build_h2c() -> dict:
+        """Return H2c, with the new calibration errors."""
         evals = cell.splits["calibration"].evals
         plp = evals.plp_err.copy()
         col = int(np.nonzero(evals.horizons == config.reference_horizon)[0][0])
@@ -1610,6 +1615,7 @@ def _moment_builders(
     n_clipped = counts.draws["test_oracle"]
 
     def build_h1b() -> dict:
+        """Return H1b for PLP, with the new test moments."""
         part = h1b_part(
             results["H1b"],
             moments.sq_plp[:, col],
@@ -1624,6 +1630,7 @@ def _moment_builders(
         return _hypothesis({"PLP": part})
 
     def build_h2a() -> dict:
+        """Return H2a(ii), with the two seeds as controls."""
         seeds = np.column_stack(
             [
                 np.log(moments.analog_seed / cell.noise),
