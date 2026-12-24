@@ -1,9 +1,13 @@
-"""Tests for ``lpcstudy.embedding``: delay vectors, AMI delay, ACF time.
+"""Test ``lpcstudy.embedding``: delay vectors, AMI delay and ACF time.
 
-The embedding module turns one measured signal into delay vectors and picks the
-delay and the spacing of sampled states (see its module docstring). Each test
-below compares the code with an independent reference: a hand calculation, a
-published value, or a closed-form property of a sine wave.
+The embedding module turns one measured signal into delay vectors. It also
+picks the delay from the first minimum of the average mutual information
+(AMI), and the spacing of sampled states from the autocorrelation function
+(ACF). Its module docstring gives the details. Each test compares the code
+with an independent reference: a hand calculation, a published value, or a
+closed-form property of a sine wave. The tests with exact references use
+exact equality. The published AMI value fixes only an order of magnitude,
+so that test is a regression guard with an integer band.
 """
 
 from __future__ import annotations
@@ -33,13 +37,13 @@ def test_delay_vectors_order() -> None:
 def test_regression_ami_delay_lorenz_band() -> None:
     """The delay chosen for Lorenz-63 stays near the published value.
 
-    At 1 LT = 30 steps the first AMI minimum lies near 0.15 to 0.2 time units.
+    At 1 Lyapunov time (LT) = 30 steps, the first AMI minimum is near 0.15 to
+    0.2 time units.
 
-    This is a REGRESSION GUARD (WU-0013.2, DEF-0007 audit item 2), not evidence
-    of correctness: it only keeps the code from drifting far from a published
-    order of magnitude.
+    This is a REGRESSION GUARD, not evidence of correctness. It only keeps the
+    code from moving far from a published order of magnitude.
 
-    Source (LPC.PC.21a; verified by the ``researcher``, note
+    Source (checked in the note
     ``docs/agent/notes/2026-10-11-research-ami-delay.md``, retrieved
     2026-10-11): Deshmukh, Bradley, Garland and Meiss, "Using Curvature to
     Select the Time Lag for Delay Reconstruction", arXiv:2003.06509v1 (7 Mar
@@ -47,28 +51,29 @@ def test_regression_ami_delay_lorenz_band() -> None:
     Lorenz-63 (sigma = 10, beta = 8/3, rho = 28; RK4 with a time step of 0.01;
     90,000 points; AMI by TISEAN ``mutual``, bin count not stated) "the first
     minima of both curves fall near tau = 18", that is about 0.18 time units,
-    which is 4.9 steps at Delta t = 0.0368. The researcher reads that minimum in
+    which is 4.9 steps at Delta t = 0.0368. The note reads that minimum in
     Fig. 5 as a shallow shoulder (AMI about 0.65 at tau = 18 against 0.7 near
     30; a reading of the figure, not a quotation). The paper also says that,
-    from this AMI profile, a practitioner would quite likely choose tau_I = 60
+    from this AMI profile, a practitioner would probably choose tau_I = 60
     (0.60 time units, 16.3 steps).
 
     The citation fixes only the order of magnitude of the first minimum, not a
     pinned value, so the test stays a regression guard. The estimator here
     differs (32 equiprobable bins, 3-point smoothing), and the location of a
     first minimum depends on the estimator. The test does not pin the current
-    value: ``select_delay`` currently returns 5 steps = 0.184 time units at
+    value: ``select_delay`` returns 5 steps = 0.184 time units at
     Delta t = 0.0368, but any value from 3 to 8 passes.
 
-    Tolerance: the integer band [3, 8] steps (0.110 to 0.294 time units),
-    unchanged. The cited 0.18 time units (4.9 steps) lies inside it, and so does
-    the current value. The band is kept, neither widened nor tightened: the
-    researcher's assessment is that the evidence does not justify a tighter band
-    without a stated estimator-matching tolerance (a band of about [4, 6] steps
-    would be weakly supported by this source and by an informal course page,
-    0.16 time units, which is not peer reviewed). The estimator is the default
-    32-equiprobable-bin histogram AMI with the first local minimum of a 3-point
-    smoothed curve, on 55 000 normalized samples (60 000 steps, 5 000 burn-in).
+    Tolerance: the integer band [3, 8] steps (0.110 to 0.294 time units). The
+    cited 0.18 time units (4.9 steps) is inside it, and so is the current
+    value. The band is neither wider nor narrower. The assessment of the note
+    is that the evidence does not justify a narrower band without a stated
+    tolerance for the difference of estimators. A band of about [4, 6] steps
+    would have only weak support, from this source and from an informal
+    course page (0.16 time units, not peer reviewed). The estimator is the
+    default 32-equiprobable-bin histogram AMI with the first local minimum of
+    a 3-point smoothed curve, on 55 000 normalized samples (60 000 steps,
+    5 000 burn-in).
     """
     spec = SYSTEMS["lorenz63"]
     step = make_flow_step(spec, spec.params, 0.0368)
@@ -82,8 +87,8 @@ def test_regression_ami_delay_lorenz_band() -> None:
 def test_autocorrelation_time_sine_is_censored() -> None:
     """A pure sine wave never decorrelates, so the result is ``max_lag``.
 
-    The function returns the censoring value because a sine never forgets
-    itself.
+    The function returns the censoring value, because the ACF of a sine does
+    not decay.
 
     Reference: a property of the biased FFT autocorrelation estimator for a pure
     sinusoid of period 40 over N = 20 000 samples: ``ACF(k) ~ (1 - k/N) cos(2 pi

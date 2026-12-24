@@ -1,12 +1,11 @@
-"""Check the iteration-doubling tool ``tools/lm_doubling.py`` against the
-pipeline's own numbers.
+"""Check the tool ``tools/lm_doubling.py`` against the pipeline.
 
 The physics-based forecaster (PLP) first estimates a starting state with a
 Levenberg-Marquardt (LM) refinement, a standard least-squares method that stops
 after a set number of iterations (the "refine steps"). ``tools/lm_doubling.py``
-asks whether doubling that number (here 15 to 30) changes the results
-(WU-0005.6b, P0). Its "Part A capture" must reproduce what the pipeline itself
-computes, or its answer would mean nothing. This module checks that on a small
+asks if doubling that number (here 15 to 30) changes the results. Its "Part A
+capture" must reproduce what the pipeline itself computes, else its answer
+means nothing. This module checks that on a small
 Lorenz-63 setup built from the development seed DEV-0.
 
 Reference: ``ensemble_moments``, the pipeline function that makes the stored
@@ -80,8 +79,9 @@ def world(tmp_path_factory: pytest.TempPathFactory):
 
 
 def test_capture_segment_reproduces_ensemble_moments_bitwise(world) -> None:
-    """The capture at 15 and 30 iterations equals ``ensemble_moments`` with
-    fresh estimators.
+    """The capture at 15 and 30 iterations equals ``ensemble_moments``.
+
+    The reference uses new estimators.
 
     Also checked: the replacement flags have the shape of the draws, the segment
     is whitened, and the estimator of each level is a separate object that
@@ -162,13 +162,11 @@ def test_capture_segment_reproduces_ensemble_moments_bitwise(world) -> None:
 def test_pooled_summary_of_the_capture_is_the_pipelines_lm_summary(
     world,
 ) -> None:
-    """Pooling the segments of two data splits gives the ``lm_summary`` the
-    pipeline stores.
+    """The pooled segments of two splits give the stored ``lm_summary``.
 
     Reference: ``pipeline.lm_block`` (the function that builds the stored block)
     on the moments of the same two splits made by ``ensemble_moments`` with
-    fresh estimators. The comparison is exact (including ``None`` equal to
-    ``None``).
+    new estimators. The comparison is exact (None equal to None included).
     """
     from lpcstudy.estimation import lm_summary
     from lpcstudy.pipeline import lm_block

@@ -1,44 +1,61 @@
 #!/usr/bin/env python3
-"""Phase J confirmatory verdicts on the pre-registered claim table (WU-0054).
+"""Give the phase J confirmatory verdicts on the pre-registered claim table.
 
-The tool reads the claim table ``claims.json`` of the pre-registration
-(``docs/study/preregistration_phase_j/``, WU-0053) and, for each of N seeds,
-the A/B/D record ``contrib.json`` and the C/E record ``ce.json`` of one
-analysis commit. It builds every seed's reading rows exactly as
-``tools/lpc_replicate.py`` does (``seed_rows``), keeps only the rows the
-claim table names, and applies the table's rule (``claims["rule"]``, DC-2,
-DC-5):
+Phase J measures what the four local predictability conditions (LPC) add
+to the decisions of the study. Its confirmatory round tests a fixed table
+of claims on sealed seeds. The pre-registration is
+docs/study/preregistration_phase_j.md. The claim table ``claims.json`` and
+the pinned Lyapunov cache are in ``docs/study/preregistration_phase_j/``.
 
-* **per row:** *confirmed* if the row's claim is implied by the reading on at
-  least ``claims["minimum"]`` (4) seeds among those present and no two present
-  seeds have jointly unsatisfiable interval claims; *contradicted* if some
-  such pair exists; *not confirmable* if fewer than ``minimum`` seeds are
-  present; otherwise *not confirmed*. Implication and contradiction are
-  ``lpc_replicate.implies`` and ``lpc_replicate.contradict``, so point claims
-  never establish a contradiction (S3);
-* **per claim and system:** *confirmed* if every row of that system is
-  confirmed; *contradicted* if any is contradicted; *not confirmable* if any
-  is not confirmable and none is contradicted; otherwise *not confirmed*.
+For each of N seeds, the tool reads two records of one analysis commit:
+the A/B/D record ``contrib.json`` and the C/E record ``ce.json``. It builds
+the reading rows of each seed as ``tools/lpc_replicate.py`` does
+(``seed_rows``), and keeps only the rows that the claim table names. Then
+it applies the rule of the table (``claims["rule"]``). See DC-2 (seeds and
+combination rule) and DC-5 (validation-gate failure on a sealed seed) in
+docs/agent/notes/2026-10-27-phase-j-confirmatory-plan.md.
 
-A seed is *absent* for a system when its run's validation gate for that
-system failed (``results.json``: ``systems/<s>/validation/gate/gate_pass``),
-unless ``--ignore-gate`` (rehearsal only) is given. Nothing is reported for a
-row outside the claim table.
+* **Per row:** the row is *confirmed* if the reading implies its claim on
+  at least ``claims["minimum"]`` (4) of the present seeds, and no two
+  present seeds have interval claims that cannot both hold. It is
+  *contradicted* if such a pair exists. It is *not confirmable* if fewer
+  than ``minimum`` seeds are present. Otherwise it is *not confirmed*.
+  The tests are ``lpc_replicate.implies`` and
+  ``lpc_replicate.contradict``, so a point claim never makes a
+  contradiction.
+* **Per claim and system:** the claim is *confirmed* if every row of that
+  system is confirmed. It is *contradicted* if a row is contradicted. It
+  is *not confirmable* if a row is not confirmable and no row is
+  contradicted. Otherwise it is *not confirmed*.
 
-Source rows (J-I1, J-C2; ledger seq 53) are not ``lpc_replicate`` rows: they
-name a ``source`` (the run's ``results.json`` or the seed's ``ce.json``) and
-a ``path`` in it, and ``claims["reading_tables"][<claim id>]`` maps each
-word to its threshold claims. J-I1 reads the stored Q-N word; J-C2 derives
-its word from the stored interval (above target if ``ci[0] > 0.10``, below
-target if ``ci[1] < 0.10``, else not determined). Their claims enter the
-same rule.
+A seed is *absent* for a system if the validation gate of its run failed
+for that system (``results.json``:
+``systems/<s>/validation/gate/gate_pass``). The option ``--ignore-gate``
+(rehearsal only) turns this off. The tool reports nothing for a row
+outside the claim table.
 
-Secondary description (pre-registration section 7a): ``v3.json`` and
-``v3.md`` list, for each v3 row and system, the word on each seed from the
-run's ``results.json`` ``verdicts`` block ("gate failed" for a system whose
-gate failed) and the count of seeds per word, labeled :data:`V3_LABEL` (the
-rehearsal label with ``--rehearsal``). No combined word; CONF-1's words are
-not read.
+*Source rows* are the rows of the claims J-I1 and J-C2. They are not
+``lpc_replicate`` rows. Each one names a ``source`` (the ``results.json``
+of the run or the ``ce.json`` of the seed) and a ``path`` in it.
+``claims["reading_tables"][<claim id>]`` maps each word to its threshold
+claims. Their claims enter the same rule.
+
+* J-I1, "instability adds information about the logit weight given R, O
+  and N", reads the stored word of the frozen Q-N reading
+  (``lpcstudy.analysis.qn_reading``).
+* J-C2, "Rossler: the full deployable system's realized false-trust rate
+  is above the 10% target", makes its word from the stored interval: "above
+  target" if ``ci[0] > 0.10``, "below target" if ``ci[1] < 0.10``, else
+  "not determined".
+
+The *secondary description* (pre-registration section 7a) is in ``v3.json``
+and ``v3.md``. The study design is docs/study/proposal_and_methods_v3.md
+(v3). For each v3 row and system, it lists the word on each seed, from the
+``verdicts`` block of the ``results.json`` of the run, and the count of
+seeds for each word. A system whose gate failed reads "gate failed". The
+label is :data:`V3_LABEL`, or the rehearsal label with ``--rehearsal``. It
+gives no combined word. It does not read the words of CONF-1, the result
+of the first confirmatory study (phases A to G).
 
 Usage::
 
@@ -47,42 +64,58 @@ Usage::
         --pinned docs/study/preregistration_phase_j/lyapunov.json \
         <seed dir> ... --out <dir> [--rehearsal] [--ignore-gate]
 
-Each ``<seed dir>`` holds one seed's ``contrib.json`` and ``ce.json`` and
-lies beside the run folder those records name: the run is
-``<seed dir>/../<name>``, where ``<name>`` is the last component of the
-records' ``run.dir``, and the component before it must equal the name of the
-seed dir's parent (the layout ``<root>/<run>/contrib-*/`` beside
-``<root>/<run>/<preset>/``). The run's ``results.json`` gives the gates and
-``cache/lyapunov.json`` the Lyapunov cache. Writes ``confirm.json``,
-``confirm.md``, ``v3.json`` and ``v3.md``.
+Each ``<seed dir>`` holds the ``contrib.json`` and ``ce.json`` of one seed.
+The run folder that the records name is beside it. The run is
+``<seed dir>/../<name>``, where ``<name>`` is the last component of
+``run.dir`` in the records. The component before it must be equal to the
+name of the parent of the seed folder. This is the layout
+``<root>/<run>/contrib-*/`` beside ``<root>/<run>/<preset>/``. The
+``results.json`` of the run gives the gates, and ``cache/lyapunov.json``
+is the Lyapunov cache. The tool writes ``confirm.json``, ``confirm.md``,
+``v3.json`` and ``v3.md``.
 
 Modes
-    Without ``--rehearsal`` (sealed mode) every run must be sealed
-    (``provenance.seed_kind`` "confirmatory", seed id ``CONF-n``), the seed
-    ids must be exactly the table's ``seed_ids``, every record must carry the
-    sealed label of ``tools/lpc_contrib.py --sealed`` and be made with
-    committed analysis code, ``--pinned`` must hash to the pinned sha256 of
-    ``tools/lpc_contrib.py`` and every run's ``cache/lyapunov.json`` must
-    equal it byte for byte (by sha256), and ``--ignore-gate`` is refused.
-    The output is labeled "PHASE J CONFIRMATORY (...): pre-registered
+    Without ``--rehearsal`` (*sealed mode*), the tool refuses the input
+    unless all of these conditions are true:
+
+    * Every run is sealed (``provenance.seed_kind`` "confirmatory", seed
+      ID ``CONF-n``).
+    * The seed IDs are exactly the ``seed_ids`` of the table.
+    * Every record has the sealed label of ``tools/lpc_contrib.py
+      --sealed``, and committed analysis code made it.
+    * The sha256 of ``--pinned`` is the pinned sha256 of
+      ``tools/lpc_contrib.py``. The ``cache/lyapunov.json`` of every run
+      has the same sha256.
+    * ``--ignore-gate`` is not given.
+
+    The output label is "PHASE J CONFIRMATORY (...): pre-registered
     verdicts, UNPROMOTED".
 
-    With ``--rehearsal`` every run must be a development run (``DEV-n``)
-    whose records carry the DEVELOPMENT label; the cache hashes are reported,
-    not enforced; any N >= 1 of distinct seeds runs, the minimum stays the
-    table's; and everything is labeled "DEVELOPMENT REHEARSAL: not a
-    hypothesis test".
+    With ``--rehearsal``, every run is a development run (``DEV-n``), and
+    its records have the DEVELOPMENT label. The tool reports the cache
+    hashes but does not enforce them. Any N >= 1 of distinct seeds can
+    run, and the minimum stays the minimum of the table. The output label
+    is "DEVELOPMENT REHEARSAL: not a hypothesis test".
 
-Refusals (exit 64, nothing written): a malformed claim table (schema, a
-claim that is not ``quantity op value``, a quantity that the row's family
-cannot carry, a row named twice in one claim); a seed id repeated; analysis
-commits that differ (contrib and ce, every seed) or presets that differ; a
-C/E record of another run or without its A/D record; a run whose
-``results.json`` names another seed or run commit, is incomplete, or lacks a
-gate flag; a pre-registered row missing from a present seed's records, or
-matched twice; an unknown reading word or an uncovered reading leaf, and a
-C1 row that differs from its D source (both from ``lpc_replicate``); and the
-mode refusals above.
+Exit codes
+    0 if the tool writes the four outputs. 64 if it refuses the input, and
+    then it writes nothing. A ``KeyError``, ``ValueError`` or
+    ``FileNotFoundError`` also gives 64. The tool refuses:
+
+    * a claim table that is not correct: the schema, a claim that is not
+      ``quantity op value``, a quantity that the family of the row cannot
+      carry, or a row that one claim names twice,
+    * a seed ID that occurs twice,
+    * analysis commits that differ (contrib and ce, every seed), or
+      presets that differ,
+    * a C/E record of another run, or one without its A/D record,
+    * a run whose ``results.json`` names another seed or run commit, is not
+      complete, or has no gate flag,
+    * a pre-registered row that is not in the records of a present seed, or
+      that matches two rows,
+    * from ``lpc_replicate``: an unknown reading word, a reading leaf that
+      no rule covers, and a C1 row that differs from its D source,
+    * an input that the mode does not permit.
 """
 
 from __future__ import annotations
@@ -103,8 +136,11 @@ import lpc_contrib as base  # noqa: E402
 import lpc_replicate as rep  # noqa: E402
 from lpcstudy import contribution as cb  # noqa: E402
 
+# Exception for input that the tool refuses (exit 64).
 Refusal = base.Refusal
+# Schema identifier that the claim table must have.
 SCHEMA = "lpcstudy.phase-j-claims/1"
+# Keys that identify a row of lpc_replicate in the claim table.
 ROW_KEYS = ("family", "system", "profile", "horizon", "item")
 FAMILY_QUANTITY = {
     "A drop-one": "ratio",
@@ -118,28 +154,43 @@ FAMILY_QUANTITY = {
     "B pair": "delta",
     "C2 retained": "retained",
 }
-"""The quantity a family's reading words make claims on (``lpc_replicate``
-vocabulary). A claim on another quantity could never be implied, so the
-table is refused rather than read as "not confirmed"."""
+"""The quantity of the claims that the reading words of a family make.
+
+The names are those of ``lpc_replicate``. No reading can imply a claim on
+another quantity. Thus the tool refuses such a table, and does not read the
+claim as "not confirmed".
+"""
+# Form of a claim: "quantity op value".
 CLAIM_PATTERN = re.compile(r"(\S+) (<=|>=|<|>) (\S+)")
+# The four verdict words of a row, and of a claim on one system.
 CONFIRMED = "confirmed"
 CONTRADICTED = "contradicted"
 NOT_CONFIRMABLE = "not confirmable"
 NOT_CONFIRMED = "not confirmed"
 VERDICTS = (CONFIRMED, CONTRADICTED, NOT_CONFIRMABLE, NOT_CONFIRMED)
+# Label of every output in rehearsal mode.
 REHEARSAL_LABEL = "DEVELOPMENT REHEARSAL: not a hypothesis test"
+# Label of the outputs in sealed mode. The seed IDs replace "{seeds}".
 SEALED_LABEL = (
     "PHASE J CONFIRMATORY ({seeds}): pre-registered verdicts, UNPROMOTED"
 )
 
 
 def sha256(path: Path) -> str:
+    """Return the SHA-256 hex digest of the bytes of a file."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-# ------------------------------------------------------------- claim table
+# Claim table.
 def parse_text(text: str) -> rep.Claim:
-    """``quantity op value`` as an interval claim."""
+    """Parse a claim ``quantity op value`` into an interval claim.
+
+    Raises
+    ------
+    Refusal
+        If the text is not of the form ``quantity op value``, or the value
+        is not a number.
+    """
     match = CLAIM_PATTERN.fullmatch(str(text))
     if match is None:
         raise Refusal(f"claim {text!r} is not 'quantity op value'")
@@ -152,7 +203,14 @@ def parse_text(text: str) -> rep.Claim:
 
 
 def parse_claim(text: str, family: str) -> rep.Claim:
-    """The claim of an ``lpc_replicate`` row, on its family's quantity."""
+    """Parse the claim of an ``lpc_replicate`` row of the family ``family``.
+
+    Raises
+    ------
+    Refusal
+        If the text is not a claim, the rule does not support the family,
+        or the claim is not on the quantity of the family.
+    """
     claim = parse_text(text)
     expected = FAMILY_QUANTITY.get(family)
     if expected is None:
@@ -165,20 +223,29 @@ def parse_claim(text: str, family: str) -> rep.Claim:
     return claim
 
 
-# ------------------------------------------------- rows read from a source
-# J-I1 and J-C2 (ledger seq 53) are not rows of ``lpc_replicate``: each names
-# a ``source`` document and a ``path`` in it, and claims.json's
-# ``reading_tables[<claim id>]`` gives the claims of each word. The words are
-# threshold claims on one quantity, so implication and contradiction are
-# ``lpc_replicate.implies`` and ``contradict`` (bounds on a real line).
+# Source rows. J-I1 and J-C2 are not rows of lpc_replicate. Each row names
+# a source document and a path in it. In claims.json,
+# reading_tables[<claim id>] gives the claims of each word. The words are
+# threshold claims on one quantity, which are bounds on the real line. Thus
+# lpc_replicate.implies and lpc_replicate.contradict apply to them.
 SOURCES = {"pipeline results.json": "results", "ce.json": "ce"}
-"""A source row's document: the run's ``results.json`` or the seed's
-``ce.json``."""
+"""The document of a source row, and its key in a seed record.
+
+The document is the ``results.json`` of the run or the ``ce.json`` of the
+seed.
+"""
+# Keys that identify a source row in the claim table.
 SOURCE_ROW_KEYS = ("source", "system", "profile", "path", "item")
 
 
 def word_claims(table: dict, claim_id: str) -> dict[str, tuple]:
-    """The claims of every word of a claim's reading table."""
+    """Return the claims of each word of the reading table of a claim.
+
+    Raises
+    ------
+    Refusal
+        If the claim has no reading table, or a claim text is not correct.
+    """
     words = table.get("reading_tables", {}).get(claim_id, {}).get("words")
     if not words:
         raise Refusal(f"{claim_id}: no reading table")
@@ -186,13 +253,27 @@ def word_claims(table: dict, claim_id: str) -> dict[str, tuple]:
 
 
 def read_stored_word(node: dict, words: dict) -> str:
-    """J-I1: the frozen Q-N reading stored with the interval."""
+    """Return the stored word of the frozen Q-N reading (claim J-I1).
+
+    The function does not use ``words``. It has the argument so that all
+    readers in ``SOURCE_READERS`` have one signature.
+    """
     return node.get("reading")
 
 
 def read_ci_threshold(node: dict, words: dict) -> str:
-    """J-C2: "above target" if ci[0] > t, "below target" if ci[1] < t,
-    otherwise "not determined"; t from the two words' claims."""
+    """Return the word of claim J-C2 from the stored interval ``ci``.
+
+    The word is "above target" if ``ci[0] > t``, "below target" if
+    ``ci[1] < t``, and "not determined" otherwise. A bound of None never
+    passes. The threshold ``t`` comes from the claims of the two words.
+
+    Raises
+    ------
+    Refusal
+        If the two target words do not share one threshold, with the
+        operators ">" and "<".
+    """
     (above,), (below,) = words["above target"], words["below target"]
     if (above.op, below.op) != (">", "<") or above.value != below.value:
         raise Refusal("J-C2: the target words do not share one threshold")
@@ -205,11 +286,21 @@ def read_ci_threshold(node: dict, words: dict) -> str:
 
 
 SOURCE_READERS = {"J-I1": read_stored_word, "J-C2": read_ci_threshold}
-"""The reader of each source claim's reading table (claims.json, seq 53)."""
+"""The function that reads the word of each source claim from its node."""
 
 
 def row_claim(table: dict, claim: dict, row: dict) -> rep.Claim:
-    """The parsed claim of one row of the table, checked against its kind."""
+    """Return the parsed claim of one row, checked against the kind of row.
+
+    For a source row, the quantities of the reading table must be the
+    quantity of the claim.
+
+    Raises
+    ------
+    Refusal
+        If the claim is not correct for the row, the source is unknown, or
+        the claim has no reader or a reading table on another quantity.
+    """
     if "source" not in row:
         return parse_claim(claim["claim"], row["family"])
     if row["source"] not in SOURCES:
@@ -231,12 +322,20 @@ def row_claim(table: dict, claim: dict, row: dict) -> rep.Claim:
 
 
 def row_key(row: dict) -> tuple:
+    """Return the identity of a row: its values of the row keys of its kind."""
     keys = SOURCE_ROW_KEYS if "source" in row else ROW_KEYS
     return tuple(row[k] for k in keys)
 
 
 def source_reading(table: dict, claim_id: str, spec: dict, seed: dict):
-    """One seed's reading of a source row (refuse a missing path)."""
+    """Return the reading of a source row on one seed.
+
+    Raises
+    ------
+    Refusal
+        If the path is not in the source document, or the word is not in
+        the reading table.
+    """
     node = seed[SOURCES[spec["source"]]]
     for part in spec["path"].split("/"):
         if not isinstance(node, dict) or part not in node:
@@ -253,7 +352,18 @@ def source_reading(table: dict, claim_id: str, spec: dict, seed: dict):
 
 
 def load_claims(path: Path) -> dict:
-    """The claim table, checked; each row gains its parsed claim."""
+    """Load the claim table and make sure that it is correct.
+
+    The function parses the claim of each row to check it, but it does not
+    store the parsed claims. ``evaluate`` parses them again.
+
+    Raises
+    ------
+    Refusal
+        If the schema is wrong, the minimum is not a positive integer, the
+        table has no claims, a claim ID or a row in a claim occurs twice,
+        or a claim is not correct.
+    """
     table = json.loads(path.read_text())
     if table.get("schema") != SCHEMA:
         raise Refusal(f"{path}: schema {table.get('schema')!r}, not {SCHEMA}")
@@ -276,9 +386,15 @@ def load_claims(path: Path) -> dict:
     return table
 
 
-# ------------------------------------------------------------------- seeds
+# Seeds.
 def run_folder(seed_dir: Path, recorded: str) -> Path:
-    """The run folder beside ``seed_dir`` that the records name."""
+    """Return the run folder beside ``seed_dir`` that the records name.
+
+    Raises
+    ------
+    Refusal
+        If the recorded run is not in the parent folder of ``seed_dir``.
+    """
     named = Path(recorded)
     parent = seed_dir.resolve().parent
     if len(named.parts) < 2 or named.parts[-2] != parent.name:
@@ -290,7 +406,16 @@ def run_folder(seed_dir: Path, recorded: str) -> Path:
 
 
 def load_seed(directory: Path) -> dict:
-    """One seed's two records, its run's ``results.json`` and cache hash."""
+    """Load the two records of one seed and the ``results.json`` of its run.
+
+    The result also holds the sha256 of each file and of the Lyapunov cache.
+
+    Raises
+    ------
+    Refusal
+        If the run folder is not beside ``directory``, or the run has no
+        ``cache/lyapunov.json``.
+    """
     contrib_path, ce_path = directory / "contrib.json", directory / "ce.json"
     contrib = json.loads(contrib_path.read_text())
     ce = json.loads(ce_path.read_text())
@@ -315,7 +440,13 @@ def load_seed(directory: Path) -> dict:
 
 
 def gate_flags(results: dict, where: str) -> dict[str, bool]:
-    """``gate_pass`` of every system of the run; refuse a missing flag."""
+    """Return the ``gate_pass`` flag of each system of the run.
+
+    Raises
+    ------
+    Refusal
+        If a system has no boolean ``gate_pass`` flag.
+    """
     flags = {}
     for system, res in results["systems"].items():
         flag = res.get("validation", {}).get("gate", {}).get("gate_pass")
@@ -332,7 +463,33 @@ def check_seeds(
     rehearsal: bool,
     ignore_gate: bool,
 ) -> dict:
-    """Every refusal on the seeds; the metadata of the evaluation."""
+    """Make sure that the seeds are correct for the mode, and describe them.
+
+    The function also writes the ``gate`` flags and
+    ``lyapunov_matches_pinned`` into each seed dict.
+
+    Parameters
+    ----------
+    seeds : list[dict]
+        Seeds from ``load_seed``.
+    table : dict
+        Claim table.
+    pinned_sha : str
+        sha256 of the ``--pinned`` file.
+    rehearsal, ignore_gate : bool
+        The command-line options.
+
+    Returns
+    -------
+    dict
+        Metadata of the evaluation: label, mode, seeds, minimum, analysis
+        commit and preset.
+
+    Raises
+    ------
+    Refusal
+        For each refusal on the seeds in the module docstring.
+    """
     if not seeds:
         raise Refusal("no seed folders")
     if ignore_gate and not rehearsal:
@@ -428,9 +585,26 @@ def check_seeds(
     }
 
 
-# ---------------------------------------------------------------- the rule
+# The confirmation rule.
 def row_verdict(readings: list, claim: rep.Claim, minimum: int) -> dict:
-    """The verdict of one row from its seeds' readings (``None``: absent)."""
+    """Return the verdict of one row from its readings on the seeds.
+
+    Parameters
+    ----------
+    readings : list
+        Reading on each seed. None means that the seed is absent.
+    claim : rep.Claim
+        Pre-registered claim of the row.
+    minimum : int
+        Fewest seeds whose reading implies the claim for "confirmed".
+
+    Returns
+    -------
+    dict
+        The verdict, the counts of present and implying seeds, the
+        implying flag of each seed, and the contradicting pairs as
+        ``[i, word_i, j, word_j]``.
+    """
     present = [(i, r) for i, r in enumerate(readings) if r is not None]
     implying = [
         r is not None and rep.implies(r.claims, claim) for r in readings
@@ -460,7 +634,7 @@ def row_verdict(readings: list, claim: rep.Claim, minimum: int) -> dict:
 
 
 def system_verdict(verdicts: list[str]) -> str:
-    """The verdict of one claim on one system from its rows' verdicts."""
+    """Return the verdict of one claim on one system from its row verdicts."""
     if all(v == CONFIRMED for v in verdicts):
         return CONFIRMED
     if CONTRADICTED in verdicts:
@@ -471,7 +645,13 @@ def system_verdict(verdicts: list[str]) -> str:
 
 
 def find_row(rows: dict, spec: dict, where: str):
-    """The one reading row of a seed that a pre-registered row names."""
+    """Return the one reading row of a seed that a pre-registered row names.
+
+    Raises
+    ------
+    Refusal
+        If no row or more than one row matches.
+    """
     want = tuple(spec[k] for k in ROW_KEYS)
     found = [
         key
@@ -486,7 +666,29 @@ def find_row(rows: dict, spec: dict, where: str):
 
 
 def evaluate(table: dict, seeds: list[dict], meta: dict) -> dict:
-    """Rows and claim-by-system verdicts of the pre-registered table."""
+    """Return the row verdicts and the verdict of each claim on each system.
+
+    Parameters
+    ----------
+    table : dict
+        Claim table.
+    seeds : list[dict]
+        Seeds, after ``check_seeds``.
+    meta : dict
+        Metadata from ``check_seeds``. Only ``ignore_gate`` is used.
+
+    Returns
+    -------
+    dict
+        ``rows``: one record for each pre-registered row. ``verdicts``: one
+        record for each claim and system.
+
+    Raises
+    ------
+    Refusal
+        If a seed has no gate flag for a system of the table, or a row
+        cannot be read.
+    """
     per_seed = [rep.seed_rows(s["contrib"], s["ce"]) for s in seeds]
     minimum = table["minimum"]
     rows, verdicts = [], []
@@ -557,7 +759,16 @@ def confirm(
     rehearsal: bool,
     ignore_gate: bool,
 ) -> dict:
-    """The confirm record: metadata, inputs, rows and verdicts."""
+    """Return the confirm record: metadata, inputs, rows and verdicts.
+
+    The function also checks each C1 row against its D source
+    (``lpc_replicate.check_c1``).
+
+    Raises
+    ------
+    Refusal
+        If ``check_seeds``, ``check_c1`` or ``evaluate`` refuses.
+    """
     pinned_sha = sha256(pinned_path)
     meta = check_seeds(seeds, table, pinned_sha, rehearsal, ignore_gate)
     meta["c1_rows_checked"] = [
@@ -587,13 +798,17 @@ def confirm(
     }
 
 
-# ------------------------------------------- secondary v3 description (7a)
+# Secondary description of the v3 words (pre-registration section 7a).
+
+# Label of the secondary description in sealed mode.
 V3_LABEL = (
     "SECONDARY DESCRIPTION: v3 words of the sealed runs under the phase J "
     "configuration; not the v3 test; does not change, confirm or replace "
     "CONF-1"
 )
+# Word of a system whose gate failed on a seed.
 GATE_FAILED = "gate failed"
+# Word of a row or system that a seed does not have.
 MISSING = "(missing)"
 V3_DEPARTURES = (
     "n_test is 4000, not v3's 1000, so the intervals are narrower than v3 "
@@ -602,17 +817,19 @@ V3_DEPARTURES = (
     "the robustness sweep is skipped (it is reported-only in v3)",
     "the time unit is pinned (pre-registration section 5)",
 )
-"""Pre-registration section 7a: stated with the table."""
+"""The departures from v3 that pre-registration section 7a states with the
+table."""
 
 
 def v3_description(seeds: list[dict], rehearsal: bool) -> dict:
-    """The v3 word of every row and system on every seed (section 7a).
+    """Return the v3 word of each row and system on each seed.
 
-    Read from each run's ``results.json`` ``verdicts`` block
-    (``verdicts[<row>]["by_system"][<system>]``). A system whose gate failed
-    on a seed reads "gate failed" there; a row or system a seed lacks reads
-    "(missing)" and is counted. No combined word, no seed-level verdict, no
-    pooling, and no CONF-1 word (added to the report by hand).
+    The words come from the ``verdicts`` block of the ``results.json`` of
+    each run (``verdicts[<row>]["by_system"][<system>]``). A system whose
+    gate failed on a seed reads "gate failed" there. A row or system that a
+    seed does not have reads "(missing)", and the function counts it. The
+    function gives no combined word, no verdict for each seed and no pooled
+    value. It gives no CONF-1 word, which goes into the report by hand.
     """
     ids = [str(s["contrib"]["run"]["seed_id"]) for s in seeds]
     blocks = [s["results"].get("verdicts") or {} for s in seeds]
@@ -655,6 +872,7 @@ def v3_description(seeds: list[dict], rehearsal: bool) -> dict:
 
 
 def v3_markdown(record: dict) -> str:
+    """Write the secondary description as Markdown, with labeled tables."""
     label, seeds = record["label"], record["seeds"]
     lines = [
         "# Secondary description: v3 words of the phase J runs",
@@ -683,8 +901,9 @@ def v3_markdown(record: dict) -> str:
     return base.label_tables("\n".join(lines) + "\n", label)
 
 
-# ---------------------------------------------------------------- markdown
+# Markdown output.
 def markdown(record: dict) -> str:
+    """Write the confirm record as Markdown, with labeled tables."""
     label, seeds = record["label"], record["seeds"]
     lines = [
         "# Phase J confirmatory verdicts",
@@ -755,8 +974,14 @@ def markdown(record: dict) -> str:
     return base.label_tables("\n".join(lines) + "\n", label)
 
 
-# -------------------------------------------------------------------- main
 def main(argv: list[str] | None = None) -> int:
+    """Run the tool on the command-line arguments.
+
+    Returns
+    -------
+    int
+        0 if the tool writes the outputs. 64 if it refuses the input.
+    """
     argv = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("dirs", type=Path, nargs="+")

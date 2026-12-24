@@ -1,9 +1,25 @@
 #!/usr/bin/env python3
-"""Assemble the RQ5-10 search tables and the draft NGRC frozen structure.
+"""Assemble the NGRC tuning table and the draft frozen NGRC structure.
 
-Reads ``--tuning/<tag>/stage1.json``, ``stage2-*.json`` and ``b4.json``.
-Writes ``--frozen`` (JSON draft for the later freeze file) and prints
-markdown tables for the note to stdout.
+The next-generation reservoir computer (NGRC) is the benchmark forecaster
+of test T5a (see docs/agent/notes/rq5/plan-t5a.md). Its tuning on seed DEV-1
+has two stages. Stage 1 selects a structure and a ridge parameter alpha
+for the core cell. Stage 2 selects them again for each other cell. The
+tuning note is docs/agent/notes/rq5/rq5-10-ngrc-tuning.md.
+
+Inputs: ``--tuning/<tag>/stage1.json`` and ``stage2-*.json`` for each tag
+in ``TAGS``. The tool skips a tag that has no ``stage1.json``.
+
+Outputs:
+
+* ``--frozen``: a JSON draft of the NGRC structure, with the selection
+  rules as text. The later freeze file starts from this draft.
+* stdout: a Markdown table with one row for each tag. The row gives the
+  stage 1 selection and the benchmark checks B1 to B3 of plan-t5a.md,
+  section 2: B1 (error below half of persistence), B2 (selection not at a
+  grid edge) and B3 (divergent rollouts at most 1 %).
+
+Exit code: 0 on success.
 """
 
 from __future__ import annotations
@@ -12,18 +28,38 @@ import argparse
 import json
 from pathlib import Path
 
+# Development label of the draft.
 LABEL = "DEVELOPMENT (DEV-1): exploratory, not a hypothesis test; provisional thresholds"
+# Tuning tags: the three main systems, and rossler_hyper at the embedding
+# dimensions D = 7 and D = 10.
 TAGS = ("lorenz63", "rossler", "chua", "hyper7", "hyper10")
 
 
 def structure(row: dict) -> dict:
-    """Return the structural fields of a selected row."""
+    """Return the structural fields of a selected row.
+
+    Raises
+    ------
+    KeyError
+        If the row does not have one of the structural fields.
+    """
     keys = ("k", "s", "m", "basis", "odd_only", "alpha", "features")
     return {key: row[key] for key in keys}
 
 
 def main() -> int:
-    """Entry point."""
+    """Write the draft structure and print the table.
+
+    Returns
+    -------
+    int
+        Exit code 0.
+
+    Raises
+    ------
+    KeyError
+        If a stage file has no field that the table needs.
+    """
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--tuning", type=Path, required=True)
     parser.add_argument("--frozen", type=Path, required=True)

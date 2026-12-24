@@ -1,20 +1,20 @@
-"""Hand-written cases for the GPU probe in
-``tests/gpu/test_reproducibility.py``.
+"""Test the GPU probe of ``tests/gpu/test_reproducibility.py`` by hand cases.
 
-The GPU reproducibility test first runs a small "probe" to see whether a usable
-GPU exists, and the probe's answer decides skip or fail (WU-0004c, review R8). A
-wrong rule would turn a broken GPU stack into a silent skip, and then the study
+The GPU reproducibility test first runs a small *probe* to see if a usable
+GPU exists. The answer of the probe decides skip or fail. A wrong rule would
+turn a broken GPU stack into a silent skip, and then the study
 would lose its check that GPU runs repeat exactly. These tests run on the CPU
 and start no GPU job. They import the gpu test module by file path (at module
 level it imports only pytest and the standard library).
 
 References (none is the code under test):
 
-* ``classify_probe``: the decision table of the plan, typed by hand. Exit 0 is
-  ok; exit 3 (no CUDA plugin) skips; exit 4 (a plugin is installed and JAX
-  raised an error) skips only with cuInit's ``CUDA_ERROR_NO_DEVICE`` in the
-  output and ``CUDA_VISIBLE_DEVICES`` unset in the parent; every other exit, and
-  exit 4 without the mark or with the variable set, fails.
+* ``classify_probe``: the decision table of the plan, typed by hand. Exit 0
+  is ok. Exit 3 (no CUDA plugin) skips. Exit 4 (a plugin is installed and
+  JAX raised an error) skips only with the ``CUDA_ERROR_NO_DEVICE`` of
+  ``cuInit`` in the output and ``CUDA_VISIBLE_DEVICES`` unset in the
+  parent. Every other exit fails, and so does exit 4 without the mark or
+  with the variable set.
 * ``cuda_plugin_installed``: synthetic site directories built here with a known
   content (a ``jax_plugins/xla_cuda13`` module, a
   ``jax_cuda13_plugin-1.0.dist-info`` metadata folder, and non-CUDA
@@ -94,7 +94,7 @@ def probe_module():
 def test_classify_probe_decision_table(
     probe_module, code: int, text: str, hidden: bool, expected: str
 ) -> None:
-    """``classify_probe`` returns the hand-typed table's answer in each case."""
+    """Make sure that ``classify_probe`` gives the answer of the hand table."""
     assert probe_module.classify_probe(code, text, hidden) == expected
 
 
@@ -153,9 +153,9 @@ def make_site(
 def test_cuda_plugin_detection_by_pattern(
     probe_module, tmp_path: Path, modules, dists, expected: bool
 ) -> None:
-    """``cuda_plugin_installed`` finds a CUDA plugin of any major version, and
-    only that.
+    """Make sure that ``cuda_plugin_installed`` finds only CUDA plugins.
 
+    It finds a plugin of any CUDA major version.
     The fake site directory is built here, so the expected answer is known.
     """
     site = make_site(tmp_path / "site", modules, dists)
@@ -163,12 +163,11 @@ def test_cuda_plugin_detection_by_pattern(
 
 
 def test_probe_source_compiles_and_embeds_the_detector(probe_module) -> None:
-    """The probe's source text is valid Python and carries the detector and its
-    patterns.
+    """Make sure that the probe source compiles and holds the detector.
 
-    The probe runs as a child process, so its code is passed as text; this
-    checks that the text compiles and includes the detector function and both
-    constants.
+    The probe runs as a child process, so its code goes in as text. The
+    test checks that the text compiles and includes the detector function
+    and both pattern constants.
     """
     compile(probe_module.PROBE, "probe", "exec")
     assert "def cuda_plugin_installed" in probe_module.PROBE

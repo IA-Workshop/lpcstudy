@@ -1,10 +1,10 @@
-"""End-to-end check: a failure in the clip-sensitivity block must not cost a run
-its results.
+"""Check end to end that a failed clip-sensitivity block costs no results.
 
-The study clips some values to a valid range, and the clip-sensitivity block
-asks how much the conclusions depend on that clipping. The block is report-only
-(OD6, an owner decision): it never changes a verdict. So if it breaks, the
-failure must be recorded and shown, and the run must go on (WU-0002.11e, R3).
+The study clips each forecast error at 10 sigma_x. The clip-sensitivity
+block asks how much the conclusions depend on that clip. By an owner
+decision, the block only reports, and it never changes a verdict. So if it
+breaks, the run must record and show the failure, and then continue. See
+the plan in docs/agent/records/work/WU-0002.11e-clip-sensitivity.md.
 
 The test makes two smoke runs (the small version of the study) on the
 development seed DEV-0, each in a fresh Python process. One is normal. In the
@@ -21,10 +21,9 @@ dictionary.) It must also show the failure in four places:
   ``handling.result_counts`` is at least 1 in the failed run (0 in the normal
   one).
 
-Since WU-0004f the counters of the clip subtree are mirrored in
-``handling.result_counts`` under keys that start with ``clip_sensitivity/``.
-They are the subtree's own leaves, so they are dropped from the comparison
-together with it (WU-0004g).
+The counters of the clip subtree are mirrored in ``handling.result_counts``
+under keys that start with ``clip_sensitivity/``. They are leaves of the
+subtree itself, so the comparison drops them together with it.
 """
 
 from __future__ import annotations
@@ -51,11 +50,10 @@ DRIVER = (
 
 
 def run_smoke(mode: str, out: Path) -> Path:
-    """Run the smoke preset in a fresh process; ``mode`` is ``normal`` or
-    ``fail``.
+    """Run the smoke preset in a new process, in mode ``normal`` or ``fail``.
 
-    In ``fail`` mode the clip computation is replaced by one that raises.
-    Returns the folder that holds the run's output.
+    In ``fail`` mode, a function that raises replaces the clip computation.
+    Return the folder that holds the output of the run.
     """
     env = {
         **os.environ,
@@ -118,8 +116,10 @@ def comparable(results: dict) -> dict:
 def test_a_failure_in_the_clip_block_is_visible_and_costs_no_verdict(
     tmp_path: Path,
 ) -> None:
-    """The smoke run with ``_compute`` raising exits 0, keeps every other leaf
-    bitwise, and says so.
+    """Check that a smoke run with a failed clip block exits 0 and shows it.
+
+    ``_compute`` raises. The run keeps every other leaf bitwise and reports
+    the failure.
 
     Reference: the normal smoke run in the same test. It is independent of the
     code under test, because the second run differs from it only by the injected

@@ -1,12 +1,23 @@
-"""Intervention data for T5b: failure, gains and response categories (AM-4).
+"""Compute the intervention data of T5b: failures, gains and categories.
 
-An origin is a (test state, noise draw) pair. The baseline hybrid keeps its
-weight in every condition. Condition 0 is the baseline, condition 1 gives CP a
-library ten times larger, and condition 2 gives PLP a stronger estimator. Gains
-are relative reductions of the window loss against the noise-free truth.
-Categories follow the owner's table: A is analog-responsive, B is
-reconstruction-responsive, C is both and D is neither. Histories come from
-``lpcstudy.rq5.origins``; this module builds none.
+The study design is docs/study/proposal_and_methods_v3.md (v3). See test
+T5b in docs/agent/notes/rq5/plan-t5bde.md, section 2.3. The analog
+forecaster *CP* (context parroting) copies the future of the nearest past
+delay vector. The physics-based forecaster *PLP* (latent-state propagation)
+estimates the hidden state, then integrates the known equations. An
+*origin* is a pair (test state, noise draw). The baseline hybrid blends CP
+and PLP with the same weight in all three *intervention conditions*:
+
+* condition 0 is the baseline
+* condition 1 gives CP a library ten times larger
+* condition 2 gives PLP a stronger state estimator.
+
+The *window loss* is the mean squared blend error over the first steps,
+against the noise-free truth. The *gain* of an intervention is the relative
+reduction of the window loss. The *response category* of an origin follows
+from the two gains: A responds to CP only (analog-responsive), B to PLP only
+(reconstruction-responsive), C to both and D to neither. The histories come
+from ``lpcstudy.rq5.origins``. This module makes none.
 """
 
 from __future__ import annotations
@@ -28,20 +39,40 @@ if TYPE_CHECKING:
     from lpcstudy.ensemble import ForecastSetup
 
 WINDOW = 30
+"""Window of the loss and the failure test: 30 steps = 1 Lyapunov time."""
 STABILITY_WINDOWS = (24, 36)
+"""Other windows of the stability test of a category (steps)."""
 GAIN_THRESHOLD = 0.05
+"""Smallest gain that counts as a response (dimensionless)."""
 MARGIN_BAND = 0.01
+"""Half-width of the borderline band around the threshold (dimensionless)."""
 CATEGORIES = ("A", "B", "C", "D")
+"""The four response categories."""
 PLP_CANDIDATES = (("F2-30", F2_STARTS, 30), ("F2-60", F2_STARTS, 60))
+"""The first PLP candidates: name, starts and LM iterations of each.
+
+LM is the Levenberg-Marquardt fit of the window. Both candidates use the
+three starts of ``systems.F2_STARTS``.
+"""
 MULTISTART = {"G1": 30, "G2": 30, "G3": 60}
-"""Redesigned PLP candidates of AM-41b: name to LM iterations per start."""
+"""The multi-start PLP candidates: name to LM iterations for each start.
+
+See ``candidate_starts`` for the starts of each candidate.
+"""
 PERTURBED_COUNT = 16
+"""Number of perturbed starts of candidate G1."""
 NEIGHBOUR_COUNT = 8
+"""Number of library-neighbor starts of candidate G2."""
 START_CHUNK = 250
+"""Number of origins in one compiled refinement call."""
 STATUSES = ("stable", "borderline", "unstable")
+"""The three stability statuses of a category."""
 BAND_DIGITS = 12
-"""Gain differences are rounded here before the band test, so that 0.06 - 0.05
-is not read as inside a 0.01 band through floating-point noise."""
+"""Decimal digits of a gain difference before the band test.
+
+Without the rounding, floating-point noise can put ``0.06 - 0.05`` inside
+a band of half-width 0.01.
+"""
 
 
 def failed_origins(
@@ -54,27 +85,29 @@ def failed_origins(
 ) -> np.ndarray:
     """Return the origins whose blend fails within the window.
 
-    The blend error is measured against the noisy observation, as in the run's
-    horizon convention.
+    An origin *fails* if the blend error first exceeds ``theta`` at a step
+    of at most ``window``. As for every horizon of the study, the error is
+    against the noisy observation.
 
     Parameters
     ----------
     weight : np.ndarray
-        CP weight, broadcastable to the errors.
+        CP weight, broadcastable to the errors (dimensionless).
     cp_err, plp_err : np.ndarray
-        Errors, ``(n, E, H)``.
+        Errors against the noise-free truth, ``(n, E, H)``: ``n`` states,
+        ``E`` draws, ``H`` steps.
     verify_noise : np.ndarray
-        Verification noise, ``(n, E, H)``.
+        Noise of the observation that the forecast is checked against,
+        ``(n, E, H)``.
     theta : float
-        Tolerance in units of ``sigma_x``.
+        Tolerance (units of ``sigma_x``).
     window : int, optional
-        Last horizon counted.
+        Last step counted (steps).
 
     Returns
     -------
     np.ndarray
-        Boolean ``(n, E)``: first passage above ``theta`` at a step of at most
-        ``window``.
+        True for a failed origin, shape ``(n, E)``.
     """
     duration, event = realized_policy_horizon(
         weight, cp_err, plp_err, verify_noise, theta
@@ -93,16 +126,17 @@ def window_loss(
     Parameters
     ----------
     weight : np.ndarray
-        CP weight, broadcastable to the errors.
+        CP weight, broadcastable to the errors (dimensionless).
     cp_err, plp_err : np.ndarray
-        Errors against the noise-free truth, ``(n, E, H)``, in ``sigma_x``.
+        Errors against the noise-free truth, ``(n, E, H)`` for ``n`` states,
+        ``E`` draws and ``H`` steps (units of ``sigma_x``).
     window : int, optional
-        Number of steps averaged.
+        Number of steps in the mean.
 
     Returns
     -------
     np.ndarray
-        Normalized squared error, ``(n, E)``.
+        Squared error, shape ``(n, E)`` (units of ``sigma_x`` squared).
     """
     weight = np.broadcast_to(weight, cp_err.shape)[..., :window]
     cp_part = cp_err[..., :window]
@@ -111,7 +145,9 @@ def window_loss(
 
 
 def relative_gain(loss_base: np.ndarray, loss_new: np.ndarray) -> np.ndarray:
-    """Return ``(L0 - L) / L0``.
+    """Return the relative gain ``(L0 - L) / L0`` (dimensionless).
+
+    ``L0`` is the baseline loss ``loss_base`` and ``L`` the new loss.
 
     Raises
     ------
@@ -135,27 +171,31 @@ def cp_forecast(
     horizons: np.ndarray,
     n_analogs: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return the CP half of ``ensemble.forecast_draws``.
+    """Return the CP part of ``ensemble.forecast_draws``.
+
+    The forecast is the mean of the noisy futures of the ``n_analogs``
+    nearest library vectors.
 
     Parameters
     ----------
     library : AnalogLibrary
         Analog library.
     noisy : np.ndarray
-        Noisy normalized delay vectors, ``(n, E, D)``.
+        Noisy normalized delay vectors, ``(n, E, D)``: ``n`` states, ``E``
+        draws, delay dimension ``D``.
     horizons : np.ndarray
-        Horizons in steps, ``>= 1``.
+        Forecast horizons, each at least 1 (steps).
     n_analogs : int
-        Analogs averaged.
+        Number of analogs in the mean.
 
     Returns
     -------
     pred : np.ndarray
-        Forecast, ``(n, E, nH)``.
+        Forecast, ``(n, E, nH)`` for ``nH`` horizons.
     distance : np.ndarray
         Distance to the nearest analog, ``(n, E)``.
     lib_idx : np.ndarray
-        Analog library indices, ``(n E, n_analogs)``.
+        Library indices of the analogs, ``(n E, n_analogs)``.
     """
     n_states, n_draws, dim = noisy.shape
     lib_idx, dist = library.query(noisy.reshape(-1, dim), n_analogs)
@@ -170,29 +210,32 @@ def plp_forecast(
     noisy: np.ndarray,
     horizons: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, LMDiagnostics, int]:
-    """Return the PLP half of ``ensemble.forecast_draws``.
+    """Return the PLP part of ``ensemble.forecast_draws``.
 
     Parameters
     ----------
     setup : ForecastSetup
-        Supplies the compiled observation paths.
+        Holds the compiled observation paths.
     estimator : StateEstimator
-        State estimator, possibly from ``enhanced_estimator``.
+        State estimator. It can come from ``enhanced_estimator``.
     noisy : np.ndarray
-        Noisy normalized delay vectors, ``(n, E, D)``.
+        Noisy normalized delay vectors, ``(n, E, D)``: ``n`` states, ``E``
+        draws, delay dimension ``D``.
     horizons : np.ndarray
-        Horizons in steps, ``>= 1``.
+        Forecast horizons, each at least 1 (steps).
 
     Returns
     -------
     pred : np.ndarray
-        Forecast, ``(n, E, nH)``.
+        Forecast, ``(n, E, nH)`` for ``nH`` horizons.
     est_phys : np.ndarray
-        Physical state estimates, ``(n E, m)``.
+        State estimates in physical units, ``(n E, m)``, ``m`` state
+        coordinates.
     lm : LMDiagnostics
-        Refinement diagnostics.
+        Diagnostics of the Levenberg-Marquardt (LM) refinement.
     replaced : int
-        Estimates with a non-finite coordinate replaced (counted, PRIME.4).
+        Number of estimates with a non-finite coordinate that the estimator
+        replaced. The count is reported, never hidden.
     """
     n_states, n_draws, dim = noisy.shape
     est_phys, _, state_bad, _, lm = estimator.estimate_counted(
@@ -206,21 +249,22 @@ def plp_forecast(
 def condition_errors(
     cp_pred: np.ndarray, plp_pred: np.ndarray, truth: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, dict[str, int]]:
-    """Return clipped errors and the clip counts of one condition.
+    """Return the clipped errors and the clip counts of one condition.
 
     Parameters
     ----------
     cp_pred, plp_pred : np.ndarray
-        Forecasts, ``(n, E, nH)``.
+        Forecasts, ``(n, E, nH)``: ``n`` states, ``E`` draws, ``nH``
+        horizons.
     truth : np.ndarray
         Noise-free truth, ``(n, nH)``.
 
     Returns
     -------
     cp_err, plp_err : np.ndarray
-        Errors through ``ensemble.clip_errors``.
+        Errors after ``ensemble.clip_errors``.
     counts : dict
-        ``ClipMasks.counts`` of the clips.
+        Clip counts, from ``ClipMasks.counts``.
     """
     cp_err, plp_err, masks = clip_errors(cp_pred, plp_pred, truth[:, None, :])
     return cp_err, plp_err, masks.counts()
@@ -229,23 +273,26 @@ def condition_errors(
 def analog_seed_sq(
     ctx: SystemContext, lib_idx: np.ndarray, times: np.ndarray, n_draws: int
 ) -> np.ndarray:
-    """Return the squared whitened error of the mean analog state, oracle only.
+    """Return the squared whitened error of the mean analog state.
+
+    The error is against the true state, so the value is an oracle value.
+    It never enters a model.
 
     Parameters
     ----------
     ctx : SystemContext
         System context.
     lib_idx : np.ndarray
-        Analog indices from ``cp_forecast``, ``(n E, k)``.
+        Analog indices from ``cp_forecast``, ``(n E, k)``: ``k`` analogs.
     times : np.ndarray
-        Origin indices, ``(n,)``.
+        Time indices of the ``n`` test states, ``(n,)``.
     n_draws : int
-        Draws ``E`` per origin.
+        Number of draws ``E`` for each state.
 
     Returns
     -------
     np.ndarray
-        ``(n, E)``.
+        Squared error, ``(n, E)`` (whitened units squared).
     """
     truth = ctx.whiten_states(ctx.eval_states[times])
     analog = ctx.whiten_states(ctx.library_states[lib_idx].mean(axis=1))
@@ -256,23 +303,26 @@ def analog_seed_sq(
 def estimate_seed_sq(
     ctx: SystemContext, est_phys: np.ndarray, times: np.ndarray, n_draws: int
 ) -> np.ndarray:
-    """Return the squared whitened error of the state estimate, oracle only.
+    """Return the squared whitened error of the state estimate.
+
+    The error is against the true state, so the value is an oracle value.
+    It never enters a model.
 
     Parameters
     ----------
     ctx : SystemContext
         System context.
     est_phys : np.ndarray
-        Estimates from ``plp_forecast``, ``(n E, m)``.
+        Estimates from ``plp_forecast``, ``(n E, m)``: ``m`` coordinates.
     times : np.ndarray
-        Origin indices, ``(n,)``.
+        Time indices of the ``n`` test states, ``(n,)``.
     n_draws : int
-        Draws ``E`` per origin.
+        Number of draws ``E`` for each state.
 
     Returns
     -------
     np.ndarray
-        ``(n, E)``.
+        Squared error, ``(n, E)`` (whitened units squared).
     """
     truth = ctx.whiten_states(ctx.eval_states[times])
     est = ctx.whiten_states(est_phys).reshape(len(times), n_draws, -1)
@@ -282,9 +332,10 @@ def estimate_seed_sq(
 def enhanced_estimator(
     estimator: StateEstimator, starts: tuple[str, ...], refine_steps: int
 ) -> StateEstimator:
-    """Return a copy with other starts and iterations and its own function.
+    """Return a copy of the estimator with other starts and LM iterations.
 
-    ``_fn`` is reset, so the copy never reuses the compiled baseline.
+    The copy has ``_fn`` set to None, so it compiles its own function and
+    never reuses the compiled baseline.
     """
     return replace(
         estimator, starts=starts, refine_steps=refine_steps, _fn=None
@@ -294,24 +345,30 @@ def enhanced_estimator(
 def perturbed_starts(
     base: np.ndarray, scale: float, count: int, rng: np.random.Generator
 ) -> np.ndarray:
-    """Return Gaussian starts around the network estimates (G1).
+    """Return Gaussian starts around the network estimates (candidate G1).
 
     Parameters
     ----------
     base : np.ndarray
-        Network estimates in whitened latent units, ``(n, m)``.
+        Network estimates, ``(n, m)`` for ``n`` origins and ``m``
+        coordinates (whitened latent units).
     scale : float
-        Standard deviation per whitened coordinate (the network's validation
-        error scale, ``network_scale``).
+        Standard deviation of each whitened coordinate. The callers use the
+        validation error of the network, ``network_scale``.
     count : int
-        Starts per origin.
+        Number of starts for each origin.
     rng : np.random.Generator
-        Source of the draws (from ``make_rng``).
+        Source of the draws, from ``make_rng``.
 
     Returns
     -------
     np.ndarray
-        ``(n, count, m)``.
+        Starts, ``(n, count, m)``.
+
+    Raises
+    ------
+    ValueError
+        If ``scale`` is not positive or ``count`` is less than 1.
     """
     if scale <= 0.0 or count < 1:
         raise ValueError(f"need scale > 0 and count >= 1, got {scale}, {count}")
@@ -321,26 +378,36 @@ def perturbed_starts(
 
 
 def network_scale(estimator: StateEstimator) -> float:
-    """Return the validation error of the network per whitened coordinate."""
+    """Return the validation error of the network per whitened coordinate.
+
+    The value is ``sqrt(val_loss / m)`` for ``m`` coordinates (whitened
+    latent units).
+    """
     dim = estimator.ctx.estimator_targets.shape[1]
     return float(np.sqrt(estimator.network.val_loss / dim))
 
 
 def neighbour_starts(ctx: SystemContext, lib_idx: np.ndarray) -> np.ndarray:
-    """Return the whitened window-start states of library neighbours (G2).
+    """Return the whitened window-start states of library neighbors (G2).
 
     Parameters
     ----------
     ctx : SystemContext
-        System context; the library trajectory is its ``library_states``.
+        System context. Its ``library_states`` is the library trajectory.
     lib_idx : np.ndarray
-        Library time indices of the neighbours (window ends), ``(n, k)``.
+        Library time indices of the ``k`` neighbors of each of ``n``
+        origins, ``(n, k)``. Each index is the end of a window.
 
     Returns
     -------
     np.ndarray
-        ``(n, k, m)``: the state ``ctx.history`` steps before each index,
-        whitened as the estimator targets are.
+        For each index, the state ``ctx.history`` steps earlier,
+        ``(n, k, m)``. The whitening is that of the estimator targets.
+
+    Raises
+    ------
+    ValueError
+        If an index is less than one window length.
     """
     lib_idx = np.asarray(lib_idx)
     if lib_idx.min() < ctx.history:
@@ -355,34 +422,41 @@ def multistart_estimate(
     extra: np.ndarray,
     iterations: int,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, int]]:
-    """Refine the network start and extra starts and keep the lowest cost.
+    """Refine the network start and the extra starts, and keep the best.
 
-    The network start is always the first start, and ties go to it, as in
-    ``StateEstimator``. Every start runs ``iterations`` LM iterations of the
-    estimator's own loop. Only ``inputs``, the network and ``extra`` are used.
+    The best start has the lowest final window cost. The network start is
+    always the first start, and a tie goes to it, as in ``StateEstimator``.
+    Each start runs ``iterations`` LM iterations of the loop of the
+    estimator. The fit uses only ``inputs``, the network and ``extra``.
 
     Parameters
     ----------
     estimator : StateEstimator
-        Supplies the loop, the network and the flow.
+        Holds the loop, the network and the flow.
     inputs : np.ndarray
         Noisy normalized delay vectors, ``(n, D)``.
     extra : np.ndarray
-        Extra starts in whitened latent units, ``(n, S, m)``.
+        Extra starts, ``(n, S, m)`` (whitened latent units).
     iterations : int
-        LM iterations per start, at least 1.
+        LM iterations for each start, at least 1.
 
     Returns
     -------
     est_phys : np.ndarray
-        Physical state estimates at the end of the window, ``(n, m)``;
-        non-finite coordinates replaced by the invariant mean (counted).
+        State estimates at the window end, ``(n, m)`` (physical units). The
+        invariant mean replaces each non-finite coordinate, and the count
+        ``replaced`` records it.
     residual : np.ndarray
         Final window cost of the kept start, ``(n,)``.
     counts : dict
-        ``replaced`` estimates, ``nonfinite_cost`` and ``nonfinite_jacobian``
-        starts, ``extra_selected`` origins whose kept start is not the
-        network's.
+        ``replaced`` estimates, starts with a ``nonfinite_cost`` or a
+        ``nonfinite_jacobian``, and ``extra_selected``: the origins whose
+        kept start is not the network start.
+
+    Raises
+    ------
+    ValueError
+        If ``iterations`` is less than 1, or ``extra`` is not ``(n, S, m)``.
     """
     inputs = np.asarray(inputs, dtype=np.float64)
     if iterations < 1:
@@ -395,6 +469,7 @@ def multistart_estimate(
     step = estimator.model_step
 
     def advance(s_old: jnp.ndarray) -> jnp.ndarray:
+        """Return the state one window length after ``s_old``."""
         return jax.lax.fori_loop(0, ctx.history, lambda _, s: step(s), s_old)
 
     run = jax.jit(
@@ -435,22 +510,22 @@ def multistart_forecast(
     extra: np.ndarray,
     iterations: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, int]]:
-    """Return the PLP forecast of ``multistart_estimate``.
+    """Return the PLP forecast from the states of ``multistart_estimate``.
 
     Parameters
     ----------
     setup : ForecastSetup
-        Supplies the compiled observation paths.
+        Holds the compiled observation paths.
     estimator : StateEstimator
         State estimator.
     noisy : np.ndarray
         Noisy normalized delay vectors, ``(n, E, D)``.
     horizons : np.ndarray
-        Horizons in steps, ``>= 1``.
+        Forecast horizons, each at least 1 (steps).
     extra : np.ndarray
-        Extra starts, ``(n E, S, m)`` in the row order of ``noisy``.
+        Extra starts, ``(n E, S, m)``, in the row order of ``noisy``.
     iterations : int
-        LM iterations per start.
+        LM iterations for each start.
 
     Returns
     -------
@@ -479,17 +554,17 @@ def candidate_starts(
     inputs: np.ndarray,
     rng: np.random.Generator,
 ) -> np.ndarray:
-    """Return the extra starts of candidate G1, G2 or G3 (AM-41b).
+    """Return the extra starts of the multi-start candidate G1, G2 or G3.
 
     Parameters
     ----------
     name : str
-        ``"G1"`` (16 perturbed starts), ``"G2"`` (8 analog neighbours) or
-        ``"G3"`` (both pooled).
+        ``"G1"`` (16 perturbed starts), ``"G2"`` (the states of 8 library
+        neighbors) or ``"G3"`` (the starts of G1 and G2 together).
     estimator : StateEstimator
-        Supplies the network and context.
+        Holds the network and the context.
     library : AnalogLibrary
-        Analog library of the study (``n_lib`` as in the cell).
+        Analog library of the study, with the library size of the cell.
     inputs : np.ndarray
         Noisy normalized delay vectors, ``(n, D)``.
     rng : np.random.Generator
@@ -498,7 +573,12 @@ def candidate_starts(
     Returns
     -------
     np.ndarray
-        ``(n, S, m)``.
+        Starts, ``(n, S, m)`` for ``S`` starts (whitened latent units).
+
+    Raises
+    ------
+    ValueError
+        If ``name`` is not a key of ``MULTISTART``.
     """
     if name not in MULTISTART:
         raise ValueError(f"unknown candidate {name!r}")
@@ -519,14 +599,16 @@ def response_category(
     gain_plp: np.ndarray,
     threshold: float = GAIN_THRESHOLD,
 ) -> np.ndarray:
-    """Return A, B, C or D per origin; a gain of at least ``threshold`` responds.
+    """Return the response category A, B, C or D of each origin.
+
+    An intervention gets a response if its gain is at least ``threshold``.
 
     Parameters
     ----------
     gain_cp, gain_plp : np.ndarray
-        Relative gains of the CP and PLP interventions.
+        Relative gains of the CP and PLP interventions (dimensionless).
     threshold : float, optional
-        Response threshold.
+        Response threshold (dimensionless).
 
     Returns
     -------
@@ -549,20 +631,23 @@ def stable_labels(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return the category at the main window and its stability status.
 
-    An origin is ``borderline`` if either gain at ``WINDOW`` lies in
-    ``[threshold - band, threshold + band)``; else ``unstable`` if its category
-    at a window of ``STABILITY_WINDOWS`` differs from the one at ``WINDOW``;
-    else ``stable``. A borderline origin is not also reported as unstable.
+    The status of an origin is the first that applies:
+
+    * ``borderline``: a gain at ``WINDOW`` is in
+      ``[threshold - band, threshold + band)``
+    * ``unstable``: the category at a window of ``STABILITY_WINDOWS``
+      differs from that at ``WINDOW``
+    * ``stable``: else.
 
     Parameters
     ----------
     gains : dict
-        Window to ``(gain_cp, gain_plp)``; must hold ``WINDOW`` and
+        Window to ``(gain_cp, gain_plp)``. The keys include ``WINDOW`` and
         ``STABILITY_WINDOWS``.
     threshold : float, optional
-        Response threshold.
+        Response threshold (dimensionless).
     band : float, optional
-        Half-width of the borderline band.
+        Half-width of the borderline band (dimensionless).
 
     Returns
     -------
@@ -575,6 +660,7 @@ def stable_labels(
     label = response_category(g_cp, g_plp, threshold)
 
     def inside(gain: np.ndarray) -> np.ndarray:
+        """Return True where ``gain`` is in the borderline band."""
         offset = np.round(gain - threshold, BAND_DIGITS)
         return (offset >= -band) & (offset < band)
 
@@ -590,36 +676,34 @@ def stable_labels(
 
 @dataclass
 class ConditionRecord:
-    """Per-origin arrays of the three conditions of one system and seed.
+    """Hold the arrays of each origin in the three conditions of one cell.
 
-    Arrays have shape ``(n, E, 36)`` on steps 1 to 36 unless noted. The
-    ``oracle`` group is stored apart (AM-34) and is never a model input.
+    The cell is one system and one seed. Each array has the shape
+    ``(n, E, 36)`` on steps 1 to 36, unless stated: ``n`` states and ``E``
+    draws. The ``oracle`` group is stored apart and is never a model input.
 
     Attributes
     ----------
     weight : np.ndarray
-        Baseline CP weight.
+        Baseline CP weight (dimensionless).
     cp_err0, plp_err0, cp_err1, plp_err2 : np.ndarray
         Errors of condition 0 (both), 1 (CP) and 2 (PLP).
     verify_noise : np.ndarray
-        Verification noise.
+        Noise of the observation that the forecast is checked against.
     loss0, loss1, loss2 : dict
-        Window (24, 30, 36) to ``(n, E)`` losses; ``loss1`` is the CP
-        condition and ``loss2`` the PLP condition.
+        Window (24, 30, 36) to the ``(n, E)`` window losses of condition 0,
+        1 (CP) and 2 (PLP).
     distance0, distance1 : np.ndarray
-        Nearest-analog distance, ``(n, E)``.
+        Distance to the nearest analog, ``(n, E)``.
     lm_residual0, lm_residual2 : np.ndarray
         Final LM cost, ``(n, E)``.
-    profile : np.ndarray
-        Deployable profile, ``(n, E, 4)``.
-    history : np.ndarray
-        Noisy history, ``(n, E, W)``.
-    clip_counts : dict
-        Condition name to clip and replacement counts.
-    wall_seconds : dict
-        Condition name to seconds.
+    profile, history : np.ndarray
+        Deployable profile ``(n, E, 4)`` and noisy history ``(n, E, W)``,
+        with ``W`` samples of history.
+    clip_counts, wall_seconds : dict
+        Condition name to clip and replacement counts, and to seconds.
     oracle : dict
-        ``analog_seed_sq`` and ``est_seed_sq`` per condition, ``(n, E)``.
+        ``analog_seed_sq`` and ``est_seed_sq`` of each condition, ``(n, E)``.
     """
 
     weight: np.ndarray

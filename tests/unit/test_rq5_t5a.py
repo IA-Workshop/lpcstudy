@@ -1,10 +1,18 @@
-"""Tests of ``lpcstudy/rq5/t5a.py``: Q, the stratified bootstrap and S1 to S5.
+"""Tests of ``lpcstudy/rq5/t5a.py``: Q, the bootstrap and the outcomes.
+
+The module compares the deployable hybrid (method A) with a next-generation
+reservoir computer (NGRC). The primary outcome is
+``Q = NMSE(A) / NMSE(NGRC)``, the ratio of normalized mean squared errors,
+pooled over the seeds. The supporting outcomes (S1 to S5 in the module) are
+the NMSE against the horizon, the realized valid prediction time, the noise
+and library sweeps, and the cost. See test T5a in
+docs/agent/notes/rq5/plan-t5a.md, section 2.4.
 
 References: hand computation of ratios and sums, constant-loss cases whose
 bootstrap distribution is a point mass, seed-coded values for the stratum
 check, and a synthetic error path that crosses the tolerance at step 17 (a
 Kaplan-Meier curve with no censoring and one event time). Tolerance: exact
-equality unless stated; the t quantile is compared to 1e-8 relative (the
+equality unless stated. The t quantile is compared to 1e-8 relative (the
 tabulated value has ten digits).
 """
 
@@ -19,7 +27,7 @@ from lpcstudy.rq5.spec import CellSpec
 
 
 def test_ratio_q_hand_computation() -> None:
-    """S-1: Q is the ratio of pooled sums, not the mean of seed ratios."""
+    """Q is the ratio of pooled sums, not the mean of seed ratios."""
     loss_a = [np.array([1.0, 2.0]), np.array([6.0])]
     loss_b = [np.array([1.0, 1.0]), np.array([2.0])]
     assert t5a.ratio_q(loss_a, loss_b) == 9.0 / 4.0
@@ -30,7 +38,7 @@ def test_ratio_q_hand_computation() -> None:
 
 
 def test_origin_losses_means_squares_over_draws() -> None:
-    """The per-origin loss is the draw mean of squares; non-finite raises."""
+    """The loss of an origin is the draw mean of squares. Non-finite raises."""
     errors = np.array([[[1.0, 2.0], [3.0, 4.0]], [[0.0, 0.0], [2.0, 2.0]]])
     np.testing.assert_array_equal(
         t5a.origin_losses(errors), [[5.0, 10.0], [2.0, 2.0]]
@@ -40,7 +48,7 @@ def test_origin_losses_means_squares_over_draws() -> None:
 
 
 def test_stratified_sums_never_leave_their_seed() -> None:
-    """S-2: values coded by seed give exact sums, so no index crosses seeds."""
+    """Values coded by seed give exact sums, so no index crosses seeds."""
     sizes = (37, 50, 23)
     values = [np.full((n, 1), float(s + 1)) for s, n in enumerate(sizes)]
     rng = np.random.default_rng(0)
@@ -50,7 +58,7 @@ def test_stratified_sums_never_leave_their_seed() -> None:
 
 
 def test_q_bootstrap_point_mass_cases() -> None:
-    """Constant losses give Q* = Q exactly; p follows (1 + #) / (B + 1)."""
+    """Constant losses give Q* = Q exactly, and p follows (1 + #) / (B + 1)."""
     n_boot = 100
     flat_a = [np.full(40, 1.5)] * 3
     flat_b = [np.ones(40)] * 3
@@ -68,7 +76,7 @@ def test_q_bootstrap_point_mass_cases() -> None:
 
 
 def test_q_bootstrap_is_reproducible_and_covers_the_estimate() -> None:
-    """Same labels give the same stream; the bound sits above Q-hat."""
+    """Same labels give the same stream, and the bound sits above Q-hat."""
     rng = np.random.default_rng(1)
     loss_a = [rng.lognormal(0.0, 1.0, 100) for _ in range(5)]
     loss_b = [rng.lognormal(0.0, 1.0, 100) for _ in range(5)]
@@ -97,7 +105,7 @@ def test_seed_bound_matches_hand_t_interval() -> None:
 
 
 def test_intersection_p_and_theta_rules() -> None:
-    """Intersection-union is the maximum; theta is 0.3 only at 5 % noise."""
+    """Intersection-union is the maximum, and theta is 0.3 only at 5 % noise."""
     assert t5a.intersection_p({"a": 0.01, "b": 0.2, "c": 0.04}) == 0.2
     assert [t5a.theta_primary(r) for r in (0.005, 0.01, 0.02, 0.05)] == [
         0.2,
@@ -108,7 +116,10 @@ def test_intersection_p_and_theta_rules() -> None:
 
 
 def test_vpt_summary_crossing_at_step_17() -> None:
-    """A path crossing at step 17 has median 17 and RMST 17; censored is H_max."""
+    """A path that crosses at step 17 has median and RMST 17.
+
+    A censored path gives H_max. RMST is the restricted mean survival time.
+    """
     n_origins, n_draws, h_max = 20, 2, 30
     crossing = np.zeros((n_origins, n_draws, h_max))
     crossing[..., 16:] = 0.5
@@ -124,7 +135,10 @@ def test_vpt_summary_crossing_at_step_17() -> None:
 
 
 def test_vpt_realized_subtracts_verification_noise() -> None:
-    """An error equal to the verification noise never exceeds theta (realized)."""
+    """An error equal to the verification noise never exceeds theta.
+
+    This is the realized valid prediction time.
+    """
     errors = np.full((10, 1, 30), 0.5)
     out = t5a.vpt_summary([errors], [errors], [errors.copy()], 0.2, 1, "chua", 20)
     assert out["realized"]["rmst_a"] == 30.0
@@ -132,7 +146,7 @@ def test_vpt_realized_subtracts_verification_noise() -> None:
 
 
 def test_horizon_curves_match_hand_values() -> None:
-    """NMSE(h) and Q(h) of constant errors; the bands collapse to the value."""
+    """NMSE(h) and Q(h) of constant errors match, and the bands collapse."""
     a = np.full((30, 2, 4), 2.0)
     b = np.full((30, 2, 4), 1.0)
     out = t5a.horizon_curves({"a5": [a], "ngrc": [b]}, "a5", "ngrc", 1, "chua", 40)
@@ -142,7 +156,7 @@ def test_horizon_curves_match_hand_values() -> None:
 
 
 def test_sweep_row_and_smallest_within() -> None:
-    """Sweep NMSE at horizons equals a hand mean; the 20 % rule picks a size."""
+    """Sweep NMSE equals a hand mean, and the 20 % rule picks a size."""
     a = np.full((30, 2, 120), 2.0)
     b = np.full((30, 2, 120), 1.0)
     row = t5a.sweep_row([a], [b], 1, "DEV-1", "chua", "c", 40)
@@ -155,7 +169,7 @@ def test_sweep_row_and_smallest_within() -> None:
 
 
 def test_cost_harness_counts_and_medians() -> None:
-    """Each callable runs ``repeats`` times; per-origin time divides by n."""
+    """Each callable runs ``repeats`` times. Time per origin divides by n."""
     calls = {"train": 0, "predict": 0}
 
     def train() -> None:
@@ -195,7 +209,7 @@ def test_analyze_cells_pools_stored_cells(tmp_path) -> None:
 
 
 def test_run_refuses_consumed_seed_and_unknown_stage(tmp_path) -> None:
-    """DEV-5 is refused by the guard; an unknown stage raises ValueError."""
+    """The guard refuses DEV-5, and an unknown stage raises ValueError."""
     with pytest.raises(RQ5Refusal):
         t5a.SPEC.check("DEV-5", "analyze")
     with pytest.raises(ValueError):
@@ -217,11 +231,14 @@ _FIVE_SEEDS = ([np.ones(10)] * 5, [np.ones(10)] * 5)
 
 
 def test_not_replicated_fires_when_seed_bound_exceeds_margin() -> None:
-    """Pooled U95 below 1.20 but the 4-df t bound on log Q_s at or above it (AM-9).
+    """The flag fires when only the t bound of the seeds reaches the margin.
+
+    The pooled U95 is below 1.20, but the 4-df t bound on log Q_s is at or
+    above it.
 
     Reference: seeds with constant losses give Q* = pooled Q = 1.1 exactly, and
     the seed bound is computed by hand from the t quantile 2.131846786.
-    Tolerance: none on the flag; 1e-8 relative on the bound.
+    Tolerance: none on the flag, 1e-8 relative on the bound.
     """
     ratios = np.array([1.0, 1.0, 1.0, 1.0, 1.5])
     loss_a = [np.full(40, r) for r in ratios]
@@ -241,7 +258,7 @@ def test_not_replicated_fires_when_seed_bound_exceeds_margin() -> None:
 
 
 def test_at_margin_fires_within_two_mc_errors(monkeypatch) -> None:
-    """The flag is set when |U - 1.20| < 2 * endpoint MC error (AM-11).
+    """The at-margin flag is set when |U - 1.20| < 2 * endpoint MC error.
 
     Reference: a stub Q* of 1.19 with a stubbed MC error of 0.05 (distance
     0.01 < 0.10) against 1.5 (distance 0.30 >= 0.10). Tolerance: none.
@@ -256,7 +273,7 @@ def test_at_margin_fires_within_two_mc_errors(monkeypatch) -> None:
 
 
 def test_bound_p_disagree_uses_the_level(monkeypatch) -> None:
-    """The U/p disagreement flag compares U_level with p < 1 - level (AM-8).
+    """The U/p disagreement flag compares U_level with p < 1 - level.
 
     Reference: Q* is 1.0 in 95 resamples and 1.3 in 5, so p = 6/101 = 0.0594.
     At level 0.95 the bound (1.015) is below 1.20 while p >= 0.05: disagree.
@@ -276,7 +293,7 @@ def test_bound_p_disagree_uses_the_level(monkeypatch) -> None:
 
 
 def test_block_sensitivity_flags_a_disagreeing_block(monkeypatch) -> None:
-    """Blocks 20 and 40 are reported and flagged when they differ (AM-11).
+    """Blocks 20 and 40 are reported, and flagged when they differ.
 
     Reference: a stub whose Q* is 1.1 at block 5 and 1.3 otherwise, so the
     primary is below 1.20 and the other blocks are not. Tolerance: none.
@@ -300,7 +317,7 @@ def test_block_sensitivity_flags_a_disagreeing_block(monkeypatch) -> None:
 
 
 def test_stratified_sd_matches_delta_method() -> None:
-    """SD of Q* equals the delta-method value for seeds of very different totals.
+    """The SD of Q* equals the delta-method value, for seeds of unequal totals.
 
     Reference: with block 1 (iid within a seed), Var(Q*) is approximately
     sum_s n_s var(a - Q b) / (sum B)^2. Tolerance 20 %: the bootstrap SD has

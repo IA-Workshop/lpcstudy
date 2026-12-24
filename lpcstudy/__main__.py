@@ -1,21 +1,26 @@
-"""Command-line entry point of the study (``python -m lpcstudy``).
+"""Run the study from the command line (``python -m lpcstudy``).
 
-This is the front door of the study. ``main`` does the following, in order:
+The study design is docs/study/proposal_and_methods_v3.md (v3). The
+*confirmatory* (sealed) seed is the seed of the final hypothesis tests. Its
+value is secret until the sealed run, and the ledger holds a commitment to
+it. The seed rule (LPC.PC.7, seed separation, in
+docs/agent/governance/project-constitution.md) keeps it apart from the
+development seeds. ``main`` does these steps in this sequence:
 
-1. It checks the request before anything is computed. The seed guard
-   (``seeds``) refuses any raw integer seed and any confirmatory request whose
-   seed does not match the ledger commitment, and the clean-tree guard refuses
-   a confirmatory run on code that is not committed. A refusal prints one line
-   and exits with code 64 before any output exists (LPC.PC.7).
-2. It picks a preset (``config``), stamps the seed on it, and collects the
-   provenance block (``provenance``): the code version, settings and machine
-   behind the run.
-3. It runs the experiments (``pipeline`` and ``experiments``) system by
-   system, saves ``results.json`` after each one, then computes the verdicts
-   and writes ``RESULTS.md`` and the figures (``report``).
+1. It checks the request before it computes anything. The seed guard
+   (``seeds``) refuses each raw integer seed, and each confirmatory request
+   whose seed does not agree with the ledger commitment. The clean-tree
+   guard refuses a confirmatory run on code that is not committed. A
+   refusal prints one line and exits with code 64 before any output exists.
+2. It selects a preset (``config``), puts the seed in it, and collects the
+   provenance block (``provenance``): the code version, settings and
+   machine of the run.
+3. It runs the experiments (``pipeline`` and ``experiments``) for each
+   system, and saves ``results.json`` after each system. Then it computes
+   the verdicts and writes ``RESULTS.md`` and the figures (``report``).
 
-With ``--report-only`` it skips the computing of step 3 and rebuilds the
-report from an existing ``results.json``.
+With ``--report-only``, it does not compute step 3. It makes the report
+again from an existing ``results.json``.
 """
 
 from __future__ import annotations
@@ -46,16 +51,17 @@ from .seeds import (
     with_seed,
 )
 
-# Exit code of a refused request, and the seed ids that stand for the
-# development default and for the default sealed confirmatory run (WU-0038:
-# the confirmatory flag takes ``--seed-id CONF-n``; without it, CONF-1).
+# Exit code of a refused request.
 REFUSAL_EXIT = 64
+# Seed id of a development run without ``--seed-id``.
 DEFAULT_SEED_ID = "DEV-0"
+# Seed id of a confirmatory run without ``--seed-id``. The confirmatory flag
+# also accepts ``--seed-id CONF-n``.
 CONFIRMATORY_SEED_ID = "CONF-1"
 
 
 def _refuse(reason: str) -> int:
-    """Print the one-line refusal message and return the refusal exit code."""
+    """Print the one-line refusal message to stderr, return the exit code."""
     print(f"lpcstudy: refused (LPC.PC.7): {reason}", file=sys.stderr)
     return REFUSAL_EXIT
 
@@ -63,13 +69,14 @@ def _refuse(reason: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser.
 
-    Abbreviations are turned off (``allow_abbrev=False``) so that a mistyped
-    or shortened flag can never be silently read as another one (LPC.PC.7).
+    The parser does not accept abbreviations (``allow_abbrev=False``). Thus
+    it cannot silently read a mistyped or shortened flag as a different
+    flag. This is part of the seed rule.
 
     Returns
     -------
     argparse.ArgumentParser
-        The parser; its flags are documented in their ``help`` texts.
+        The parser. The ``help`` text of each flag documents it.
     """
     parser = argparse.ArgumentParser(
         description=(
@@ -133,17 +140,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def choose_states_dump(args: argparse.Namespace) -> bool:
-    """Say whether the state dump was requested, or refuse a bad request.
+    """Return True if the request asks for the state dump, or refuse it.
 
     The state dump writes the per-state arrays of each core system to disk.
-    A sealed run may write it: the owner decided O6 (ledger seq 51, phase J
-    decision DC-3), so the flag is accepted together with the confirmatory
-    flag. The dump holds the seed id, never the seed value (``dump`` module,
-    ``meta/``). The flag is refused with ``--report-only``, which recomputes
-    nothing the dump could hold (a silently ignored flag would let a caller
-    believe a dump exists). This runs before the seed is chosen, so a refused
-    request has not read the sealed seed. Needs owner review before freeze
-    (LPC.PC.11): it sits beside the seed guard.
+    A sealed run can write it, so the flag is accepted with the
+    confirmatory flag. See owner ruling O6 (ledger seq 51, phase J decision
+    DC-3). The dump holds the seed id, never the seed value (``dump``
+    module, ``meta/``). The flag is refused with ``--report-only``, which
+    computes nothing that the dump could hold. A flag that the code ignored
+    silently would let a caller think that a dump exists. This check runs
+    before the seed is chosen, so a refused request has not read the sealed
+    seed. The check is next to the seed guard, so a change to it needs owner
+    review before the freeze (LPC.PC.11, review).
 
     Parameters
     ----------
@@ -153,7 +161,7 @@ def choose_states_dump(args: argparse.Namespace) -> bool:
     Returns
     -------
     bool
-        True if a dump was requested and allowed.
+        True if the request asks for a dump and the dump is allowed.
 
     Raises
     ------
@@ -173,14 +181,15 @@ def choose_states_dump(args: argparse.Namespace) -> bool:
 def choose_refine_steps(args: argparse.Namespace) -> int | None:
     """Read the requested Levenberg-Marquardt iteration budget.
 
-    The value is a canonical decimal integer from 1 to 999 (no sign, no
-    leading zero, no space; the study needs at most 240, and a longer string
-    would hit Python's digit limit). Anything else is refused, and so is any
-    use of the flag together with the confirmatory flag (the sealed run takes
-    the preset's value, LPC.PC.7). The value is never echoed. This runs before
-    the seed is chosen, so a refused request has not read the sealed seed.
-    Needs owner review before freeze (LPC.PC.11): it sits beside the seed
-    guard.
+    The value must be a canonical decimal integer from 1 to 999: no sign,
+    no leading zero and no space. The study needs at most 240. A longer
+    string would reach the digit limit of Python. Each other value is
+    refused. Each use of the flag with the confirmatory flag is also
+    refused, because the sealed run uses the value of the preset (seed
+    rule). The value is never printed. This check runs before the seed is
+    chosen, so a refused request has not read the sealed seed. The check is
+    next to the seed guard, so a change to it needs owner review before the
+    freeze (LPC.PC.11, review).
 
     Parameters
     ----------
@@ -190,7 +199,7 @@ def choose_refine_steps(args: argparse.Namespace) -> int | None:
     Returns
     -------
     int or None
-        The budget, or ``None`` if the flag is absent.
+        The budget (iterations), or None if the flag is absent.
 
     Raises
     ------
@@ -215,38 +224,30 @@ def choose_refine_steps(args: argparse.Namespace) -> int | None:
 
 
 def choose_clean_tree(args: argparse.Namespace) -> str | None:
-    """Refuse a sealed run unless the tree is clean and the commit known (B8).
+    """Refuse a sealed run if the tree is not clean or the commit is unknown.
 
-    A sealed (confirmatory) run must be reproducible from a named commit, so
-    its code must be exactly that commit. This check acts only with the
-    confirmatory flag; a development run is not checked and ``None`` is
-    returned.
+    It must be possible to reproduce a sealed (confirmatory) run from a
+    named commit, so its code must be exactly that commit. This check acts
+    only with the confirmatory flag. For a development run it checks
+    nothing and returns None. Owner ruling B8 of 2026-10-18 (refusal of a
+    sealed run on a dirty tree) sets this check. See
+    docs/agent/records/decisions.md.
 
-    The state is read with ``provenance.git_state(provenance.ROOT)``, the
-    reader that fills ``commit`` and ``dirty`` in the provenance block. The
-    block of an accepted run is built from a second read, taken after the
-    sealed seed has been read. ``main`` compares that read with the commit
-    returned here and refuses if it differs (``check_tree_unchanged``), so an
-    accepted run's block records the state that was checked.
+    The function reads the state with ``provenance.git_state``, the reader
+    that fills ``commit`` and ``dirty`` in the provenance block. The block
+    of an accepted run comes from a second read, after the sealed seed is
+    read. ``main`` compares that read with the commit that this function
+    returns, and refuses if they differ (``check_tree_unchanged``). Thus the
+    block of an accepted run records the checked state.
 
-    ``dirty`` is defined, and its hiding routes are listed, in
-    ``provenance.git_state``. Modified, staged or untracked files count (an
-    untracked file counts whatever ``status.showUntrackedFiles``,
-    ``core.excludesFile`` or the ``GIT_CONFIG*`` environment say), and so
-    does a tracked file hidden by the skip-worktree or assume-unchanged bit.
-    Not closed, and left to the WU-0015.1 pre-run checks (accepted
-    limitations): a file excluded by a ``.gitignore`` in the tree and a line
-    in ``.git/info/exclude``.
-
-    Refused here: a commit that is not a full hexadecimal object name
-    (``None``, empty, ``"unknown"``, abbreviated), an unknown ``dirty`` (git
-    failed, so cleanliness cannot be told), and ``dirty`` true. Git's own
-    error text is not echoed (it can hold newlines and paths); it stays in the
-    provenance block of a development run. This runs before the seed is
-    chosen, so a refused request has not read the sealed seed, and before
-    ``provenance.collect``, so nothing has been written. Needs owner review
-    before freeze (LPC.PC.11): it sits beside the seed guard. Owner ruling B8,
-    2026-10-18.
+    ``provenance.git_state`` defines ``dirty`` and lists the ways to hide a
+    change. Modified, staged and untracked files count. An untracked file
+    counts for all values of ``status.showUntrackedFiles``,
+    ``core.excludesFile`` and the ``GIT_CONFIG*`` environment. A tracked
+    file with the skip-worktree or assume-unchanged bit also counts. Two
+    ways stay open, as accepted limitations for the pre-run checks: a file
+    excluded by a ``.gitignore`` in the tree, and a line in
+    ``.git/info/exclude``.
 
     Parameters
     ----------
@@ -256,14 +257,28 @@ def choose_clean_tree(args: argparse.Namespace) -> str | None:
     Returns
     -------
     str or None
-        The checked commit (a full object name) for a sealed request,
-        ``None`` otherwise.
+        The checked commit (a full object name) for a sealed request.
+        None for a development request.
 
     Raises
     ------
     SeedRefusal
-        If the confirmatory flag is given and the commit is unknown, git
-        cannot say whether the tree is clean, or the tree is dirty.
+        If the confirmatory flag is given and one of these is true:
+
+        * The commit is not a full object name of 40 or 64 lowercase
+          hexadecimal digits (None, empty, ``"unknown"`` or abbreviated).
+        * ``dirty`` is unknown: git failed, so it cannot tell if the tree
+          is clean.
+        * ``dirty`` is True.
+
+    Notes
+    -----
+    The refusal does not print the error text of git, because it can hold
+    newlines and paths. The provenance block of a development run keeps
+    it. The check runs before the seed is chosen, so a refused request has
+    not read the sealed seed. It also runs before ``provenance.collect``,
+    so nothing is written yet. The check is next to the seed guard, so a
+    change to it needs owner review before the freeze (LPC.PC.11, review).
     """
     if not args.confirmatory:
         return None
@@ -294,15 +309,16 @@ def check_tree_unchanged(
     commit: str | None,
     dirty: bool | None,
 ) -> None:
-    """Refuse a sealed run whose second git read differs from the first.
+    """Refuse a sealed run if its second git read differs from the first.
 
-    The first read is the one ``choose_clean_tree`` passed. The sealed seed
-    has been read by the time this runs (the one-time draw is not undone; this
-    is why the first guard exists and runs before it). What this prevents is
-    output from a run whose own provenance block would say ``dirty: true`` or
-    name another commit. ``main`` calls it after ``provenance.collect`` (or a
-    direct read for ``--report-only``) and before the output directory is
-    made. A development run (``checked`` is ``None``) is not checked.
+    The first read is the one that ``choose_clean_tree`` accepted. When this
+    check runs, the code has already read the sealed seed. That one-time
+    read cannot be undone, and for this reason the first guard runs before
+    it. This check stops output from a run whose own provenance block would
+    say ``dirty: true`` or name a different commit. ``main`` calls it after
+    ``provenance.collect`` (or after a direct read for ``--report-only``),
+    and before it makes the output directory. A development run (``checked``
+    is None) is not checked.
 
     Parameters
     ----------
@@ -314,9 +330,9 @@ def check_tree_unchanged(
     Raises
     ------
     SeedRefusal
-        If ``checked`` is a commit and the second read has another commit, or
-        is not clean (a ``dirty`` that is not exactly ``False``, including an
-        unreadable state).
+        If ``checked`` is a commit, and the second read has a different
+        commit or is not clean. Not clean means a ``dirty`` that is not
+        exactly False, an unreadable state included.
     """
     if checked is None:
         return
@@ -334,18 +350,13 @@ def choose_seed(
     registry_path: Path,
     ledger_path: Path = LEDGER_PATH,
 ) -> tuple[str, int]:
-    """Choose the seed id and master seed, or refuse the request.
+    """Choose the seed id and the master seed, or refuse the request.
 
-    Refused: a raw ``--seed``, an unrecognized option (including an
-    abbreviation of a real one; the token is never echoed), a development
-    seed id that is not in the registry, the confirmatory flag with a
-    ``--seed-id`` that is not ``CONF-n``, and a confirmatory request without
-    the environment variables or with a seed and salt that do not match the
-    latest ledger commitment for the id. With the confirmatory flag and no
-    ``--seed-id`` the id is ``CONF-1``: the id only names the commitment that
-    the seed from the environment must match, so a pair sealed under another
-    id is refused, never run under the wrong id (WU-0038). Values are never
-    echoed.
+    With the confirmatory flag and no ``--seed-id``, the id is ``CONF-1``.
+    The id only names the commitment that the seed from the environment
+    must agree with. Thus a seed and salt sealed under a different id are
+    refused, and never run under the wrong id. The function never prints a
+    seed value.
 
     Parameters
     ----------
@@ -364,7 +375,19 @@ def choose_seed(
     Raises
     ------
     SeedRefusal
-        For any of the refusals above.
+        For each of these requests:
+
+        * a raw ``--seed``;
+        * an unrecognized option, an abbreviation of a real option included
+          (the refusal never prints the token);
+        * an unexpected positional argument;
+        * a development seed id that is not in the registry;
+        * a development seed id that RQ5 holds out, if the RQ5 freeze does
+          not exist;
+        * the confirmatory flag with a ``--seed-id`` that is not ``CONF-n``;
+        * a confirmatory request without the environment variables, or with
+          a seed and salt that do not agree with the latest ledger
+          commitment for the id.
     """
     if args.seed is not None:
         raise SeedRefusal(
@@ -396,6 +419,7 @@ def choose_seed(
         )
         return sealed_id, confirmatory_seed(os.environ, ledger_path, sealed_id)
     seed_id = args.seed_id if args.seed_id is not None else DEFAULT_SEED_ID
+    # Import here: only the development path uses the RQ5 guard.
     from lpcstudy.rq5 import guard as rq5_guard
 
     if seed_id in rq5_guard.FROZEN_IDS and not rq5_guard.freeze_exists():
@@ -409,37 +433,42 @@ def main(
     ledger_path: Path = LEDGER_PATH,
     registry_path: Path = REGISTRY_PATH,
 ) -> int:
-    """Run the study for a preset and write results, report and figures.
+    """Run the study for a preset and write the results, report and figures.
 
     Parameters
     ----------
     argv : list[str], optional
-        The arguments (default ``sys.argv[1:]``).
+        The arguments. None selects ``sys.argv[1:]``.
     ledger_path, registry_path : Path
-        The ledger and the seed registry. Python-only: no flag or environment
-        variable can redirect them, so the commitment cannot be redirected
-        from the command line.
+        The ledger and the seed registry. Only Python code can set them. No
+        flag or environment variable can change them, so the command line
+        cannot change the commitment.
 
     Returns
     -------
     int
-        0 on success; 64 after a seed refusal (including a confirmatory
-        request on a dirty tree or with an unknown commit), with exactly one
-        stderr line ``lpcstudy: refused (LPC.PC.7): <reason>`` and before any
-        output is created.
+        0 for success. 64 after a refusal, with exactly one stderr line.
+        A seed refusal (a confirmatory request on a dirty tree or with an
+        unknown commit included) prints ``lpcstudy: refused (LPC.PC.7):
+        <reason>``, before the code makes any output. With
+        ``--report-only``, a stale results schema prints ``lpcstudy:
+        refused (stale results schema): <reason>`` and writes nothing.
     """
     parser = build_parser()
     args, extras = parser.parse_known_args(argv)
+    # The first three checks run before the seed is chosen. Thus a refused
+    # sealed request stops before it reads the sealed seed.
     try:
         refine_steps = choose_refine_steps(
             args
-        )  # before the seed: a sealed request stops here
+        )
         states_dump = choose_states_dump(
             args
-        )  # the same: refused before the seed is read
+        )
+        # Clean tree and known commit (owner ruling B8).
         checked_commit = choose_clean_tree(
             args
-        )  # B8: clean tree and known commit, before the seed
+        )
         seed_id, seed = choose_seed(args, extras, registry_path, ledger_path)
     except SeedRefusal as refusal:
         return _refuse(refusal.reason)
@@ -447,15 +476,19 @@ def main(
     config = with_seed(PRESETS[args.preset], seed_id, seed)
     if args.systems:
         config = dataclasses.replace(config, core_systems=tuple(args.systems))
+    # The iteration budget is the only setting that a flag can change. The
+    # value of the preset (15) is the study design.
     if (
         refine_steps is not None
-    ):  # WU-0005.6: the only knob; the preset's value is the design (15)
+    ):
         config = dataclasses.replace(
             config,
             estimator_refine_steps=refine_steps,
         )
     out_dir = args.out / config.name
-    if not args.report_only:  # read once, before any output exists (LPC.PC.18)
+    # Read the provenance once, before any output exists (LPC.PC.18,
+    # provenance and determinism).
+    if not args.report_only:
         clock = provenance.RunClock()
         block = provenance.collect(
             config,
@@ -463,13 +496,17 @@ def main(
             sys.argv[1:] if argv is None else argv,
             clock,
         )
+        # The one leaf that a dump run adds. A run without the dump does not
+        # have it.
         if (
             states_dump
-        ):  # the one added leaf of a dump run (absent otherwise: 0 added)
+        ):
             block["states_dump"] = True
+    # The second git read must agree with the first, before any output
+    # (owner ruling B8).
     if (
         checked_commit is not None
-    ):  # B8: the second read must equal the first, before any output
+    ):
         now = (
             (block["commit"], block["dirty"])
             if not args.report_only
@@ -488,18 +525,20 @@ def main(
             and stored is not None
             and stored != config.estimator_refine_steps
         ):
-            # The report prints the budget from ``config`` (iterative_label), so
-            # a mismatch would label the results with the wrong number of
-            # iterations (PRIME.4: refuse, say why).
+            # The report prints the budget from ``config`` (iterative_label).
+            # A mismatch would label the results with the wrong number of
+            # iterations, so refuse and give the reason.
             return _refuse(
                 "--estimator-refine-steps does not match the budget stored in "
                 "results.json (pass the stored value)"
             )
+        # ``verdicts`` refuses a results file older than v3 and writes
+        # nothing.
         try:
             results["verdicts"] = verdicts(
                 results,
                 config,
-            )  # refuses a pre-v3 file, writes nothing
+            )
         except ValueError as stale:
             print(
                 f"lpcstudy: refused (stale results schema): {stale}",
@@ -568,10 +607,11 @@ def main(
             for s in config.robustness_systems
             if s in study.core_cells
         }
+    # Counts of each clip, replacement and fallback, so none is silent.
     results["handling"] = run_handling(
         study,
         results,
-    )  # DEF-0001: counts, never silent
+    )
     results["verdicts"] = verdicts(results, config)
     results["estimators"] = study.estimator_log
     results["seconds"] = time.time() - start

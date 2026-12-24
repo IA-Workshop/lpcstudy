@@ -1,56 +1,68 @@
-"""Shared tools for the WU-0006 simulation studies (WU-0006.1): data generators,
-runner, scoring.
+"""Provide the shared parts of the simulation studies of the procedures.
 
-The study reports confidence intervals and verdicts, and the WU-0006 tests check
-by simulation that they behave as promised. Each simulation study does the same
-four things: (1) generate synthetic data whose true answer is known (``ar1``,
-``generate``, ``logrank_draw``, ``delta_states``); (2) run the real study
-functions on many independent copies of that data, spread over several worker
-processes (``worker_pool``, ``run_coverage``, ``run_logrank``, ``run_delta``);
-(3) score the counts against the bounds in the ROADMAP and against the reference
-ranges in ``wu0006_reference`` (``evaluate_coverage``, ``evaluate_logrank``,
-``evaluate_delta``); and (4) write every result to a JSON table
-(``ResultTable``, ``RunCache``). This module holds those four parts so the four
-study test files stay short. Read the generators first, then ``_replicate``,
-which shows one full trial. The rest of this docstring is the detailed design,
-kept for reviewers.
+The study reports confidence intervals and verdicts. The simulation
+studies check that these behave as stated. Each study does four things:
 
-A test helper, not a test module (no ``test_`` prefix, so pytest does not
-collect it). It is shared by ``test_statistics_coverage.py``,
+1. Generate synthetic data with a known true answer (``ar1``,
+   ``generate``, ``logrank_draw``, ``delta_states``).
+2. Run the real study functions on many independent copies of the data,
+   in several worker processes (``worker_pool``, ``run_coverage``,
+   ``run_logrank``, ``run_delta``).
+3. Score the counts against the ROADMAP bounds and the reference ranges
+   of ``wu0006_reference`` (``evaluate_coverage``, ``evaluate_logrank``,
+   ``evaluate_delta``).
+4. Write each result to a JSON table (``ResultTable``, ``RunCache``).
+
+This module holds those parts, so the study test files stay short. Read
+the generators first, then ``_replicate``, which does one full trial.
+
+The module is a test helper, not a test module. It has no ``test_``
+prefix, so pytest does not collect it. ``test_statistics_coverage.py``,
 ``test_analysis_coverage.py``, ``test_analysis_logrank_size.py``,
-``test_analysis_null_delta_r2.py`` and the smoke ``test_wu0006_harness.py``. It
-changes nothing under ``lpcstudy/`` and uses only public (and, for the paired
-change of H2b and H2e, one private) production functions, which it checks
-bitwise against its own computation (the identity check I).
+``test_analysis_null_delta_r2.py`` and the smoke test
+``test_wu0006_harness.py`` use it. It changes nothing under
+``lpcstudy/``. It uses only public production functions, and one private
+function for the paired change of H2b and H2e. It checks them bitwise
+against its own computation (the identity check I).
 
-Design (plan d954db9, the applied-mathematician's review 9d1152e, the
-main-session amendment and DEC-0018):
+The row names (A1 to A5, L1 to L3, N1 to N3, I) and the cases C1 to C9 are
+those of the acceptance table and the case table of the *simulation plan*,
+docs/agent/records/work/WU-0006-simstudies.md. The *review note*
+docs/agent/notes/2026-10-11-math-wu0006.md gives the integer bounds
+(section M1), the generators (section M3), the log-rank design (section
+M5) and the null delta-R^2 reference (addendum A9). Option C and Option K
+are the two choices of DEC-0018 (simulation studies: what is asserted) in
+docs/agent/records/decisions.md. Under Option C, the ROADMAP-bound rows are
+reported and not asserted. Under Option K, they are asserted. The owner
+chose Option C.
 
-* **Generators** are the specifications of the review's M3 (a) and (g). The
-  consistency ranges of ``wu0006_reference`` hold only for them. All randomness
-  is ``make_rng(WU0006_SEED, "wu0006", case, phi, replication, purpose)`` with
-  the literal ``WU0006_SEED = 6006`` (not a registered seed). A replication's
-  bootstrap seed is an integer drawn from its own ``"boot"`` stream and enters
-  ``replace(FULL, seed=...)``, so the production code derives its resample seeds
-  exactly as in the pipeline. A result depends on (case, phi, replication) only,
-  not on the number of workers.
-* **Procedure under test** is the study's: moving-block bootstrap with block 5
-  and B = 2000 resamples (asserted from ``FULL`` by ``assert_design``),
-  percentile intervals at 95% and at ``1 - 0.05/3`` taken from the same
-  resamples, verdicts by ``criterion_verdict``.
-* **Workers.** A spawned pool of single-thread processes (``worker_pool``). The
-  thread variables are set to 1 in the parent environment before the pool is
-  created and restored afterwards; the pool size is ``min(LPC_THREADS, 4)`` of
-  the invoking environment.
-* **Assertion groups.** ``Evaluation.exact`` (identity with production, A4
-  verdict equality per replication, A5 no failed resamples, the C7 zero column),
-  ``Evaluation.consistency`` (the pre-registered reference ranges, the defect
-  test) and ``Evaluation.roadmap`` (the ROADMAP bounds). The exact and
-  consistency groups are asserted in every run. The ROADMAP-bound group is
-  recorded and not asserted (``ASSERT_ROADMAP_BOUNDS = False``, Option C of
-  DEC-0018, owner-ratified on 2026-10-12, DEC-0026 item 2); it would be asserted
-  only if the constant were set to True (Option K). Every group is always
-  computed and written to the results table.
+Design:
+
+* **Generators** follow the review note, section M3 (a) and (g). The
+  consistency ranges of ``wu0006_reference`` hold only for them. All
+  randomness is ``make_rng(WU0006_SEED, "wu0006", case, phi, replication,
+  purpose)``, with the literal ``WU0006_SEED = 6006`` (not a registered
+  seed). The bootstrap seed of a replication is an integer drawn from its
+  own ``"boot"`` stream. It enters ``replace(FULL, seed=...)``, so the
+  production code derives its resample seeds as in the pipeline. A result
+  depends on (case, phi, replication) only, not on the number of workers.
+* **Procedure under test** is that of the study: a moving-block bootstrap
+  with block 5 and B = 2000 resamples (``assert_design`` checks this from
+  ``FULL``). The percentile intervals at 95% and at ``1 - 0.05/3`` come
+  from the same resamples. ``criterion_verdict`` gives the verdicts.
+* **Workers.** A spawned pool of single-thread processes
+  (``worker_pool``). The thread variables are set to 1 in the parent
+  environment before the pool starts, and restored after it. The pool size
+  is ``min(LPC_THREADS, 4)`` of the calling environment.
+* **Assertion groups.** ``Evaluation.exact`` holds the identity with
+  production, the verdict equality of each replication (A4), no failed
+  resamples (A5) and the C7 zero column. ``Evaluation.consistency`` holds
+  the pre-registered reference ranges (the defect test).
+  ``Evaluation.roadmap`` holds the ROADMAP bounds. Each run asserts the
+  exact and consistency groups. The ROADMAP-bound group is recorded and not
+  asserted (``ASSERT_ROADMAP_BOUNDS = False``, Option C). It is asserted
+  only if the constant is True (Option K). Each group is always computed
+  and written to the results table.
 """
 
 from __future__ import annotations
@@ -114,40 +126,43 @@ from wu0006_reference import (
     LOGRANK_REFERENCE,
 )
 
-# -------------------------------------------------------------------- constants
-# Option C of DEC-0018, in force since the owner's ratification of 2026-10-12
-# (DEC-0026 item 2).
+# Option C of DEC-0018 (simulation studies: what is asserted), which the
+# owner ratified on 2026-10-12.
 #
 # False: the ROADMAP-bound rows (A1, A2, A3, L1, L2 and N1, N2, N3) are
 # computed, written to the results table and reported as labeled
-# characterization rows (a UserWarning in the pytest output names each failed
-# bound); they are never asserted. The pytest outcome is the consistency ranges
-# (the defect test) and the exact checks, which are asserted whatever this
-# constant says. True is Option K: the same rows are asserted and a failed bound
-# raises. DEC-0018 predicts that 16 to 17 of the 82 probabilistic assertions at
-# the nominal bounds fail for correct code (about 13 of them in the coverage
-# rows alone; DEF-0020 and DEF-0021), across the L, A1 to A3, C and N1 to N3
-# families; under Option C none of those fails a node. N2 and N3 of the delta-R2
-# study joined the switch after addendum A9 (their nominal bounds, like A1 and
-# A2, are method-validity bounds that correct code fails with probability about
-# 0.15 per run); the 12 delta-R2 ranges are always asserted. No bound, level, R
-# or B depends on the constant.
+# characterization rows. A UserWarning in the pytest output names each
+# failed bound. They are never asserted. The pytest outcome comes from the
+# consistency ranges (the defect test) and the exact checks, which are
+# asserted whatever this constant says. True is Option K: the same rows are
+# asserted, and a failed bound raises. DEC-0018 predicts that 16 to 17 of
+# the 82 probabilistic assertions at the nominal bounds fail for correct
+# code. About 13 of them are in the coverage rows alone. They are across
+# the L, A1 to A3, C and N1 to N3 families. Under Option C, none of them
+# fails a node. N2 and N3 of the delta-R2 study are also under the switch.
+# Their nominal bounds, like A1 and A2, are method-validity bounds that
+# correct code fails with probability about 0.15 per run. The 12 delta-R2
+# ranges are always asserted. No bound, level, R or B depends on the
+# constant.
 ASSERT_ROADMAP_BOUNDS = False
 
-# Literal master seed of the simulation studies; not a registered DEV or
-# confirmatory seed.
+# Literal master seed of the simulation studies. It is not a registered DEV
+# or confirmatory seed.
 WU0006_SEED = 6006
 
+# Replications of the coverage, log-rank and null delta-R2 studies.
 R_COVERAGE = 1000
 R_LOGRANK = 2000
 R_DELTA = 500
+# Confidence levels of the intervals (dimensionless), and their names.
 LEVELS: tuple[float, float] = (0.95, PRIMARY_LEVEL)
 LEVEL_NAMES: tuple[str, str] = ("95", "98.3")
+# Lag-1 autocorrelations of the synthetic series (dimensionless).
 PHIS: tuple[float, float] = (0.0, 0.3)
 
-# Integer bounds (applied-mathematician M1): the count out of R at which the
-# formula nominal -/+ 3 sqrt(p (1 - p) / R) is met, the stricter of the formula
-# and the ROADMAP rounding.
+# Integer bounds (review note, section M1): the count out of R at which the
+# formula nominal -/+ 3 sqrt(p (1 - p) / R) is met. The bound is the
+# stricter of the formula and the ROADMAP rounding.
 A1_MIN = 930  # coverage at 95%: >= 0.929324 * 1000
 A2_MIN = 972  # coverage at 1 - 0.05/3: >= 0.971188 * 1000
 A3_MAX = {
@@ -159,11 +174,13 @@ N1_MIN = 461  # 95% interval contains 0: >= 0.921 * 500
 N3_MIN = 461  # coverage of the conditional estimand: >= 0.921 * 500
 N2_MAX = 22  # false "distinct": <= 0.045946 * 500
 
+# Correlation of the log-normal pair (dimensionless).
 LOGNORMAL_CORR = 0.8
-# Gaussian correlation whose Spearman correlation is exactly 6/pi * arcsin(c/2)
-# = 0.7.
+# Gaussian correlation whose Spearman correlation is exactly
+# 6/pi * arcsin(c/2) = 0.7 (dimensionless).
 C6_CORR = 2.0 * math.sin(0.7 * math.pi / 6.0)
 
+# True value of the estimand of each case (analytic).
 TRUTH = {
     "C1": 0.0,
     "C2": 0.0,
@@ -175,19 +192,22 @@ TRUTH = {
     "C8": 0.0,
     "C9": 0.0,
 }
+# Sample size of the sweep cases. The others use 500 test states.
 SAMPLE_SIZE = {
     "C8": 300,
     "C9": 300,
-}  # sweep states (H2b, H2e); the others use 500 test states
+}  # sweep states (H2b, H2e)
 # Index into ``LEVELS`` of the level at which the criterion's verdict is read.
 VERDICT_LEVEL = {"C2": 0, "C4": 1, "C5": 0, "C6": 0, "C7": 1, "C8": 1, "C9": 0}
+# Identity replications of each case, if not IDENTITY_DEFAULT.
 IDENTITY_REPS = {"C6": 3}
 IDENTITY_DEFAULT = 10
+# Replications in one task of a worker.
 CHUNK = 25
 
-# Edge of each criterion for the independent verdict rule: (kind, edge, closed).
-# Hard-coded here, not read from lpcstudy.analysis, so that a change of a band
-# constant is caught by A4.
+# Edge of each criterion for the independent verdict rule: (kind, edge,
+# closed). The values are typed here, not read from lpcstudy.analysis, so
+# that A4 catches a change of a band constant.
 EDGE_RULES = {
     "C2": ("upper", 0.0, False),
     "C4": ("upper", 1.05, True),
@@ -208,11 +228,13 @@ _BANDS = {
     "C8": ((0.0, math.inf), (False, True)),
     "C9": ((0.0, math.inf), (False, True)),
 }
+# Label of the seed stream of the simulation studies.
 SYSTEM_LABEL = "wu0006"
 
+# Directory of the results tables.
 RESULTS_DIR = Path(__file__).resolve().parents[2] / "runs" / "tests"
 
-# ------------------------------------------------------------------ worker pool
+# Worker pool
 _POOL_ENV = {
     "OMP_NUM_THREADS": "1",
     "MKL_NUM_THREADS": "1",
@@ -225,8 +247,9 @@ _POOL_ENV = {
 
 
 def pool_size() -> int:
-    """Return the number of workers: ``min(LPC_THREADS, 4)`` of the invoking
-    environment (default 4).
+    """Return the number of workers: ``min(LPC_THREADS, 4)``.
+
+    The value is that of the calling environment (default 4).
     """
     text = os.environ.get("LPC_THREADS", "4")
     if not text.isdigit() or not 1 <= int(text) <= 99:
@@ -240,12 +263,12 @@ def pool_size() -> int:
 def worker_pool(workers: int | None = None) -> Iterator[ProcessPoolExecutor]:
     """Run a block with a pool of spawned single-thread worker processes.
 
-    The parent environment is restored on exit. The thread variables are set in
-    ``os.environ`` before the pool exists, because a spawned child reads them
-    when numpy, OpenBLAS and jax are imported to unpickle its first task (an
-    initializer would be too late). They stay set while the pool lives, since
-    children are started on demand. The pool's size is read before that and kept
-    as ``pool.wu_workers`` for the results table.
+    The parent environment is restored on exit. The thread variables are set
+    in ``os.environ`` before the pool exists. A spawned child reads them when
+    it imports numpy, OpenBLAS and jax to unpickle its first task, so an
+    initializer would be too late. They stay set while the pool lives,
+    because children start on demand. The pool size is read before that and
+    kept as ``pool.wu_workers`` for the results table.
     """
     size = (
         pool_size() if workers is None else workers
@@ -271,17 +294,25 @@ def worker_pool(workers: int | None = None) -> Iterator[ProcessPoolExecutor]:
 def run_tasks(
     pool: ProcessPoolExecutor, function: Callable, tasks: Sequence
 ) -> list:
-    """Return the results of ``function(task)`` in task order, so they do not
-    depend on the worker count.
+    """Return the results of ``function(task)`` in task order.
+
+    The order does not depend on the worker count.
     """
     futures = [pool.submit(function, task) for task in tasks]
     return [future.result() for future in futures]
 
 
 def assert_design() -> None:
-    """Check that the procedure under test is the study's (v3 section 7).
+    """Make sure that the procedure under test is that of the study.
 
-    That means B = 2000 resamples, blocks of 5, and the two confidence levels.
+    The procedure is that of v3, section 7: B = 2000 resamples, blocks of 5,
+    the two confidence levels, 3000 construction and calibration states, and
+    1000 test states.
+
+    Raises
+    ------
+    AssertionError
+        If the configuration differs.
     """
     assert (
         FULL.bootstrap_resamples == 2000 and FULL.bootstrap_block == 5
@@ -293,7 +324,7 @@ def assert_design() -> None:
     )
 
 
-# ------------------------------------------------------------------- generators
+# Generators
 def ar1(
     rng: np.random.Generator,
     n: int,
@@ -301,8 +332,9 @@ def ar1(
     columns: int = 1,
     cross: float = 0.0,
 ) -> np.ndarray:
-    """Stationary unit-variance AR(1): ``x_0 = e_0``, ``x_t = phi x_{t-1} +
-    sqrt(1 - phi^2) e_t``.
+    """Make a stationary AR(1) series of unit variance.
+
+    The series is ``x_0 = e_0``, ``x_t = phi x_{t-1} + sqrt(1 - phi^2) e_t``.
 
     Parameters
     ----------
@@ -311,11 +343,11 @@ def ar1(
     n : int
         Length.
     phi : float
-        Lag-1 autocorrelation, in ``[0, 1)``; common to both columns.
+        Lag-1 autocorrelation, in ``[0, 1)``, common to both columns.
     columns : int, optional
-        1 for a series of shape ``(n,)``; 2 for a bivariate series ``(n, 2)``
-        whose innovations have lag-0 correlation ``cross`` (so the stationary
-        marginal correlation is ``cross``).
+        1 for a series of shape ``(n,)``. 2 for a bivariate series ``(n, 2)``
+        whose innovations have lag-0 correlation ``cross``. Then the
+        stationary marginal correlation is ``cross``.
     cross : float, optional
         Correlation of the two columns.
 
@@ -343,23 +375,22 @@ def ar1(
     return lfilter([1.0], [1.0, -phi], scaled, axis=0)
 
 
-# ---------------------------------------------------------- coverage case specs
+# Coverage cases
 @dataclass(frozen=True)
 class CaseSpec:
-    """One coverage design: the base case C1..C9, and the log-SD of the
-    log-normal cases.
+    """Hold one coverage design: the base case and the log-SD.
 
     Attributes
     ----------
     base : str
-        "C1" to "C9" (the plan's case table).
+        "C1" to "C9" (the case table of the simulation plan).
     sigma : float
         Log-SD of the log-normal pair of C2, C4 and C5 (1 in the asserted
         cases).
     tag : str
         Suffix of the seed label and the table key for a characterization
-        variant ("h1.5" for C2h at sigma = 1.5, "h2" for sigma = 2, "s" for C1s,
-        whose key adds phi); empty for an asserted case.
+        variant: "h1.5" for C2h at sigma = 1.5, "h2" for sigma = 2, "s" for
+        C1s, whose key adds phi. It is empty for an asserted case.
     """
 
     base: str
@@ -368,47 +399,48 @@ class CaseSpec:
 
     @property
     def label(self) -> str:
-        """Seed label and table key of the case."""
+        """Return the seed label and table key of the case."""
         return self.base + self.tag
 
     @property
     def n(self) -> int:
-        """States per replication."""
+        """Return the number of states in one replication."""
         return SAMPLE_SIZE.get(self.base, 500)
 
     @property
     def truth(self) -> float:
-        """The true value of the estimand (analytic)."""
+        """Return the true value of the estimand (analytic)."""
         return TRUTH[self.base]
 
     @property
     def verdict_level(self) -> int | None:
-        """Index into ``LEVELS`` of the verdict level, or None for a case
-        without a verdict.
+        """Return the index into ``LEVELS`` of the verdict level.
+
+        The value is None for a case without a verdict.
         """
         return VERDICT_LEVEL.get(self.base)
 
     @property
     def asserted(self) -> bool:
-        """Whether the case is one of the nine asserted designs (not a
-        characterization row).
+        """Return True if the case is one of the nine asserted designs.
+
+        A characterization row is not asserted.
         """
         return self.tag == ""
 
 
 def expected_verdict(case: str, lower: float, upper: float) -> str:
-    """The verdict the band rule implies for an interval, written from the
-    criterion's wording.
+    """Return the verdict that the band rule gives for an interval.
 
-    One-sided misses for the one-sided bands, both edges for the two-sided band
-    of C7.
-
-    Pass iff the interval is wholly on the predicted side of the edge, fail iff
-    it is wholly on the other side, otherwise inconclusive; the edge belongs to
-    the band as the criterion says (the upper edge of H2c is open, of H2d and
-    H3c closed; the lower edge of H1d is closed, of H2b and H2e open; the band
-    of H2a(ii) is open at both ends). Independent of
-    ``statistics.interval_verdict``.
+    The rule is written from the wording of the criterion, independently of
+    ``statistics.interval_verdict``. The one-sided bands use one-sided
+    misses, and the two-sided band of C7 uses both edges. The verdict is
+    pass if and only if the interval is fully on the predicted side of the
+    edge. It is fail if and only if the interval is fully on the other side.
+    Otherwise it is inconclusive. The edge belongs to the band as the
+    criterion says. The upper edge of H2c is open, of H2d and H3c closed.
+    The lower edge of H1d is closed, of H2b and H2e open. The band of
+    H2a(ii) is open at both ends.
     """
     kind, edge, closed = EDGE_RULES[case]
     if kind == "upper":
@@ -426,11 +458,11 @@ def expected_verdict(case: str, lower: float, upper: float) -> str:
 def generate(
     spec: CaseSpec, phi: float, rng: np.random.Generator, n: int | None = None
 ) -> dict[str, np.ndarray]:
-    """Data of one replication, by the generator specification of the review's
-    M3 (a).
+    """Make the data of one replication.
 
-    ``n`` overrides the case's sample size (the self-checks of the truths use
-    very long series).
+    The generator follows the review note, section M3 (a). ``n`` overrides
+    the sample size of the case (the self-checks of the truths use very
+    long series).
     """
     base = spec.base
     n = spec.n if n is None else n
@@ -460,11 +492,11 @@ def generate(
 def _bootstrap_plan(
     spec: CaseSpec, data: dict[str, np.ndarray], cfg
 ) -> tuple[Callable[[np.ndarray], float], Callable[[], object]]:
-    """The statistic of an index array and a factory of its bootstrap seed, as
-    production uses them.
+    """Return the statistic of an index array and a bootstrap seed factory.
 
-    The seed factory returns a fresh generator (or the integer) on every call,
-    because a generator advances; production and harness each take their own.
+    Both are as production uses them. The seed factory returns a new
+    generator (or the integer) at each call, because a generator advances.
+    Production and harness each take their own.
     """
     base = spec.base
     if base == "C1":
@@ -524,19 +556,17 @@ def _bootstrap_plan(
 
 
 def _state(values: np.ndarray) -> SimpleNamespace:
-    """Wrap per-state errors in the minimal object that the production functions
-    read.
-    """
+    """Wrap the state errors in the smallest object that production reads."""
     return SimpleNamespace(state_mse_ref=values)
 
 
 def _production(
     spec: CaseSpec, data: dict[str, np.ndarray], cfg, seed_factory
 ) -> tuple[dict, dict | None]:
-    """The production function of the case at its own level, and for C7 the zero
-    column.
+    """Run the production function of the case at its own level.
 
-    Returns ``({estimate, lower, upper, n_failed, verdict}, extra)``.
+    For C7, it also returns the zero column. Returns ``({estimate, lower,
+    upper, n_failed, verdict}, extra)``.
     """
     base = spec.base
     if base in ("C1", "C3"):
@@ -675,12 +705,11 @@ def _production(
 def _zero_column_ok(
     extra: dict, interior_verdict: str, n_resamples: int
 ) -> bool:
-    """C7: with all w* interior the zero part is not computable: all resamples
-    failed (A5).
+    """Make sure that the C7 zero part is not computable, w* all interior.
 
-    The combined verdict of (ii) is ``combine_verdicts`` of the parts: "fail" if
-    the interior part fails, otherwise "inconclusive" (the zero part can neither
-    pass nor fail).
+    Then all its resamples fail (A5). The combined verdict of (ii) is
+    ``combine_verdicts`` of the parts: "fail" if the interior part fails,
+    otherwise "inconclusive". The zero part can neither pass nor fail.
     """
     zero = extra["zero_part"]
     combined = "fail" if interior_verdict == "fail" else "inconclusive"
@@ -693,8 +722,9 @@ def _zero_column_ok(
 
 
 def _replicate(spec: CaseSpec, phi: float, r: int, identity: bool) -> tuple:
-    """One replication: intervals at both levels from the same resamples,
-    verdicts, identity.
+    """Run one replication: intervals, verdicts and identity.
+
+    The intervals at both levels come from the same resamples.
     """
     key = (WU0006_SEED, "wu0006", spec.label, f"{phi:g}", r)
     data = generate(spec, phi, make_rng(*key, "data"))
@@ -751,9 +781,7 @@ def _replicate(spec: CaseSpec, phi: float, r: int, identity: bool) -> tuple:
 
 
 def _coverage_task(task: tuple) -> list[tuple]:
-    """Run one chunk of replications (the unit of work sent to a worker
-    process).
-    """
+    """Run one chunk of replications, the unit of work of a worker process."""
     spec, phi, start, stop, n_identity = task
     return [
         _replicate(spec, phi, r, r < n_identity) for r in range(start, stop)
@@ -762,8 +790,10 @@ def _coverage_task(task: tuple) -> list[tuple]:
 
 @dataclass
 class CoverageRun:
-    """The replications of one (case, phi): bounds at both levels, verdicts,
-    identity flags.
+    """Hold the replications of one (case, phi).
+
+    The fields are the bounds at both levels, verdicts and identity flags.
+    R is the number of replications.
     """
 
     spec: CaseSpec
@@ -780,7 +810,9 @@ class CoverageRun:
     seconds: float = 0.0
 
     def counts(self) -> dict:
-        """Counts out of R: coverage, one-sided misses, verdicts, failed
+        """Return the counts out of R.
+
+        The counts are coverage, one-sided misses, verdicts and failed
         resamples.
         """
         truth = self.spec.truth
@@ -838,11 +870,12 @@ def run_coverage(
     )
 
 
-# ------------------------------------------------------------------- evaluation
+# Evaluation
 @dataclass
 class Evaluation:
-    """Outcome of one study row, by assertion group; ``row`` goes to the results
-    table.
+    """Hold the outcome of one study row, by assertion group.
+
+    ``row`` goes to the results table.
     """
 
     row: dict
@@ -859,27 +892,31 @@ class Evaluation:
 
 
 def in_range(count: int, bounds: tuple[int, int]) -> bool:
-    """Whether a count lies in an inclusive pre-registered range."""
+    """Return True if a count is in an inclusive pre-registered range."""
     return bounds[0] <= count <= bounds[1]
 
 
 def enforce(failures: Sequence[str], *, asserting: bool | None = None) -> str:
-    """Raise on the ROADMAP-bound failures while they are asserted; return the
-    outcome.
+    """Raise on the ROADMAP-bound failures while they are asserted.
 
     Parameters
     ----------
     failures : Sequence[str]
-        One message per failed ROADMAP-bound row.
+        One message for each failed ROADMAP-bound row.
     asserting : bool, optional
-        True for Option K (raise), False for Option C (only report). Default:
-        the module constant ``ASSERT_ROADMAP_BOUNDS`` read at call time (False,
-        Option C, as shipped).
+        True for Option K (raise), False for Option C (only report).
+        Default: the module constant ``ASSERT_ROADMAP_BOUNDS``, read at call
+        time (False, Option C, as shipped).
 
     Returns
     -------
     str
-        "pass" or "fail"; the outcome of the bounds whatever the mode.
+        "pass" or "fail", the outcome of the bounds in either mode.
+
+    Raises
+    ------
+    AssertionError
+        If ``asserting`` is True and a bound fails.
     """
     if asserting is None:
         asserting = ASSERT_ROADMAP_BOUNDS
@@ -899,12 +936,12 @@ def enforce(failures: Sequence[str], *, asserting: bool | None = None) -> str:
 
 
 def evaluate_coverage(run: CoverageRun, *, strict: bool = True) -> Evaluation:
-    """A1 to A5, I and the reference ranges for one (case, phi), plus the
-    results-table row.
+    """Evaluate A1 to A5, I and the reference ranges for one (case, phi).
 
-    ``strict`` requires the registered R (1000); the smoke test turns it off to
-    exercise the code at a tiny R, where the integer bounds are applied unscaled
-    and so read as failures that it ignores.
+    It also builds the row of the results table. ``strict`` requires the
+    registered R (1000). The smoke test turns it off to run the code at a
+    very small R. There the integer bounds apply unscaled, so they read as
+    failures, which the smoke test ignores.
     """
     if strict and run.R != R_COVERAGE:
         raise ValueError(
@@ -1013,8 +1050,9 @@ def evaluate_coverage(run: CoverageRun, *, strict: bool = True) -> Evaluation:
 
 
 def _characterize(run: CoverageRun, ev: Evaluation) -> Evaluation:
-    """Characterization row (C1s, C2h, C4h): observed coverage against the
-    reference, no assertion.
+    """Make a characterization row (C1s, C2h, C4h) with no assertion.
+
+    The row compares the observed coverage with the reference.
     """
     spec = run.spec
     key = spec.label + (f"{run.phi:g}" if spec.tag == "s" else "")
@@ -1035,24 +1073,29 @@ def _characterize(run: CoverageRun, ev: Evaluation) -> Evaluation:
     return ev
 
 
-# --------------------------------------------------------------------- log-rank
+# Log-rank study
+# Event hazard of each step (1/step).
 LOGRANK_HAZARD = 0.0125
+# Censoring time, in steps.
 LOGRANK_HMAX = 240
+# States in each regime.
 LOGRANK_PER_REGIME = 200
+# Steps in one Lyapunov time.
 LOGRANK_LT = 30
+# Number of regimes.
 LOGRANK_K = 3
 
 
 def logrank_draw(
     rng: np.random.Generator, phi: float, partial: bool
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """One sample of regime labels, durations and event flags (the review's M5
-    design).
+    """Draw one sample of regime labels, durations and event flags.
 
-    Labels are the terciles of an AR(1) latent (200 states per regime);
-    durations are geometric with hazard 0.0125 per step through a Gaussian
-    copula of a second AR(1) latent, censored at 240 steps. ``partial`` doubles
-    the hazard of regime 2 (the partial null L2).
+    The design follows the review note, section M5. The labels are the
+    terciles of an AR(1) latent (200 states per regime). The durations are
+    geometric with hazard 0.0125 per step, through a Gaussian copula of a
+    second AR(1) latent, censored at 240 steps. ``partial`` doubles the
+    hazard of regime 2 (the partial null L2).
     """
     n = LOGRANK_K * LOGRANK_PER_REGIME
     latent = ar1(rng, n, phi)
@@ -1071,8 +1114,9 @@ def logrank_draw(
 
 
 def _logrank_replicate(row: str, phi: float, r: int) -> list[float]:
-    """Run one log-rank trial and return its numbers as a flat list (see
-    ``LogrankRun.table``).
+    """Run one log-rank trial and return its numbers as a flat list.
+
+    See ``LogrankRun.table``.
     """
     key = (WU0006_SEED, "wu0006", row, f"{phi:g}", r, "data")
     rng = make_rng(*key)
@@ -1103,17 +1147,17 @@ def _logrank_replicate(row: str, phi: float, r: int) -> list[float]:
 
 
 def _logrank_task(task: tuple) -> list[list[float]]:
-    """Run one chunk of log-rank trials (the unit of work sent to a worker
-    process).
-    """
+    """Run one chunk of log-rank trials, the unit of work of a worker."""
     row, phi, start, stop = task
     return [_logrank_replicate(row, phi, r) for r in range(start, stop)]
 
 
 @dataclass
 class LogrankRun:
-    """Replications of one log-rank row: error indicators, raw p-values, counts
-    of uncomputed pairs.
+    """Hold the replications of one log-rank row.
+
+    The fields are error indicators, raw p-values and counts of uncomputed
+    pairs.
     """
 
     row: str
@@ -1128,8 +1172,9 @@ class LogrankRun:
 def run_logrank(
     pool: ProcessPoolExecutor, row: str, phi: float, R: int = R_LOGRANK
 ) -> LogrankRun:
-    """Run R families of the log-rank design ``row`` ("L1" global null, "L2"
-    partial null).
+    """Run R families of the log-rank design ``row``.
+
+    The row is "L1" (global null) or "L2" (partial null).
     """
     assert_design()
     tasks = [
@@ -1150,8 +1195,9 @@ def run_logrank(
 
 
 def evaluate_logrank(run: LogrankRun, *, strict: bool = True) -> Evaluation:
-    """L1, L2 against the ROADMAP bound and the reference ranges; L3 (uncomputed
-    pairs) exact.
+    """Evaluate L1 and L2 against the ROADMAP bound and the reference ranges.
+
+    L3 (uncomputed pairs) is exact.
     """
     if strict and run.R != R_LOGRANK:
         raise ValueError(f"R must be {R_LOGRANK}; got {run.R}")
@@ -1213,28 +1259,31 @@ def evaluate_logrank(run: LogrankRun, *, strict: bool = True) -> Evaluation:
     return ev
 
 
-# --------------------------------------------------------------- null delta R^2
-# 15% quantile of L = x1 - 0.5 x2^2 + 0.5 x2 x3 + e (2e6 draws, the review's M3
-# (g)); w* = 0 below it.
+# Null delta R^2 study
+# 15% quantile of L = x1 - 0.5 x2^2 + 0.5 x2 x3 + e (2e6 draws, review
+# note, section M3 (g)). w* = 0 below it.
 DELTA_Q15 = -2.1471
+# Targets of the delta-R2 study.
 DELTA_TARGETS = ("logit_w_interior", "w_zero_indicator")
+# Fresh states that give the truth of each replication.
 DELTA_TRUTH_STATES = 100_000
-# Columns per target: est, lo, hi, truth, truth_se, refit_equal, n_failed,
-# r2_three, reduces.
+# Columns of each target: est, lo, hi, truth, truth_se, refit_equal,
+# n_failed, r2_three, reduces.
 DELTA_COLUMNS = 9
 
 
 def delta_states(
     rng: np.random.Generator, n: int, phi: float, iid: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Profile ``(n, 4)``, oracle weight and log horizon of the null design (the
-    review's M3 (g)).
+    """Make the profile, oracle weight and log horizon of the null design.
 
-    x1, x2, x3, xi, e and e' are independent AR(1) (or i.i.d. N(0, 1) for the
-    fresh states of the truth); x4 = 0.6 x1 + 0.8 xi is unit variance and
-    carries nothing beyond x1..x3 for any target. L = x1 - 0.5 x2^2 + 0.5 x2 x3
-    + e, w* = 0 where L < DELTA_Q15 (about 15%) and expit(L) otherwise, and the
-    log horizon is 0.5 x1 + 0.3 x3 + 0.5 e'.
+    The profile has shape ``(n, 4)`` for ``n`` states. The design follows
+    the review note, section M3 (g). x1, x2, x3, xi, e and e' are
+    independent AR(1), or i.i.d. N(0, 1) for the fresh states of the truth.
+    x4 = 0.6 x1 + 0.8 xi has unit variance and carries nothing beyond x1..x3
+    for any target. L = x1 - 0.5 x2^2 + 0.5 x2 x3 + e. w* = 0 where L <
+    DELTA_Q15 (about 15%), and expit(L) elsewhere. The log horizon is 0.5 x1
+    + 0.3 x3 + 0.5 e'.
     """
     draw = (
         (lambda: rng.standard_normal(n)) if iid else (lambda: ar1(rng, n, phi))
@@ -1247,8 +1296,7 @@ def delta_states(
 
 
 def _r2(y: np.ndarray, pred: np.ndarray) -> float:
-    """Return R^2, the share of the variance of ``y`` that the predictions
-    ``pred`` explain.
+    """Return R^2, the fraction of the variance of ``y`` that ``pred`` explains.
     """
     return float(1.0 - np.sum((y - pred) ** 2) / np.sum((y - y.mean()) ** 2))
 
@@ -1324,16 +1372,14 @@ def _delta_replicate(phi: float, r: int) -> list[float]:
 
 
 def _delta_task(task: tuple) -> list[list[float]]:
-    """Run one chunk of delta-R^2 trials (the unit of work sent to a worker
-    process).
-    """
+    """Run one chunk of delta-R^2 trials, the unit of work of a worker."""
     phi, start, stop = task
     return [_delta_replicate(phi, r) for r in range(start, stop)]
 
 
 @dataclass
 class DeltaRun:
-    """Replications of the null delta-R2 study at one phi."""
+    """Hold the replications of the null delta-R2 study at one phi."""
 
     phi: float
     R: int
@@ -1341,7 +1387,7 @@ class DeltaRun:
     seconds: float = 0.0
 
     def target(self, name: str) -> np.ndarray:
-        """Columns of one target, shape ``(R, DELTA_COLUMNS)``."""
+        """Return the columns of one target, shape ``(R, DELTA_COLUMNS)``."""
         j = DELTA_TARGETS.index(name)
         return self.table[:, DELTA_COLUMNS * j : DELTA_COLUMNS * (j + 1)]
 
@@ -1349,8 +1395,9 @@ class DeltaRun:
 def run_delta(
     pool: ProcessPoolExecutor, phi: float, R: int = R_DELTA, chunk: int = 5
 ) -> DeltaRun:
-    """Run R replications of the null delta-R2 study (3000 training, 1000 test
-    states).
+    """Run R replications of the null delta-R2 study.
+
+    Each replication has 3000 training and 1000 test states.
     """
     assert_design()
     tasks = [
@@ -1369,15 +1416,15 @@ def run_delta(
 
 
 def evaluate_delta(run: DeltaRun, *, strict: bool = True) -> Evaluation:
-    """N1, N2, N3 against the ROADMAP bounds, the A9 ranges and the exact refit
-    check.
+    """Evaluate N1, N2, N3 against the ROADMAP bounds, the ranges and the refit.
 
-    The nominal bounds of all three rows (N1 and N3 >= 461 of 500, N2 <= 22 of
-    500) go to ``roadmap`` and are recorded, asserted only if
-    ``ASSERT_ROADMAP_BOUNDS`` is True (Option K; DEC-0018, as for A1 to A3). The
-    pre-registered consistency ranges of the 3000/1000 reference (addendum A9,
-    12 in all) are the always-asserted defect test; ``consistency_rows`` holds
-    one entry per row.
+    The ROADMAP rows have nominal bounds N1 and N3 >= 461 of 500, and N2 <=
+    22 of 500. They go to ``roadmap`` and are recorded. They are asserted
+    only if ``ASSERT_ROADMAP_BOUNDS`` is True (Option K, as for A1 to A3).
+    The pre-registered consistency ranges of the 3000/1000 reference (review
+    note, addendum A9, 12 in all) are the defect test, which is always
+    asserted. ``consistency_rows`` holds one entry for each row. The refit
+    check is exact.
     """
     if strict and run.R != R_DELTA:
         raise ValueError(f"R must be {R_DELTA}; got {run.R}")
@@ -1471,19 +1518,24 @@ def evaluate_delta(run: DeltaRun, *, strict: bool = True) -> Evaluation:
 
 
 def delta_rows(evaluation: Evaluation, *rows: str) -> list[str]:
-    """ROADMAP failures of the named delta-R2 rows (``"n1"``, ``"n2"``,
-    ``"n3"``), selected by key.
+    """Return the ROADMAP failures of the named delta-R2 rows, by key.
 
-    An unknown row raises ``KeyError``, so a test cannot silently select
-    nothing.
+    The rows are ``"n1"``, ``"n2"`` and ``"n3"``.
+
+    Raises
+    ------
+    KeyError
+        If a row is unknown, so that a test cannot select nothing.
     """
     return [message for row in rows for message in evaluation.roadmap_rows[row]]
 
 
-# ----------------------------------------------------------------------- tables
+# Results tables
 def _plain(value: object) -> object:
-    """JSON-safe copy: numpy scalars and arrays to Python, tuples to lists,
-    non-finite to strings.
+    """Return a JSON-safe copy of a value.
+
+    NumPy scalars and arrays become Python values, tuples become lists, and
+    non-finite numbers become strings.
     """
     if isinstance(value, dict):
         return {str(k): _plain(v) for k, v in value.items()}
@@ -1499,18 +1551,19 @@ def _plain(value: object) -> object:
 
 
 class ResultTable:
-    """The results table of one test file: a JSON under ``runs/tests/``
-    rewritten on every row.
+    """Hold the results table of one test file, a JSON file in ``runs/tests/``.
 
-    The file name carries the UTC stamp of the session
-    (``wu0006_<name>_<stamp>.json``, with the process id and a counter added if
-    that name exists). The name is reserved (created exclusively) at
-    construction, so no earlier or concurrent table is ever overwritten.
+    The table rewrites the file at each row. The file name has the UTC stamp
+    of the session (``wu0006_<name>_<stamp>.json``). If that name exists,
+    the process id and a counter are added. The constructor reserves the
+    name (creates the file exclusively), so no earlier or concurrent table
+    is ever overwritten.
     """
 
     def __init__(self, name: str, directory: Path = RESULTS_DIR) -> None:
-        """Reserve a fresh, time-stamped file name under ``directory`` for the
-        table ``name``.
+        """Reserve a new time-stamped file name for the table ``name``.
+
+        The file is under ``directory``.
         """
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         directory.mkdir(parents=True, exist_ok=True)
@@ -1536,12 +1589,12 @@ class ResultTable:
         self.rows: dict[str, object] = {}
 
     def add(self, key: str, row: dict, *, workers: int) -> None:
-        """Store a row and rewrite the file (so a crashed run keeps what it
-        finished).
+        """Store a row and rewrite the file.
 
-        ``workers`` is the pool size read when the pool was created
-        (``pool.wu_workers``); the environment of the parent says
-        ``LPC_THREADS=1`` while the pool lives.
+        Thus a run that crashes keeps the rows that it finished. ``workers``
+        is the pool size read when the pool started (``pool.wu_workers``).
+        The environment of the parent says ``LPC_THREADS=1`` while the pool
+        lives.
         """
         self.rows[key] = _plain(row)
         meta = {
@@ -1558,12 +1611,12 @@ class ResultTable:
 
 
 class RunCache:
-    """Runs each design once per session and records its row; shared by the
-    tests of one table.
+    """Run each design once in a session, and record its row.
 
-    A design is run by the first test that needs it. An exception is cached and
-    raised again for the later tests of the same design, so a failing run is not
-    repeated (and not paid for) per assertion group.
+    The tests of one table share the cache. The first test that needs a
+    design runs it. An exception is cached and raised again for the later
+    tests of the same design, so a failing run is not repeated (and not paid
+    for) for each assertion group.
     """
 
     def __init__(self, name: str, directory: Path = RESULTS_DIR) -> None:
@@ -1574,8 +1627,9 @@ class RunCache:
     def _get(
         self, key: str, make: Callable[[], Evaluation], workers: int
     ) -> Evaluation:
-        """Return the cached evaluation for ``key``, running ``make`` the first
-        time only.
+        """Return the cached evaluation for ``key``.
+
+        ``make`` runs at the first call only.
         """
         if key not in self._done:
             try:
@@ -1595,7 +1649,7 @@ class RunCache:
     def coverage(
         self, pool: ProcessPoolExecutor, spec: CaseSpec, phi: float
     ) -> Evaluation:
-        """Evaluation of ``R_COVERAGE`` replications of a coverage design."""
+        """Return the evaluation of ``R_COVERAGE`` replications of a design."""
         return self._get(
             f"{spec.label}-phi{phi:g}",
             lambda: evaluate_coverage(run_coverage(pool, spec, phi)),
@@ -1605,7 +1659,7 @@ class RunCache:
     def logrank(
         self, pool: ProcessPoolExecutor, row: str, phi: float
     ) -> Evaluation:
-        """Evaluation of ``R_LOGRANK`` log-rank families."""
+        """Return the evaluation of ``R_LOGRANK`` log-rank families."""
         return self._get(
             f"{row}-phi{phi:g}",
             lambda: evaluate_logrank(run_logrank(pool, row, phi)),
@@ -1613,7 +1667,7 @@ class RunCache:
         )
 
     def delta(self, pool: ProcessPoolExecutor, phi: float) -> Evaluation:
-        """Evaluation of ``R_DELTA`` null delta-R2 replications."""
+        """Return the evaluation of ``R_DELTA`` null delta-R2 replications."""
         return self._get(
             f"DR2-phi{phi:g}",
             lambda: evaluate_delta(run_delta(pool, phi)),

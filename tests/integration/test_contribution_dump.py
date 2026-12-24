@@ -1,42 +1,41 @@
-"""Phase J contribution library on a smoke state dump (WU-0048 (f1), (g)).
+"""Test the phase J contribution library and tools on a smoke state dump.
 
-One smoke preset with ``--states-dump`` runs on the development seed DEV-0 on
-the CPU, in a fresh process (the pattern of ``test_states_dump.py``). Then:
+Phase J measures what the four local predictability conditions (LPC) add to
+two decisions: the CP weight of a state and the forecast horizon. It has the
+experiments A to E. See section 4 of
+docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md. One smoke
+preset with ``--states-dump`` runs on the development seed DEV-0 on the CPU,
+in a fresh process (as in ``test_states_dump.py``). The test names carry the
+check codes f1 and g of the plan. The tests then check:
 
-* (f1) ``contribution.check_stored_scores``: ``core/state_mse/<rule>`` is
-  recomputed by the library's realized score from the dumped per-draw errors
-  and weights (A0 to A4 at every evaluation horizon, A5 at ``H_ref``) within
-  1e-12 relative. Reference: the run's own scores (``pipeline.score_rules``,
-  an independent code path). Round-off of the recomputation: a blend, a
-  square and a mean of ``E`` terms, a few ulps.
-* (g) ``contribution.qn_cross_check``: the WU-0039b rows (b1) leave-one-out
-  and (b2) Shapley, rebuilt from the dump's split arrays (oracle profile,
-  ``w*(H_ref)`` from the full-grid moments, ``ln T`` from ``split/T``), equal
-  the run's ``ablation/profile_conditions/oracle`` leaves. Reference: the
-  leaves of ``results.json``. Tolerance: bitwise (the same function, the same
-  inputs, the same resamples), so drop-N reproduces Q-N's procedure exactly.
-* The tool ``tools/lpc_contrib.py`` on the smoke run writes ``contrib.json``
-  and ``contrib.md`` with the DEVELOPMENT label before every table (its
-  refusals are unit-tested in ``tests/unit/test_tools_lpc_contrib.py``).
-
-WU-0049 (experiments C and E) adds, on the same dump:
-
-* the realized horizon of a blend (``joint_decisions.realized_policy_horizon``)
-  reproduces the run's stored Kaplan-Meier aggregates exactly for the A0,
-  A1, A2 and A4 weights;
-* the characteristic crossing time of a policy on the dumped curves:
-  ``T - 1 <= T_c <= T`` and ``ceil(T_c)`` equals
-  ``oracle.characteristic_horizon`` except where ``e_{T-1} = theta`` (counted);
-* ``tools/lpc_contrib_ce.py`` on the smoke run (after ``lpc_contrib.py``):
-  labeled tables, and figures that ``--figures-from`` regenerates byte for
-  byte.
-
-WU-0051b adds ``tools/lpc_replicate.py --exploratory`` on three copies of the
-smoke records (both tools write into one folder, once per module).
-
-WU-0054 adds both tools with ``--sealed`` on a copy of the smoke run made to
-look sealed (synthetic seed, throwaway ledger): the records equal the
-development records apart from labels, ids, paths and wall-clock times.
+* Stored scores (f1): ``contribution.check_stored_scores`` recomputes
+  ``core/state_mse/<rule>`` from the dumped per-draw errors and weights (A0
+  to A4 at each evaluation horizon, A5 at ``H_ref``). Reference: the scores
+  of the run (``pipeline.score_rules``, an independent code path). The bound
+  is 1e-12 relative: a blend, a square and a mean of ``E`` terms give a few
+  units in the last place (ulps) of round-off.
+* Reproduction check (g, output key ``g_wu0039b``):
+  ``contribution.qn_cross_check`` rebuilds the leave-one-out rows (b1) and
+  the Shapley rows (b2) of the Q-N profile ablation from the split arrays of
+  the dump (oracle profile, ``w*(H_ref)`` from the full-grid moments,
+  ``ln T`` from ``split/T``). They equal the
+  ``ablation/profile_conditions/oracle`` leaves of ``results.json``. The
+  check is bitwise (same function, inputs and resamples), so drop-N
+  reproduces the Q-N procedure exactly.
+* ``tools/lpc_contrib.py`` writes ``contrib.json`` and ``contrib.md`` with
+  the DEVELOPMENT label before each table. Its refusals have unit tests in
+  ``tests/unit/test_tools_lpc_contrib.py``.
+* For experiments C and E: the realized horizon of a blend reproduces the
+  stored Kaplan-Meier aggregates exactly for the A0, A1, A2 and A4 weights.
+  The crossing time of a policy obeys ``T - 1 <= T_c <= T``, and
+  ``ceil(T_c)`` equals ``oracle.characteristic_horizon`` except where
+  ``e_{T-1} = theta`` (counted). ``tools/lpc_contrib_ce.py`` writes labeled
+  tables and figures that ``--figures-from`` makes again byte for byte.
+* ``tools/lpc_replicate.py --exploratory`` runs on three copies of the smoke
+  records. Both tools write into one folder, one time for each module.
+* Both tools run with ``--sealed`` on a copy of the smoke run that looks
+  sealed (synthetic seed, temporary ledger). The records equal the
+  development records, except labels, ids, paths and wall-clock times.
 """
 
 from __future__ import annotations
@@ -61,7 +60,7 @@ SYSTEM = "lorenz63"
 
 @pytest.fixture(scope="module")
 def smoke(tmp_path_factory):
-    """Run the smoke preset with the dump once; return the run folder."""
+    """Run the smoke preset with the dump one time. Return the run folder."""
     out = tmp_path_factory.mktemp("contrib") / "run"
     env = {
         **os.environ,
@@ -98,7 +97,7 @@ def smoke(tmp_path_factory):
 def test_f1_stored_scores_are_recomputed_from_the_per_draw_errors(
     smoke,
 ) -> None:
-    """(f1): every stored per-state MSE within 1e-12 relative."""
+    """Each stored per-state MSE agrees with its recomputation to 1e-12."""
     data = cb.SystemData.from_arrays(smoke["arrays"])
     record = cb.check_stored_scores(data)
     assert record["within_1e-12"], record
@@ -108,7 +107,7 @@ def test_f1_stored_scores_are_recomputed_from_the_per_draw_errors(
 def test_g_wu0039b_profile_rows_are_reproduced_bitwise_from_the_dump(
     smoke,
 ) -> None:
-    """(g): drop-one (b1) and Shapley (b2) rows equal the run's leaves."""
+    """The drop-one (b1) and Shapley (b2) rows equal the leaves of the run."""
     cfg = smoke["results"]["config"]
     data = cb.SystemData.from_arrays(smoke["arrays"])
     mine = cb.qn_cross_check(
@@ -135,7 +134,7 @@ def test_g_wu0039b_profile_rows_are_reproduced_bitwise_from_the_dump(
 
 
 def test_tool_writes_labeled_tables_on_the_smoke_run(smoke, tmp_path) -> None:
-    """The CLI on the smoke run: (f1) and (g) pass, every table is labeled."""
+    """On the smoke run, checks f1 and g pass, and each table has its label."""
     tool = REPO_ROOT / "tools" / "lpc_contrib.py"
     run = smoke["run"]
     env = {**os.environ, "JAX_PLATFORMS": "cpu"}
@@ -173,9 +172,12 @@ def test_tool_writes_labeled_tables_on_the_smoke_run(smoke, tmp_path) -> None:
             assert label in blocks[i - 1] or label in blocks[i - 2], block[:80]
 
 
-# ----------------------------------------------------------------- WU-0049
+# Experiments C and E.
 def _policy_weights(a: dict) -> dict[str, np.ndarray]:
-    """A0, A1, A2 (rebuilt on 1..H_max) and A4 on the full grid."""
+    """Return the weights of A0, A1, A2 and A4 on the full grid.
+
+    A2 is built again on the horizons 1..H_max.
+    """
     from lpcstudy import joint_decisions as jd
 
     e_c = a["split/test/cp_err_full"]
@@ -194,14 +196,16 @@ def _policy_weights(a: dict) -> dict[str, np.ndarray]:
 def test_realized_policy_horizon_reproduces_the_stored_km_aggregates(
     smoke,
 ) -> None:
-    """The realized horizon of a blend, given A0 to A4 weights, gives the
-    run's Kaplan-Meier median, restricted mean and curve exactly.
+    """The realized horizon of a blend gives the stored Kaplan-Meier values.
+
+    With the A0 to A4 weights, it gives the Kaplan-Meier median, restricted
+    mean and curve of the run exactly.
 
     Reference: ``scores/<rule>/km_median_lyapunov``, ``rmst_lyapunov`` and
     ``km_curves/<rule>`` of ``results.json`` (``pipeline.score_rules``, the
     run's own code path). The rebuilt A2 equals the dumped A2 bitwise at the
     evaluation horizons. Tolerance: exact (the same float64 operations on
-    the same arrays; the JSON floats round-trip exactly).
+    the same arrays, and the JSON floats read back exactly).
     """
     from lpcstudy import joint_decisions as jd
     from lpcstudy.statistics import kaplan_meier
@@ -237,7 +241,7 @@ def test_policy_crossing_on_the_dumped_curves(smoke) -> None:
     Reference: ``oracle.characteristic_horizon`` of ``oracle.hybrid_mse``
     with the same weights (the production code). ``T_c = T - 1`` occurs only
     where ``e_{T-1} = theta`` exactly, which is counted and is the only
-    place where the ceiling may differ. Tolerance: exact.
+    place where the ceiling can differ. Tolerance: exact.
     """
     from lpcstudy import joint_decisions as jd
     from lpcstudy.ensemble import EnsembleMoments
@@ -276,7 +280,7 @@ def test_policy_crossing_on_the_dumped_curves(smoke) -> None:
 
 
 def call_tool(*argv: str) -> subprocess.CompletedProcess:
-    """A tool in a fresh isolated interpreter on the CPU."""
+    """Run a tool in a fresh isolated interpreter on the CPU."""
     return subprocess.run(
         [sys.executable, "-I", *argv],
         capture_output=True,
@@ -287,7 +291,7 @@ def call_tool(*argv: str) -> subprocess.CompletedProcess:
 
 @pytest.fixture(scope="module")
 def smoke_records(smoke, tmp_path_factory) -> Path:
-    """``lpc_contrib.py`` then ``lpc_contrib_ce.py`` into one folder, once."""
+    """Run ``lpc_contrib.py``, then ``lpc_contrib_ce.py``, into one folder."""
     tools = REPO_ROOT / "tools"
     out = tmp_path_factory.mktemp("records") / "DEV-0"
     run = smoke["run"]
@@ -313,8 +317,8 @@ def test_ce_tool_writes_labeled_tables_and_reproducible_figures(
     """``lpc_contrib.py`` then ``lpc_contrib_ce.py`` on the smoke run.
 
     Exit 0 (in the fixture); the DEVELOPMENT label before every table; the
-    refit allocation reproduces the A/D record's MSE exactly (the same job
-    and seed); the figures regenerate byte for byte from ``ce.json``
+    refit allocation reproduces the MSE of the A/B/D record exactly (the same
+    job and seed); the figures regenerate byte for byte from ``ce.json``
     (``--figures-from``).
     """
     tools = REPO_ROOT / "tools"
@@ -360,19 +364,19 @@ def test_ce_tool_writes_labeled_tables_and_reproducible_figures(
         ).read_bytes()
 
 
-# ----------------------------------------------------------------- WU-0051b
+# Replication tool.
 def test_replication_tool_on_three_copies_of_the_smoke_records(
     smoke_records, tmp_path
 ) -> None:
     """``lpc_replicate.py --exploratory`` on three copies of one seed.
 
     Reference: with identical copies no pair of seeds can contradict, so a
-    row is replicated iff its word carries a claim, and not replicated (with
-    no fallback claim) iff it carries none. The row set equals the tool's
-    own extraction of one copy, every reading leaf of both records being
-    covered (else the tool refuses). A row of point claims only reads
-    "replicated (point readings)" instead (S3). The C1 rows are checked
-    equal to D vs full and left out of the family counts (S4). Without
+    row is replicated if and only if its word carries a claim. It is not
+    replicated (with no fallback claim) if and only if it carries none. The
+    row set equals the extraction of the tool from one copy, and it covers
+    each reading leaf of both records (else the tool refuses). A row of point
+    claims only reads "replicated (point readings)". The C1 rows must equal
+    the "D vs full" rows, and the family counts leave them out. Without
     ``--exploratory`` N = 3 is refused (exit 64, nothing written).
     Tolerance: none (words, counts).
     """
@@ -417,7 +421,7 @@ def test_replication_tool_on_three_copies_of_the_smoke_records(
         else:
             assert row["class"] == "not replicated", row
             assert row["replicated_claims"] == [], row
-    # C1 duplicates D vs full: checked on every copy, not counted (S4).
+    # C1 repeats "D vs full": checked on each copy, not counted.
     assert all(n > 0 for n in record["c1_rows_checked"])
     assert "C1" not in record["summary"]
     assert any(row["family"] == "C1" for row in rows)
@@ -428,7 +432,7 @@ def test_replication_tool_on_three_copies_of_the_smoke_records(
         assert record["label"] in blocks[i - 1], blocks[i][:80]
 
 
-# ------------------------------------------------------------------ WU-0054
+# Sealed mode on a copy of the smoke run.
 SALT = "0f" * 16
 PINNED = (
     REPO_ROOT / "docs" / "study" / "preregistration_phase_j" / "lyapunov.json"
@@ -436,7 +440,7 @@ PINNED = (
 
 
 def _without_seconds(value):
-    """A copy without the wall-clock ``seconds`` leaves."""
+    """Return a copy without the wall-clock ``seconds`` leaves."""
     if isinstance(value, dict):
         return {k: _without_seconds(v) for k, v in value.items()
                 if k != "seconds"}
@@ -448,16 +452,18 @@ def _without_seconds(value):
 def test_sealed_mode_on_a_relabelled_smoke_copy_equals_development_mode(
     smoke, smoke_records, tmp_path, monkeypatch
 ) -> None:
-    """``--sealed`` (WU-0054 (b)) on a copy of the smoke run made to look
-    sealed: id CONF-1, kind confirmatory, no seed value in ``results.json``,
-    the pinned cache, the dump's ``meta/seed_id`` CONF-1. The synthetic
-    "sealed" seed is the DEV-0 value, committed in a throwaway ledger.
+    """``--sealed`` on a sealed-looking copy equals the development mode.
+
+    The copy has the id CONF-1, kind confirmatory, no seed value in
+    ``results.json``, the pinned cache, and CONF-1 as ``meta/seed_id`` of the
+    dump. The synthetic "sealed" seed is the DEV-0 value, committed in a
+    temporary ledger.
 
     Reference: the development records of the same run (``smoke_records``).
     Both tools must give the same records except the label (the sealed one),
     the seed id, the run and A/D paths, the wall-clock ``seconds`` and the
-    added ``sealed`` block; no DEVELOPMENT word and no seed value may appear
-    in any written text. Tolerance: none (the same code, the same seed and
+    added ``sealed`` block. No written text can contain the word DEVELOPMENT
+    or a seed value. Tolerance: none (the same code, the same seed and
     inputs, so equal JSON).
     """
     sys.path.insert(0, str(REPO_ROOT / "tools"))

@@ -1,26 +1,38 @@
-"""Presentation figures of the phase J confirmatory round (CONF-5 to CONF-9).
+"""Draw the presentation figures of the phase J confirmatory round.
 
-Plots values already stored in the round's records and computes no statistic:
-no pooling across seeds, no new interval, no new reading. Each claim row is
-found by the frozen lookup of ``tools/lpc_confirm.py`` (``find_row`` on
-``lpc_replicate.seed_rows``), and the point, interval and level are read from
-the node that holds the stored reading. Every plotted reading is checked
-against ``confirm/confirm.json``; a mismatch refuses.
+The round used the five sealed seeds CONF-5 to CONF-9. The tool plots only
+values that the records of the round already store. It computes no
+statistic: no pooling across seeds, no new interval and no new reading.
+A *reading* is the fixed words for an interval. It is not a pass or fail
+verdict. A *claim row* is one (claim, system, profile, item) of the
+pre-registered claim table, docs/study/preregistration_phase_j/claims.json.
+
+The tool finds each claim row with the frozen lookup of
+``tools/lpc_confirm.py`` (``find_row`` on ``lpc_replicate.seed_rows``).
+It reads the point, interval and level from the node that holds the stored
+reading. It compares each plotted reading with ``confirm/confirm.json``,
+and refuses (exit 64) on a mismatch.
 
 Usage::
 
     python tools/phasej_figures.py promoted/phase-J --out <dir>
 
-Figures (PNG):
+Figures (PNG), with the claim IDs of claims.json:
 
-- ``F1_horizon_ablation``: drop-one ablation of the horizon forecast, all four
-  conditions, both profiles, three systems (J-H1, J-H2, J-H3; R for context).
-- ``F2_allocation_ablation``: drop-one ablation of the allocation at 1 LT
-  (J-A1; the other rows for context).
-- ``F3_horizon_claims``: J-H4, J-H5, J-H6.
-- ``F4_allocation_claims``: J-A2, J-A3, J-A4, J-I1, J-C2.
-- ``F5_reading_grid``: every claim row's stored reading on every seed, with
-  its verdict.
+- ``F1_horizon_ablation``: drop-one ablation of the horizon forecast, all
+  four conditions, both profiles, three systems. The claims are J-H1 (drop
+  I), J-H2 (drop O) and J-H3 (drop N). Drop R is context.
+- ``F2_allocation_ablation``: drop-one ablation of the allocation at 1
+  Lyapunov time (LT). The claim is J-A1 (Rossler, oracle, drop R). The
+  other rows are context.
+- ``F3_horizon_claims``: J-H4 (O and I interact), J-H5 (profile against
+  the Lyapunov rank) and J-H6 (profile plus the delay vector).
+- ``F4_allocation_claims``: J-A2 (profile against a fitted constant),
+  J-A3 (fitted constant against the separation formula), J-A4 (delay
+  vector alone), J-I1 (instability adds information) and J-C2 (false-trust
+  rate).
+- ``F5_reading_grid``: the stored reading of each claim row on each seed,
+  with the verdict of the row.
 """
 
 from __future__ import annotations
@@ -41,13 +53,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lpc_confirm as lc  # noqa: E402
 import lpc_replicate as rep  # noqa: E402
 
+# Repository root.
 ROOT = Path(__file__).resolve().parents[1]
+# The pre-registered claim table.
 CLAIMS = ROOT / "docs/study/preregistration_phase_j/claims.json"
+# The five sealed seeds of the round, in plot order.
 SEEDS = ("CONF-5", "CONF-6", "CONF-7", "CONF-8", "CONF-9")
+# The three systems, in column order.
 SYSTEMS = ("lorenz63", "rossler", "chua")
+# Display name of each system.
 NAMES = {"lorenz63": "Lorenz-63", "rossler": "Rössler", "chua": "Chua"}
+# The two profiles, in row order.
 PROFILES = ("oracle", "deployable")
+# The four local predictability conditions: recurrence, observability
+# (plotted as "separation"), instability and noise sensitivity.
 CONDITIONS = ("R", "O", "I", "N")
+# Axis name of each condition.
 CONDITION_NAMES = {
     "R": "recurrence",
     "O": "separation",
@@ -55,12 +76,15 @@ CONDITION_NAMES = {
     "N": "noise",
 }
 COLORS = ("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00")
-"""Okabe-Ito colors, one per seed."""
+"""Okabe-Ito colors, one for each seed."""
+# Horizontal offset of each seed in a group (axis units).
 OFFSETS = (-0.24, -0.12, 0.0, 0.12, 0.24)
+# Label at the top of each figure.
 LABEL = (
     "PHASE J CONFIRMATORY (CONF-5 to CONF-9): stored pre-registered results; "
     "each seed shown separately, not pooled"
 )
+# Footer of each figure except F5.
 FOOTER = (
     "Presentation figure made after the freeze from the stored records "
     "(promoted/phase-J); it computes no statistic. Filled marker: the seed's "
@@ -68,17 +92,25 @@ FOOTER = (
     "without a claim: the reading is undetermined). Bars: the row's stored "
     "interval at its stored level."
 )
+# Keys of a stored node that can hold the point value, in priority order.
 POINT_KEYS = ("ratio", "difference", "delta_r2", "estimate")
+# Source name in a claim row, mapped to the record that holds it.
 SOURCE_FILES = {"pipeline results.json": "results", "ce.json": "ce"}
 
 
 class Refusal(Exception):
-    """A stored record disagrees with what the figure would show."""
+    """Signal that a stored record disagrees with the figure data."""
 
 
-# ------------------------------------------------------------------ records
+# Stored records
 def load(folder: Path) -> tuple[list[dict], dict, dict]:
-    """The five seeds' records, ``confirm.json`` and the claim table."""
+    """Return the records of the five seeds, ``confirm.json`` and the claims.
+
+    Raises
+    ------
+    Refusal
+        If the seeds of ``confirm.json`` are not CONF-5 to CONF-9, in order.
+    """
     seeds = []
     for seed in SEEDS:
         d = folder / seed
@@ -95,13 +127,15 @@ def load(folder: Path) -> tuple[list[dict], dict, dict]:
 
 
 def walk(node, path: str):
+    """Return the node at a ``/``-separated path in a nested record."""
     for part in path.strip("/").split("/"):
         node = node[part]
     return node
 
 
 def stored(seed: dict, spec: dict) -> dict:
-    """Point, interval, level and reading of one claim row on one seed."""
+    """Return the point, interval, level and reading of a claim row on a seed.
+    """
     if "source" in spec:
         node = walk(seed[SOURCE_FILES[spec["source"]]], spec["path"])
         reading = node.get("reading")
@@ -114,6 +148,13 @@ def stored(seed: dict, spec: dict) -> dict:
 
 
 def value(node: dict, reading: str | None) -> dict:
+    """Return the stored point, interval, level and reason of a node.
+
+    Raises
+    ------
+    Refusal
+        If the node has no key of ``POINT_KEYS``.
+    """
     point = next((node[k] for k in POINT_KEYS if k in node), None)
     if point is None:
         raise Refusal(f"no point value among {sorted(node)}")
@@ -127,7 +168,13 @@ def value(node: dict, reading: str | None) -> dict:
 
 
 def claim_rows(table: dict, confirm: dict, seeds: list[dict]) -> list[dict]:
-    """Every claim row with its stored values, checked against confirm.json."""
+    """Return each claim row with its stored values.
+
+    Raises
+    ------
+    Refusal
+        If the readings of a row do not equal those in ``confirm.json``.
+    """
     out = []
     by_key = {
         (r["claim_id"], r["system"], r["profile"], r["item"]): r
@@ -140,7 +187,9 @@ def claim_rows(table: dict, confirm: dict, seeds: list[dict]) -> list[dict]:
             values = [stored(s, spec) for s in seeds]
             words = [v["reading"] for v in values]
             if "source" in spec:
-                words = row["readings"]  # J-C2 is read from its interval
+                # J-C2 has no stored reading. Its reading comes from its
+                # interval, so the comparison uses the confirm.json words.
+                words = row["readings"]
             if words != row["readings"]:
                 raise Refusal(f"{key}: readings {words} != {row['readings']}")
             out.append(
@@ -154,6 +203,7 @@ def claim_rows(table: dict, confirm: dict, seeds: list[dict]) -> list[dict]:
 
 
 def find(rows: list[dict], claim_id: str, **match) -> list[dict]:
+    """Return the rows of a claim whose fields equal ``match``."""
     return [
         r
         for r in rows
@@ -162,9 +212,13 @@ def find(rows: list[dict], claim_id: str, **match) -> list[dict]:
     ]
 
 
-# ----------------------------------------------------------------- drawing
+# Drawing
 def seed_points(ax, x: float, values: list[dict], implying, faded=False):
-    """Five seeds at ``x``, each with its interval; filled if implying."""
+    """Plot the five seeds at ``x``, each with its interval.
+
+    A marker is filled if the reading of that seed implies the claim.
+    With ``faded``, the markers are lighter (context rows).
+    """
     for i, (v, imp) in enumerate(zip(values, implying)):
         lo, hi = v["ci"]
         xi = x + OFFSETS[i]
@@ -184,12 +238,17 @@ def seed_points(ax, x: float, values: list[dict], implying, faded=False):
 
 
 def reference(ax, y: float, style: str = "-", label: str | None = None):
-    """A reference line, kept inside the plotted range."""
+    """Draw a horizontal reference line in the plotted range.
+
+    The argument ``label`` is not used.
+    """
     ax.axhline(y, color="0.35", lw=0.9, ls=style, zorder=0)
-    ax.plot([0], [y], alpha=0)  # include the line in autoscaling
+    # An invisible point at y makes the autoscale include the line.
+    ax.plot([0], [y], alpha=0)
 
 
 def seed_legend(fig, y: float = 0.955):
+    """Draw the legend of the seeds and the marker styles at height ``y``."""
     handles = [
         Line2D([], [], marker="o", ls="", color=c, mfc=c, label=s)
         for s, c in zip(SEEDS, COLORS)
@@ -211,25 +270,28 @@ def seed_legend(fig, y: float = 0.955):
 
 
 def frame(fig, title: str, footer: str = FOOTER):
+    """Draw the label, the title and the footer of a figure."""
     fig.suptitle(f"{LABEL}\n{title}", fontsize=9.5, y=0.995)
     fig.text(0.5, 0.005, footer, ha="center", va="bottom", fontsize=7,
              color="0.3", wrap=True)
 
 
 def verdict_text(row: dict) -> str:
+    """Return the claim ID, the verdict and the seed count of a row."""
     return f"{row['claim_id']} {row['verdict']}\n({row['n_implying']} of 5 seeds)"
 
 
 def level_text(values: list[dict]) -> str:
+    """Return the common interval level as text, or "level as stored"."""
     levels = {v["level"] for v in values}
     if len(levels) != 1 or None in levels:
         return "level as stored"
     return f"{100 * levels.pop():.4g}% intervals"
 
 
-# ----------------------------------------------------------------- figures
+# Figures
 def horizon_ablation(seeds, rows, out: Path) -> Path:
-    """F1: drop-one ablation of the horizon forecast."""
+    """Draw F1, the drop-one ablation of the horizon forecast."""
     claimed = {"I": "J-H1", "O": "J-H2", "N": "J-H3"}
     fig, axes = plt.subplots(2, 3, figsize=(13, 7.6), sharey=True)
     for c, system in enumerate(SYSTEMS):
@@ -288,7 +350,7 @@ def horizon_ablation(seeds, rows, out: Path) -> Path:
 
 
 def allocation_ablation(seeds, rows, out: Path) -> Path:
-    """F2: drop-one ablation of the allocation at 1 LT."""
+    """Draw F2, the drop-one ablation of the allocation at 1 LT."""
     fig, axes = plt.subplots(2, 3, figsize=(13, 7.6), sharey=True)
     for c, system in enumerate(SYSTEMS):
         for r, profile in enumerate(PROFILES):
@@ -349,7 +411,13 @@ def allocation_ablation(seeds, rows, out: Path) -> Path:
 
 
 def claim_panel(ax, group: list[dict], ylabel: str, lines: list[tuple]):
-    """One claim's rows as groups of five seeds, with its reference lines."""
+    """Plot the rows of one claim as groups of five seeds, with lines.
+
+    Returns
+    -------
+    str
+        The interval level of the plotted values, as text.
+    """
     values = []
     for j, row in enumerate(group):
         seed_points(ax, j, row["values"], row["implying"])
@@ -372,6 +440,7 @@ def claim_panel(ax, group: list[dict], ylabel: str, lines: list[tuple]):
 
 
 def title(ax, row: dict, level: str):
+    """Set the panel title: claim ID, claim, level and statement."""
     ax.set_title(
         f"{row['claim_id']} (claim {row['claim']}, {level})\n"
         + textwrap.fill(row["statement"], 52),
@@ -380,7 +449,7 @@ def title(ax, row: dict, level: str):
 
 
 def horizon_claims(rows, out: Path) -> Path:
-    """F3: J-H4, J-H5, J-H6."""
+    """Draw F3, the claims J-H4, J-H5 and J-H6."""
     fig, axes = plt.subplots(1, 3, figsize=(15, 5.4))
     spec = (
         ("J-H4", "interaction Δ: loss of additive O, I\nminus loss of O×I",
@@ -402,7 +471,7 @@ def horizon_claims(rows, out: Path) -> Path:
 
 
 def allocation_claims(rows, out: Path) -> Path:
-    """F4: J-A2, J-A3, J-A4, J-I1, J-C2."""
+    """Draw F4, the claims J-A2, J-A3, J-A4, J-I1 and J-C2."""
     fig, axes = plt.subplots(2, 3, figsize=(15, 9))
     spec = (
         ("J-A2", "blend MSE, fitted constant\n÷ MSE with the profile",
@@ -422,7 +491,9 @@ def allocation_claims(rows, out: Path) -> Path:
                                   PROFILES.index(r["profile"])))
         level = claim_panel(ax, group, ylabel, lines)
         if cid == "J-I1":
-            level = "95% intervals"  # ablation.PROFILE_LEVEL, not stored
+            # The level is ablation.PROFILE_LEVEL. The record does not
+            # store it.
+            level = "95% intervals"
         title(ax, group[0], level)
         if cid == "J-A4":
             notes = [
@@ -456,7 +527,7 @@ def allocation_claims(rows, out: Path) -> Path:
 
 
 def reading_grid(rows, out: Path) -> Path:
-    """F5: the stored reading of every claim row on every seed."""
+    """Draw F5, the stored reading of each claim row on each seed."""
     n = len(rows)
     fig, ax = plt.subplots(figsize=(13, 0.29 * n + 1.6))
     for i, row in enumerate(rows):
@@ -500,6 +571,10 @@ def reading_grid(rows, out: Path) -> Path:
 
 
 def save(fig, out: Path, name: str) -> Path:
+    """Write a figure to ``<out>/<name>.png``, and close it.
+
+    The PNG metadata has no software tag.
+    """
     path = out / f"{name}.png"
     fig.savefig(path, dpi=160, metadata={"Software": None})
     plt.close(fig)
@@ -507,6 +582,7 @@ def save(fig, out: Path, name: str) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Draw the five figures. Return 0, or 64 if a record refuses."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("folder", type=Path, help="promoted/phase-J")
     ap.add_argument("--out", type=Path, required=True)

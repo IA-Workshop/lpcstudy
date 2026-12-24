@@ -1,32 +1,42 @@
-"""Tests of ``tools/compare_pilot.py``, the DEV-0 against v1 pilot comparison
-(WU-0002.12, step 1).
+"""Tests of ``tools/compare_pilot.py``, which compares a pilot run with v1.
 
-``compare_pilot`` compares a new run of the code with the first (v1) pilot run
-and sorts every number into "unchanged", "changed by design", "new", "removed"
-or "timing". These tests feed it small trees that we build by hand, so that we
-know the right answer without running the tool. References (none of them is the
-tool's own output):
+The tool compares a new run of the code with the first (v1) pilot run. It
+sorts every *leaf* (one value of the results tree, addressed by its path of
+keys) into "unchanged", "changed by design", "new", "removed" or "timing".
+Each leaf has a *chain* tag: the computation that makes it (dynamics,
+fixture, cp, oracle or network). The tool then selects a *branch*, the set
+of checks that applies. Branch B: every unchanged leaf is bitwise equal.
+Branch N: a leaf differs, but the ``context`` is equal. Branch D: a
+``context`` leaf differs. The tool names its checks N1 to N5, D1 to D3, I1,
+R-f and the gate rows R4 and R5, and the tests use the same names. See
+DEC-0019 (pilot-regression fallback criterion) in
+docs/agent/records/decisions.md.
 
-* T1: the correction table of ``docs/study/decision_log_lpc.md`` ("v1 / code" to
-  "v3"), typed here, and ``lpcstudy.identifiers.V1_KEY_MAP`` (a consistency
-  guard; the tool itself does not import it).
-* T2: v3 paths written by hand for a hand-built v1 tree.
-* T3 to T7: small synthetic trees whose outcomes are decided by hand (IEEE byte
-  equality; the ROADMAP switch rule with 1e-12 relative; the closed bound of the
-  proposed fallback criterion; the exit codes of the tool's own docstring).
-* T8: ``git show v1-baseline:lpcstudy/analysis.py``: ``PRIMARY_LEVEL = 1 -
-  0.05/3`` at the ``_boot`` calls of lines 369/370 (H2a ``range_ci``), 378 (H2a
-  ``partial_ci``), 435/436 (H2b ``noise.ci``) and 448/449 (H2b
-  ``library.<rho>.ci``; the plan's list omits this one), every other interval at
-  the default 0.95; ``ex.block_bootstrap`` for ``Lambda_fin`` (0.95).
-* T9: the file ``docs/study/pilot_results_v1.json`` (11 540 leaves, counted by
+The tests feed the tool small trees built by hand, so the right answer is
+known without the tool. No reference is the output of the tool:
+
+* The correction table ("v1 / code" to "v3") of
+  ``docs/study/decision_log_lpc.md``, typed here. Also
+  ``lpcstudy.identifiers.V1_KEY_MAP``, as a consistency guard. The tool does
+  not import it.
+* v3 paths written by hand for a hand-built v1 tree.
+* Small synthetic trees with outcomes decided by hand: IEEE byte equality,
+  the switch rule of ROADMAP.md with 1e-12 relative, the closed bound of the
+  fallback criterion, and the exit codes in the docstring of the tool.
+* ``git show v1-baseline:lpcstudy/analysis.py``. ``PRIMARY_LEVEL = 1 -
+  0.05/3`` is at the ``_boot`` calls of lines 369/370 (H2a ``range_ci``),
+  378 (H2a ``partial_ci``), 435/436 (H2b ``noise.ci``) and 448/449 (H2b
+  ``library.<rho>.ci``, which the plan list omits). Every other interval is
+  at the default 0.95, and ``ex.block_bootstrap`` gives ``Lambda_fin``
+  (0.95).
+* The file ``docs/study/pilot_results_v1.json`` (11 540 leaves, counted by
   the plan).
-* T10: the syntax tree of the tool.
+* The syntax tree of the tool.
 
 Tolerance: none. The logic is discrete (paths, classes, byte equality, exit
-codes), so every comparison is exact, except one relative difference printed by
-the report (justified where it is used). Each test runs in well under 5 s; T9
-classifies 11 540 leaves in about 0.6 s.
+codes), so every comparison is exact. The one exception is a relative
+difference in the report, justified where it is used. Each test runs in
+well under 5 s. The full pilot file takes about 0.6 s.
 """
 
 from __future__ import annotations
@@ -73,8 +83,8 @@ def by_path(results: list) -> dict:
     return {cp.show(r.path): r for r in results}
 
 
-# --- T1 -----------------------------------------------------------------------
-# decision_log_lpc.md, "Correction (2026-10-10, later; Claude)", typed by hand
+# The correction table of decision_log_lpc.md, section "Correction
+# (2026-10-10, later; Claude)", typed by hand.
 EXPECTED_V1_TO_V3 = {
     "H1a": "V7",
     "H1b": "H1a",
@@ -96,8 +106,9 @@ EXPECTED_V1_TO_V3 = {
 
 
 def test_t1_correction_table_is_the_decision_log_table() -> None:
-    """T1: ``V1_TO_V3`` is the hand-typed table, and equals
-    ``identifiers.V1_KEY_MAP``.
+    """Make sure that ``V1_TO_V3`` is the hand-typed table and the key map.
+
+    The key map is ``identifiers.V1_KEY_MAP``.
     """
     assert cp.V1_TO_V3 == EXPECTED_V1_TO_V3
     from lpcstudy.identifiers import V1_KEY_MAP
@@ -105,7 +116,7 @@ def test_t1_correction_table_is_the_decision_log_table() -> None:
     assert cp.V1_TO_V3 == V1_KEY_MAP
 
 
-# --- T2 -----------------------------------------------------------------------
+# A hand-built v1 tree with one leaf of each kind of path transform.
 V1_TREE = {
     "systems": {
         "lorenz63": {
@@ -164,9 +175,10 @@ V1_TREE = {
     "estimators": {"('lorenz63', 7, 5, 0.01)": {"seconds": 1.0}},
     "seconds": 5.0,
 }
-# Every v1 leaf of V1_TREE, mapped by hand (decision-log table; WU-0002.2
-# renames; the moved leaves of the WU-0002.4/.5/.7/.8 smoke comparisons).
-# Removed features keep their path; dropped v1 results get the prefix ``v1:``.
+# Every v1 leaf of V1_TREE, mapped by hand: the decision-log table, the
+# v3 renames, and the leaves that moved in the earlier smoke comparisons.
+# Removed features keep their path. Dropped v1 results get the prefix
+# ``v1:``.
 EXPECTED_V3_PATHS = {
     "systems/lorenz63/V7/median_slope",
     "systems/lorenz63/H1a/by_noise/0.01/mean_seed_by_n_lib/1000",
@@ -205,9 +217,7 @@ EXPECTED_V3_PATHS = {
 
 
 def test_t2_path_transform_of_every_kind() -> None:
-    """T2: one v1 leaf of every kind of transform maps to the hand-typed v3
-    path.
-    """
+    """Make sure that one v1 leaf of each transform gets the hand-typed path."""
     leaves = cp.flatten(V1_TREE)
     assert len(leaves) == len(EXPECTED_V3_PATHS)
     moved = {"/".join(cp.transform_v1(path)) for path in leaves}
@@ -241,9 +251,12 @@ def test_flatten_makes_empty_containers_visible_leaves() -> None:
     }
 
 
-# --- T3 -----------------------------------------------------------------------
+# Rule-table errors.
 def test_t3_unmatched_leaf_names_the_path() -> None:
-    """T3: a leaf with no rule raises ``Unclassified`` naming its path."""
+    """Make sure that a leaf with no rule raises ``Unclassified``.
+
+    The error names the path of the leaf.
+    """
     old = {"systems": {"lorenz63": {"mystery": 1.0}}}
     with pytest.raises(cp.Unclassified) as info:
         sides(old, {})
@@ -251,7 +264,7 @@ def test_t3_unmatched_leaf_names_the_path() -> None:
 
 
 def test_t3_two_matching_rules_are_an_error() -> None:
-    """T3: a leaf under two rules is an error that names both rules."""
+    """Make sure that a leaf under two rules is an error that names both."""
     table = cp.Table([cp.Rule("a/b", "new"), cp.Rule("a/*", "new")])
     assert sorted(r.pattern for r in table.matches(p("a/b"))) == ["a/*", "a/b"]
     with pytest.raises(cp.Unclassified) as info:
@@ -284,8 +297,10 @@ def test_t3_duplicate_pattern_is_a_load_error() -> None:
 
 
 def test_rel_tol_needs_a_cited_summation_order() -> None:
-    """A positive ``rel_tol`` loads only with a citation, and then compares
-    within it (plan, Scope).
+    """Make sure that a positive ``rel_tol`` needs a citation.
+
+    With a citation, the rule loads and compares within the tolerance. The
+    plan section "Scope" sets this condition.
     """
     table = cp.Table(
         [cp.Rule("x/y", "unchanged", rel_tol=1e-12, rel_tol_ref="WU-0000 log")]
@@ -323,7 +338,7 @@ def test_glob_semantics() -> None:
         assert table.matches(p(text)) == [], text
 
 
-# --- T4 -----------------------------------------------------------------------
+# Value comparison.
 @pytest.mark.parametrize(
     "old, new, rel_tol, outcome",
     [
@@ -358,8 +373,10 @@ def test_glob_semantics() -> None:
     ],
 )
 def test_t4_values_equal(old, new, rel_tol, outcome) -> None:
-    """T4: float comparison is exact by bytes, types must match, and a rule's
-    relative tolerance is applied.
+    """Make sure that floats compare by bytes, with types and rule tolerance.
+
+    The types must match, and the tool applies the relative tolerance of
+    the rule.
     """
     assert cp.values_equal(old, new, rel_tol) == outcome
 
@@ -380,7 +397,7 @@ def test_t4_statuses_of_equal_nan_and_timing() -> None:
     assert [r.status for r in nan] == ["equal_nan"]
 
 
-# --- fixtures -----------------------------------------------------------------
+# Fixture trees and command-line helpers.
 GATE = {
     "V1": True,
     "V2": True,
@@ -429,8 +446,9 @@ def old_tree() -> dict:
 
 
 def new_tree() -> dict:
-    """Build the matching v3-named tree (a clean run: the gate passes and P2(c)
-    has no violation).
+    """Build the matching v3-named tree of a clean run.
+
+    The gate passes, and the check of Theorem P2(c) has no violation.
     """
     gate = {**GATE, "V7": True}
     return {
@@ -494,8 +512,12 @@ def write_pair(tmp_path: Path, old: dict, new: dict) -> tuple[Path, Path]:
 def run_cli(
     tmp_path: Path, old: dict, new: dict
 ) -> tuple[subprocess.CompletedProcess, Path, Path]:
-    """Run the tool as a subprocess (``python -I``); return the process and the
-    report and leaves paths.
+    """Run the tool as a subprocess (``python -I``).
+
+    Returns
+    -------
+    tuple
+        The finished process, the report path and the leaves path.
     """
     old_path, new_path = write_pair(tmp_path, old, new)
     report, leaves = tmp_path / "report.md", tmp_path / "leaves.json"
@@ -524,9 +546,11 @@ def run_cli(
     return done, report, leaves
 
 
-# --- exit codes ---------------------------------------------------------------
+# Exit codes of the command line.
 def test_cli_clean_run_exits_zero(tmp_path) -> None:
-    """Exit 0: every leaf is classified, the gate and P2(c) pass, and the
+    """Make sure that a clean run exits 0.
+
+    Every leaf is classified, the gate and the P2(c) check pass, and the
     changes are by design.
     """
     done, report, leaves = run_cli(tmp_path, old_tree(), new_tree())
@@ -546,7 +570,10 @@ def test_cli_clean_run_exits_zero(tmp_path) -> None:
 
 
 def test_cli_unclassified_leaf_exits_two_and_names_it(tmp_path) -> None:
-    """T3 end to end: exit 2, the path on stderr, and no report written."""
+    """Make sure that an unclassified leaf gives exit 2 and no report.
+
+    The path of the leaf is on stderr.
+    """
     new = new_tree()
     new["systems"]["lorenz63"]["mystery"] = 1.0
     done, report, _ = run_cli(tmp_path, old_tree(), new)
@@ -571,10 +598,11 @@ def test_cli_unreadable_input_exits_two(tmp_path) -> None:
 def test_cli_unchanged_difference_in_a_network_independent_chain_exits_one(
     tmp_path,
 ) -> None:
-    """Exit 1: A0's MSE is on the CP chain (no trained network).
+    """Make sure that a last-bit change on the CP chain exits 1.
 
-    With the context equal (branch N), a last-bit difference there violates N1,
-    whatever the 1e-6 allowance of the network chain.
+    The MSE of A0 is on the CP chain, which has no trained network. With the
+    context equal (branch N), a last-bit difference there violates N1. The
+    1e-6 allowance of the network chain does not apply.
     """
     new = new_tree()
     new["systems"]["lorenz63"]["scores"]["A0"]["mse"]["1LT"] = math.nextafter(
@@ -592,8 +620,9 @@ def test_cli_unchanged_difference_in_a_network_independent_chain_exits_one(
 
 
 def test_cli_network_chain_difference_within_1e6_passes(tmp_path) -> None:
-    """Branch N passes when only a network-chain leaf differs, by less than 1e-6
-    relative.
+    """Make sure that branch N passes for a small network-chain change.
+
+    Only one network-chain leaf differs, by less than 1e-6 relative.
     """
     old, new = old_tree(), new_tree()
     old["systems"]["lorenz63"]["scores"]["A3"] = {"mse": {"1LT": 0.25}}
@@ -611,9 +640,7 @@ def test_cli_network_chain_difference_within_1e6_passes(tmp_path) -> None:
 
 
 def branch_d_trees(**context):
-    """Build an old tree and a new tree whose context differs from the pilot's
-    (branch D).
-    """
+    """Build old and new trees with a context unlike the pilot (branch D)."""
     new = new_tree()
     new["systems"]["lorenz63"]["context"].update(
         context or {"lambda_max": 0.9060}
@@ -622,8 +649,10 @@ def branch_d_trees(**context):
 
 
 def test_cli_branch_d_without_reference_exits_three(tmp_path) -> None:
-    """Branch D needs the local v1 run (D1) or ``--no-reference`` (D3): the exit
-    code is 3, and the report says so.
+    """Make sure that branch D without a reference choice exits 3.
+
+    Branch D needs the local v1 run (D1) or ``--no-reference`` (D3). The
+    report states this.
     """
     old, new = branch_d_trees()
     done, report, _ = run_cli(tmp_path, old, new)
@@ -640,8 +669,9 @@ def run_cli_with(
     *flags: str,
     reference: dict | None = None,
 ):
-    """Run ``run_cli`` with extra flags; a reference tree is written and passed
-    with ``--reference``.
+    """Run ``run_cli`` with extra flags.
+
+    The helper writes a reference tree and passes it with ``--reference``.
     """
     old_path, new_path = write_pair(tmp_path, old, new)
     extra = list(flags)
@@ -675,8 +705,9 @@ def run_cli_with(
 
 
 def test_cli_branch_d3_inside_the_lambda_band_passes(tmp_path) -> None:
-    """D3: lambda 0.0030 above the pilot's, with k SE = 5 * 0.0012 = 0.0060
-    (closed band): pass.
+    """Make sure that D3 passes for lambda inside the closed band.
+
+    Lambda is 0.0030 above the pilot value, and k SE = 5 * 0.0012 = 0.0060.
     """
     old, new = branch_d_trees(lambda_max=0.9056 + 0.0030)
     done, report = run_cli_with(tmp_path, old, new, "--no-reference")
@@ -685,7 +716,10 @@ def test_cli_branch_d3_inside_the_lambda_band_passes(tmp_path) -> None:
 
 
 def test_cli_branch_d3_outside_the_lambda_band_fails(tmp_path) -> None:
-    """D3: lambda 0.0100 above the pilot's is beyond k SE = 0.0060: fail."""
+    """Make sure that D3 fails for lambda outside the band.
+
+    Lambda is 0.0100 above the pilot value, beyond k SE = 0.0060.
+    """
     old, new = branch_d_trees(lambda_max=0.9056 + 0.0100)
     done, report = run_cli_with(tmp_path, old, new, "--no-reference")
     assert done.returncode == 1
@@ -693,9 +727,11 @@ def test_cli_branch_d3_outside_the_lambda_band_fails(tmp_path) -> None:
 
 
 def test_cli_branch_d1_with_a_reference_run(tmp_path) -> None:
-    """D1: the new run equals the local v1 run in the context (so B or N applies
-    against it), and the local run's lambda is inside the pilot's 5 SE band
-    (D2).
+    """Make sure that D1 passes with a matching local reference run.
+
+    The new run has the context of the local v1 run, so B or N applies
+    against it. The lambda of the local run is inside the 5 SE band of the
+    pilot (D2).
     """
     old, new = branch_d_trees(lambda_max=0.9056 + 0.0030)
     reference = old_tree()
@@ -712,8 +748,10 @@ def test_cli_branch_d1_with_a_reference_run(tmp_path) -> None:
 def test_cli_branch_d1_fails_if_the_reference_is_far_from_the_pilot(
     tmp_path,
 ) -> None:
-    """D2 on the local run: lambda 0.0100 from the pilot's is beyond 5 SE,
-    though B holds in D1.
+    """Make sure that D2 fails when the local run is far from the pilot.
+
+    The lambda of the local run is 0.0100 from the pilot value, beyond 5 SE.
+    B holds in D1.
     """
     old, new = branch_d_trees(lambda_max=0.9056 + 0.0100)
     reference = old_tree()
@@ -726,8 +764,9 @@ def test_cli_branch_d1_fails_if_the_reference_is_far_from_the_pilot(
 def test_cli_branch_d1_fails_if_the_reference_context_differs_from_the_new_run(
     tmp_path,
 ) -> None:
-    """D1 needs B or N against the local run: a reference with another context
-    is still branch D.
+    """Make sure that a reference with another context stays in branch D.
+
+    D1 needs B or N against the local run.
     """
     old, new = branch_d_trees(lambda_max=0.9056 + 0.0030)
     reference = (
@@ -751,8 +790,10 @@ def test_cli_reference_and_no_reference_exclude_each_other(tmp_path) -> None:
 
 
 def test_cli_cache_flag_yes_is_a_finding(tmp_path) -> None:
-    """If the launch record says ``lyapunov.json`` pre-existed, that is a
-    finding (the run must be repeated).
+    """Make sure that a cache file from before the run is a finding.
+
+    The launch record says that ``lyapunov.json`` existed before the run.
+    Then the run must be repeated.
     """
     done, report = run_cli_with(
         tmp_path, old_tree(), new_tree(), "--cache-preexisted", "yes"
@@ -765,8 +806,10 @@ def test_cli_cache_flag_yes_is_a_finding(tmp_path) -> None:
 
 
 def test_cache_status_cases() -> None:
-    """The cache statement for the four cases: flag yes, a file older than the
-    run's start, flag no, and no information.
+    """Make sure that the cache statement is correct in each of four cases.
+
+    The cases are: flag yes, a file older than the start of the run, flag
+    no, and no information.
     """
     status = cp.cache_status
     assert (
@@ -787,9 +830,7 @@ def test_cache_status_cases() -> None:
 
 
 def test_cli_gate_failure_exits_one(tmp_path) -> None:
-    """R4: a gate flag that is false in the new run is a finding in both
-    branches.
-    """
+    """Make sure that a false gate flag (row R4) is a finding in each branch."""
     new = new_tree()
     new["systems"]["lorenz63"]["validation"]["gate"]["V7"] = False
     new["systems"]["lorenz63"]["validation"]["gate"]["gate_pass"] = False
@@ -810,17 +851,19 @@ def test_cli_alert_for_a_failed_variant(tmp_path) -> None:
     assert "| ALERT | robustness/lorenz63/D=5/error |" in report.read_text()
 
 
-# --- T5 -----------------------------------------------------------------------
+# Report text.
 def test_t5_report_strings(tmp_path) -> None:
-    """T5: the report has the label, a changed row, a removed group, the new
-    verdicts and the provenance fields (exact strings).
+    """Make sure that the report has each of its parts, as exact strings.
+
+    The parts are the label, a changed row, a removed group, the new
+    verdicts and the provenance fields.
     """
     done, report, _ = run_cli(tmp_path, old_tree(), new_tree())
     assert done.returncode == 0
     lines = report.read_text().splitlines()
     assert lines[0] == "DEVELOPMENT (DEV-0): not a hypothesis test"
-    # One changed row: old, new, sub-task (WU-0002.3 Log) and reason, with the
-    # direction check.
+    # One changed row: old, new, sub-task and reason, with the direction
+    # check.
     row = next(
         x
         for x in lines
@@ -846,7 +889,8 @@ def test_t5_report_strings(tmp_path) -> None:
     # A removed group, counted: two leaves of the shift experiment, one rule.
     removed = next(x for x in lines if x.startswith("| systems/*/shift/** |"))
     assert removed.startswith("| systems/*/shift/** | 2 | WU-0002.1 | D-17 |")
-    # Provenance: fields present; sha256 from hashlib, not from the tool.
+    # Provenance: the fields are present. The sha256 is from hashlib, not
+    # from the tool.
     text = "\n".join(lines)
     assert "- commit: abc1234" in text
     assert "- run dir: RUN-DIR" in text
@@ -868,8 +912,9 @@ def test_t5_report_strings(tmp_path) -> None:
 
 
 def test_t5_counts_table(tmp_path) -> None:
-    """The group counts add up to the leaves of both sides and list their
-    outcomes.
+    """Make sure that the group counts add up to the leaves of both sides.
+
+    The table also lists the outcomes of each group.
     """
     _, report, leaves = run_cli(tmp_path, old_tree(), new_tree())
     rows = json.loads(leaves.read_text())
@@ -887,11 +932,12 @@ def test_t5_counts_table(tmp_path) -> None:
 def test_bulk_changed_rows_are_summarized_and_look_at_lists_counters(
     tmp_path,
 ) -> None:
-    """Arrays of a changed rule (``km_curves/A5``) get one summary row: the
-    number of leaves, how many are equal, and the largest |diff|.
+    """Make sure that the arrays of a changed rule get one summary row.
 
-    Non-finite pairs are counted apart. The "things to look at" section lists
-    the new counters.
+    The rule is ``km_curves/A5``. The row has the number of leaves, the
+    number of equal leaves and the largest absolute difference. The table
+    counts non-finite pairs separately. The "things to look at" section
+    lists the new counters.
     """
     old, new = old_tree(), new_tree()
     old["systems"]["lorenz63"]["km_curves"] = {"A5": [1.0, 0.5, 0.25]}
@@ -908,11 +954,13 @@ def test_bulk_changed_rows_are_summarized_and_look_at_lists_counters(
     assert "| handling/by_system/lorenz63/nu_cap_clips | 11 |" in lines
 
 
-# --- judging ------------------------------------------------------------------
+# Findings from presence, direction and conditions.
 def test_presence_contradicting_the_class_is_a_finding() -> None:
-    """A ``new`` rule whose leaf is in v1, a ``removed`` rule whose leaf is in
-    the new run, and an ``unchanged`` leaf missing from one side are each a
-    finding, whatever the branch.
+    """Make sure that a presence against the class of the rule is a finding.
+
+    The cases are a ``new`` rule with its leaf in v1, a ``removed`` rule
+    with its leaf in the new run, and an ``unchanged`` leaf absent from one
+    side. Each is a finding in each branch.
     """
     table = cp.Table(
         [
@@ -950,7 +998,10 @@ def test_presence_contradicting_the_class_is_a_finding() -> None:
 
 
 def test_changed_leaf_with_equal_value_is_marked() -> None:
-    """A leaf changed by design may keep its value; the report says so."""
+    """Make sure that the report marks a changed leaf with an equal value.
+
+    A leaf that changed by design can keep its value.
+    """
     old = {"systems": {"lorenz63": {"H1c": {"pass": True}}}}
     new = {"systems": {"lorenz63": {"H1b": {"pass": True}}}}
     _, _, res = sides(old, new)
@@ -958,11 +1009,14 @@ def test_changed_leaf_with_equal_value_is_marked() -> None:
 
 
 def test_direction_of_regret_and_of_the_oracle() -> None:
-    """R3: regret(new) >= regret(v1) up to 1e-12 relative, and A* is exactly
-    0.0.
+    """Make sure that the regret direction rule of branch B is applied.
+
+    The rule is regret(new) >= regret(v1) to 1e-12 relative, and the regret
+    of A* is exactly 0.0.
     """
 
     def check(a_old, a_new, star_old=0.5, star_new=0.0):
+        """Return the direction verdict of each regret leaf."""
         old = {
             "systems": {
                 "lorenz63": {
@@ -1006,7 +1060,7 @@ def test_direction_of_regret_and_of_the_oracle() -> None:
 
 
 def test_direction_violation_is_a_value_finding() -> None:
-    """A violated direction fails the bitwise branch (B) only (R3 applies)."""
+    """Make sure that a violated direction fails branch B only."""
     old = {
         "systems": {"lorenz63": {"scores": {"A0": {"regret": {"1LT": 1.0}}}}}
     }
@@ -1018,8 +1072,9 @@ def test_direction_violation_is_a_value_finding() -> None:
 
 
 def test_when_condition_of_the_calibration_choice() -> None:
-    """R2: ``A4_minus_A1`` (the pilot's best single forecaster) is expected only
-    if the new best single is A1.
+    """Make sure that ``A4_minus_A1`` is expected only for best single A1.
+
+    A1 is the best single forecaster of the pilot.
     """
     old = {
         "systems": {
@@ -1030,6 +1085,7 @@ def test_when_condition_of_the_calibration_choice() -> None:
     }
 
     def status(new_best: str, with_leaf: bool) -> dict:
+        """Return the status of each leaf for a best single."""
         h2c: dict = {"best_single": new_best}
         if with_leaf:
             h2c["A4_minus_A1"] = {"mean": 0.5}
@@ -1052,10 +1108,11 @@ def test_when_condition_of_the_calibration_choice() -> None:
 
 
 def test_r3_when_condition_also_skips_a_present_leaf() -> None:
-    """R3: ``H2c/pass`` is always present.
+    """Make sure that the condition on the best single skips a present leaf.
 
-    If the new best single is not A1 it is a different quantity (A4 minus A2
-    together with A4 minus A0), so it is skipped and not compared with v1's.
+    The leaf ``H2c/pass`` is always present. If the new best single is not
+    A1, the leaf is a different quantity (A4 minus A2 and A4 minus A0). Then
+    the tool skips it and does not compare it with the v1 value.
     """
     old = {
         "systems": {"lorenz63": {"H2c": {"best_single": "A1", "pass": True}}}
@@ -1071,11 +1128,13 @@ def test_r3_when_condition_also_skips_a_present_leaf() -> None:
 
 
 def test_r4_relative_has_no_interval_of_its_own() -> None:
-    """R4: the ``ci`` of an H2c comparison brackets ``mean`` (in MSE units), not
-    ``relative``.
+    """Make sure that the ``ci`` of an H2c comparison applies to ``mean``.
+
+    The interval is in MSE units. It does not apply to ``relative``.
     """
 
     def rule(text: str):
+        """Return the rule that classifies a path."""
         return cp.TABLE.classify(p(text))
 
     for other in ("A2", "A1"):
@@ -1089,8 +1148,9 @@ def test_r4_relative_has_no_interval_of_its_own() -> None:
 
 
 def test_timing_is_not_compared() -> None:
-    """``seconds`` leaves are wall-clock time: any two values, or one side only,
-    are accepted.
+    """Make sure that ``seconds`` leaves (wall-clock time) are not compared.
+
+    Any two values, or a value on one side only, are accepted.
     """
     res = cp.compare_leaves(
         {p("seconds"): 1.0, p("systems/lorenz63/seconds"): 5.0},
@@ -1099,10 +1159,14 @@ def test_timing_is_not_compared() -> None:
     assert [r.status for r in res] == ["timing", "timing"]
 
 
-# --- T6 (DEC-0019) ------------------------------------------------------------
+# Branch selection, by the fallback criterion (DEC-0019).
 def context_pair(**changes):
-    """Build old and new context trees for the branch selection; ``changes``
-    replace new values.
+    """Build old and new context trees for the branch selection.
+
+    Parameters
+    ----------
+    **changes
+        Values that replace values of the new tree.
     """
     old = {"systems": {"lorenz63": {"context": dict(CONTEXT)}}}
     new = {"systems": {"lorenz63": {"context": {**CONTEXT, **changes}}}}
@@ -1111,7 +1175,7 @@ def context_pair(**changes):
 
 
 def test_t6_identical_context_and_leaves_select_b() -> None:
-    """T6: everything equal gives branch B."""
+    """Make sure that equal trees select branch B."""
     assert cp.select_branch(*context_pair()) == ("B", [], False)
 
 
@@ -1127,8 +1191,10 @@ def test_t6_identical_context_and_leaves_select_b() -> None:
     ],
 )
 def test_t6_any_other_context_difference_selects_d(change) -> None:
-    """T6: by the approved text, only ``obs_scale`` within 1e-12 relative may
-    differ outside branch D.
+    """Make sure that each other context difference selects branch D.
+
+    By the approved text, only ``obs_scale`` can differ outside branch D,
+    and only within 1e-12 relative.
     """
     branch, reasons, _ = cp.select_branch(*context_pair(**change))
     assert branch == "D" and len(reasons) == 1
@@ -1136,8 +1202,10 @@ def test_t6_any_other_context_difference_selects_d(change) -> None:
 
 
 def test_t6_obs_scale_within_1e12_is_n_and_flagged() -> None:
-    """T6: ``obs_scale`` at 5e-13 relative is not D; the unchanged leaf differs,
-    so the branch is N, with the flag.
+    """Make sure that ``obs_scale`` at 5e-13 relative selects N, with a flag.
+
+    The change is not a branch-D change. An unchanged leaf differs, so the
+    branch is N.
     """
     branch, reasons, obs_differs = cp.select_branch(
         *context_pair(obs_scale=2.0 * (1.0 + 5e-13))
@@ -1147,7 +1215,7 @@ def test_t6_obs_scale_within_1e12_is_n_and_flagged() -> None:
 
 
 def test_t6_missing_context_leaf_selects_d() -> None:
-    """T6: a context leaf missing from the new run is a context difference."""
+    """Make sure that a context leaf absent from the new run selects D."""
     old = {"systems": {"lorenz63": {"context": dict(CONTEXT)}}}
     new = {
         "systems": {
@@ -1166,9 +1234,7 @@ def test_t6_missing_context_leaf_selects_d() -> None:
 def test_t6_context_equal_and_another_unchanged_leaf_differs_selects_n() -> (
     None
 ):
-    """T6: the context equals the pilot's but a network-chain leaf differs:
-    branch N.
-    """
+    """Make sure that an equal context and a network-chain change select N."""
     old = {
         "systems": {
             "lorenz63": {
@@ -1190,8 +1256,10 @@ def test_t6_context_equal_and_another_unchanged_leaf_differs_selects_n() -> (
 
 
 def test_approved_constants_are_the_text_of_dec_0019() -> None:
-    """The constants are the approved ones: 1e-6, 0.2 SE_arm, z of 1.960 and
-    2.394, k = 5, and the SE per system.
+    """Make sure that the constants are the approved ones of DEC-0019.
+
+    The constants are 1e-6, 0.2 SE_arm, z of 1.960 and 2.394, k = 5, and the
+    SE for each system.
     """
     c = cp.FALLBACK_CONSTANTS
     assert c["dec"] == "DEC-0019"
@@ -1200,9 +1268,12 @@ def test_approved_constants_are_the_text_of_dec_0019() -> None:
     assert c["se"] == {"lorenz63": 0.0012, "rossler": 0.00055, "chua": 0.0048}
 
 
-# --- T7 (N1 to N5) ------------------------------------------------------------
-# Test constants with exactly representable arithmetic: the bound |delta| <=
-# 0.25 |old| for N2, 0.25 SE_arm for N3, z = 2 at 95% so that SE_arm = arm / 2.
+# Checks N1 to N5 of branch N. SE_arm is the standard error from one arm of
+# an interval, (hi - est) / z or (est - lo) / z. A *license* is an upstream
+# event in the same system and chain that permits a leaf to move past the N2
+# bound. The test constants have exactly representable arithmetic: the bound
+# |delta| <= 0.25 |old| for N2, 0.25 SE_arm for N3, and z = 2 at 95 %, so
+# that SE_arm = arm / 2.
 NC = {
     "dec": "TEST",
     "n2_rel": 0.25,
@@ -1221,7 +1292,7 @@ LAM = {"lambda_max": 1.0}
 def n_report(
     old_extra: dict, new_extra: dict, constants: dict = NC, obs: bool = False
 ):
-    """Evaluate N1 to N5 on small trees of one system (the context is equal)."""
+    """Evaluate N1 to N5 on small trees of one system with an equal context."""
     old = {"systems": {"lorenz63": {"context": dict(LAM), **old_extra}}}
     new = {"systems": {"lorenz63": {"context": dict(LAM), **new_extra}}}
     old_l, new_l, res = sides(old, new)
@@ -1233,8 +1304,9 @@ def n_report(
     [(4.5, "within"), (5.0, "within"), (5.5, None)],  # 0.125, 0.25 on
 )  # 0.375 beyond
 def test_t7_n2_bound_is_closed(new_value, row_outcome) -> None:
-    """N2: |new - old| <= bound |old|, and the bound is closed (old 4.0, bound
-    0.25: 5.0 is on it, 5.5 is beyond).
+    """Make sure that the N2 bound |new - old| <= bound |old| is closed.
+
+    With old 4.0 and bound 0.25, 5.0 is on the bound and 5.5 is beyond it.
     """
     rep = n_report(
         {"scores": {"A3": {"mse_href": 4.0}}},
@@ -1254,8 +1326,9 @@ def test_t7_n2_bound_is_closed(new_value, row_outcome) -> None:
 
 
 def test_t7_n1_network_independent_chains_must_be_bitwise() -> None:
-    """N1: a cp-chain leaf that differs at all is a finding. With ``obs_scale``
-    differing it falls under N2 instead.
+    """Make sure that any change of a cp-chain leaf is an N1 finding.
+
+    If ``obs_scale`` differs too, the leaf comes under N2.
     """
     old, new = {"scores": {"A0": {"mse_href": 4.0}}}, {
         "scores": {"A0": {"mse_href": 4.0000000000000009}}
@@ -1281,13 +1354,12 @@ def test_t7_n1_network_independent_chains_must_be_bitwise() -> None:
     ],
 )
 def test_t7_n3_upper_arm(new_value, ok) -> None:
-    """N3: SE_arm = (hi - est) / z on the side of delta, and |delta| <= 0.25
-    SE_arm (closed).
+    """Make sure that N3 uses the upper arm and the closed bound.
 
-    The licensing event is a per-system head: a ``fitted`` coefficient beyond
-    the N2 bound. (Changed in fix round 1, R1: this test used a count in another
-    result block, H1c n_states, as the license of an H1b slope. N3 now scopes a
-    count to its own block, so a system head is used.)
+    SE_arm = (hi - est) / z on the side of delta, and |delta| <= 0.25 SE_arm.
+    The license is an event at the head of the system: a ``fitted``
+    coefficient beyond the N2 bound. A count licenses only its own result
+    block, so the test uses a system head.
     """
     old = {
         "H1c": {"PLP": {"slope": 1.0, "ci": [0.5, 1.5]}},
@@ -1315,11 +1387,11 @@ def test_t7_n3_upper_arm(new_value, ok) -> None:
 
 
 def test_t7_n3_lower_arm_and_primary_level() -> None:
-    """N3: delta < 0 uses the lower arm (est - lo), and the primary level has
-    its own z (4 here).
+    """Make sure that N3 uses the lower arm and the z of the primary level.
 
-    By hand: lower arm 1.0 - 0.25 = 0.75, SE_arm 0.1875, bound 0.046875, and
-    delta -0.09375 is beyond it.
+    For delta < 0, the arm is est - lo. The primary level has its own z (4
+    here). By hand: lower arm 1.0 - 0.25 = 0.75, SE_arm 0.1875, bound
+    0.046875. Delta -0.09375 is beyond the bound.
     """
     old = {
         "H2b": {"noise": {"mean_state_spearman": 1.0, "ci": [0.25, 2.0]}},
@@ -1340,11 +1412,11 @@ def test_t7_n3_lower_arm_and_primary_level() -> None:
 
 
 def test_r1_a_count_licenses_only_its_own_block() -> None:
-    """R1: an integer count in another block of the system does not license a
-    ``scores`` leaf.
+    """Make sure that a count licenses only the leaves of its own block.
 
-    A count in the leaf's own block does, and a ``val_loss_by_width`` head
-    licenses the whole system.
+    An integer count in another block of the system does not license a
+    ``scores`` leaf. A count in the block of the leaf does. A
+    ``val_loss_by_width`` head licenses the whole system.
     """
     scores_old, scores_new = {"scores": {"A3": {"mse_href": 4.0}}}, {
         "scores": {"A3": {"mse_href": 6.0}}
@@ -1385,9 +1457,10 @@ def test_r1_a_count_licenses_only_its_own_block() -> None:
 
 
 def test_t7_event_kinds_and_scope() -> None:
-    """Integer counts, discrete leaves (``chosen_width``) and fitted
-    coefficients beyond the bound license an excess only in the same system and
-    chain.
+    """Make sure that each kind of event licenses only its system and chain.
+
+    The kinds are integer counts, discrete leaves (``chosen_width``) and
+    fitted coefficients beyond the bound.
     """
     old = {
         "scores": {"A3": {"mse_href": 4.0}},
@@ -1446,14 +1519,15 @@ def test_t7_event_kinds_and_scope() -> None:
 
 
 def test_t7_n5_regret_allowance_and_the_sentinel() -> None:
-    """N5: regret(v3) >= regret(v1) (1 - 1e-6) (R3 allows 1e-12), and A* is
-    exactly 0.0.
+    """Make sure that N5 allows 1e-6 on the regret and none on A*.
 
-    A violation in a system whose ``curvature_floor`` is not 0 is attributed to
-    that sentinel.
+    N5 is regret(v3) >= regret(v1) (1 - 1e-6). Branch B allows only 1e-12.
+    The regret of A* is exactly 0.0. A violation in a system with a nonzero
+    ``curvature_floor`` goes to that sentinel.
     """
 
     def run(a_new: float, star_new: float = 0.0, floor: int | None = None):
+        """Return the N-branch report for one new A0 regret and A* regret."""
         old = {
             "systems": {
                 "lorenz63": {
@@ -1478,7 +1552,7 @@ def test_t7_n5_regret_allowance_and_the_sentinel() -> None:
         }
         if (
             floor is not None
-        ):  # the core cell's counter (R6), not the system total
+        ):  # the counter of the core cell, not the system total
             new["systems"]["lorenz63"]["handling"] = {
                 "cells": {
                     "base|rho=0.01|n_lib=10000|core": {
@@ -1496,7 +1570,7 @@ def test_t7_n5_regret_allowance_and_the_sentinel() -> None:
     assert rep.passed and len(rep.n5) == 2
     assert [r.direction_ok for r in res if r.rule.direction == "new>=old"] == [
         False
-    ]  # R3, 1e-12
+    ]  # the branch-B rule, 1e-12
     rep, _ = run(1.0 * (1 - 2e-6))
     assert (
         not rep.passed
@@ -1512,8 +1586,8 @@ def test_t7_n5_regret_allowance_and_the_sentinel() -> None:
         1.0 * (1 - 2e-6), floor=0
     )  # a zero core-cell counter excuses nothing
     assert not rep.passed
-    # R6: a counter elsewhere (system total, a sweep cell) does not excuse a
-    # violation.
+    # A counter elsewhere (the system total, a sweep cell) does not excuse
+    # a violation.
     old = {
         "systems": {
             "lorenz63": {
@@ -1547,9 +1621,11 @@ def test_t7_n5_regret_allowance_and_the_sentinel() -> None:
 
 
 def test_t7_locus_table_marks_the_first_differing_chain() -> None:
-    """The divergence locus lists the chains in the order fixture, dynamics, cp,
-    oracle, network, and marks the first one with a differing unchanged leaf as
-    FIRST, per system.
+    """Make sure that the divergence table marks the first differing chain.
+
+    For each system, the table lists the chains in the order fixture,
+    dynamics, cp, oracle, network. It marks as FIRST the first chain with a
+    differing unchanged leaf.
     """
     old = {
         "scores": {
@@ -1579,13 +1655,12 @@ def test_t7_locus_table_marks_the_first_differing_chain() -> None:
     )  # 0.5 / 4.0, exact
 
 
-# --- D2, D3 -------------------------------------------------------------------
+# Checks D2 and D3 of branch D.
 def test_t7_d2_lambda_band_is_closed() -> None:
-    """D2: |lambda_subject - lambda_pilot| <= k SE (here 5 * 0.5 = 2.5), and the
-    band is closed.
+    """Make sure that the D2 band on lambda is closed.
 
-    The pilot's lambda is 0.0 so that the difference is computed without
-    rounding.
+    D2 is |lambda_subject - lambda_pilot| <= k SE, here 5 * 0.5 = 2.5. The
+    pilot lambda is 0.0, so the difference has no rounding.
     """
     constants = {**NC, "se": {"lorenz63": 0.5}}
     path = p("systems/lorenz63/context/lambda_max")
@@ -1606,7 +1681,10 @@ def test_t7_d2_lambda_band_is_closed() -> None:
 
 
 def test_t7_d2_lists_integer_context_differences() -> None:
-    """D2 lists the integer context leaves that differ (no pass or fail)."""
+    """Make sure that D2 lists the differing integer context leaves.
+
+    The list has no pass or fail.
+    """
     old = {
         p("systems/lorenz63/context/delay"): 5,
         p("systems/lorenz63/context/spacing"): 9,
@@ -1642,12 +1720,12 @@ def d3_for(
 
 
 def test_t7_d3_band_with_one_statistic() -> None:
-    """D3 with m = 1: z_B = Phi^-1(1 - 0.05/2) = 1.959964, and SE comes from the
-    arm on the side of delta over z(level).
+    """Make sure that the D3 band is correct for m = 1 statistic.
 
-    Reference by hand: old arm 0.5 / 1.96 = 0.255102, new arm 0.3 / 1.96 =
-    0.153061, hypot 0.297498, bound 1.959964 * 0.297498 = 0.583087. Tolerance:
-    relative 1e-5, because only six digits were typed.
+    z_B = Phi^-1(1 - 0.05/2) = 1.959964. The SE is the arm on the side of
+    delta, divided by z(level). By hand: old arm 0.5 / 1.96 = 0.255102, new
+    arm 0.3 / 1.96 = 0.153061, hypot 0.297498, bound 1.959964 * 0.297498 =
+    0.583087. Tolerance: relative 1e-5, because only six digits are typed.
     """
     consts = {**NC, "z": {0.95: 1.96, PRIMARY: 2.394}}
     rows, reported, z_b = d3_for(
@@ -1664,11 +1742,11 @@ def test_t7_d3_band_with_one_statistic() -> None:
 
 
 def test_t7_d3_bonferroni_over_m_statistics_and_failure() -> None:
-    """D3 with m = 2: z_B = Phi^-1(1 - 0.05/4) = Phi^-1(0.9875) = 2.241403
-    (table value).
+    """Make sure that D3 uses the Bonferroni z for m = 2 and fails far out.
 
-    A shift from 1.0 to 2.5 against arms of 0.5 and 0.1 (z 1.96) is far outside
-    the band.
+    z_B = Phi^-1(1 - 0.05/4) = Phi^-1(0.9875) = 2.241403 (table value). A
+    shift from 1.0 to 2.5 against arms of 0.5 and 0.1 (z 1.96) is far
+    outside the band.
     """
     consts = {**NC, "z": {0.95: 1.96, PRIMARY: 2.394}}
     rows, _, z_b = d3_for(
@@ -1686,8 +1764,10 @@ def test_t7_d3_bonferroni_over_m_statistics_and_failure() -> None:
 
 
 def test_t7_d3_reports_leaves_without_intervals_and_discrete_flips() -> None:
-    """D3 only reports (no pass or fail) the differing unchanged leaves that
-    have no interval in both runs.
+    """Make sure that D3 only reports leaves that have no interval.
+
+    These are differing unchanged leaves without an interval in both runs.
+    The report gives no pass or fail for them.
     """
     old = {"systems": {"lorenz63": {"scores": {"A3": {"mse_href": 4.0}}}}}
     new = {"systems": {"lorenz63": {"scores": {"A3": {"mse_href": 5.0}}}}}
@@ -1697,10 +1777,12 @@ def test_t7_d3_reports_leaves_without_intervals_and_discrete_flips() -> None:
     assert reported == [("systems/lorenz63/scores/A3/mse_href", 4.0, 5.0, 0.25)]
 
 
-# --- gate, P2(c) --------------------------------------------------------------
+# Gate rows (R4) and rows of the P2(c) check (R5).
 def test_gate_rows_flag_each_false_or_missing_value() -> None:
-    """R4 and R5: gate flags must be True, P2(c) counters must be the integer 0,
-    and an absent value is not ok.
+    """Make sure that the gate and P2(c) rows flag each bad or absent value.
+
+    Gate flags (rows R4) must be True. P2(c) counters (rows R5) must be the
+    integer 0. An absent value is not ok.
     """
     new = {
         p("systems/lorenz63/validation/gate/V1"): True,
@@ -1732,9 +1814,9 @@ def test_gate_rows_flag_each_false_or_missing_value() -> None:
     assert ok[("R5", "A_le_B")] is False  # absent
 
 
-# --- robustness ---------------------------------------------------------------
+# Robustness block.
 def test_robustness_v3_keys_classify() -> None:
-    """The v3 robustness block is classified, leaf by leaf.
+    """Make sure that each leaf of the v3 robustness block is classified.
 
     Its keys are read from ``experiments._variant_summary`` and
     ``_perturbation_scale_variant`` and typed here.
@@ -1808,10 +1890,11 @@ def test_robustness_v3_keys_classify() -> None:
 
 
 def test_r7_a_missing_regret_or_oracle_leaf_is_a_finding() -> None:
-    """R7: R3 and N5 hold "at every horizon", so a regret or A* leaf absent on
-    one side is a structure finding.
+    """Make sure that a regret or A* leaf absent on one side is a finding.
 
-    Changed rules without a direction stay informational.
+    The branch-B direction rule and N5 hold "at every horizon", so the
+    absence is a structure finding. Changed rules without a direction stay
+    informational.
     """
     old = {
         "systems": {
@@ -1851,8 +1934,9 @@ def test_r7_a_missing_regret_or_oracle_leaf_is_a_finding() -> None:
 
 
 def test_r8_d1_report_prints_the_reference_path_and_sha256(tmp_path) -> None:
-    """R8: the D1 section names the reference file and its SHA-256 (computed
-    with ``hashlib``, not with the tool).
+    """Make sure that the D1 section names the reference file and its hash.
+
+    The test computes the SHA-256 with ``hashlib``, not with the tool.
     """
     old, new = branch_d_trees(lambda_max=0.9056 + 0.0030)
     reference = old_tree()
@@ -1866,12 +1950,12 @@ def test_r8_d1_report_prints_the_reference_path_and_sha256(tmp_path) -> None:
 
 
 def test_r10_delay_change_keeps_core_estimators_comparable() -> None:
-    """R10 (branch D): the core estimators of the two sides are compared under a
-    role name, whatever the system's own delay and embedding dimension are on
-    each side.
+    """Make sure that a delay change keeps the core estimators comparable.
 
-    Old own delay 3 and new own delay 2 (the Rossler case of R9). The old run
-    also has the removed delay/2 variant key (7, 2).
+    In branch D, the tool compares the core estimators of the two sides
+    under a role name. The delay and embedding dimension of each side do not
+    matter. The old delay is 3 and the new delay is 2, as for Rossler. The
+    old run also has the key (7, 2) of the removed delay/2 variant.
     """
     old_tree = {
         "systems": {"rossler": {"context": {"delay": 3, "embed_dim": 7}}},
@@ -1911,10 +1995,11 @@ def test_r10_delay_change_keeps_core_estimators_comparable() -> None:
 def test_h2c_verdict_keys_of_the_part_are_new_for_any_best_single(
     single,
 ) -> None:
-    """The pilot's best single is A1 (the smoke run's is A0).
+    """Make sure that the H2c verdict keys are new for each best single.
 
-    The part's verdict keys are new in v3 for whichever single was chosen. (The
-    A1 pilot output failed with these three keys unclassified.)
+    The best single of the pilot is A1, and that of the smoke run is A0. The
+    verdict keys of the part are new in v3 for each chosen single. The A1
+    pilot output failed with these three keys unclassified.
     """
     for key in ("n_failed_resamples", "reason", "verdict"):
         rule = cp.TABLE.classify(p(f"systems/chua/H2c/A4_minus_{single}/{key}"))
@@ -1922,8 +2007,8 @@ def test_h2c_verdict_keys_of_the_part_are_new_for_any_best_single(
             single,
             key,
         )
-    # the v1 statistics of the A1 part stay unchanged (conditional), the A0 part
-    # is new throughout
+    # The v1 statistics of the A1 part stay unchanged (conditional). The A0
+    # part is new throughout.
     mean = cp.TABLE.classify(p(f"systems/chua/H2c/A4_minus_{single}/mean"))
     assert mean.cls == ("unchanged" if single == "A1" else "new")
     assert (
@@ -1933,14 +2018,17 @@ def test_h2c_verdict_keys_of_the_part_are_new_for_any_best_single(
 
 
 def test_r9_a_system_delay_of_two_is_not_the_removed_variant() -> None:
-    """R9: an estimator key with delay 2 is the removed ``delay/2`` variant only
-    if the system's own context delay is not 2.
+    """Make sure that delay 2 is the removed variant only if not the own delay.
 
-    (Rossler's AMI delay is 3 in the pilot but may become 2 in regime D.)
+    An estimator key with delay 2 is the removed ``delay/2`` variant only if
+    the context delay of the system is not 2. The average mutual
+    information (AMI) delay of Rossler is 3 in the pilot, but it can become
+    2 in branch D.
     """
     key = "('rossler', 7, 2, 0.01)"
 
     def classes(own_delay: int) -> dict:
+        """Return the class and status of each leaf for an own delay."""
         tree = {
             "systems": {
                 "rossler": {"context": {"delay": own_delay, "embed_dim": 7}}
@@ -1981,8 +2069,8 @@ def test_r9_a_system_delay_of_two_is_not_the_removed_variant() -> None:
     assert [r.status for r in res if r.path[0] == "estimators"] == ["removed"]
 
 
-# --- T8 -----------------------------------------------------------------------
-# v1 interval leaves of the pilot (one per kind) -> expected level
+# Interval levels. Each v1 interval leaf of the pilot (one for each kind)
+# maps to its expected level.
 V1_INTERVAL_PATHS = {
     "systems/lorenz63/H2a/range_ci/[0]": PRIMARY,  # analysis.py l. 369-370
     "systems/lorenz63/H2a/partial_ci/[1]": PRIMARY,  # l. 378
@@ -2006,8 +2094,9 @@ V1_INTERVAL_PATHS = {
 
 
 def test_t8_interval_levels_of_the_v1_leaves() -> None:
-    """T8: primary intervals carry 1 - 0.05/3 and every other interval 0.95 (v1
-    code, typed).
+    """Make sure that primary intervals have level 1 - 0.05/3, others 0.95.
+
+    The levels are typed from the v1 code.
     """
     for text, level in V1_INTERVAL_PATHS.items():
         rule = cp.TABLE.classify(cp.transform_v1(p(text)))
@@ -2015,16 +2104,18 @@ def test_t8_interval_levels_of_the_v1_leaves() -> None:
 
 
 def test_t8_every_pilot_interval_leaf_has_a_level_and_only_those() -> None:
-    """T8 over the pilot file.
+    """Make sure that only the interval leaves of the pilot file have a level.
 
     A leaf is an interval leaf if and only if it is an item of a list under a
     key named ``ci``, ``range_ci``, ``partial_ci`` or ``ci_inverse_dim`` (the
-    file's own naming, independent of the table). Its rule must carry a level: 1
+    file's own naming, independent of the table). Its rule must carry a level:
+    1
     - 0.05/3 for the H2a ``range_ci`` and ``partial_ci``, the H2b ``noise.ci``
-    and the H2b ``library.<rho>.ci`` (v1 code, typed), else 0.95. No other leaf
-    may carry a level. Excepted: intervals inside a wholly removed group (the
-    shift experiment, transfer, Lorenz-96, the ``delay/2`` variant: rules ending
-    in ``/**``), which are never compared, so no level is needed.
+      and the H2b ``library.<rho>.ci`` (v1 code, typed), else 0.95. No other
+      leaf may carry a level. Excepted: intervals inside a wholly removed group
+      (the shift experiment, transfer, Lorenz-96, the ``delay/2`` variant:
+      rules ending in ``/**``), which are never compared, so no level is
+      needed.
     """
     interval_keys = {"ci", "range_ci", "partial_ci", "ci_inverse_dim"}
     primary_keys = {
@@ -2059,10 +2150,12 @@ def test_t8_every_pilot_interval_leaf_has_a_level_and_only_those() -> None:
     assert n_interval > n_primary
 
 
-# --- T9 -----------------------------------------------------------------------
+# The full pilot file.
 def test_t9_every_pilot_leaf_matches_exactly_one_rule() -> None:
-    """T9: ``pilot_results_v1.json`` loads and transforms (no two leaves
-    collide), and each of its 11 540 leaves is matched by exactly one rule.
+    """Make sure that each leaf of ``pilot_results_v1.json`` has one rule.
+
+    The file loads and transforms with no collision of two leaves. Each of
+    its 11 540 leaves matches exactly one rule.
     """
     tree = json.loads(PILOT.read_text())
     leaves = cp.flatten(tree)
@@ -2080,8 +2173,10 @@ def test_t9_every_pilot_leaf_matches_exactly_one_rule() -> None:
 
 
 def test_t9_spot_classifications_from_the_sub_task_logs() -> None:
-    """Hand-picked v1 leaves are classified as the sub-task Logs and the plan
-    table say.
+    """Make sure that hand-picked v1 leaves get the expected classes.
+
+    The expected classes come from the logs of the sub-tasks and the plan
+    table.
     """
     expect = (
         {  # v1 path (a ``/`` inside a key is written %2F) -> (group, sub-task)
@@ -2149,14 +2244,19 @@ def test_t9_spot_classifications_from_the_sub_task_logs() -> None:
 
 
 def test_chain_tags_follow_the_plan_paragraph_on_bitwise_chains() -> None:
-    """The plan ("Expected bitwise") names the chains.
+    """Make sure that the chain tags follow the plan paragraph on chains.
 
-    The context is dynamics; V1, V2, V5 and V6 are fixtures; the A0 scores and
-    km_curves, V3 and the analog proxy are the CP chain; A1 to A5, V7, H2*, H3*
-    and the weight profile follow the network chain (psi, A3, LM).
+    The plan paragraph "Expected bitwise" names the chains:
+
+    * the context is dynamics;
+    * V1, V2, V5 and V6 are fixtures;
+    * the A0 scores and km_curves, V3 and the analog proxy are the CP chain;
+    * A1 to A5, V7, H2*, H3* and the weight profile follow the network chain
+      (psi, A3, Levenberg-Marquardt).
     """
 
     def chain(text: str) -> str:
+        """Return the chain tag of a v1 path."""
         return cp.TABLE.classify(cp.transform_v1(p(text))).chain
 
     assert chain("systems/lorenz63/context/delay") == "dynamics"
@@ -2165,10 +2265,11 @@ def test_chain_tags_follow_the_plan_paragraph_on_bitwise_chains() -> None:
     assert chain("systems/lorenz63/validation/cp_median_vpt_lyapunov") == "cp"
     assert chain("systems/lorenz63/scores/A0/mse/1LT") == "cp"
     assert chain("systems/lorenz63/km_curves/A0/[7]") == "cp"
-    # R2: the plan calls the analog proxy a CP-chain leaf, but it is fitted on
-    # the estimated nu (allocation.py:123), so it follows the network chain.
+    # The plan calls the analog proxy a CP-chain leaf. But the proxy is fit
+    # on the estimated nu (allocation.py:123), so it follows the network
+    # chain.
     assert chain("systems/lorenz63/fitted/analog_proxy/slope") == "network"
-    assert chain("systems/lorenz63/H1c/CP/slope") == "cp"  # R5
+    assert chain("systems/lorenz63/H1c/CP/slope") == "cp"
     assert chain("systems/lorenz63/H1d/CP/median_ratio") == "cp"
     assert chain("systems/lorenz63/H1d/CP/n_states") == "cp"
     assert chain("systems/lorenz63/H1c/PLP/slope") == "network"
@@ -2188,10 +2289,12 @@ def test_chain_tags_follow_the_plan_paragraph_on_bitwise_chains() -> None:
     )
 
 
-# --- T10 ----------------------------------------------------------------------
+# Imports and side effects of the tool.
 def test_t10_tool_imports_only_the_standard_library() -> None:
-    """T10: every import of the tool is in ``sys.stdlib_module_names``, and
-    there is no ``lpcstudy`` import.
+    """Make sure that the tool imports only the standard library.
+
+    Each import is in ``sys.stdlib_module_names``, and no import is from
+    ``lpcstudy``.
     """
     tree = ast.parse(TOOL.read_text())
     modules = set()
@@ -2209,8 +2312,9 @@ def test_t10_tool_imports_only_the_standard_library() -> None:
 
 
 def test_tool_is_executable_and_has_no_randomness() -> None:
-    """The script has the executable bit and uses no random source (it only
-    reads).
+    """Make sure that the script is executable and uses no random source.
+
+    The tool only reads.
     """
     import os
 
@@ -2219,7 +2323,7 @@ def test_tool_is_executable_and_has_no_randomness() -> None:
     assert not re.search(r"default_rng|random\.|PRNGKey|make_rng", source)
 
 
-# --- A10 (WU-0001.6) ----------------------------------------------------------
+# Platform record and context digests.
 DIGEST_KEYS = (
     "state_mean_digest",
     "cov_digest",
@@ -2229,8 +2333,9 @@ DIGEST_KEYS = (
 
 
 def digest_context(**changes) -> dict:
-    """Return the fixture context plus the four digests of ``context_record``
-    (strings, hand-typed).
+    """Return the fixture context and the four digests of ``context_record``.
+
+    The digests are hand-typed strings.
     """
     digests = {
         key: hashlib.sha256(key.encode()).hexdigest() for key in DIGEST_KEYS
@@ -2247,8 +2352,9 @@ GUARD_LEAVES = (
 
 
 def guard_context(**changes) -> dict:
-    """Return the fixture context plus the four orbit-guard leaves of
-    ``build_context`` (hand-typed).
+    """Return the fixture context and the four orbit-guard leaves.
+
+    The leaves are those of ``build_context``, hand-typed.
     """
     return {
         **CONTEXT,
@@ -2265,13 +2371,12 @@ def guard_context(**changes) -> dict:
 def test_v3_the_four_orbit_guard_leaves_are_new_and_everything_classifies() -> (
     None
 ):
-    """V3 (WU-0002.11c): the four orbit-guard context leaves classify as
-    ``new``, chain dynamics.
+    """Make sure that the four orbit-guard leaves are ``new`` (chain dynamics).
 
-    Reference: the plan (rule ``new``, chain ``dynamics``, sub-task WU-0002.11c,
-    item DEF-0015), decided by hand. The old side never has the leaves, so each
-    is ``new`` with that rule, no leaf is unclassified, and the other leaves'
-    statuses equal those of the trees without them. Exact.
+    The orbit guard detects orbits that diverge. Reference: the plan (rule
+    ``new``, chain ``dynamics``), decided by hand. The old side never has
+    the leaves. So each is ``new`` with that rule, no leaf is unclassified,
+    and the other leaves keep the statuses of the trees without them. Exact.
     """
     new = new_tree()
     new["systems"]["lorenz63"]["context"] = guard_context()
@@ -2302,12 +2407,11 @@ def test_v3_the_four_orbit_guard_leaves_are_new_and_everything_classifies() -> (
 def test_v3_branch_selection_is_unchanged_by_the_guard_leaves(
     changes, branch
 ) -> None:
-    """V3: ``select_branch`` returns the same result with and without the
-    orbit-guard leaves.
+    """Make sure that the orbit-guard leaves do not change the branch.
 
-    Reference: the T6 fixtures for B, N and D (decided by hand in T6). The old
-    side never has the leaves, and the rule reads the old side's context paths
-    only. Exact.
+    Reference: the branch-selection fixtures for B, N and D, decided by hand
+    in the branch-selection tests. The old side never has the leaves, and
+    the rule reads only the context paths of the old side. Exact.
     """
     old = {"systems": {"lorenz63": {"context": dict(CONTEXT)}}}
     results = []
@@ -2323,8 +2427,9 @@ def platform_block(
     cores: tuple[str | None, ...] = ("Haswell", "Haswell"),
     coretype: str | None = None,
 ) -> dict:
-    """Build a hand-made provenance block with the keys of
-    ``provenance.collect`` that the tool reads.
+    """Build a hand-made provenance block with the keys that the tool reads.
+
+    The keys are those of ``provenance.collect``.
     """
     libs = [
         {
@@ -2354,13 +2459,12 @@ def platform_block(
 
 
 def test_a10_the_four_digest_leaves_are_new_and_everything_classifies() -> None:
-    """A10: the fixture new tree plus the four context digests has no
-    unclassified leaf.
+    """Make sure that the four context digests leave no leaf unclassified.
 
-    Reference: the plan (rule ``new``, sub-task WU-0001.6, item DEF-0024), with
-    the statuses decided by hand. The four digest leaves are ``new`` (the old
-    side never has them), and the other leaves' statuses are those of the same
-    trees without the digests. Exact.
+    Reference: the plan (rule ``new``), with the statuses decided by hand.
+    The four digest leaves are ``new``, because the old side never has them.
+    The other leaves keep the statuses of the same trees without the
+    digests. Exact.
     """
     new = new_tree()
     new["systems"]["lorenz63"]["context"] = digest_context()
@@ -2387,12 +2491,12 @@ def test_a10_the_four_digest_leaves_are_new_and_everything_classifies() -> None:
 def test_a10_branch_selection_is_unchanged_by_the_digests(
     changes, branch
 ) -> None:
-    """A10: ``select_branch`` returns the same result with and without the
-    digest leaves.
+    """Make sure that the digest leaves do not change the branch.
 
-    Reference: the T6 fixtures for B, N and D (decided by hand in T6). The old
-    side never has digests, and the rule reads the old side's context paths only
-    (strings, never ``int``). Exact.
+    Reference: the branch-selection fixtures for B, N and D, decided by hand
+    in the branch-selection tests. The old side never has digests. The rule
+    reads only the context paths of the old side (strings, never ``int``).
+    Exact.
     """
     old = {"systems": {"lorenz63": {"context": dict(CONTEXT)}}}
     results = []
@@ -2405,9 +2509,9 @@ def test_a10_branch_selection_is_unchanged_by_the_digests(
 
 
 def test_a10_platform_mismatch_needs_both_sides_and_a_difference() -> None:
-    """A10: the information line appears when the CPU model or a corename
-    differs, else not.
+    """Make sure that the platform line appears if and only if the hosts differ.
 
+    The hosts differ when the CPU model or an OpenBLAS corename differs.
     Reference: hand-made records (the text of the plan). Equal platforms, a
     missing side, and a differing ``OPENBLAS_CORETYPE`` alone give ``None``.
     Exact string.
@@ -2455,7 +2559,7 @@ def test_a10_platform_mismatch_needs_both_sides_and_a_difference() -> None:
 
 
 def test_a10_platform_section_shows_each_side_or_not_recorded(tmp_path) -> None:
-    """A10: the report's Platform section has the new, old and reference rows.
+    """Make sure that the Platform section has the new, old and reference rows.
 
     Reference: hand-made trees and the text of the plan. The new run is
     recorded, the old side has no provenance block (the v1 pilot), and the
@@ -2490,8 +2594,10 @@ def test_a10_platform_section_shows_each_side_or_not_recorded(tmp_path) -> None:
 def test_a10_platform_section_without_a_reference_omits_that_row(
     tmp_path,
 ) -> None:
-    """A10: without ``--reference`` the section has the new and old rows only; a
-    block without cpu or blas keys is flagged.
+    """Make sure that without ``--reference`` the section has two rows.
+
+    The rows are the new and the old run. The section flags a block without
+    cpu or blas keys.
 
     Reference: hand-made trees (the fixture new tree has a provenance block
     without the platform keys). Exact.
@@ -2512,13 +2618,12 @@ def test_a10_platform_section_without_a_reference_omits_that_row(
 def test_a10_a_recorded_old_side_with_another_platform_prints_the_line(
     tmp_path,
 ) -> None:
-    """A10: when both sides are recorded and differ, the section carries the
-    information line.
+    """Make sure that two recorded, different platforms print the line.
 
     Reference: hand-made trees passed through ``platform_record`` and
     ``platform_rows``. The old side of the command line cannot carry a
-    provenance block (``load_sides`` rejects it), so the pair function is tested
-    directly; ``compare_files`` is not called. Exact.
+    provenance block (``load_sides`` rejects it). So the test calls the pair
+    function directly, not ``compare_files``. Exact.
     """
     new = {"provenance": platform_block(model="A")}
     old = {"provenance": platform_block(model="B")}
@@ -2539,7 +2644,9 @@ def test_a10_a_recorded_old_side_with_another_platform_prints_the_line(
 def test_a10_platform_provenance_changes_no_status_branch_or_exit_code(
     tmp_path,
 ) -> None:
-    """A10: two runs that differ only in ``provenance.cpu`` and ``blas`` compare
+    """Make sure that the platform record changes no status, branch or exit.
+
+    Two runs that differ only in ``provenance.cpu`` and ``blas`` compare
     identically.
 
     Reference: two command-line runs on the same trees except the new side's
@@ -2571,8 +2678,8 @@ def test_a10_platform_provenance_changes_no_status_branch_or_exit_code(
     for index in (0, 1):
         lines = (tmp_path / str(index) / "report.md").read_text().splitlines()
         start, end = lines.index("## Platform"), lines.index("## Branch")
-        # The sha256 of new.json differs because the file differs; nothing else
-        # may.
+        # The sha256 of new.json differs because the file differs. Nothing
+        # else can differ.
         kept = [
             x
             for x in lines[:start] + lines[end:]
@@ -2584,11 +2691,13 @@ def test_a10_platform_provenance_changes_no_status_branch_or_exit_code(
 
 
 def test_r1_two_unknown_platforms_are_not_the_same_platform() -> None:
-    """R1: a side that is recorded but not determinate gets "platform not
+    """Make sure that two unknown platforms are not called the same platform.
+
+    A side that is recorded but not determinate gets "platform not
     determinable", not silence.
 
-    Reference: hand-written expected strings. Two sides with model "unknown" and
-    corenames ``["unknown", "unknown"]`` (or no libraries) compare equal as
+    Reference: hand-written expected strings. Two sides with model "unknown"
+    and corenames ``["unknown", "unknown"]`` (or no libraries) compare equal as
     values, but the rule must not call them the same platform. A failed BLAS
     probe, an unknown model with a read error, an empty library list, and a
     library without a corename each make a record indeterminate. A side that is
@@ -2597,6 +2706,7 @@ def test_r1_two_unknown_platforms_are_not_the_same_platform() -> None:
     """
 
     def unknown(**changes) -> dict:
+        """Return a provenance block with an unknown CPU model."""
         block = platform_block(model="unknown", cores=(None, None))
         block["cpu"].update(source="none", error="FileNotFoundError: gone")
         block.update(changes)
@@ -2619,8 +2729,8 @@ def test_r1_two_unknown_platforms_are_not_the_same_platform() -> None:
     )
     good = cp.platform_record({"provenance": platform_block()})
     assert good["determinate"] is True and good["why"] == ""
-    # one indeterminate side is enough; the other side may be determinate or not
-    # recorded
+    # One indeterminate side is enough. The other side can be determinate
+    # or not recorded.
     assert cp.platform_mismatch(good, first, ("a", "b")).startswith(
         "platform not determinable (b: "
     )
@@ -2648,12 +2758,13 @@ def test_r1_two_unknown_platforms_are_not_the_same_platform() -> None:
 def test_r1_the_not_determinable_line_reaches_the_report_and_changes_nothing(
     tmp_path,
 ) -> None:
-    """R1: an indeterminate new side prints the line under the Platform section
-    only.
+    """Make sure that an indeterminate new side prints the line, and no more.
 
-    Reference: two command-line runs on the same trees, the new provenance block
-    determinate in one and indeterminate (model "unknown") in the other. The
-    exit code, per-leaf statuses and branch are the same; the indeterminate
+    The line is under the Platform section only.
+
+    Reference: two command-line runs on the same trees, the new provenance
+    block determinate in one and indeterminate (model "unknown") in the other.
+    The exit code, per-leaf statuses and branch are the same; the indeterminate
     report has the line, the other does not. Exact.
     """
     outcomes = []
@@ -2678,8 +2789,10 @@ def test_r1_the_not_determinable_line_reaches_the_report_and_changes_nothing(
 
 
 def test_r5_a_failed_probe_is_not_a_value_in_the_platform_row() -> None:
-    """R5: the table cells of a recorded side show the failure, not "none
-    mapped" or a bare unknown.
+    """Make sure that a failed probe shows as a failure in the platform row.
+
+    The table cells of a recorded side show the failure, not "none mapped"
+    or a bare unknown.
 
     Reference: hand-written expected rows. A failed BLAS probe gives ``probe
     failed (<error>)``. A library with an error gives ``unknown (<error>)``. An
@@ -2716,7 +2829,7 @@ def test_r5_a_failed_probe_is_not_a_value_in_the_platform_row() -> None:
     ]
 
 
-# --- WU-0002.14: --redrawn-states ---------------------------------------------
+# Mode --redrawn-states: the run draws new start states from the seed.
 START_LEAVES = {
     "start_index": {"main": 165362, "estimator": 199474},
     "start_state": {
@@ -2739,9 +2852,9 @@ RF_COMMON = {
         "km_max_abs_dev": 0.005830472656782881,
     },
 }
-# The leaves that both runs carry for the R-f checks (the same values on both
-# sides, so the 'unchanged' rules hold); ``V7/n_states`` (a new leaf) is added
-# to the new side.
+# The leaves that both runs carry for the R-f checks (exact invariants of any
+# state sample). The values are the same on both sides, so the 'unchanged'
+# rules hold. The new side also has ``V7/n_states``, a new leaf.
 
 
 def redrawn_trees(**changes):
@@ -2769,8 +2882,10 @@ def redrawn_trees(**changes):
 
 
 def test_the_eight_start_leaves_are_new_leaves_of_the_dynamics_chain() -> None:
-    """WU-0002.14: ``context/start_index/*`` and ``context/start_state/*/[i]``
-    each match exactly one rule.
+    """Make sure that each start leaf matches exactly one rule.
+
+    The start leaves are ``context/start_index/*`` and
+    ``context/start_state/*/[i]``.
 
     Reference: hand-written paths (the 2 + 6 leaves per system of the plan) and
     the class ``new`` with chain ``dynamics``. A run without the start leaves
@@ -2807,14 +2922,19 @@ def test_the_eight_start_leaves_are_new_leaves_of_the_dynamics_chain() -> None:
     ],
 )
 def test_se_pair_arms_by_hand(arms, expected) -> None:
-    """The D3 standard errors for old = (1.0; [0.8, 1.5]) and new = (1.4; [1.3,
-    1.7]) at z = 2.
+    """Make sure that the D3 standard errors of each arm choice are correct.
 
-    Reference: hand arithmetic, with delta = +0.4 (new above old). ``away``: the
-    old lower arm (1.0 - 0.8) / 2 = 0.1 and the new upper arm (1.7 - 1.4) / 2 =
-    0.15. ``delta-side`` (DEC-0019): both on the side of delta, (1.5 - 1.0) / 2
-    = 0.25 and 0.15. ``half-width``: (1.5 - 0.8) / 4 = 0.175 and (1.7 - 1.3) / 4
-    = 0.1. Tolerance: absolute 1e-15 (a few operations on numbers of order 1).
+    Old = (1.0; [0.8, 1.5]) and new = (1.4; [1.3, 1.7]) at z = 2.
+
+    Reference: hand arithmetic, with delta = +0.4 (new above old).
+
+    * ``away``: the old lower arm (1.0 - 0.8) / 2 = 0.1 and the new upper arm
+      (1.7 - 1.4) / 2 = 0.15.
+    * ``delta-side`` (the DEC-0019 rule): both on the side of delta,
+      (1.5 - 1.0) / 2 = 0.25 and 0.15.
+    * ``half-width``: (1.5 - 0.8) / 4 = 0.175 and (1.7 - 1.3) / 4 = 0.1.
+
+    Tolerance: absolute 1e-15 (a few operations on numbers of order 1).
     """
     got = cp.se_pair(
         (1.0, 0.8, 1.5, 2.0), (1.4, 1.3, 1.7, 2.0), 1.4 - 1.0, arms
@@ -2823,13 +2943,15 @@ def test_se_pair_arms_by_hand(arms, expected) -> None:
 
 
 def test_se_pair_away_is_symmetric_under_swapping_the_runs() -> None:
-    """With both arms facing away, swapping old and new (and the sign of delta)
-    swaps the two values.
+    """Make sure that the ``away`` arms are symmetric under a swap of runs.
 
-    Reference: hand arithmetic on the numbers of the previous test, and the same
-    for a negative delta. ``delta-side`` is not symmetric (the test asserts that
-    it changes), which is why the redrawn mode does not use it. Tolerance:
-    absolute 1e-15.
+    With both arms facing away, a swap of old and new (and of the sign of
+    delta) swaps the two values.
+
+    Reference: hand arithmetic on the numbers of the previous test, and the
+    same for a negative delta. ``delta-side`` is not symmetric (the test
+    asserts that it changes), which is why the redrawn mode does not use it.
+    Tolerance: absolute 1e-15.
     """
     a, b = (1.0, 0.8, 1.5, 2.0), (1.4, 1.3, 1.7, 2.0)
     forward = cp.se_pair(a, b, 0.4, "away")
@@ -2846,15 +2968,16 @@ def test_se_pair_away_is_symmetric_under_swapping_the_runs() -> None:
 def test_cli_redrawn_states_with_equal_context_forces_branch_d_and_passes(
     tmp_path,
 ) -> None:
-    """The context equals the pilot's and the statistics are inside the D3
-    bound: branch D, exit 0.
+    """Make sure that the redrawn mode forces branch D and passes clean data.
 
-    Reference: the plan (c). The mode forces branch D with the reason "state
-    sample redrawn by design (WU-0002.14)" and applies D2, N4, D3 and I1. Hand
-    data: the CP slope of H1b is 1.0 with the interval [0.5, 1.5] in both runs
-    (delta 0), so D3 passes with m = 1 statistic. I1 lists the 4 context leaves
-    of the pilot, all bitwise equal, and the start leaves are new. The report
-    names the arms and says that they are a working default.
+    The context equals the pilot context and the statistics are inside the
+    D3 bound, so the exit code is 0. Reference: the plan, item (c). The mode
+    forces branch D with the reason "state sample redrawn by design
+    (WU-0002.14)" and applies D2, N4, D3 and I1. Hand data: the CP slope of
+    H1b is 1.0 with the interval [0.5, 1.5] in both runs (delta 0), so D3
+    passes with m = 1 statistic. I1 lists the 4 context leaves of the pilot,
+    all bitwise equal, and the start leaves are new. The report names the
+    arms and says that they are a working default.
     """
     old, new = redrawn_trees()
     done, report = run_cli_with(
@@ -2876,8 +2999,8 @@ def test_cli_redrawn_states_with_equal_context_forces_branch_d_and_passes(
     assert "NOT checked by this tool" in text and "tools/leafdiff.py" in text
     for line in cp.REDRAWN_NOT_CHECKED:
         assert f"- {line}" in text
-    # the R-a wording of the Log (review R6/R11), pinned: exactly 24 start
-    # leaves, K versus K-1
+    # The wording of the R-a check, pinned: exactly 24 start leaves, and K
+    # against K-1.
     r_a = cp.REDRAWN_NOT_CHECKED[0]
     for phrase in (
         "exactly the 24 start leaves",
@@ -2896,12 +3019,13 @@ def test_cli_redrawn_states_with_equal_context_forces_branch_d_and_passes(
 def test_cli_redrawn_states_flags_a_changed_context_leaf_as_i1(
     tmp_path,
 ) -> None:
-    """A pilot ``context`` leaf that moves by one ulp (or is missing) fails I1:
-    exit 1.
+    """Make sure that a pilot ``context`` leaf that changes fails I1 (exit 1).
+
+    The leaf moves by one ulp or is absent.
 
     Reference: hand data. ``obs_scale`` 2.0 to nextafter(2.0, 3.0) is not
-    bitwise equal. The mode forces branch D, but I1 still applies (the units are
-    system constants).
+    bitwise equal. The mode forces branch D, but I1 still applies (the units
+    are system constants).
     """
     old, new = redrawn_trees(context__obs_scale=math.nextafter(2.0, 3.0))
     done, report = run_cli_with(
@@ -2921,18 +3045,20 @@ def test_cli_redrawn_states_flags_a_changed_context_leaf_as_i1(
 
 
 def test_cli_redrawn_states_applies_d3_with_the_away_arms(tmp_path) -> None:
-    """D3 in the redrawn mode uses the arms facing away, and an excess is a
-    finding.
+    """Make sure that D3 in the redrawn mode uses the ``away`` arms.
 
-    Reference: hand arithmetic for one statistic (H1b CP slope; m = 1, so z_B =
-    Phi^-1(1 - 0.025) = 1.959964, and z = 1.960 at 95%). Old: 1.0 with [0.5,
-    1.5]. New: 2.0 with [1.9, 2.1]. delta = +1.0. Away arms: old lower arm (1.0
-    - 0.5)/1.960 = 0.2551, new upper arm (2.1 - 2.0)/1.960 = 0.0510, bound = z_B
-    hypot = 1.959964 * 0.2601 = 0.5098, below 1.0: an excess, exit 1. With the
+    An excess is a finding.
+
+    Reference: hand arithmetic for one statistic, the H1b CP slope. With
+    m = 1, z_B = Phi^-1(1 - 0.025) = 1.959964, and z = 1.960 at 95 %. Old:
+    1.0 with [0.5, 1.5]. New: 2.0 with [1.9, 2.1]. delta = +1.0. Away arms:
+    old lower arm (1.0 - 0.5)/1.960 = 0.2551, new upper arm
+    (2.1 - 2.0)/1.960 = 0.0510, bound = z_B hypot = 1.959964 * 0.2601 =
+    0.5098. The bound is below 1.0, so this is an excess, exit 1. With the
     new interval [1.0, 3.0] (arms 0.510) the bound is 1.959964 * 0.5702 =
-    1.1176, above 1.0, and D3 passes. The reported SEs in the leaves JSON are
-    not asserted; the verdict is. Tolerance: none (the outcomes are far from the
-    bound).
+    1.1176, above 1.0, and D3 passes. The test asserts the verdict, not the
+    SEs in the leaves JSON. Tolerance: none, because the outcomes are far
+    from the bound.
     """
     old, new = redrawn_trees(H1b__CP__slope=2.0, H1b__CP__ci=[1.9, 2.1])
     done, report = run_cli_with(
@@ -2951,14 +3077,15 @@ def test_cli_redrawn_states_applies_d3_with_the_away_arms(tmp_path) -> None:
 
 
 def test_cli_redrawn_states_arms_option_changes_the_bound(tmp_path) -> None:
-    """``--d3-arms delta-side`` gives the old DEC-0019 bound, and the choice is
-    recorded in the report.
+    """Make sure that ``--d3-arms delta-side`` gives the old DEC-0019 bound.
+
+    The report records the choice.
 
     Reference: hand arithmetic, same data as the previous test with new [1.9,
     2.1]. The delta-side arms are the old upper arm (1.5 - 1.0)/1.960 = 0.2551
-    and the new upper arm 0.0510, the same two numbers as ``away`` here (the old
-    interval is symmetric), so the outcome (an excess) is the same and only the
-    recorded arms differ. With the asymmetric old interval [0.9, 2.0], the
+    and the new upper arm 0.0510, the same two numbers as ``away`` here (the
+    old interval is symmetric), so the outcome (an excess) is the same and only
+    the recorded arms differ. With the asymmetric old interval [0.9, 2.0], the
     delta-side old arm (2.0 - 1.0)/1.96 = 0.510 gives the bound 1.959964 *
     0.5127 = 1.0049, above 1.0 (pass), while the away arm (1.0 - 0.9)/1.96 =
     0.0510 gives 1.959964 * 0.0722 = 0.1415 (excess).
@@ -2992,11 +3119,14 @@ def test_cli_redrawn_states_arms_option_changes_the_bound(tmp_path) -> None:
 
 
 def test_cli_redrawn_states_usage_errors_exit_two(tmp_path) -> None:
-    """Exit 2 (usage error) in three cases.
+    """Make sure that each of three usage errors exits 2.
 
-    They are ``--redrawn-states`` with ``--reference`` (the v1 code cannot draw
-    the new states, so D1 cannot apply), ``--redrawn-states`` without
-    ``--no-reference``, and ``--d3-arms`` without the mode.
+    The cases are:
+
+    * ``--redrawn-states`` with ``--reference``. The v1 code cannot draw the
+      new states, so D1 cannot apply.
+    * ``--redrawn-states`` without ``--no-reference``.
+    * ``--d3-arms`` without the mode.
     """
     old, new = redrawn_trees()
     done, _ = run_cli_with(
@@ -3022,14 +3152,15 @@ def test_cli_redrawn_states_usage_errors_exit_two(tmp_path) -> None:
 def test_d3_without_the_redrawn_mode_keeps_the_delta_side_arms(
     tmp_path,
 ) -> None:
-    """Regression guard: plain D3 (``--no-reference``) still uses the arm on the
-    side of delta.
+    """Regression guard: plain D3 still uses the arm on the side of delta.
 
-    Reference: hand arithmetic as above (old [0.9, 2.0], new [1.9, 2.1], delta =
-    1). The delta-side arms 0.510 and 0.0510 give the bound 1.0049, above 1.0,
-    so the D3 row is ok. A context difference (lambda inside the 5 SE band) puts
-    the run in branch D by the old rule. This guards that the new option did not
-    change the existing D3.
+    Plain D3 is ``--no-reference`` without the redrawn mode.
+
+    Reference: hand arithmetic as above (old [0.9, 2.0], new [1.9, 2.1], delta
+    = 1). The delta-side arms 0.510 and 0.0510 give the bound 1.0049, above
+    1.0, so the D3 row is ok. A context difference (lambda inside the 5 SE
+    band) puts the run in branch D by the old rule. The option ``--d3-arms``
+    must not change the plain D3.
     """
     old, new = branch_d_trees(lambda_max=0.9056 + 0.0030)
     new["systems"]["lorenz63"]["H1b"]["CP"].update(slope=2.0, ci=[1.9, 2.1])
@@ -3039,10 +3170,11 @@ def test_d3_without_the_redrawn_mode_keeps_the_delta_side_arms(
     assert "D3 standard-error arms: delta-side" in report.read_text()
 
 
-# --- WU-0002.14: R-f exact invariants (redrawn mode) --------------------------
+# The R-f exact invariants of the redrawn mode.
 def rf_tree() -> dict:
-    """Build a new-run tree on which every R-f invariant holds (hand-built from
-    the plan, M5(c)).
+    """Build a new-run tree on which every R-f invariant holds.
+
+    The tree is hand-built from the invariants of the mathematics check.
     """
     return {
         "config": {"n_oracle_draws": 200, "n_test_sweep": 300},
@@ -3070,13 +3202,14 @@ def rf_tree() -> dict:
 
 
 def test_rf_rows_hold_on_a_hand_built_tree_and_name_each_invariant() -> None:
-    """R-f: 2 A* regrets, the agreement, the V4 deviation and ``used_M``, V5 and
-    V7 ``n_states`` make 7 rows.
+    """Make sure that the R-f check has 7 rows, each named, and all hold.
 
-    Reference: the four invariants of the mathematics check (M5(c)), typed by
-    hand. A* regret is 0.0 and agreement is 1.0 (A* is the oracle rule). The
-    largest-M weight is its own reference (deviation 0.0; the smaller M is not
-    asserted). ``used_M`` equals ``n_oracle_draws``. V5 is the fixed fixture
+    The rows are 2 A* regrets, the agreement, the V4 deviation and
+    ``used_M``, V5 and V7 ``n_states``. Reference: the four invariants of
+    the mathematics check, typed by hand. A* regret is 0.0 and agreement is
+    1.0, because A* is the oracle rule. The largest-M weight is its own
+    reference (deviation 0.0). The test does not assert the smaller M.
+    ``used_M`` equals ``n_oracle_draws``. V5 is the fixed fixture
     0.005830472656782881. V7 ``n_states`` equals ``n_test_sweep``. Exact (IEEE
     bytes for floats).
     """
@@ -3149,14 +3282,15 @@ def test_rf_rows_hold_on_a_hand_built_tree_and_name_each_invariant() -> None:
     ],
 )
 def test_rf_rows_flag_each_violation_exactly(edit, name) -> None:
-    """Each invariant fails on a one-ulp change, a sign change (-0.0) or an
-    absence, and only that invariant does.
+    """Make sure that each R-f invariant fails alone on its own change.
+
+    The change is one ulp, a sign change (-0.0) or an absence.
 
     Reference: hand edits of the passing tree. A regret of 1e-300 or -0.0, an
     agreement of 0.999, a deviation of 1e-17, a changed ``used_M``, the V5
-    fixture one ulp away, V7 ``n_states`` 299 or absent, a missing regret block,
-    and a missing ``n_oracle_draws``: each makes exactly the named row fail.
-    Exact.
+    fixture one ulp away, V7 ``n_states`` 299 or absent, a missing regret
+    block, and a missing ``n_oracle_draws``: each makes exactly the named row
+    fail. Exact.
     """
     tree = rf_tree()
     edit(tree)
@@ -3165,14 +3299,13 @@ def test_rf_rows_flag_each_violation_exactly(edit, name) -> None:
 
 
 def test_cli_redrawn_states_applies_rf(tmp_path) -> None:
-    """The redrawn mode fails (exit 1) when an R-f invariant is violated, and
-    names it.
+    """Make sure that a violated R-f invariant exits 1 and is named.
 
     Reference: the standard redrawn trees, in which the 7 invariants hold (A*
     regret 0.0 at one horizon, agreement 1.0, the V4 deviation of M = 200 is
     0.0, used_M = 200, V5 the fixture, V7 ``n_states`` = 300). A non-zero A*
-    regret in the new run is a finding in this mode (the same leaf is not judged
-    in plain D3). Exact.
+    regret in the new run is a finding in this mode. Plain D3 does not judge
+    the same leaf. Exact.
     """
     old, new = redrawn_trees()
     done, report = run_cli_with(
@@ -3195,7 +3328,7 @@ def test_cli_redrawn_states_applies_rf(tmp_path) -> None:
     )
 
 
-# --- WU-0002.11e: clip_sensitivity --------------------------------------------
+# The clip_sensitivity block.
 CLIP_PATHS = (
     "systems/lorenz63/clip_sensitivity/status",
     "systems/lorenz63/clip_sensitivity/clip_level",
@@ -3215,12 +3348,11 @@ CLIP_PATHS = (
 
 @pytest.mark.parametrize("path", CLIP_PATHS)
 def test_clip_sensitivity_leaves_match_exactly_one_new_rule(path: str) -> None:
-    """Every leaf of the per-system ``clip_sensitivity`` subtree matches exactly
-    one rule, of class ``new``.
+    """Make sure that each ``clip_sensitivity`` leaf has one ``new`` rule.
 
-    Reference: the rule table's own contract (``Table.classify`` raises on no
-    match and on two matches, which is exit code 2 of the tool) and WU-0002.11e
-    (sub-task, DEC-0017 Q6). The subtree is one tail-wildcard rule and sits
+    Reference: the contract of the rule table. ``Table.classify`` raises on
+    no match and on two matches, which is exit code 2 of the tool. The
+    subtree is one tail-wildcard rule and sits
     outside every existing ``**`` rule (``H2e/**``, ``H2b/library_change/**``,
     ``H2a/part_ii/**``, ``H2c/A4_minus_<single>/**`` and ``handling/**`` would
     match a leaf below them a second time). Exact.
@@ -3231,9 +3363,10 @@ def test_clip_sensitivity_leaves_match_exactly_one_new_rule(path: str) -> None:
 
 
 def test_clip_sensitivity_block_is_new_and_changes_no_other_status() -> None:
-    """A new tree with a ``clip_sensitivity`` block: its leaves are ``new``,
-    every other leaf has the status it has without the block, and nothing is a
-    finding.
+    """Make sure that a ``clip_sensitivity`` block changes no other status.
+
+    The leaves of the block are ``new``. Every other leaf keeps its status
+    without the block, and nothing is a finding.
 
     Reference: the same trees without the block (``old_tree`` and ``new_tree``,
     decided by hand in the tests above). Exact.
@@ -3263,7 +3396,7 @@ def test_clip_sensitivity_block_is_new_and_changes_no_other_status() -> None:
     } == {k: v.status for k, v in plain.items()}
 
 
-# --- WU-0003.7a: digests, nfev and status -------------------------------------
+# Digests, function-evaluation counts (nfev) and fit status.
 ESTIMATOR_KEY = "('lorenz63', 7, 5, 0.01)"
 DIGEST_LEAF_PATHS = (
     "systems/lorenz63/context/main_digest",
@@ -3281,16 +3414,19 @@ DIGEST_LEAF_PATHS = (
 
 @pytest.mark.parametrize("path", DIGEST_LEAF_PATHS)
 def test_wu0003_7a_leaves_match_exactly_one_new_rule(path: str) -> None:
-    """Each of the ten WU-0003.7a leaf kinds matches exactly one rule, of class
-    ``new`` (a5).
+    """Make sure that each of ten digest and fit leaves has one ``new`` rule.
 
-    Reference: the rule table's own contract (``Table.classify`` raises on no
-    match and on two matches, which is exit code 2 of the tool) and the plan (B2
-    row .7a: ``main_digest`` and ``estimator_digest`` in ``context``; ``nfev``
-    and ``status`` of both proxy fits and the A5 leaf digest and allocator
-    digest in ``fitted``; the estimator weight digest in the ``estimators`` log,
-    at the top level and in ``validation``). The ten paths are typed here from
-    the plan. Exact.
+    Reference: the contract of the rule table. ``Table.classify`` raises on
+    no match and on two matches, which is exit code 2 of the tool. The plan
+    gives the leaves:
+
+    * ``main_digest`` and ``estimator_digest`` in ``context``;
+    * ``nfev`` and ``status`` of both proxy fits, and the A5 leaf digest and
+      allocator digest, in ``fitted``;
+    * the estimator weight digest in the ``estimators`` log, at the top
+      level and in ``validation``.
+
+    The ten paths are typed here from the plan. Exact.
     """
     found = cp.TABLE.matches(p(path))
     assert len(found) == 1, [r.pattern for r in found]
@@ -3300,15 +3436,15 @@ def test_wu0003_7a_leaves_match_exactly_one_new_rule(path: str) -> None:
 def test_wu0003_7a_leaves_are_new_and_the_tool_exits_zero(
     tmp_path: Path,
 ) -> None:
-    """A tip tree with the ten new leaf kinds, against the v1-named old tree.
+    """Make sure that ten new leaf kinds are ``new`` and the tool exits 0.
 
-    The ten leaves are ``new``, every other leaf has the status it has without
-    them, and the tool exits 0 (not 2) on the pair (a5). Reference: the same
-    trees without the leaves (``old_tree`` and ``new_tree``, decided by hand in
-    the tests above) and the exit codes of the tool's own docstring (0 pass, 2
-    an unclassified leaf). The existing ``fitted`` leaves ``slope`` and
-    ``floor``, present on both sides, stay ``equal`` (their rule is
-    ``unchanged``). Exact.
+    The tip tree has the ten leaf kinds, and the old tree has v1 names. Every
+    other leaf keeps its status, and the tool exits 0 (not 2). Reference:
+    the same trees without the leaves (``old_tree`` and ``new_tree``,
+    decided by hand in the tests above), and the exit codes in the docstring
+    of the tool (0 pass, 2 an unclassified leaf). The existing ``fitted``
+    leaves ``slope`` and ``floor``, present on both sides, stay ``equal``
+    (their rule is ``unchanged``). Exact.
     """
     fitted = {
         "analog_proxy": {"slope": 1.0, "floor": 2.0},
@@ -3344,7 +3480,7 @@ def test_wu0003_7a_leaves_are_new_and_the_tool_exits_zero(
     assert done.returncode == 0, done.stdout[-600:] + done.stderr[-600:]
 
 
-# --- WU-0004d: H3a events/censored per regime ---------------------------------
+# H3a counts of events and of censored runs, for each regime.
 H3A_COUNT_PATHS = [
     f"systems/{system}/H3a/{key}/[{i}]"
     for system in ("chua", "lorenz63", "rossler")
@@ -3355,13 +3491,12 @@ H3A_COUNT_PATHS = [
 
 @pytest.mark.parametrize("path", H3A_COUNT_PATHS)
 def test_wu0004d_h3a_count_leaves_match_exactly_one_new_rule(path: str) -> None:
-    """Each leaf of the two H3a count lists matches exactly one rule, of class
-    ``new`` (WU-0004d).
+    """Make sure that each leaf of the two H3a count lists has one ``new`` rule.
 
-    Reference: the table's own contract (a leaf with no rule or two rules is
-    exit 2 of the tool, "never classified silently") and the plan (the two lists
-    are additive results leaves of the H3a block, one entry per regime, so
-    ``.../[i]`` for any i). The paths are typed here from the plan, for the
+    Reference: the contract of the table (a leaf with no rule or two rules is
+    exit 2 of the tool, "never classified silently") and the plan (the two
+    lists are additive results leaves of the H3a block, one entry per regime,
+    so ``.../[i]`` for any i). The paths are typed here from the plan, for the
     three systems and for regime indices 0, 2 and 7 (K runs to 8 at Lorenz-63).
     Exact.
     """
@@ -3373,15 +3508,16 @@ def test_wu0004d_h3a_count_leaves_match_exactly_one_new_rule(path: str) -> None:
 def test_wu0004d_h3a_count_leaves_are_new_and_the_tool_exits_zero(
     tmp_path: Path,
 ) -> None:
-    """A tip tree with the two H3a count lists, against the v1-named old tree:
-    the leaves are ``new``, every other leaf keeps its status, and the tool
-    exits 0 (not 2).
+    """Make sure that the two H3a count lists are ``new`` and the exit is 0.
+
+    The tip tree has the two lists, and the old tree has v1 names. Every
+    other leaf keeps its status, and the tool exits 0 (not 2).
 
     Reference: the same trees without the lists (hand-decided in the tests
-    above) and the exit codes of the tool's docstring (0 pass, 2 an unclassified
-    leaf). A leaf of the existing ``n_per_regime`` list, present on both sides
-    of the tip and base trees, keeps the status it has without the new lists.
-    Exact.
+    above) and the exit codes of the tool's docstring (0 pass, 2 an
+    unclassified leaf). A leaf of the existing ``n_per_regime`` list, present
+    on both sides of the tip and base trees, keeps the status it has without
+    the new lists. Exact.
     """
     old, base = old_tree(), new_tree()
     base["systems"]["lorenz63"]["H3a"] = {
@@ -3410,7 +3546,7 @@ def test_wu0004d_h3a_count_leaves_are_new_and_the_tool_exits_zero(
     assert done.returncode == 0, done.stdout[-600:] + done.stderr[-600:]
 
 
-# --- WU-0008.2a ci_mc_se leaves at pilot size (fix round 3) -------------------
+# Monte Carlo standard errors of interval endpoints (ci_mc_se) at pilot size.
 CI_MC_SE_PATHS = [
     f"systems/{system}/{where}/ci_mc_se/[{i}]"
     for system in ("chua", "lorenz63", "rossler")
@@ -3420,12 +3556,12 @@ CI_MC_SE_PATHS = [
 
 
 def test_the_eighteen_ci_mc_se_leaves_have_exactly_one_new_rule() -> None:
-    """The top-level ``ci_mc_se`` leaves of H2a, H2b(i) and H3c each match
-    exactly one rule, of class ``new``.
+    """Make sure that each top-level ``ci_mc_se`` leaf has one ``new`` rule.
 
-    (WU-0008.2a: the pilot P0 showed 18 such leaves with no rule, exit 2.)
-    Reference: the 18 paths listed by hand from the P0 error message (3 systems
-    x {H2a, H2b/noise, H3c} x two endpoints). The ``part_ii`` and
+    The leaves are those of H2a, H2b(i) and H3c. The pilot run P0 had 18
+    such leaves with no rule (exit 2). Reference: the 18 paths listed by
+    hand from the P0 error message (3 systems x {H2a, H2b/noise, H3c} x two
+    endpoints). The ``part_ii`` and
     ``library_change`` ``ci_mc_se`` leaves keep their tail rules (checked on
     hand paths), and a path under another key stays unclassified. Exact.
     """
@@ -3448,8 +3584,10 @@ def test_the_eighteen_ci_mc_se_leaves_have_exactly_one_new_rule() -> None:
 
 
 def test_ci_mc_se_leaves_compare_without_an_unclassified_leaf() -> None:
-    """``compare_leaves`` on a new tree that carries the 18 leaves (and none in
-    the old tree) raises no ``Unclassified`` and gives status ``new`` for each.
+    """Make sure that the 18 ``ci_mc_se`` leaves compare as ``new``.
+
+    The new tree has the leaves and the old tree does not. ``compare_leaves``
+    raises no ``Unclassified``.
 
     Reference: a hand-built tree.
     """
@@ -3463,7 +3601,7 @@ def test_ci_mc_se_leaves_compare_without_an_unclassified_leaf() -> None:
         assert results[path].status == "new", path
 
 
-# --- WU-0004f: DEF-0001 residues ----------------------------------------------
+# Counters of silent handling of bad values (the last of these counters).
 WU_0004F_PATHS = (
     "systems/lorenz63/clip_sensitivity/n_caught_exceptions",
     "systems/rossler/clip_sensitivity/by_hypothesis/H1b/parts/PLP/n_floored",
@@ -3479,12 +3617,12 @@ WU_0004F_PATHS = (
 
 @pytest.mark.parametrize("path", WU_0004F_PATHS)
 def test_wu_0004f_leaves_match_exactly_one_new_rule(path: str) -> None:
-    """Each leaf that WU-0004f adds matches exactly one rule, of class ``new``
-    (never an exit 2 "no rule").
+    """Make sure that each added handling-counter leaf has one ``new`` rule.
 
-    Reference: the table's own contract (``Table.classify`` raises on no match
-    and on two matches, the tool's exit code 2). The paths are the new leaves of
-    the unit's plan, written out by hand. Exact.
+    The tool never exits 2 with "no rule" for them. Reference: the contract
+    of the table (``Table.classify`` raises on no match and on two matches,
+    exit code 2 of the tool). The paths are the new leaves of the plan,
+    written out by hand. Exact.
     """
     found = cp.TABLE.matches(p(path))
     assert len(found) == 1, [r.pattern for r in found]
@@ -3494,13 +3632,14 @@ def test_wu_0004f_leaves_match_exactly_one_new_rule(path: str) -> None:
 def test_look_at_lists_skipped_variants_next_to_failed_variants(
     tmp_path,
 ) -> None:
-    """The "things to look at" section has a "Skipped robustness variants" table
-    with the count.
+    """Make sure that "things to look at" lists the skipped variants.
+
+    The section has a "Skipped robustness variants" table with the count.
 
     Reference: the report lines written out by hand (the precedent is the
     ``nu_cap_clips`` row of
-    ``test_bulk_changed_rows_are_summarized_and_look_at_lists_counters``). Exact
-    lines.
+    ``test_bulk_changed_rows_are_summarized_and_look_at_lists_counters``).
+    Exact lines.
     """
     new = new_tree()
     new["handling"] = {"failed_variants": 0, "skipped_variants": 3}

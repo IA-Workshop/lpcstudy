@@ -2,8 +2,8 @@
 
 Reference: the blend ``w e_CP + (1 - w) e_PLP`` written out by hand on a
 three-element example, exact in floating point for the dyadic values used
-(tolerance zero). ``run_hybrid`` itself is checked against the pipeline path in
-``tests/integration/test_rq5_smoke.py`` (R5).
+(tolerance zero). ``tests/integration/test_rq5_smoke.py`` checks
+``run_hybrid`` itself against the pipeline path.
 """
 
 from __future__ import annotations

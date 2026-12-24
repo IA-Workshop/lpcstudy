@@ -1,14 +1,37 @@
-"""Variation-aware analyses for the T5f sweep (AM-39, AM-40).
+"""Compute the primary contrast of each RQ5 test under one variation.
 
-A variation run evaluates one held-out seed at one condition. It is selected by
-an ``overrides.json`` beside the output (``read_condition``); an empty file is
-the base condition. Each run writes its primary contrasts (``primary.json``)
-and their resampled values (``primary_stars.npz``), so that the persistence
-reading can pair a variation with the base of the same seed. Models of T5b and
-T5e are retrained on the training seeds at the variation's condition. The
-resamples use the same streams in every condition, which pairs them.
+The study design is docs/study/proposal_and_methods_v3.md (v3). The
+robustness sweep repeats four tests of RQ5 at changed settings. See test
+T5f in docs/agent/notes/rq5/plan-t5cf.md, section 5. A *variation run*
+gives the *primary contrast* of one test, for one held-out seed, at one
+condition. A primary contrast is an estimate with a two-sided interval and
+a null value. The analog forecaster *CP* (context parroting) copies the
+future of the nearest past delay vector. The physics-based forecaster
+*PLP* (latent-state propagation) estimates the hidden state, then
+integrates the known equations.
 
-Every record carries the development label and "provisional thresholds".
+* T5a: ``Q``, the mean squared error of the deployable CP-PLP hybrid over
+  that of next-generation reservoir computing (NGRC). The null is 1.
+* T5b: ``dF1``, the macro F1 (the mean F1 score over the response
+  categories) of the diagnosis model with the deployable profile of the
+  local predictability conditions (LPC) as inputs, minus that of the model
+  with the noisy delay vector (empirical) as inputs. The null is 0.
+* T5c: ``MAE(empirical) / MAE(LPC)`` of the shift predictors. The null is 1.
+* T5e: the error reduction of the LPC policy minus that of the empirical
+  policy. The null is 0.
+
+The file ``overrides.json`` beside the output sets the condition
+(``read_condition``). An empty file sets the base condition. Each run
+writes its primary contrasts to ``primary.json`` and their bootstrap
+resamples to ``primary_stars.npz``. The persistence reading
+(``persistence``) then pairs a variation with the base condition of the
+same seed. The resamples use the same random streams in every condition,
+so they are paired. T5b and T5e train their models again on the training
+seeds at the condition of the variation.
+
+An *origin* is a pair (test state, noise draw). A *guard* is a short text
+that withholds or qualifies an estimate. Every record has the development
+label and "provisional thresholds".
 """
 
 from __future__ import annotations
@@ -39,69 +62,98 @@ from lpcstudy.rq5.sweep import (
 )
 
 OVERRIDES_FILE = "overrides.json"
+"""Name of the file that sets the condition of a variation run."""
 PRIMARY_FILE = "primary.json"
+"""Name of the file of the primary contrasts of a run."""
 STARS_FILE = "primary_stars.npz"
+"""Name of the file of the bootstrap resamples of the primary contrasts."""
 SWEEP_DIR = "t5f"
+"""Name of the directory of the robustness sweep, under the store root."""
 CACHE_DIR = "cache"
+"""Name of the model cache directory, under the sweep directory."""
 STEPS_PER_LT = 30
+"""Number of steps in one Lyapunov time."""
 LEVEL = 0.95
+"""Confidence level of the two-sided intervals (dimensionless)."""
 RESAMPLES = 2000
+"""Number of bootstrap resamples."""
 STREAM = ("t5f",)
+"""Extra label of the random streams of the robustness sweep."""
 CHANGED_CELL = (0.02, 10_000)
-"""The unseen condition of the changed-conditions rows of T5b and T5e."""
+"""The unseen condition of the changed-condition rows of T5b and T5e.
+
+The values are the noise level (fraction of sigma_x) and the library size.
+"""
 NOISE_PAIRS: dict[float, tuple[CellSpec, CellSpec]] = {
     0.005: (CellSpec("", 0.005, 10_000), CellSpec("", 0.01, 10_000)),
     0.02: (CellSpec("", 0.02, 10_000), CellSpec("", 0.05, 10_000)),
 }
-"""T5c noise pair of a noise row (AM-43): the pair that starts at the row's
-noise. The 5 % row has no pair that starts there and is not run for T5c."""
+"""The T5c pair of conditions of each noise row, keyed by noise level.
+
+The pair starts at the noise level of the row. No pair starts at 5 %
+noise, so T5c does not run the 5 % row.
+"""
 LIB_AT_2PCT = (CellSpec("", 0.02, 10_000), CellSpec("", 0.02, 100_000))
-"""The library pair at 2 %, read by the 2 % noise row as ``|lib`` (T5cf matrix)."""
+"""The library pair at 2 % noise. The 2 % noise row reads it as ``|lib``."""
 LIBRARY_PAIRS: dict[int, tuple[CellSpec, CellSpec]] = {
     1_000: (CellSpec("", 0.01, 1_000), CellSpec("", 0.01, 3_162)),
     3_162: (CellSpec("", 0.01, 3_162), CellSpec("", 0.01, 10_000)),
     31_623: (CellSpec("", 0.01, 10_000), CellSpec("", 0.01, 31_623)),
     100_000: (CellSpec("", 0.01, 31_623), CellSpec("", 0.01, 100_000)),
 }
-"""T5c pair of a library row (AM-43): rows below the base read the pair that
-starts at the row's size, rows above it the pair that ends there."""
+"""The T5c pair of conditions of each library row, keyed by library size.
+
+A row below the base size reads the adjacent pair that starts at its size.
+A row above the base size reads the adjacent pair that ends at its size.
+"""
 TRANSFER_PAIRS: dict[str, tuple[CellSpec, CellSpec]] = {
     "C1": (CellSpec("", 0.02, 10_000), CellSpec("", 0.02, 100_000)),
     "C2": (CellSpec("", 0.02, 10_000), CellSpec("", 0.05, 10_000)),
 }
-"""Changed conditions of T5c: C1 the library pair at 2 %, C2 the 2 to 5 % pair.
+"""The changed conditions of T5c (keys ``C1`` and ``C2``).
 
-C1 is read by a model trained on the 1 % library pair, C2 by one trained on the
-1 to 2 % noise pair."""
+C1 is the library pair at 2 % noise. A model trained on the library pair at
+1 % noise predicts it. C2 is the noise pair from 2 % to 5 %. A model trained
+on the noise pair from 1 % to 2 % predicts it.
+"""
 TRANSFER_SOURCE = {"C1": "lib", "C2": "noise"}
+"""The base modification that trains the model of each changed condition."""
 CORE: tuple[str, ...] = ("lorenz63", "rossler", "chua")
+"""The three core systems."""
 D10 = "D10"
-"""Variant name of the D = 10 rossler_hyper cells (preset ``rq5hd``)."""
+"""Variant name of the rossler_hyper cells with embedding dimension 10.
+
+The driver runs these cells at the preset ``rq5hd``.
+"""
 
 
 @dataclass(frozen=True)
 class Condition:
-    """The condition of one variation run (the base by default).
+    """Hold the condition of one variation run. The defaults are the base.
 
     Attributes
     ----------
     noise : float
-        Noise level, a fraction of the observable's standard deviation.
+        Noise level, as a fraction of sigma_x (dimensionless).
     size : int
-        Library size.
+        Library size (points).
     horizon : int
-        Horizon in steps of T5a and T5c.
+        Horizon at which T5a and T5c read their contrasts (steps).
     fraction : float
-        Share of the labeled training states, the earliest in time order.
+        Fraction of the labeled training states to use, the earliest in
+        time order (dimensionless).
     recalibration : int or None
-        Recalibration states of the changed condition, ``None`` if unchanged.
+        Number of recalibration states, or None if the condition does not
+        change. These are the earliest test states of the evaluated seed at
+        the changed condition. They join the training data.
     cross : str
-        ``"none"``, ``"loso"`` or ``"to_hyper"``.
+        Cross-system mode: ``"none"``, ``"loso"`` (leave one system out) or
+        ``"to_hyper"`` (train on the core systems, test on rossler_hyper).
     systems : tuple[str, ...]
-        Systems of the row, empty for the test's own.
+        Systems of the row. Empty means the systems of the test.
     variant : str
-        Cell variant of the system's cells: ``"D10"`` for the D = 10
-        sensitivity row of rossler_hyper (AM-43), else empty.
+        Cell variant: ``"D10"`` for the rossler_hyper row with embedding
+        dimension 10, else empty.
     """
 
     noise: float = BASE_NOISE
@@ -115,17 +167,26 @@ class Condition:
 
     @property
     def theta(self) -> float:
-        """Return the failure tolerance of T5b at this noise (AM-13)."""
+        """Return the failure tolerance theta of T5b at this noise level.
+
+        The tolerance is 0.3 at 5 % noise and above, else 0.2. See
+        ``t5a.theta_primary``.
+        """
         return t5a.theta_primary(self.noise)
 
 
 def read_condition(directory: Path) -> Condition | None:
-    """Return the condition of ``overrides.json`` or ``None`` without a file.
+    """Return the condition in ``overrides.json``, or None with no such file.
+
+    The keys are ``noise``, ``library_size``, ``horizons_lt`` (in Lyapunov
+    times, rounded to steps), ``train_fraction``, ``recalibration``,
+    ``cross_system`` and ``systems``. A ``systems`` value with the suffix
+    ``_D10`` selects the variant D10. An absent key keeps the base value.
 
     Raises
     ------
     ValueError
-        For an unknown key.
+        If the file has an unknown key.
     """
     path = directory / OVERRIDES_FILE
     if not path.exists():
@@ -157,6 +218,9 @@ def read_condition(directory: Path) -> Condition | None:
 def store_root(directory: Path) -> Path:
     """Return the store root of a variation directory ``<root>/t5f/...``.
 
+    The root is the parent of the nearest directory named ``t5f``. The
+    search starts at ``directory`` itself.
+
     Raises
     ------
     ValueError
@@ -171,7 +235,13 @@ def store_root(directory: Path) -> Path:
 def contrast(
     star: np.ndarray, estimate: float, null: float, guard: str = ""
 ) -> Primary:
-    """Return a ``Primary`` with the two-sided percentile interval of ``star``."""
+    """Return a ``Primary`` with the two-sided percentile interval of ``star``.
+
+    ``star`` holds the bootstrap resamples of the contrast. The interval
+    applies the failure rule of ``statistics.percentile_interval``. If a
+    resample fails and ``guard`` is empty, the guard is
+    "<count> non-finite resamples".
+    """
     lower, upper, failed = percentile_interval(star, LEVEL)
     if failed and not guard:
         guard = f"{failed} non-finite resamples"
@@ -179,7 +249,7 @@ def contrast(
 
 
 def withheld(null: float, guard: str) -> Primary:
-    """Return a ``Primary`` that carries no estimate, only the guard."""
+    """Return a ``Primary`` with NaN values, the null and the guard only."""
     return Primary(float("nan"), float("nan"), float("nan"), null, guard)
 
 
@@ -191,7 +261,32 @@ def write_summary(
     stars: Mapping[str, np.ndarray],
     extra: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    """Write ``primary.json`` and ``primary_stars.npz`` and return the summary."""
+    """Write ``primary.json`` and ``primary_stars.npz``, and return the summary.
+
+    Parameters
+    ----------
+    directory : Path
+        Output directory. The function makes it if it does not exist.
+    test, seed_id : str
+        Name of the test (``"t5a"``) and development seed ID.
+    primaries, stars : Mapping
+        Primary contrast and bootstrap resamples of each key. In the file
+        ``primary_stars.npz``, each "/" of a key changes to "~".
+    extra : Mapping or None
+        Other summary keys.
+
+    Returns
+    -------
+    dict
+        Keys ``test``, ``label``, ``primaries``, ``primary`` (the
+        ``average`` entry if there is one, else the first), the ``extra``
+        keys and ``cache`` (a copy of ``CACHE_STATS``).
+
+    Raises
+    ------
+    FileExistsError
+        If ``primary.json`` exists. A run never writes over an earlier one.
+    """
     first = "average" if "average" in primaries else next(iter(primaries))
     summary = {
         "test": test,
@@ -212,16 +307,27 @@ def write_summary(
 
 
 def read_stars(directory: Path) -> dict[str, np.ndarray]:
-    """Read the resampled primary values of a variation run."""
+    """Return the bootstrap resamples of the primary contrasts of a run.
+
+    Each "~" of a file key changes back to "/".
+    """
     with np.load(directory / STARS_FILE) as data:
         return {k.replace("~", "/"): data[k] for k in data.files}
 
 
 CACHE_STATS = {"hits": 0, "built": 0}
-"""Counts of cached models reused and built in this process (AM-43)."""
+"""Counts of the cached models that this process read (``hits``) and built.
+
+Every summary records them.
+"""
 
 
 def _cached(root: Path, name: str, build: Callable[[], object]) -> object:
+    """Return a cached value, or build it with ``build`` and write it.
+
+    The cache file is ``<root>/t5f/cache/<name>.joblib``. The function adds
+    one to the ``hits`` or the ``built`` count of ``CACHE_STATS``.
+    """
     path = root / SWEEP_DIR / CACHE_DIR / f"{name}.joblib"
     if path.exists():
         CACHE_STATS["hits"] += 1
@@ -241,20 +347,25 @@ def t5a_variation(
     condition: Condition,
     n_resamples: int = RESAMPLES,
 ) -> dict[str, object]:
-    """Return T5a's Q at one condition of one seed, per system.
+    """Return the T5a summary of one seed at one condition, for each system.
 
-    Reads the cell's ``deployable.npz`` and ``ngrc_errors.npz`` only. The
-    contrast is Q at ``condition.horizon`` on the first ``PRIMARY_ORIGINS``
-    states, with the two-sided 95 % percentile interval and null 1.
+    The contrast is ``Q`` at ``condition.horizon``, on the first
+    ``t5a.PRIMARY_ORIGINS`` states. It has a two-sided 95 % percentile
+    interval and the null 1. The function reads only the files
+    ``deployable.npz`` and ``ngrc_errors.npz`` of each cell. A cell with no
+    NGRC errors gets the guard "NGRC errors not fitted for this cell" and
+    ``missing`` in its record. The summary counts it and does not drop it.
 
-    A system whose cell has no NGRC errors carries the guard "NGRC errors not
-    fitted for this cell" and ``missing`` in its record (counted, never
-    dropped).
+    Returns
+    -------
+    dict
+        The summary of ``write_summary``, with the records of the systems
+        under the key ``systems``.
 
     Raises
     ------
     ValueError
-        For a horizon beyond the stored steps.
+        If the horizon is outside the stored steps.
     """
     rng_seed = spec.check(seed_id, stage)
     root = store_root(out_dir)
@@ -286,11 +397,19 @@ def t5a_variation(
 
 
 def _earliest(table: t5b_train.OriginTable, states: int) -> t5b_train.OriginTable:
+    """Return a copy of ``table`` in which only the first ``states`` count.
+
+    The origins of the later states get the code ``NOT_PRIMARY``.
+    """
     keep = np.arange(table.codes.shape[0])[:, None] < states
     return replace(table, codes=np.where(keep, table.codes, NOT_PRIMARY))
 
 
 def _after(table: t5b_train.OriginTable, states: int) -> t5b_train.OriginTable:
+    """Return a copy of ``table`` in which the first ``states`` do not count.
+
+    The origins of those states get the code ``NOT_PRIMARY``.
+    """
     keep = np.arange(table.codes.shape[0])[:, None] >= states
     return replace(table, codes=np.where(keep, table.codes, NOT_PRIMARY))
 
@@ -299,6 +418,12 @@ def _tables(
     root: Path, seeds: Sequence[str], system: str, noise: float, size: int,
     theta: float, fraction: float, prefix: str = "",
 ) -> dict[str, t5b_train.OriginTable]:
+    """Return the T5b origin table of one cell for each training seed.
+
+    Each table keeps only the earliest ``fraction`` of its states. The key
+    is ``prefix`` followed by the seed ID. The tolerance ``theta`` sets the
+    failed origins.
+    """
     label = CellSpec(system, noise, size).label
     out = {}
     for seed in seeds:
@@ -315,6 +440,19 @@ def _score_t5b(
     fits: Sequence, categories: Sequence[str], table: t5b_train.OriginTable,
     seed_id: str, system: str, rng_seed: int, n_resamples: int,
 ) -> tuple[Primary, np.ndarray | None]:
+    """Return the T5b contrast of two fitted models on one table.
+
+    ``fits`` holds the LPC fit, then the empirical fit. The rows are the
+    counted origins with a category in ``categories``. The result is
+    withheld if there is no such row, or if the input width differs from
+    that of a fit. The guard is "empty class resamples" if the share of
+    resamples with an empty class is above ``EMPTY_CLASS_FLAG``.
+
+    Returns
+    -------
+    tuple
+        The contrast, and its bootstrap resamples or None.
+    """
     rows = table.primary & np.isin(
         table.codes, np.searchsorted(np.asarray(CATEGORIES), list(categories))
     )
@@ -343,6 +481,26 @@ def _t5b_system(
     train_seeds: Sequence[str], recalibration: int, learner: ctb.Learner,
     n_resamples: int,
 ) -> tuple[Primary, np.ndarray | None]:
+    """Return the T5b contrast of one system at one condition.
+
+    The training pool depends on the condition:
+
+    * cross-system: the other core systems at the base condition
+    * changed condition: the system at the base condition, evaluated at
+      ``CHANGED_CELL``
+    * else: the system at the condition.
+
+    If ``recalibration`` is above 0, the earliest ``recalibration`` states
+    of the evaluated seed join the pool. If ``condition.recalibration`` is
+    set, the R run and the R = 0 run both evaluate only the later states.
+    The fitted models go into the cache. The result is withheld if the
+    input widths differ or if the classes are too few.
+
+    Returns
+    -------
+    tuple
+        The contrast, and its bootstrap resamples or None.
+    """
     if condition.cross != "none":
         sources = [s for s in CORE if s != system]
         train = {}
@@ -373,13 +531,14 @@ def _t5b_system(
     if recalibration:
         train["recalibration"] = _earliest(evaluated, recalibration)
     if condition.recalibration:
-        # The R = 0 run evaluates the same states as the R run (AM-43).
+        # The R = 0 run evaluates the same states as the R run.
         evaluated = _after(evaluated, condition.recalibration)
     tag = f"t5b-{name}-th{theta:g}-f{condition.fraction:g}"
     if recalibration:
         tag += f"-r{recalibration}-{seed_id}"
 
     def build() -> dict:
+        """Return the keys estimable, fits and categories of the pool fit."""
         result = t5b_train.train_system(train, learner)
         return {k: result.get(k) for k in ("estimable", "fits", "categories")}
 
@@ -395,6 +554,12 @@ def _t5b_system(
 def _average(
     parts: Mapping[str, tuple[Primary, np.ndarray | None]], null: float
 ) -> tuple[Primary, np.ndarray | None]:
+    """Return the mean contrast over the systems with an estimate.
+
+    Only systems with no guard and with resamples count. The resamples of
+    those systems are averaged element by element. With no such system,
+    the result is withheld with the guard "no estimable system".
+    """
     ok = {k: v for k, v in parts.items() if not v[0].guard and v[1] is not None}
     if not ok:
         return withheld(null, "no estimable system"), None
@@ -408,6 +573,12 @@ def _collect(
     parts: Mapping[str, tuple[Primary, np.ndarray | None]], suffix: str = "",
     null: float = 0.0, sets: dict[str, list[str]] | None = None,
 ) -> None:
+    """Add the contrast of each system and of their average, in place.
+
+    The keys are the system names and ``average``, each followed by
+    ``suffix``. If ``sets`` is given, it gets the sorted systems of the
+    average under the key ``average`` plus ``suffix``.
+    """
     if sets is not None:
         sets["average" + suffix] = sorted(
             k for k, v in parts.items() if not v[0].guard and v[1] is not None
@@ -431,14 +602,24 @@ def t5b_variation(
     train_seeds: Sequence[str] = t5b_train.TRAIN_SEEDS,
     n_resamples: int = RESAMPLES,
 ) -> dict[str, object]:
-    """Return T5b's macro-F1 difference (LPC minus empirical) at one condition.
+    """Return the T5b summary of one seed at one condition: ``dF1``.
 
-    The models are retrained on ``train_seeds`` at the condition (labeled
-    fraction, cross-system pool and recalibration states included) and read
-    on the held-out seed. Per system and as the average over the systems that
-    are estimable. A library without a CP enhancement, or a model that cannot
-    read another system's history, carries a guard instead of an estimate. At
-    5 % noise the 1 % base re-read at theta 0.3 is stored as a comparator.
+    The models train again on ``train_seeds`` at the condition, with its
+    labeled fraction, cross-system pool and recalibration states. They are
+    then read on the held-out seed. There is one contrast for each system
+    and one for the average over the estimable systems. With recalibration,
+    the R = 0 run has keys with the suffix ``|R0``. A guard replaces the
+    estimate in two cases: a library size with no CP enhancement (a larger
+    CP library, ``sweep.ENHANCED_SIZE``), and a model that cannot read the
+    history of another system. At 5 % noise and above, with no
+    recalibration, the 1 % base condition read at theta 0.3 is a comparator
+    (key suffix ``|theta0.3-base``, summary key ``comparator``). The summary
+    key ``average_systems`` gives the systems of each average.
+
+    Raises
+    ------
+    guard.RQ5Refusal
+        If a seed is not available to RQ5 code (``guard.resolve_seed``).
     """
     rng_seed = spec.check(seed_id, stage)
     root = store_root(out_dir)
@@ -487,6 +668,10 @@ def t5b_variation(
 def _slice_origins(
     origins: policy.SeedOrigins, start: int, stop: int
 ) -> policy.SeedOrigins:
+    """Return the origins of the states ``start`` to ``stop - 1``.
+
+    The rows are in state order, with ``origins.draws`` rows for each state.
+    """
     rows = slice(start * origins.draws, stop * origins.draws)
     return replace(
         origins,
@@ -498,6 +683,7 @@ def _slice_origins(
 
 
 def _count(origins: policy.SeedOrigins) -> int:
+    """Return the number of states of ``origins``."""
     return len(origins.base) // origins.draws
 
 
@@ -506,11 +692,24 @@ def _t5e_system(
     train_seeds: Sequence[str], recalibration: int, learner: ctb.Learner,
     n_resamples: int,
 ) -> tuple[Primary, np.ndarray | None]:
+    """Return the T5e contrast of one system at one condition.
+
+    The policy models train on the system at the base condition if the
+    condition changes, and evaluate at ``CHANGED_CELL``. Else they train
+    and evaluate at the condition. The recalibration states work as in
+    ``_t5b_system``. The fitted models go into the cache.
+
+    Returns
+    -------
+    tuple
+        The contrast at the primary budget, and its bootstrap resamples.
+    """
     changed = condition.recalibration is not None
     noise, size = CHANGED_CELL if changed else (condition.noise, condition.size)
     base = (BASE_NOISE, BASE_SIZE) if changed else (noise, size)
 
     def load(seed: str, cell: tuple[float, int]) -> policy.SeedOrigins:
+        """Return the stored origins of one seed at one cell."""
         directory = store.cell_directory(
             root, seed, system, CellSpec(system, *cell).label
         )
@@ -528,8 +727,9 @@ def _t5e_system(
         train.append(_slice_origins(evaluated, 0, recalibration))
         names.append("recalibration")
     if skip:
-        # Both the R and the R = 0 run evaluate the same states, after the
-        # recalibration states, and resample over all of them (AM-43).
+        # The R run and the R = 0 run evaluate the same states, after the
+        # recalibration states. The resampler draws over all states, so the
+        # resamples align with those of the base condition.
         evaluated = _slice_origins(evaluated, skip, _count(evaluated))
     tag = f"t5e-{system}-{base[0]:g}-{base[1]}-f{condition.fraction:g}"
     if recalibration:
@@ -565,11 +765,19 @@ def t5e_variation(
     train_seeds: Sequence[str] = policy.TRAIN_SEEDS,
     n_resamples: int = RESAMPLES,
 ) -> dict[str, object]:
-    """Return T5e's reduction difference (LPC minus empirical policy) at one condition.
+    """Return the T5e summary of one seed at one condition.
 
-    The reduction models are retrained on ``train_seeds`` at the condition and
-    applied to the held-out seed at the primary budget. Per system and as the
-    average over systems.
+    The contrast is the error reduction of the LPC policy minus that of the
+    empirical policy, at the primary budget ``policy.PRIMARY``. The policy
+    models train again on ``train_seeds`` at the condition. They are then
+    applied to the held-out seed. There is one contrast for each system and
+    one for the average over the systems. A library size with no CP
+    enhancement gets the guard "no CP enhancement (n/a)".
+
+    Raises
+    ------
+    guard.RQ5Refusal
+        If a seed is not available to RQ5 code (``guard.resolve_seed``).
     """
     rng_seed = spec.check(seed_id, stage)
     root = store_root(out_dir)
@@ -604,6 +812,16 @@ def _pair_rows(
     root: Path, seed_id: str, system: str,
     pair: tuple[CellSpec, CellSpec], step: int, fraction: float,
 ) -> shift.ShiftData:
+    """Return the T5c shift data of one pair of conditions at one horizon.
+
+    ``step`` is the horizon (steps). ``fraction`` is the fraction of the
+    training states to use.
+
+    Raises
+    ------
+    ValueError
+        If ``step`` is not one of the stored oracle horizons.
+    """
     base_dep, base_ora = shift.load_condition(root, seed_id, system, pair[0])
     _, mod_ora = shift.load_condition(root, seed_id, system, pair[1])
     horizons = [int(h) for h in base_ora["oracle_horizons"]]
@@ -622,6 +840,15 @@ def _t5c_row(
     sources: Sequence[tuple[str, tuple[CellSpec, CellSpec]]] = (),
     recalibration: int = 0,
 ) -> tuple[Primary, np.ndarray | None]:
+    """Return the T5c contrast of one pair, and its bootstrap resamples.
+
+    With ``sources``, the model trains on the pairs of the source systems,
+    then on the earliest ``recalibration`` training states of the target
+    (``shift.transfer_data``). It is withheld if the empirical input widths
+    differ. The guard is "label noise (B1)" if the label-noise guard
+    (output keys "b1_*") fires, and "thin meaningful states" if there are
+    too few meaningful states.
+    """
     data = _pair_rows(root, seed_id, system, pair, condition.horizon, condition.fraction)
     if sources:
         parts = [
@@ -651,7 +878,24 @@ def _t5c_row(
 def _t5c_plan(
     condition: Condition, system: str
 ) -> dict[str, tuple[tuple[CellSpec, CellSpec], list]]:
-    """Return key -> (target pair, source pairs) for one system."""
+    """Return the T5c keys of one system, each with its target and sources.
+
+    Each value is (target pair, list of (source system, source pair)). The
+    keys depend on the row:
+
+    * cross-system: ``|lib`` and ``|noise``, with the other core systems as
+      sources
+    * changed condition: ``|C1`` and ``|C2``, with the base modification of
+      the same system as source
+    * noise row: ``|noise`` from ``NOISE_PAIRS``, and ``|lib`` at 2 %
+    * library row: ``|lib`` from ``LIBRARY_PAIRS``
+    * base: ``|lib`` and ``|noise`` of ``shift.MODIFICATIONS``.
+
+    Raises
+    ------
+    ValueError
+        If a noise row has no pair in ``NOISE_PAIRS``.
+    """
     lib, noise = shift.MODIFICATIONS["lib"], shift.MODIFICATIONS["noise"]
     if condition.cross != "none":
         others = [s for s in CORE if s != system]
@@ -689,13 +933,19 @@ def t5c_variation(
     condition: Condition,
     n_resamples: int = RESAMPLES,
 ) -> dict[str, object]:
-    """Return T5c's R = MAE(empirical) / MAE(LPC) at one condition, per pair.
+    """Return the T5c summary of one seed at one condition, for each pair.
 
-    Keys are ``<system>|lib`` and ``<system>|noise`` for the base pairs, or the
-    pair a noise or library row names (``NOISE_PAIRS``, ``LIBRARY_PAIRS``),
-    ``<system>|C1`` and ``|C2`` (with ``|R0``) for changed conditions, and the
-    base pairs with a pooled source for cross-system rows. A guard is set
-    when the label-noise guard B1 fires or the meaningful states are thin.
+    The contrast is ``R = MAE(empirical) / MAE(LPC)``. The keys are:
+
+    * ``<system>|lib`` and ``<system>|noise`` for the base pairs
+    * the pair that a noise or a library row names (``NOISE_PAIRS``,
+      ``LIBRARY_PAIRS``)
+    * ``<system>|C1`` and ``<system>|C2``, each also with ``|R0``, for the
+      changed conditions
+    * the base pairs with a pooled source, for the cross-system rows.
+
+    A guard is set if the label-noise guard fires or if there are too few
+    meaningful states.
     """
     rng_seed = spec.check(seed_id, stage)
     root = store_root(out_dir)

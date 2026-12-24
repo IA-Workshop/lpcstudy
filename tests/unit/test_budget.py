@@ -1,19 +1,24 @@
-"""Tests of interval labels, figure captions and the QoI tables.
+"""Test the interval labels, figure captions and QoI tables of budget.py.
 
-``lpcstudy/budget.py`` writes the fixed texts that tell a reader how far each
-reported number can be trusted: the label of every confidence interval, the
-caption of every figure, the table that declares each quantity of interest
-(QoI), and the uncertainty budget (one table per primary QoI, nine rows of error
-sources). These tests build small fake results and check those texts.
+``lpcstudy/budget.py`` writes the fixed texts that tell a reader how far to
+trust each reported number: the label of each confidence interval, the
+caption of each figure, the table that declares each quantity of interest
+(QoI), and the *uncertainty budget*. The budget has one table for each
+primary QoI, with nine rows of error sources. The tests build small fake
+results and check these texts.
 
-The references are strings written out by hand from v3 section 7 (levels, block
-length, number of resamples, multiplicity), from the plan's acceptance criteria
-(L1 to L3, Q1, B1 to B7 and R-items), from documents parsed as independent
-sources (the WU-0006 coverage logs and the decisions file), and from
-matplotlib's own text extents. None is produced by the code under test. All
-checks are exact (strings, counts, an inequality of two bounding boxes) except
-the formula checks, which state their tolerance, so there is usually no
-tolerance to justify.
+The references do not come from the code under test. They are strings
+typed by hand from docs/study/proposal_and_methods_v3.md (v3), section 7
+(levels, block length, number of resamples, multiplicity), and documents
+parsed as independent sources. These are the coverage logs of the
+simulation study and the decisions file. Matplotlib text extents are the
+reference for the caption layout. The simulation cases C1 to C8 (and C4h)
+are those of docs/agent/records/work/WU-0006-simstudies.md. The budget
+design items M1 to M9 are in DEC-0024 (budget design) in
+docs/agent/records/decisions.md, with their derivations in
+docs/agent/records/work/WU-0008-report-budget.md. Each check is exact
+(strings, counts, an inequality of two bounding boxes), except the formula
+checks, which state their tolerance.
 """
 
 from __future__ import annotations
@@ -64,16 +69,14 @@ def markdown(tmp_path: Path, mutate=None) -> list[str]:  # noqa: ANN001
 
 
 def test_constants_equal_their_sources() -> None:
-    """The level and V4 constants equal their sources.
+    """Make sure that the level and V4 constants equal their sources.
 
-    The level literal equals ``analysis.PRIMARY_LEVEL``, and V4's 200 is the
-    literal in the source.
-
-    Reference: v3 section 7 (level 1 - 0.05/3, the Bonferroni split of 0.05 over
-    three primary hypotheses, written out here as 0.05/3) and the text of
-    ``experiments.py`` (``(200, m_draws)`` in the V4 bootstrap). The budget
-    module keeps copies of these numbers so that it does not import
-    ``analysis``; this test keeps the copies honest.
+    The level literal equals ``analysis.PRIMARY_LEVEL``. The 200 of gate
+    check V4 is the literal in the source. Reference: v3, section 7 (level
+    1 - 0.05/3, the Bonferroni split of 0.05 over three primary hypotheses)
+    and the text of ``experiments.py`` (``(200, m_draws)`` in the V4
+    bootstrap). The budget module keeps copies of these numbers, so that it
+    does not import ``analysis``. This test keeps the copies correct.
     """
     from lpcstudy import analysis
 
@@ -87,11 +90,10 @@ def test_constants_equal_their_sources() -> None:
 
 
 def test_level_text_is_exact() -> None:
-    """``level_text`` prints 1 - 0.05/3 as 98.33%, other levels as percent.
+    """Make sure that ``level_text`` prints 1 - 0.05/3 as 98.33%.
 
-    The value is 100 * 0.98333... rounded to 2 decimals.
-
-    The value is 100 * 0.98333... rounded to 2 decimals.
+    Other levels print as a percent. The value is 100 * 0.98333..., rounded
+    to 2 decimals.
     """
     assert budget.level_text(1.0 - 0.05 / 3.0) == "1 − 0.05/3 (98.33%)"
     assert budget.level_text(0.95) == "95%"
@@ -99,16 +101,15 @@ def test_level_text_is_exact() -> None:
 
 
 def test_every_label_has_the_four_elements_and_reads_its_config() -> None:
-    """Each label has the four elements and reads its config (L1).
+    """Make sure that each label has the four elements and reads its config.
 
     The elements are procedure, level, dependence and multiplicity.
-
-    Reference: the plan's wording (v3 section 7). The configuration is changed
-    to block length 7 and B = 123 resamples. Those numbers must appear in the
-    labels of the bootstrap rows, and the preset values 5 and 2000 must not (the
-    label reads ``config``, not literals). Primary rows say 98.33% and
-    Bonferroni; the others say 95%; H3a and the gain bound have their own
-    wording.
+    Reference: the wording of v3, section 7. The test changes the
+    configuration to block length 7 and B = 123 resamples. These numbers
+    must be in the labels of the bootstrap rows, and the preset values 5 and
+    2000 must not be. Thus the label reads ``config``, not literals. Primary
+    rows say 98.33% and Bonferroni, and the others say 95%. H3a and the gain
+    bound have their own wording.
     """
     config = dataclasses.replace(
         SMOKE, bootstrap_block=7, bootstrap_resamples=123
@@ -125,8 +126,9 @@ def test_every_label_has_the_four_elements_and_reads_its_config() -> None:
         assert "blocks of 5" not in label and "2000" not in label, row.key
         if row.role == "primary":
             assert "98.33%" in label and "Bonferroni" in label, row.key
-            # DEC-0024: every primary's label says the iterative
-            # error is unverified
+            # The label of each primary says that the iterative error is
+            # unverified. See DEC-0024 (budget design) in
+            # docs/agent/records/decisions.md.
             assert label.endswith(
                 "iterative error: the fixed 15-iteration Levenberg–Marquardt "
                 "error of the PLP estimator is not estimated and is unverified "
@@ -140,9 +142,10 @@ def test_every_label_has_the_four_elements_and_reads_its_config() -> None:
         rows["H3b"], 0.95, config
     )
     h2a = budget.interval_label(rows["H2a"], 0.9833333333333333, config)
-    # DEC-0008 A4(b): the bootstrap resamples all test states and
-    # re-evaluates the eligibility of part (i) and the domain of part (ii)
-    # inside each resample; no eligible-only resampling
+    # The bootstrap resamples all test states. It evaluates the eligibility
+    # of part (i) and the domain of part (ii) again in each resample. It
+    # does not resample only the eligible states. See DEC-0008 A4
+    # (definitions) in docs/agent/records/decisions.md.
     assert (
         "all of them, not only the eligible ones" in h2a
         and "re-evaluated inside each" in h2a
@@ -152,8 +155,8 @@ def test_every_label_has_the_four_elements_and_reads_its_config() -> None:
         and "small-error) test states" not in h2a
     )
     h3b = budget.interval_label(rows["H3b"], 0.95, config)
-    # DEC-0008 A4 and the analysis docstring of h3b: coverage of these
-    # intervals is not measured
+    # The coverage of these intervals is not measured (DEC-0008 A4
+    # (definitions), and the docstring of h3b in analysis.py).
     assert "coverage not measured" in h3b and "not guaranteed to cover" in h3b
     assert all(
         "coverage not measured" not in budget.interval_label(r, 0.95, config)
@@ -167,14 +170,13 @@ def test_every_label_has_the_four_elements_and_reads_its_config() -> None:
 def test_markdown_labels_every_interval_table_before_the_next_heading(
     tmp_path: Path,
 ) -> None:
-    """Every interval table gets a four-element label line (L1).
+    """Make sure that each interval table has a four-element label line.
 
-    A table with a numeric ``[x, y]`` must be followed by the label line.
-
-    Reference: the plan (L1). The tables are found in the generated RESULTS.md
-    by their text, after the provenance header. The verdict table gets one label
-    line per row, and the validation table gets the V4 line. No table is
-    excluded by name.
+    A table with a numeric ``[x, y]`` must have the label line after it. The
+    test finds the tables in the generated RESULTS.md by their text, after
+    the provenance header. The verdict table gets one label line for each
+    row, and the validation table gets the V4 line. No table is excluded by
+    name.
     """
     lines = markdown(tmp_path)
     first = next(i for i, ln in enumerate(lines) if ln.startswith("## "))
@@ -199,8 +201,8 @@ def test_markdown_labels_every_interval_table_before_the_next_heading(
         found = [ln for ln in lines[end:nxt] if all(tag in ln for tag in TAGS)]
         assert found, lines[start]
         labeled += 1
-    # the verdict table, the declaration table (its criteria name bands
-    # such as [0.8, 1.2]) and the validation table
+    # The verdict table, the declaration table (its criteria name bands
+    # such as [0.8, 1.2]) and the validation table.
     assert labeled == 3
     verdict_lines = [
         ln for ln in lines if ln.startswith("- ") and "— procedure:" in ln
@@ -222,7 +224,7 @@ def test_markdown_labels_every_interval_table_before_the_next_heading(
 
 
 def test_a_row_without_a_result_has_no_label_line(tmp_path: Path) -> None:
-    """A table row with no result is listed but has no label line."""
+    """Make sure that a table row with no result has no label line."""
     results, config = fake_results("DEV-0")
     results["systems"] = {"lorenz63": fake_system(config, skip=("H2d",))}
     results["verdicts"] = verdicts(results, config)
@@ -238,17 +240,18 @@ def test_a_row_without_a_result_has_no_label_line(tmp_path: Path) -> None:
 def test_label_level_equals_the_stored_level_and_a_mismatch_raises(
     tmp_path: Path,
 ) -> None:
-    """The label's level is the stored one; a mismatch raises (L2).
+    """Make sure that the label shows the stored level, and a mismatch raises.
 
-    A stored level that is off the role's level is a defect.
-
-    Reference: hand values. H3c and H2b(ii) are primary: a stored 1 - 0.05/3
-    gives "98.33%". H1a is secondary: a stored 0.95 gives "95%". A primary row
-    that stores 0.95, or a secondary row that stores the primary level, is a
-    defect, and ``ValueError`` names the key (nothing is relabeled).
+    A stored level that differs from the level of the role is a defect.
+    Reference: hand values. H3c and H2b(ii) are primary: a stored
+    1 - 0.05/3 gives "98.33%". H1a is secondary: a stored 0.95 gives "95%".
+    A primary row that stores 0.95, or a secondary row that stores the
+    primary level, is a defect. Then ``ValueError`` names the key, and no
+    label changes.
     """
 
     def store(system: dict) -> None:
+        """Store the role levels in the system results."""
         system["H3b"]["D"]["level"] = 0.95
         system["H2e"]["by_noise"]["0.01"]["level"] = 0.95
         system["H2e"]["by_noise"]["0.02"]["level"] = 0.95
@@ -290,7 +293,7 @@ def test_label_level_equals_the_stored_level_and_a_mismatch_raises(
 
 
 def test_results_without_stored_levels_use_the_role_level() -> None:
-    """Old results without stored levels get the role's level (no exception)."""
+    """Make sure that old results with no stored level get the role level."""
     results, config = fake_results("DEV-0")
     system = fake_system(config)
     results["systems"] = {"lorenz63": system}
@@ -313,6 +316,7 @@ def saved_texts(
     def stub(
         self: matplotlib.figure.Figure, fname, **kwargs
     ) -> None:  # noqa: ANN001
+        """Keep the figure under its file name and do not write it."""
         saved[Path(fname).name] = self
 
     monkeypatch.setattr(matplotlib.figure.Figure, "savefig", stub)
@@ -323,13 +327,13 @@ def saved_texts(
 def test_every_figure_file_has_one_caption_in_the_markdown_and_the_png(
     tmp_path: Path, saved_texts: dict
 ) -> None:
-    """Each figure file has one caption, in RESULTS.md and in the PNG (L3).
+    """Make sure that each figure has one caption, in RESULTS.md and the PNG.
 
-    Reference: the file list of ``make_figures`` (the four names, written out
-    here) and the plan. The PNG text, with line breaks undone, is the caption.
-    The ``## Figures`` section has the same caption for the same file. No
-    current figure draws an interval, so each caption says "no interval" or "not
-    a confidence interval".
+    Reference: the file list of ``make_figures``, with the four names typed
+    here. The PNG text, with the line breaks removed, is the caption. The
+    ``## Figures`` section has the same caption for the same file. No
+    current figure draws an interval, so each caption says "no interval" or
+    "not a confidence interval".
     """
     try:
         results, config = fake_results("DEV-0")
@@ -367,11 +371,11 @@ def test_every_figure_file_has_one_caption_in_the_markdown_and_the_png(
 def test_caption_does_not_overlap_the_axes(
     tmp_path: Path, saved_texts: dict
 ) -> None:
-    """The caption lies below every axis, and the figure grew to hold it.
+    """Make sure that the caption is below each axis in a larger figure.
 
-    Reference: matplotlib's own extents (``Text.get_window_extent`` and
-    ``Axes.get_tightbbox``) on the figure saved by the knob-response plot, with
-    a renderer from the Agg canvas. The check is an exact comparison of two
+    Reference: the matplotlib extents (``Text.get_window_extent`` and
+    ``Axes.get_tightbbox``) on the figure of the knob-response plot, with a
+    renderer from the Agg canvas. The check is an exact comparison of two
     pixel coordinates.
     """
     try:
@@ -393,12 +397,13 @@ def test_caption_does_not_overlap_the_axes(
 
 
 def test_an_interval_caption_states_level_and_procedure() -> None:
-    """A caption with ``interval_level`` states the level and procedure (L3).
+    """Make sure that an interval caption states the level and procedure.
 
-    Reference: the plan. A synthetic entry (no current figure draws an interval)
-    at the primary level reads "moving-block bootstrap, blocks of 5" and
-    "98.33%" at smoke (block length 5, B = 50). A file with no caption raises
-    ``KeyError``, because every figure has one.
+    The caption has ``interval_level``. No current figure draws an interval,
+    so the test uses a synthetic entry. At the primary level and the smoke
+    preset (block length 5, B = 50), it reads "moving-block bootstrap,
+    blocks of 5" and "98.33%". A file with no caption raises ``KeyError``,
+    because each figure has a caption.
     """
     captions = {
         "x.png": budget.FigureCaption("Medians with bands.", 1.0 - 0.05 / 3.0)
@@ -414,15 +419,14 @@ def test_an_interval_caption_states_level_and_procedure() -> None:
 
 
 def proposal_ids() -> list[str]:
-    """Return the hypothesis ids of v3 section 2, then the gain bound.
+    """Return the hypothesis IDs of v3, section 2, then the gain bound.
 
-    The ids come from the three tables, in order.
-
-    Reference: the proposal file, parsed by a regular expression on the table
-    rows (``| H1a |``, ``| **H2a** |``, ``| Q-N (estimate) |``). The gain bound
-    is the sentence after the RQ3 table ("The hybrid's horizon gain over the
-    better forecaster is reported against the P1 bound"), which the decision log
-    maps to the id ``(reported)``.
+    The IDs come from the three tables, in order. Reference: the v3 file,
+    parsed by a regular expression on the table rows (``| H1a |``,
+    ``| **H2a** |``, ``| Q-N (estimate) |``). The gain bound is the sentence
+    after the RQ3 table ("The hybrid's horizon gain over the better
+    forecaster is reported against the P1 bound"). The decision log maps it
+    to the ID ``(reported)``.
     """
     text = PROPOSAL.read_text(encoding="utf-8")
     section = text[
@@ -440,14 +444,13 @@ def proposal_ids() -> list[str]:
 
 
 def test_declaration_table_has_a_complete_row_per_table_row() -> None:
-    """The declaration section has 14 complete rows (Q1).
+    """Make sure that the declaration section has 14 complete rows.
 
-    No cell is empty, and the criterion is word for word.
-
-    Reference: the ids parsed from v3 section 2 (13 hypotheses and the estimate,
-    plus the reported gain bound: 14) and ``HYPOTHESIS_TABLE`` for the criterion
-    text. The heading and the seven columns are the plan's. The closing label
-    has the four elements.
+    No cell is empty, and the criterion is word for word. Reference: the IDs
+    parsed from v3, section 2 (13 hypotheses and the estimate, plus the
+    reported gain bound: 14), and ``HYPOTHESIS_TABLE`` for the criterion
+    text. The heading and the seven columns come from the plan. The closing
+    label has the four elements.
     """
     lines = budget.qoi_declaration_lines(SMOKE)
     assert lines[0] == "## Quantities of interest (NVVUQ.3)"
@@ -475,7 +478,10 @@ def test_declaration_table_has_a_complete_row_per_table_row() -> None:
 
 
 def test_a_table_row_without_a_declaration_raises() -> None:
-    """A missing declaration is a ``KeyError``; a QoI is never undeclared."""
+    """Make sure that a missing declaration raises ``KeyError``.
+
+    Thus no QoI is undeclared.
+    """
     declared = dict(budget.QOI_DECLARATIONS)
     del declared["H3c"]
     with pytest.MonkeyPatch.context() as patch:
@@ -487,7 +493,7 @@ def test_a_table_row_without_a_declaration_raises() -> None:
 def test_markdown_has_the_declaration_section_between_labels_and_allocation(
     tmp_path: Path,
 ) -> None:
-    """The declaration section comes after the labels, before allocation.
+    """Make sure that the declarations come after labels and before allocation.
 
     RESULTS.md has the section once, after the verdict labels and before the
     allocation rules.
@@ -501,15 +507,15 @@ def test_markdown_has_the_declaration_section_between_labels_and_allocation(
 
 
 def test_declaration_texts_state_the_statistics_of_the_decision_log() -> None:
-    """The H2a, H3a, H3b, H3c declarations match the decision log.
+    """Make sure that the H2a, H3a, H3b and H3c declarations match the log.
 
-    They say what DEC-0008 A3, A4 and v3 section 7 say.
-
-    Reference: hand-written phrases from DEC-0008 A4(a), A4(a2) and A4(b) (H2a),
-    A3 (H3a cannot fail; H3b is decided by the lower bound of D, with the
-    stability index reported), and the sentence of v3 section 7 "H3c holds while
-    excess error is flat in K. This is the P3 floor." (read from the proposal
-    file). Exact substring checks.
+    They say what DEC-0008 A3 (verdict guards) and A4 (definitions) in
+    docs/agent/records/decisions.md, and v3, section 7, say. Reference:
+    phrases typed from A4(a), A4(a2) and A4(b) for H2a, and from A3. A3 says
+    that H3a cannot fail, and that the lower bound of D decides H3b, with
+    the stability index reported. The v3 sentence "H3c holds while excess
+    error is flat in K. This is the P3 floor." is read from the v3 file.
+    Exact substring checks.
     """
     declared = budget.QOI_DECLARATIONS
     h2a = declared["H2a"]
@@ -545,7 +551,7 @@ def test_declaration_texts_state_the_statistics_of_the_decision_log() -> None:
     assert "not as a failure" not in declared["H3c"]["decision_error"]
 
 
-# --- The budget tables (WU-0008.1 and .2b) ---
+# Tests of the budget tables.
 
 NOTE_WU0006 = ROOT / "docs" / "agent" / "notes" / "2026-10-11-math-wu0006.md"
 NOTE_WU0008_M7B = (
@@ -564,9 +570,9 @@ PART_LABEL = re.compile(r"(?:^|; )(zero|interior|one|all): ")
 
 
 def full_system(config=SMOKE) -> dict:  # noqa: ANN001
-    """Return ``fake_system`` plus the WU-0008.2a keys and V4's M values.
+    """Return ``fake_system`` plus the budget keys and the V4 M values.
 
-    The added keys are ``ci_mc_se``, V4's used M and its larger M.
+    The added keys are ``ci_mc_se``, the used M of V4 and its larger M.
     """
     system = fake_system(config)
     system["H2a"]["ci_mc_se"] = [0.001, 0.002]
@@ -643,16 +649,16 @@ def part_values(cell: str) -> list[str]:
 
 
 def test_every_table_has_nine_rows_and_no_empty_cell() -> None:
-    """B1: five tables of nine rows, every size a number or a reason.
+    """Make sure that there are five tables of nine rows with no empty cell.
 
-    The rows follow the skill's order, and every size is a number or "not
-    estimated: why".
-
-    Reference: the ``uq-budget`` skill (eight rows) and DEC-0021 O2 (the ninth),
-    written out in ``ROW_NAMES`` order by hand, and ``fake_system`` results with
-    the full keys. A size cell, or each part of a part-labeled cell, starts with
-    a digit (a number, ``0 (...)``, ``0: ...``) or with "not estimated: "
-    followed by a non-empty reason. No cell is blank. Exact.
+    The rows follow the order of the skill. Each size is a number or "not
+    estimated: why". Reference: the ``uq-budget`` skill (eight rows) and
+    DEC-0021 (defaults for the planner questions) item O2 for the ninth row,
+    in docs/agent/records/decisions.md. The rows are typed in ``ROW_NAMES``
+    order. The results are ``fake_system`` with the full keys. A size cell,
+    or each part of a part-labeled cell, starts with a digit (a number,
+    ``0 (...)``, ``0: ...``), or with "not estimated: " and a reason. No
+    cell is blank. Exact.
     """
     results, systems = budget_results(full_system(), full_system())
     lines = budget.budget_lines(results, systems, SMOKE)
@@ -672,7 +678,7 @@ def test_every_table_has_nine_rows_and_no_empty_cell() -> None:
     for title, rows in tables.items():
         assert [r[0] for r in rows] == skill_rows, title
         for cells in rows:
-            assert len(cells) == 3 + 2 + 2, (title, cells[0])  # 2 systems
+            assert len(cells) == 3 + 2 + 2, (title, cells[0])  # two systems
             assert all(c.strip() for c in cells), (title, cells[0])
             for cell in cells[3:5]:
                 for value in part_values(cell):
@@ -686,15 +692,14 @@ def test_every_table_has_nine_rows_and_no_empty_cell() -> None:
 
 
 def test_old_schema_or_missing_result_gives_not_estimated_cells() -> None:
-    """B2: old-schema or incomplete results still give the nine rows.
+    """Make sure that old or incomplete results still give the nine rows.
 
-    The results lack ``ci_mc_se``, the LM keys or V4's used M, or a system lacks
-    H3c.
-
-    Reference: the plan. The tables have the same nine rows, no exception is
-    raised, and the affected cells read "not estimated: why". The old system is
-    ``fake_system`` as it stood before WU-0008 (no ``ci_mc_se``, no ``used_M``);
-    the second system lacks the H3c result and V4. Exact string checks.
+    The results have no ``ci_mc_se``, LM keys or used M of V4, or a system
+    has no H3c. The tables have the same nine rows, nothing raises, and the
+    affected cells read "not estimated: why". The old system is
+    ``fake_system`` before the budget existed (no ``ci_mc_se``, no
+    ``used_M``). The second system has no H3c result and no V4. Exact string
+    checks.
     """
     old = fake_system(SMOKE)
     short = full_system()
@@ -712,8 +717,8 @@ def test_old_schema_or_missing_result_gives_not_estimated_cells() -> None:
         bootstrap[4] == "0.002 (lower 0.001, upper 0.002)"
     )  # the second system has the keys
     assert tables[budget.QOI_TITLES["H2a(i)"]][4][3] == budget.LM_ABSENT
-    # the old fake V4 has convergence entries but no used_M: R12(c), a
-    # distinct reason
+    # The old fake V4 has convergence entries but no used_M. This gives a
+    # separate reason.
     assert tables[budget.QOI_TITLES["H2a(i)"]][0][3].endswith(
         "F1 not computable: V4 present but used_M missing"
     )
@@ -725,11 +730,12 @@ def test_old_schema_or_missing_result_gives_not_estimated_cells() -> None:
 
 
 def test_the_ten_percent_flag_is_strict() -> None:
-    """B3: sizes 0.09, 0.10, 0.11 of a half-width 1 read yes, no, no (M9).
+    """Make sure that the 10% flag uses a strict inequality.
 
-    Reference: the plan (strict "<"). In float64, 0.1 * 1.0 == 0.1 exactly, so a
-    size of 0.1 is not below it. An unbounded half-width and a missing size are
-    "not estimated". Exact.
+    Sizes 0.09, 0.10 and 0.11 of a half-width 1 read yes, no and no. The
+    rule is the strict "<" of budget design item M9 (the 10% rule). In
+    float64, 0.1 * 1.0 == 0.1 exactly, so a size of 0.1 is not below it. An
+    unbounded half-width and a missing size are "not estimated". Exact.
     """
     assert [budget.below_tenth(s, 1.0) for s in (0.09, 0.10, 0.11)] == [
         "yes",
@@ -746,18 +752,21 @@ def test_the_ten_percent_flag_is_strict() -> None:
 
 
 def test_coverage_constants_equal_the_wu0006_documents() -> None:
-    """B4: every coverage constant equals the document it comes from.
+    """Make sure that each coverage constant equals its source document.
 
-    This covers each run-2 count, reference rate and standard error.
+    This covers each run-2 count, reference rate and standard error (SE).
+    The references are parsed from files that share nothing with the module:
 
-    Reference (parsed from the files, sharing nothing with the module): the Log
-    table of ``WU-0006-simstudies.md`` (rows like "| C1, 0 | 945 (918-969) | 983
-    (963-994) | ..."), whose third column is the count out of 1000 at level 1 -
-    0.05/3; the reference table of the math note of WU-0006 (rows like "| C8 |
-    300 | 0.3 | 0 | 0.9444 (0.0011) | ... | 0.9806 (0.0007) | ...") for the rate
-    and SE at 98.3%; and ``m7b.log`` for the C4h rows. The check is exact
-    because the documents hold the same four-digit decimals. The n_states of
-    each case equals the note's n.
+    * the Log table of ``WU-0006-simstudies.md``, with rows like
+      "| C1, 0 | 945 (918-969) | 983 (963-994) | ...". Its third column is
+      the count out of 1000 at level 1 - 0.05/3.
+    * the reference table of the mathematics note of the simulation study,
+      with rows like "| C8 | 300 | 0.3 | 0 | 0.9444 (0.0011) | ... |
+      0.9806 (0.0007) | ...", for the rate and SE at 98.3%.
+    * ``m7b.log`` for the C4h rows.
+
+    The check is exact, because the documents hold the same four-digit
+    decimals. The n_states of each case equals the n of the note.
     """
     counts = {}
     for ln in WU0006_UNIT.read_text(encoding="utf-8").splitlines():
@@ -803,18 +812,19 @@ def test_coverage_constants_equal_the_wu0006_documents() -> None:
 
 
 def test_oracle_row_formulas_equal_the_hand_expressions() -> None:
-    """B5: F1 and F2 of M3 against one float expression each (1e-15 relative).
+    """Make sure that the oracle formulas F1 and F2 equal hand expressions.
 
-    Reference: F1 = (3/sqrt(pi)) h / z_0.975, with z_0.975 from
-    ``scipy.stats.norm.ppf`` (a different quantile implementation from the
-    module's ``statistics.NormalDist``). F2 = z_L sqrt(2) s / sqrt(n), with s =
-    a / (sqrt(2/pi) sqrt(1 - M/M_max)) and z_L = ppf((1 + level)/2). The hand
-    values are h = 0.02, a = 0.03, M = 200, M_max = 800, n = 300 and level 1 -
-    0.05/3.
+    F1 and F2 are the oracle Monte Carlo conversions of budget design item
+    M3. Reference: F1 = (3/sqrt(pi)) h / z_0.975, with z_0.975 from
+    ``scipy.stats.norm.ppf``. This quantile code is different from
+    ``statistics.NormalDist`` of the module. F2 = z_L sqrt(2) s / sqrt(n),
+    with s = a / (sqrt(2/pi) sqrt(1 - M/M_max)) and z_L = ppf((1 + level)/2).
+    The hand values are h = 0.02, a = 0.03, M = 200, M_max = 800, n = 300
+    and level 1 - 0.05/3.
 
-    Tolerance: each formula is one expression of about ten operations plus two
-    quantile evaluations that agree to a few units in the last place, so 1e-15
-    relative (fixed by the plan) is a few ulp of round-off.
+    Tolerance: each formula is one expression of about ten operations, plus
+    two quantile values that agree to a few units in the last place (ulp).
+    Thus 1e-15 relative, fixed by the plan, is a few ulp of round-off.
     """
     from scipy.stats import norm
 
@@ -838,14 +848,14 @@ def test_oracle_row_formulas_equal_the_hand_expressions() -> None:
 
 
 def test_oracle_cell_shows_f1_and_f2_with_three_digits() -> None:
-    """The oracle row prints F1 and F2 to 3 significant digits.
+    """Make sure that the oracle row prints F1 and F2 to 3 significant digits.
 
-    F1 belongs to H2a(i) and F2 to H2b(ii); both are computed from the stored
-    V4.
-
-    Reference: the functions of B5 (hand-checked), formatted with
-    ``f"{x:.3g}"``. V4 of the full fake system has half-width 0.01 and mean
-    deviation 0.02 at M = 30, with larger M = 120; H2b(ii) has n = 300.
+    F1 belongs to H2a(i) and F2 to H2b(ii). Both come from the stored V4.
+    Reference: the functions that
+    ``test_oracle_row_formulas_equal_the_hand_expressions`` checks,
+    formatted with ``f"{x:.3g}"``. V4 of the full fake system has half-width
+    0.01 and mean deviation 0.02 at M = 30, with larger M = 120. H2b(ii) has
+    n = 300.
     """
     results, systems = budget_results(full_system(), names=("lorenz63",))
     tables = tables_of(budget.budget_lines(results, systems, SMOKE))
@@ -858,19 +868,19 @@ def test_oracle_cell_shows_f1_and_f2_with_three_digits() -> None:
 
 
 def test_coverage_shortfall_matches_the_applied_mathematician_table() -> None:
-    """The coverage shortfall f reproduces the M7 table.
+    """Make sure that the coverage shortfall f reproduces the M7 table.
 
     The formula is f = z_nom/z_obs - 1, and f = 10% at p = 0.9705.
-
-    Reference: the M7 table of the unit file (WU-0008 design). C8 at phi 0.3,
-    with reference rate 0.9682 (SE 0.0009), gives f = +0.115 +- 0.006. C3 at phi
-    0 gives +0.023 +- 0.009. The statement "f = 10% <=> p = 0.9705" is also
-    checked. The flag of the whole table (M7 'Flag') is H2a(i) yes, H2a(ii)
-    interior yes, H2b no, H3c no.
+    Reference: the table of budget design item M7 (interval-procedure row)
+    in ``WU-0008-report-budget.md``. C8 at phi 0.3, with reference rate
+    0.9682 (SE 0.0009), gives f = +0.115 +- 0.006. C3 at phi 0 gives
+    +0.023 +- 0.009. The test also checks the statement "f = 10% <=>
+    p = 0.9705". The flag of the whole table (M7 'Flag') is H2a(i) yes,
+    H2a(ii) interior yes, H2b no, H3c no.
 
     Tolerance: the table rounds its inputs to four digits and its results to
-    three, so abs 2e-3 on f and 1e-3 on its SE. For the 10% statement the rate
-    is given to four digits and df/dp is about 7, so abs 2e-3 on f.
+    three, so abs 2e-3 on f and 1e-3 on its SE. For the 10% statement, the
+    rate has four digits and df/dp is about 7, so abs 2e-3 on f.
     """
     level = 1.0 - 0.05 / 3.0
     f, se = budget.coverage_shortfall(0.9682, 0.0009, level)
@@ -908,18 +918,17 @@ def test_coverage_shortfall_matches_the_applied_mathematician_table() -> None:
 
 
 def test_table_cells_for_each_numerical_row() -> None:
-    """The numerical rows and their flags equal hand values.
+    """Make sure that the numerical rows and their flags equal hand values.
 
     The rows are bootstrap error, round-off, discretization and coverage.
-
     Reference: the full fake system. The H3c interval is [0.99, 1.04]
-    (half-width 0.025) and ``ci_mc_se`` is [0.0005, 0.0006]. Round-off is 1e-4 *
-    max(|0.99|, |1.04|) = 1.04e-4. The bootstrap size is the larger endpoint,
-    0.0006, against 10% of 0.025 = 0.0025: yes. Round-off 1.04e-4 < 0.0025: yes.
-    The coverage size is f_max * 0.025 with f_max = 0.1235 (C4h sigma 2, M7,
-    computed in the test from scipy's quantiles): 0.0031 > 0.0025: no. V6 of the
-    fake system, 1e-5, is printed with the zero discretization size. Exact
-    strings, 3 significant digits.
+    (half-width 0.025), and ``ci_mc_se`` is [0.0005, 0.0006]. Round-off is
+    1e-4 * max(|0.99|, |1.04|) = 1.04e-4. The bootstrap size is the larger
+    endpoint, 0.0006, against 10% of 0.025 = 0.0025: yes. Round-off
+    1.04e-4 < 0.0025: yes. The coverage size is f_max * 0.025, with
+    f_max = 0.1235 (C4h sigma 2, item M7, from the scipy quantiles in the
+    test): 0.0031 > 0.0025: no. V6 of the fake system, 1e-5, is printed with
+    the zero discretization size. Exact strings, 3 significant digits.
     """
     results, systems = budget_results(full_system(), names=("lorenz63",))
     rows = tables_of(budget.budget_lines(results, systems, SMOKE))[
@@ -942,7 +951,7 @@ def test_table_cells_for_each_numerical_row() -> None:
 
     level = (
         1.0 - 0.05 / 3.0
-    )  # f of C4h sigma 2 (reference rate 0.9669) by scipy's quantiles
+    )  # f of C4h sigma 2 (reference rate 0.9669) from the scipy quantiles
     f_c4h2 = (
         norm.ppf((1.0 + level) / 2.0) / norm.ppf((1.0 + 0.9669) / 2.0) - 1.0
     )
@@ -958,20 +967,21 @@ def test_table_cells_for_each_numerical_row() -> None:
 
 
 def test_failed_resamples_tie_and_unbounded_interval_cells() -> None:
-    """A missing endpoint error, a tie and an unbounded interval read right.
+    """Make sure that a missing error, a tie and an infinite bound read right.
 
-    A missing endpoint error gets the reason of M2; a tie reads 0; an unbounded
-    interval says so.
+    A missing endpoint error gets the reason of budget design item M2
+    (endpoint Monte Carlo error). A tie reads 0. An unbounded interval says
+    so. Hand cases at B = 50 (smoke) and level 1 - 0.05/3:
 
-    Reference: hand cases at B = 50 (smoke) and level 1 - 0.05/3. The window
-    leaves (0, 1), so the text is "B = 50 too small for the binomial window". An
-    infinite bound gives "bound infinite (A3)". A finite interval with failures
-    gives "failed resamples (F = 3) within one binomial SE of the endpoint"; at
-    B = 2000 with 13 failed resamples and a finite interval the text is the
-    same. A tie (``ci_mc_se`` [0, 0]) reads "0 (tie at the endpoint)" with flag
-    yes. An interval [-inf, inf] gives a half-width cell "not estimated:
-    interval unbounded ...", flag "not estimated", and round-off and coverage
-    cells "not estimated: interval unbounded".
+    * The window leaves (0, 1): "B = 50 too small for the binomial window".
+    * An infinite bound: "bound infinite (A3)".
+    * A finite interval with failures: "failed resamples (F = 3) within one
+      binomial SE of the endpoint". B = 2000 with 13 failed resamples and a
+      finite interval gives the same text.
+    * A tie (``ci_mc_se`` [0, 0]): "0 (tie at the endpoint)", flag yes.
+    * An interval [-inf, inf]: a half-width cell "not estimated: interval
+      unbounded ...", flag "not estimated", and round-off and coverage cells
+      "not estimated: interval unbounded".
     """
     level = 1.0 - 0.05 / 3.0
     assert (
@@ -1011,14 +1021,14 @@ def test_failed_resamples_tie_and_unbounded_interval_cells() -> None:
 
 
 def test_h2a_ii_cells_are_labeled_by_part_zero_part_has_no_case() -> None:
-    """H2a(ii) shows each part; the zero part has no coverage case.
+    """Make sure that H2a(ii) shows each part and the zero part has no case.
 
-    The zero part's coverage cell reads "not estimated".
-
-    Reference: M1 and M7. The parts are zero and interior (and "one" when
-    stored). Case C7 maps to the interior part only, so the zero part reads "not
-    estimated: no WU-0006 case has a binary target", and the interior part has a
-    size and the flag "yes" (f_max 0.059 < 0.1). Exact.
+    The coverage cell of the zero part reads "not estimated". Reference:
+    budget design items M1 (rows per QoI) and M7 (interval-procedure row).
+    The parts are zero and interior, and "one" when stored. Case C7 maps
+    only to the interior part. Thus the zero part reads "not estimated: no
+    WU-0006 case has a binary target". The interior part has a size and the
+    flag "yes" (f_max 0.059 < 0.1). Exact.
     """
     system = full_system()
     system["H2a"]["part_ii"]["one"] = dict(system["H2a"]["part_ii"]["zero"])
@@ -1039,8 +1049,8 @@ def test_h2a_ii_cells_are_labeled_by_part_zero_part_has_no_case() -> None:
     assert part_values(rows[8][5]) == ["not estimated", "yes", "not estimated"]
 
 
-# A hand-written WU-0005.4 summary: ``handling.cells[<id>].lm`` with one
-# populated kind.
+# A Levenberg-Marquardt (LM) diagnostics summary typed by hand:
+# ``handling.cells[<id>].lm`` with one populated kind.
 LM_BLOCK = {
     "by_kind": {
         "estimate": {
@@ -1054,22 +1064,21 @@ LM_BLOCK = {
 
 
 def test_lm_row_is_not_estimated_with_and_without_the_summary() -> None:
-    """The LM row stays "not estimated" with or without the summary (M4).
+    """Make sure that the LM row reads "not estimated" in both summary cases.
 
-    This is DEC-0024 M4, with or without the WU-0005.4 summary.
-
-    (LM is the Levenberg-Marquardt fit.) Reference: hand-written results dicts.
-    In the present case, ``handling.cells.<any id>.lm`` has a kind whose
-    ``n_estimates`` > 0 (cell ids depend on the configuration, so two ids are
-    used). The cell says "not estimated: the residual bounds the error in the
-    observation metric only", points to the report's "Levenberg–Marquardt
-    diagnostics" subsection, prints the iteration refinement "15 → 30" from the
-    configuration, and prints no number of the summary (no 6.72e-4, no 0.25, no
-    2).
+    Budget design item M4 (LM row) gives no conversion to the QoI scale.
+    Reference: results dicts typed by hand. In the present case,
+    ``handling.cells.<any id>.lm`` has a kind with ``n_estimates`` > 0. Cell
+    IDs depend on the configuration, so the test uses two IDs. The cell says
+    "not estimated: the residual bounds the error in the observation metric
+    only". It points to the "Levenberg–Marquardt diagnostics" subsection of
+    the report, and prints the iteration refinement "15 → 30" from the
+    configuration. It prints no number of the summary (no 6.72e-4, no 0.25,
+    no 2).
 
     In the absent case (no handling, no cells, a cell without ``lm``, or an
-    ``lm`` whose parts all have n = 0), the absent text is printed. The flag is
-    "not estimated" in every case. Exact.
+    ``lm`` whose parts all have n = 0), the absent text is printed. The flag
+    is "not estimated" in each case. Exact.
     """
     present = full_system()
     present["handling"] = {
@@ -1117,13 +1126,14 @@ def test_lm_row_is_not_estimated_with_and_without_the_summary() -> None:
 
 
 def test_text_under_every_table() -> None:
-    """Each table has its label, seed line, 10% rule and M1 sentences.
+    """Make sure that each table has its label, seed line and rule sentences.
 
-    Reference: the plan and M1. The label contains the four elements. The seed
-    line reads "DEVELOPMENT (DEV-0)" from the provenance block. The H3c table
-    has the extra "Conditional on the fitted A4 and A5" sentence and no other
-    table has it. The iterative-error statement is under all five tables. A
-    results dict without provenance says the seed is not recorded.
+    The sentences are the 10% rule and those of budget design item M1 (rows
+    per QoI). The label has the four elements. The seed line reads
+    "DEVELOPMENT (DEV-0)" from the provenance block. Only the H3c table has
+    the extra sentence "Conditional on the fitted A4 and A5". The
+    iterative-error statement is under all five tables. A results dict
+    without provenance says that the seed is not recorded.
     """
     results, systems = budget_results(full_system(), names=("lorenz63",))
     text = "\n".join(budget.budget_lines(results, systems, SMOKE))
@@ -1161,29 +1171,26 @@ def test_text_under_every_table() -> None:
 
 
 def test_lm_development_note_under_every_table() -> None:
-    """B7: each table cites the DEV-0 doubling study once.
+    """Make sure that each table cites the DEV-0 doubling study once.
 
     The note is development evidence. It comes after the iterative-error
     sentence and gives the sqrt(n_full/n_pilot) projection factor of its QoI.
+    References, typed by hand: the owner ruling in section 35 of the
+    amendments note, the record of the doubling study (line 359: the full-n
+    projection), and the table in section 3 of
+    ``docs/study/lm_doubling_dev0_report_v3.md``. The LM-row flag of the
+    report is "yes" (class N: the iterative change is below 10% of the
+    sampling half-width) for 5 of the 18 parts, and "no" for 13. The note
+    calls the 13 "not shown negligible": X (not negligible) 6 and U (not
+    certified) 7. It must not say that the 13 are above 10%.
 
-    The note comes after the iterative-error sentence and gives the
-    sqrt(n_full/n_pilot) projection factor of its QoI.
-
-    Reference: the owner ruling of amendments note section 35 (B7), the
-    WU-0005.6 record (line 359: the full-n projection) and the table of section
-    3 of ``docs/study/lm_doubling_dev0_report_v3.md``, all written out here by
-    hand. The report's LM-row flag is "yes" (the iterative change is below 10%
-    of the sampling half-width, class N) for 5 of the 18 parts and "no" for 13.
-    The note describes the 13 as "not shown negligible": X (not negligible) 6
-    and U (not certified) 7. It must not say that the 13 are found above 10%.
-
-    Per QoI, the class N parts are H2a(i) 0 of 3, H2a(ii) 3 of 6, H2b(i) 0 of 3,
-    H2b(ii) 2 of 3 and H3c 0 of 3 (sum 5). The factor is sqrt(1000/500) = 1.41
-    for H2a(i), H2a(ii) and H3c, and sqrt(1000/300) = 1.83 for H2b(i) and
-    H2b(ii), computed here by arithmetic to the 3 significant digits that are
-    printed. The quoted sizes are cross-checked against ``config.PILOT`` and
-    ``config.FULL`` (n_test, n_test_sweep), so a preset change cannot leave the
-    text stale. Exact sentences and counts; no tolerance.
+    For each QoI, the class N parts are H2a(i) 0 of 3, H2a(ii) 3 of 6,
+    H2b(i) 0 of 3, H2b(ii) 2 of 3 and H3c 0 of 3 (sum 5). The factor is
+    sqrt(1000/500) = 1.41 for H2a(i), H2a(ii) and H3c, and
+    sqrt(1000/300) = 1.83 for H2b(i) and H2b(ii), to the 3 printed digits.
+    The quoted sizes are compared with ``config.PILOT`` and ``config.FULL``
+    (n_test, n_test_sweep), so a preset change cannot make the text out of
+    date. Exact sentences and counts, no tolerance.
     """
     from lpcstudy.config import FULL, PILOT
 
@@ -1265,7 +1272,7 @@ def test_lm_development_note_under_every_table() -> None:
 def test_markdown_has_the_budget_section_between_validation_and_robustness(
     tmp_path: Path,
 ) -> None:
-    """The budget section appears once, after validation and before Handling."""
+    """Make sure that the budget is once between validation and Handling."""
     lines = markdown(tmp_path)
     heads = [ln for ln in lines if ln.startswith("## ")]
     assert heads.count(budget.BUDGET_HEADING) == 1
@@ -1274,16 +1281,18 @@ def test_markdown_has_the_budget_section_between_validation_and_robustness(
 
 
 def test_coverage_r_ref_and_rates_equal_the_reference_run_log() -> None:
-    """R21: R_ref, rate and SE of each case equal the reference run's log.
+    """Make sure that R_ref, rate and SE of each case equal the reference log.
 
-    Reference: ``m2_coverage.log`` of the WU-0006 math scripts (the scratch run,
-    seed 20261011), one line per case and phi, for example "C8 phi=0.3 R=40000
-    ... L0.9833: cov=0.9682(se 0.0009)". The C4h rows are the log's
-    ``C4_sigma1.5c0.8`` and ``C4_sigma2.0c0.8`` lines. The log is parsed, so
-    R_ref per case is read, not typed. The values also equal DEC-0024 addendum
-    A1 (R_ref 40000 for C1, C4, C8; 20000 for C3, C7 and C4h; C7's pooled 60000
-    is for its verdict counts only), checked by the constants below, written out
-    from the addendum. Exact.
+    Reference: ``m2_coverage.log`` of the mathematics scripts of the
+    simulation study (the scratch run, seed 20261011). It has one line for
+    each case and phi, for example "C8 phi=0.3 R=40000 ... L0.9833:
+    cov=0.9682(se 0.0009)". The C4h rows are its ``C4_sigma1.5c0.8`` and
+    ``C4_sigma2.0c0.8`` lines. The test parses the log, so it reads R_ref of
+    each case and does not type it. The values also equal DEC-0024 addendum
+    A1 (budget wording amendments) in docs/agent/records/decisions.md:
+    R_ref 40000 for C1, C4, C8, and 20000 for C3, C7 and C4h. The pooled
+    60000 of C7 is only for its verdict counts. The constants below, typed
+    from the addendum, check this. Exact.
     """
     parsed = {}
     for ln in M2_COVERAGE_LOG.read_text(encoding="utf-8").splitlines():
@@ -1324,7 +1333,7 @@ def test_coverage_r_ref_and_rates_equal_the_reference_run_log() -> None:
 def addendum_a1() -> str:
     """Return the text of DEC-0024 addendum A1 from the decisions file.
 
-    It is the reference for the wording.
+    It is the reference for the budget wording.
     """
     text = DECISIONS.read_text(encoding="utf-8")
     start = text.index("## DEC-0024 addendum A1")
@@ -1344,22 +1353,24 @@ def addendum_a2() -> str:
 
 
 def test_interval_procedure_cell_names_seeds_and_def0020() -> None:
-    """R9, R13, WU-0006.5: the seeds and DEF-0020 are named correctly.
+    """Make sure that the interval-procedure cell names the seeds and DEF-0020.
 
-    The cell names the reference seed, the run-2 seed and DEF-0020.
+    DEF-0020 (bootstrap intervals undercover at pilot sizes) is in
+    docs/agent/records/defects.md. The cell names the reference seed, the
+    run-2 seed and DEF-0020. Reference: DEC-0024 addendum A1 (seeds, R_ref)
+    and addendum A2 (row 9 under Option C). A2 replaces the A1 sentence,
+    after the owner ratified Option C in DEC-0026 item 2. The test parses
+    both from the decisions file (row 9 text between backticks). The
+    reference rates come from the scratch seed 20261011, the run-2 counts
+    from make_rng(6006, ...).
 
-    Reference: DEC-0024 addendum A1 (seeds, R_ref) and addendum A2 (row 9 under
-    Option C, which replaces the A1 sentence after the owner ratified Option C,
-    DEC-0026 item 2). Both are parsed from the decisions file (row 9 text
-    between backticks). The reference rates come from the scratch seed 20261011,
-    and the run-2 counts from make_rng(6006, ...).
-
-    Row 9 says Option C is in force (owner-ratified 2026-10-12, DEC-0026), that
-    the ROADMAP-bound rows are recorded and not asserted with the consistency
-    ranges as the defect test, and that widening or another procedure is a
-    separate, undecided design question. A1 is left intact (the records are
-    append-only), and A2 says it amends A1's row 9. The widening sentence cites
-    the uq-budget rule, not DEF-0020 or DEC-0018. Exact substring checks.
+    Row 9 says that Option C is in force (ratified by the owner on
+    2026-10-12, DEC-0026). It says that the rows bound by ROADMAP.md are
+    recorded, not asserted, with the consistency ranges as the defect test.
+    It says that a wider interval or another procedure is a separate, open
+    design question. A1 stays unchanged (records are append-only), and A2
+    says that it amends row 9 of A1. The sentence about wider intervals
+    cites the uq-budget rule, not DEF-0020 or DEC-0018. Exact substrings.
     """
     results, systems = budget_results(full_system(), names=("lorenz63",))
     tables = tables_of(budget.budget_lines(results, systems, SMOKE))
@@ -1417,16 +1428,14 @@ def test_interval_procedure_cell_names_seeds_and_def0020() -> None:
 
 
 def test_coverage_provenance_names_the_exact_log_file() -> None:
-    """The WU-0006 run-2 log is cited by its exact file name.
+    """Make sure that the run-2 log is cited by its exact file name.
 
-    The name appears in the constant and in the cell text.
-
-    Reference: the file written by the slow run,
-    ``runs/tests/slow-20261011T165447Z.log`` (the WU-0008 plan; a UTC stamp with
-    ``T`` between date and time), typed here by hand. The elided form
-    ``slow-20261011...165447Z`` and its explanatory sentence (a workaround for
-    the unanchored stale-identifier grep, fixed by whole-token matching in
-    WU-0011.5) must be gone. Exact string checks, no tolerance.
+    The name is in the constant and in the cell text. Reference: the file
+    that the slow run wrote, ``runs/tests/slow-20261011T165447Z.log`` (a UTC
+    stamp with ``T`` between date and time), typed here by hand. The
+    shortened form ``slow-20261011...165447Z`` and its explanatory sentence
+    must be gone. They were a workaround for a stale-identifier search that
+    did not match whole tokens. Exact string checks, no tolerance.
     """
     log_name = "runs/tests/slow-20261011T165447Z.log"
     assert log_name in budget.COVERAGE_PROVENANCE
@@ -1440,15 +1449,15 @@ def test_coverage_provenance_names_the_exact_log_file() -> None:
 
 
 def test_included_cell_of_the_oracle_row_is_per_qoi() -> None:
-    """R10: the Included cell of row 1 is addendum A1's wording per QoI.
+    """Make sure that the Included cell of row 1 has the A1 wording per QoI.
 
     Reference: the five bullets of DEC-0024 addendum A1, parsed from the
-    decisions file (the hand-written literals below are the same text, kept as a
-    second copy). Each is at most 140 characters. The H3c text says the
-    test-state M draws do not enter and the fit-stage noise is conditioned on.
-    No table says the variance is inside "every" primary interval. The H2a(ii)
-    table carries the note that the w* = 1 part is decided once on the full
-    sample. Exact.
+    decisions file. The literals below are the same text, as a second copy.
+    Each is at most 140 characters. The H3c text says that the M draws of
+    the test states do not enter, and that the noise of the fit stage is
+    conditioned on. No table says that the variance is inside "every"
+    primary interval. The H2a(ii) table has the note that the w* = 1 part is
+    decided once on the full sample. Exact.
     """
     results, systems = budget_results(full_system(), names=("lorenz63",))
     lines = budget.budget_lines(results, systems, SMOKE)
@@ -1492,23 +1501,27 @@ def test_included_cell_of_the_oracle_row_is_per_qoi() -> None:
 
 
 def test_not_estimated_reasons_are_true_in_each_reachable_case() -> None:
-    """R12 (a) to (e): each reason names its own cause.
+    """Make sure that each "not estimated" reason names its own cause.
 
-    The expected texts are written by hand.
+    The expected texts are typed by hand from the code paths:
 
-    Reference: the review's wording and the code paths. (a) An unavailable
-    H2b(ii) (``ci`` None, no ``ci_mc_se``, as ``_unavailable`` writes it) reads
-    "no interval in these results", not "written before WU-0008.2a". (b) F2 with
-    V4's used M equal to its largest M, with no states, and with a non-finite
-    deviation each get their own reason. (c) V4 absent, V4 without used_M, and
-    V4 without the entry of the used M each get their own reason. (d) Smoke has
-    two noise levels: "across the 2 ρ cells", and the pilot's four give "across
-    the 4 ρ cells". (e) A5_vs_Astar None reads "not computable (A2 ≤ A*)",
-    A4_vs_A4o "(A2 ≤ A4o)", and a missing key "not available". Exact substring
-    checks.
+    * An unavailable H2b(ii) (``ci`` None, no ``ci_mc_se``, as
+      ``_unavailable`` writes it) reads "no interval in these results", not
+      "written before WU-0008.2a".
+    * F2 gets a separate reason when the used M of V4 equals its largest M,
+      when there are no states, and when the deviation is not finite.
+    * V4 absent, V4 without used_M, and V4 without the entry of the used M
+      each get a separate reason.
+    * Smoke has two noise levels: "across the 2 ρ cells". The four of the
+      pilot give "across the 4 ρ cells".
+    * A5_vs_Astar None reads "not computable (A2 ≤ A*)", A4_vs_A4o
+      "(A2 ≤ A4o)", and a missing key "not available".
+
+    Exact substring checks.
     """
 
     def table(system: dict, config=SMOKE) -> dict:  # noqa: ANN001
+        """Return the budget tables of one system."""
         results, systems = budget_results(system, names=("lorenz63",))
         return tables_of(budget.budget_lines(results, systems, config))
 
@@ -1525,6 +1538,7 @@ def test_not_estimated_reasons_are_true_in_each_reachable_case() -> None:
     assert "written before WU-0008.2a" not in rows[2][3]
 
     def f2_text(mutate) -> str:  # noqa: ANN001
+        """Return the F2 cell of the H2b(ii) table after ``mutate``."""
         system = full_system()
         mutate(system)
         return table(system)[budget.QOI_TITLES["H2b(ii)"]][0][3]
@@ -1593,29 +1607,30 @@ def test_not_estimated_reasons_are_true_in_each_reachable_case() -> None:
 
 
 def test_f1_uses_the_number_of_long_horizons_of_the_configuration() -> None:
-    """R16: F1's horizon count k comes from the configuration.
+    """Make sure that the horizon count k of F1 comes from the configuration.
 
-    The count is the number of ``eval_horizons_lyapunov`` that are at least 1
-    LT.
-
-    Reference: M3. F1 = (k/sqrt(pi)) h/z for k = 2 or 3, with h = 0.01 here. The
-    default configuration has horizons 1, 2, 4 LT (k = 3). The horizons (0.5, 1,
-    2) have k = 2: F1 = 2/sqrt(pi) * 0.01 / 1.959963984540054. Four long
-    horizons are not tabulated: "F1 not computable: tabulated for 2 or 3
-    horizons, this configuration has 4". The text is exact; the numbers are
-    checked at 3 significant digits.
+    The count k is the number of ``eval_horizons_lyapunov`` of at least 1
+    Lyapunov time (LT). Reference: budget design item M3 (oracle Monte Carlo
+    row). F1 = (k/sqrt(pi)) h/z for k = 2 or 3, with h = 0.01 here. The
+    default configuration has horizons 1, 2 and 4 LT (k = 3). The horizons
+    (0.5, 1, 2) have k = 2: F1 = 2/sqrt(pi) * 0.01 / 1.959963984540054. Four
+    long horizons are not tabulated: "F1 not computable: tabulated for 2 or
+    3 horizons, this configuration has 4". The text is exact. The numbers
+    are checked to 3 significant digits.
     """
     from scipy.stats import norm
 
     def cell(config) -> str:  # noqa: ANN001
+        """Return the oracle cell of the H2a(i) table for ``config``."""
         results, systems = budget_results(full_system(), names=("lorenz63",))
         return tables_of(budget.budget_lines(results, systems, config))[
             budget.QOI_TITLES["H2a(i)"]
         ][0][3]
 
     z = norm.ppf(0.975)
-    # OF-4 (addendum A3): the superseded wording "indicative worst case <=
-    # F1 = x (independent draw noise across 3 horizons" is replaced by
+    # F1 is an indicative value, not a worst case for the median (DEC-0024
+    # addendum A3). Its wording "indicative worst case <= F1 = x
+    # (independent draw noise across 3 horizons" is superseded by
     # "indicative F1 = x (bias of a zero-range state, independent draw
     # noise across 3 horizons; not a bound on the median; ...".
     assert (
@@ -1642,14 +1657,13 @@ def test_f1_uses_the_number_of_long_horizons_of_the_configuration() -> None:
 
 
 def test_iterative_label_reads_the_configured_iteration_budget() -> None:
-    """R19: the label's iteration count is ``config.estimator_refine_steps``.
+    """Make sure that the label reads its iteration count from the config.
 
-    It is not a literal.
-
-    Reference: the config field (15 in every preset, 30 in a changed
-    configuration set in the test). The label of a primary row reads "fixed
-    30-iteration" then, and the LM diagnostic sentence "30 → 60". R18: the row-1
-    how-text names the Included column. Exact substrings.
+    The count is ``config.estimator_refine_steps``, not a literal.
+    Reference: the config field (15 in each preset, and 30 in a changed
+    configuration that the test sets). Then the label of a primary row reads
+    "fixed 30-iteration", and the LM diagnostic sentence reads "30 → 60".
+    Also, the how-text of row 1 names the Included column. Exact substrings.
     """
     config = dataclasses.replace(SMOKE, estimator_refine_steps=30)
     row = next(r for r in HYPOTHESIS_TABLE if r.key == "H3c")
@@ -1678,13 +1692,13 @@ def test_iterative_label_reads_the_configured_iteration_budget() -> None:
 
 
 def test_report_order_p2c_then_lm_then_budget(tmp_path: Path) -> None:
-    """The LM subsection (WU-0005.4) sits between P2(c) and the budget.
+    """Make sure that the LM subsection is between P2(c) and the budget.
 
-    Reference: hand-written heading texts in the order of the merge rule. The LM
-    subsection is a "###" under "## Validation gate", so it must precede the
-    next "##" heading, the budget. The positions of the three headings in
-    RESULTS.md satisfy P2(c) < LM < budget, and the budget is the next "##"
-    heading after the validation gate. Exact.
+    Reference: heading texts typed by hand, in the order of the merge rule.
+    The LM subsection is a "###" under "## Validation gate", so it must come
+    before the next "##" heading, the budget. The positions of the three
+    headings in RESULTS.md satisfy P2(c) < LM < budget. The budget is the
+    next "##" heading after the validation gate. Exact.
     """
     lines = markdown(tmp_path)
     p2c = lines.index(

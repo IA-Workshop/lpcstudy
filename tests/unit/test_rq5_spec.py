@@ -1,4 +1,4 @@
-"""Tests of ``lpcstudy/rq5/spec.py``: the manifest schema and ``RQ5Spec``.
+"""Test ``lpcstudy/rq5/spec.py``: the manifest schema and ``RQ5Spec``.
 
 Reference: ``json`` round trip and hand-written invalid manifests. Tolerance:
 none (equality and exceptions).
@@ -21,7 +21,10 @@ from lpcstudy.rq5.spec import (
 
 
 def test_manifest_round_trip_and_validation() -> None:
-    """A manifest survives JSON; duplicates, bad cells and schemas raise."""
+    """Check the JSON round trip of a manifest, and its validation errors.
+
+    Duplicates, bad cells and bad schemas raise.
+    """
     cells = (
         CellSpec("lorenz63", 0.01, 10000),
         CellSpec("lorenz63", 0.01, 10000, "x"),
@@ -41,7 +44,7 @@ def test_manifest_round_trip_and_validation() -> None:
 
 
 def test_spec_check_applies_the_guard() -> None:
-    """``RQ5Spec.check`` refuses an unknown stage and a refused seed."""
+    """Check that ``RQ5Spec.check`` refuses a bad stage and a refused seed."""
     spec = RQ5Spec("t5a", ("develop",), ("lorenz63",))
     assert isinstance(spec.check("DEV-1", "develop"), int)
     with pytest.raises(ValueError, match="stage"):
@@ -51,7 +54,7 @@ def test_spec_check_applies_the_guard() -> None:
 
 
 def test_spec_check_forwards_arguments() -> None:
-    """``RQ5Spec.check`` screens the raw arguments for the sealed-path flag."""
+    """Check that ``RQ5Spec.check`` screens arguments for the sealed path."""
     spec = RQ5Spec("t5a", ("develop",), ("lorenz63",))
     with pytest.raises(RQ5Refusal):
         spec.check("DEV-1", "develop", ["--" + "confirm" + "atory"])

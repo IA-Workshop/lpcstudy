@@ -1,41 +1,57 @@
 """Tests of ``tools/lm_doubling.py``, the iteration-doubling study tool.
 
-The tool (WU-0005.6b, development seed DEV-0 only) checks whether the number of
-Levenberg-Marquardt (LM) iterations of the PLP state estimator changes the
-study's results. These tests check each piece of it: the decision rule that
-sorts every result into "negligible change" (N), "not negligible" (X) or "not
-certified" (U), the statistics of the per-estimate probe, the leaf-by-leaf
-comparison of two runs, and the safety checks around the probe. They need no
-preset run and no GPU.
+The tool checks if the number of Levenberg-Marquardt (LM) iterations of the
+PLP state estimator changes the results of the study. *PLP* is the
+physics-based forecaster (latent-state propagation). It estimates the hidden
+state, then integrates the known equations. The tool runs on the development
+seed DEV-0 only. An *arm* is one run at one iteration count (15, 30 or 60).
+A *part* is one estimate of a quantity of interest (QoI) of the budget.
 
-Every expected value comes from a reference that is independent of the tool's
-own output:
+The *doubling decision rule* puts each part in one of three classes:
+"negligible change" (N), "not negligible" (X) or "not certified" (U). Its
+inputs are in units of the half-width ``hw`` of the interval at 15
+iterations. ``d1`` is the largest change from 15 to 30 iterations, over the
+point and both interval ends, and ``d2`` is the same for 30 to 60. The bound
+is ``S = d1 + 2 d2``, and ``r_A`` is the tail ratio from the probe. A
+*structural switch* is a part that is present at some arms only, a change of
+the chosen regime count K, or an infinite bound. It gives class U. See
+"Decision rule R" in docs/agent/records/work/WU-0005.6-lm-doubling.md.
 
-* K5: decision rule R of the Mathematics check, applied by hand to dyadic
-  numbers (sums of powers of two, such as 1/32) with a half-width of 1, so that
-  every arithmetic step is exact in float64. The strict flag at 0.09, 0.10 and
-  0.11 is ``budget.below_tenth`` (M9: yes, no, no).
-* K6(a): closed forms of the clustered standard error (``SD(p, ddof=1) /
-  sqrt(n)``) and of the batch-means standard error over blocks of 5 states, on
-  hand-built arrays whose per-state fractions and ratios are dyadic. The weight
-  formula is checked against ``lpcstudy.oracle.oracle_weight`` (an independent
-  implementation) and against hand values.
-* K6(b): the latent hazard found in the Mathematics check (M6):
-  ``dataclasses.replace`` copies the cached ``StateEstimator._fn``. A small
-  Lorenz-63 world (the independent simulation ``simulate_trajectory`` and a stub
-  network) shows that the 30-iteration copy runs the 15-iteration program when
-  ``_fn`` is kept, and a different program with ``_fn = None``.
-* C0, P1, K3: hand-built results trees (bit patterns made by ``struct.pack``;
-  the leaf lists of the M5 items are typed here, one example path per pattern).
-* P0: ``lm_summary`` of the package on hand-built arrays (the stored summary is
-  built by the same function from the same arrays in the pipeline).
+The tests need no preset run and no GPU. Each expected value comes from a
+reference that is independent of the output of the tool:
 
-Tolerance: none, in most tests. Every comparison is of integers, strings, bit
+* Decision rule: the rule by hand, on dyadic numbers (sums of powers of two,
+  such as 1/32) with a half-width of 1. Each arithmetic step is then exact in
+  float64. The flag is strict at the tenth: ``budget.below_tenth`` gives yes,
+  no, no at 0.09, 0.10 and 0.11.
+* Per-estimate probe (Part A): closed forms of the clustered standard error
+  (``SD(p, ddof=1) / sqrt(n)``) and of the batch-means standard error over
+  blocks of 5 states. The hand-built arrays have dyadic fractions and ratios
+  for each state. The weight formula is checked against hand values and
+  against ``lpcstudy.oracle.oracle_weight`` (an independent implementation).
+* Cached-program hazard: ``dataclasses.replace`` copies the cached
+  ``StateEstimator._fn``. A small Lorenz-63 world (the independent simulation
+  ``simulate_trajectory`` and a stub network) shows that the 30-iteration
+  copy runs the 15-iteration program when ``_fn`` is kept. With
+  ``_fn = None``, it runs a different program.
+* Pairing check (C0), monotonicity check (P1) and bitwise comparison (K3):
+  hand-built results trees, with bit patterns made by ``struct.pack``. The
+  pairing check requires that each leaf that cannot read a PLP output is
+  bitwise equal between arms. The test types its leaf list, with one example
+  path for each pattern. The monotonicity check requires that the ``lm``
+  summaries do not get worse from one arm to the next. The bitwise comparison
+  ignores ``provenance`` and each ``seconds`` leaf.
+* Reproduction check (P0): the pooled ``lm_summary`` of the probe equals the
+  stored summary exactly. The reference is ``lm_summary`` of the package on
+  hand-built arrays. The pipeline builds the stored summary with the same
+  function from the same arrays.
+
+Tolerance: none, in most tests. Each comparison is of integers, strings, bit
 patterns or dyadic floats that are exact in float64. The only floats that are
 not dyadic (square roots, and quantile interpolation of dyadic values) are
-compared with ``pytest.approx`` at ``rel=1e-12``, which is about 5000 times the
-unit round-off (2.2e-16) and so covers the few operations involved. Every test
-runs in under 5 s.
+compared with ``pytest.approx`` at ``rel=1e-12``. This is about 5000 times the
+unit round-off (2.2e-16), so it covers the few operations. Each test runs in
+less than 5 s.
 """
 
 from __future__ import annotations
@@ -82,17 +98,17 @@ def arms3(a: Est, b: Est, c: Est) -> dict:
     return {15: a, 30: b, 60: c}
 
 
-# K5 --------------------------------------------------------------------------
+# Decision rule: hand cases
 def test_k5_dyadic_negligible_case() -> None:
     """A small change that halves gives class N.
 
     With half-width 1, (d1, d2) = (1/32, 1/64) gives S = 1/16, the ratio d2/d1
     is exactly 1/2, and the class is N.
 
-    Reference: rule R by hand. The point estimate moves 0, 1/32, 3/64, so D1 =
-    1/32 and D2 = 1/64, and the interval ends do not move. The ratio condition
-    d2 <= d1/2 holds with equality, and so does r_A = 1/2. No tolerance: all
-    numbers are dyadic.
+    Reference: the decision rule by hand. The point estimate moves 0, 1/32,
+    3/64, so D1 = 1/32 and D2 = 1/64, and the interval ends do not move. The
+    ratio condition d2 <= d1/2 holds with equality, and so does r_A = 1/2. No
+    tolerance: all numbers are dyadic.
     """
     c = lm.classify(arms3(est(0.0), est(0.03125), est(0.046875)), tail=0.5)
     assert (c.cls, c.flag) == ("N", "yes")
@@ -122,11 +138,11 @@ def test_k5_dyadic_not_negligible_case() -> None:
 def test_k5_strict_flag_at_the_tenth(size: float, cls: str, flag: str) -> None:
     """The flag is strict at the tenth: 0.09 gives yes, 0.10 and 0.11 give no.
 
-    ``budget.below_tenth`` is checked against hand values (M9). The same numbers
+    ``budget.below_tenth`` is checked against hand values. The same numbers
     go through ``classify``: the point estimate moves by E from 15 to 30 and
     then stays, so d2 = 0 <= d1/2 and the tail is 0. That gives N for 0.09 and X
-    for 0.10 and 0.11 (for 0.10 and 0.11 also by the bullet d1 >= 0.1). Exact,
-    no tolerance.
+    for 0.10 and 0.11 (for 0.10 and 0.11 also by the condition d1 >= 0.1).
+    Exact, no tolerance.
     """
     assert lm.budget.below_tenth(size, 1.0) == flag
     c = lm.classify(arms3(est(0.0), est(size), est(size)), tail=0.0)
@@ -235,7 +251,8 @@ def test_k5_large_first_change_is_x_with_lower_size_when_the_ratio_fails() -> (
 def test_k5_structural_switch_blocks_n_and_the_third_bullet() -> None:
     """A structural switch makes an otherwise-N part U, and an S >= 0.1 part U.
 
-    Without the switch the second part would be X (the third bullet of rule R).
+    Without the switch, the second part is X by the third X condition of the
+    decision rule (S >= 0.1, and both ratio conditions hold).
     """
     small = lm.classify(
         arms3(est(0.0), est(0.03125), est(0.046875)),
@@ -255,22 +272,22 @@ def test_k5_structural_switch_blocks_n_and_the_third_bullet() -> None:
 
 
 def test_def0028_structural_switch_comes_before_every_x_bullet() -> None:
-    """A structural switch gives U and never X (DEF-0028).
+    """A structural switch gives U and never X.
 
-    Reference: the plan text, read by hand (owner ruling of 2026-10-17). Rule R
-    says U is "every other case, including the structural switches of M7", and
-    M7 says a switch "makes the part class U". Both hold only if a switch is
-    checked before the X bullets. Hand cases with hw = 1 (``est()`` has the
-    interval [-1, 1]):
+    Reference: the plan text of the decision rule, read by hand. The rule puts
+    the structural switches in class U, and its item on switches says that a
+    switch "makes the part class U". Both statements hold only if the tool
+    checks for a switch before the three X conditions. Hand cases with hw = 1
+    (``est()`` has the interval [-1, 1]):
 
-    * (a) d1 = 0.25 >= 0.1 (X by the second bullet without a switch) gives U
-      with a switch;
-    * (b) the verdict differs (X by the first bullet without a switch) gives U
-      with a switch;
+    * (a) d1 = 0.25 >= 0.1 (X by the second condition without a switch) gives
+      U with a switch;
+    * (b) the verdict differs (X by the first condition without a switch)
+      gives U with a switch;
     * (c) both together give U.
 
     The same inputs without a switch keep their X, and an otherwise-N part
-    without a switch is still N. The reasons of the X bullets stay on the U
+    without a switch is still N. The reasons of the X conditions stay on the U
     result.
     """
     switch = ("the part 'one' exists at some arms only",)
@@ -304,9 +321,9 @@ def test_k5_infinite_endpoint_or_bad_half_width_is_u_without_exception() -> (
 ):
     """An infinite bound or a bad half-width gives U and never raises an error.
 
-    An infinite bound at any arm is a structural switch (M7): U even if the
+    An infinite bound at any arm is a structural switch: U even if the
     verdicts differ. A half-width that is zero, negative or NaN is not a listed
-    switch: the class is U, and X if the verdicts differ (first X bullet).
+    switch: the class is U, and X if the verdicts differ (first X condition).
     """
     infinite = lm.classify(
         arms3(est(0.0), est(0.0, lo=-math.inf), est(0.0)), tail=0.0
@@ -363,23 +380,25 @@ def test_def0028_r1_infinite_bound_is_found_whatever_components_are_classified()
 ):
     """An infinite bound is a property of the part, not of the components used.
 
-    M7's infinite bound gives U for the full call and for the point-only call.
+    An infinite bound is a structural switch. It gives U for the full call and
+    for the point-only call.
 
-    Reference: M7 and rule R by hand, with hw = 1 (interval [-1, 1] at the 15
-    arm) and tail 0.
+    Reference: the decision rule by hand, with hw = 1 (interval [-1, 1] at the
+    15 arm) and tail 0.
 
     * (a) lo = -inf at the 30 arm, verdict changed, point 0 throughout: the
-      point-only call would be X (first bullet) without the bound; both calls
+      point-only call is X (first condition) without the bound. Both calls
       give U.
     * (b) point 0, 1/32, 3/64 (d1 = 1/32, d2 = 1/64, S = 1/16, ratio exactly
       1/2: class N on the point alone, dyadic and exact) with hi = +inf at the
       60 arm and equal verdicts: both U.
     * (c) lo = -inf at the 15 arm itself (infinite half-width): both U.
-    * (d) an infinite POINT with finite bounds is not a bound (M7 says "bound"):
-      no "infinite bound" reason; U if the verdicts agree, X if they differ (the
-      rule for a half-width that is not positive or is NaN).
+    * (d) an infinite POINT with finite bounds is not a bound (the switch
+      names a bound). There is no "infinite bound" reason. The class is U if
+      the verdicts agree and X if they differ (the rule for a half-width that
+      is not positive or is NaN).
 
-    Exact comparisons only (classes and strings); no numerical tolerance.
+    Exact comparisons only (classes and strings), with no numerical tolerance.
     """
     for comps in (lm.COMPONENTS, ("pt",)):
         a = lm.classify(
@@ -447,8 +466,7 @@ def test_def0028_r1_infinite_bound_is_not_labeled_endpoint_limited() -> None:
     and 1/128 in absolute terms, that is d1 = 1/32 and d2 = 1/64 in half-width
     units, S = 1/16, ratio exactly 1/2, tail 0: class N on the point alone. Both
     calls must give U, so ``class_point_only`` is U and ``endpoint_limited`` is
-    None (before this fix: N and a spurious label). Exact comparisons; no
-    tolerance.
+    None. Exact comparisons, with no tolerance.
     """
     arms = {
         15: results_with_h3c(est(1.0, 0.5, 1.5)),
@@ -524,7 +542,7 @@ def test_k5_endpoint_limited_label_and_point_only_class() -> None:
     assert row["endpoint_limited"] == "endpoint-limited at B = 500"
 
 
-# tail ratio ------------------------------------------------------------------
+# Tail ratio r_A
 @pytest.mark.parametrize(
     ("f", "t", "expected"),
     [
@@ -535,9 +553,9 @@ def test_k5_endpoint_limited_label_and_point_only_class() -> None:
         ((0, 0), (0.0, 0.0), 0.0),
         ((8, 2), (2.0, 3.0), 1.5),
         ((6, 3), (0.0, 1.0), math.inf),
-        # rule R as written: r_A = 0 whenever F(60 to 120) = 0, whatever T
-        # (round-off steps after convergence keep T positive); infinity if
-        # F(30 to 60) = 0 < F(60 to 120)
+        # the decision rule as written: r_A = 0 if F(60 to 120) = 0, any T
+        # (round-off steps after convergence keep T positive). It is infinity
+        # if F(30 to 60) = 0 < F(60 to 120)
         ((4, 0), (3.0, 2.0), 0.0),
         ((0, 0), (1e-9, 2e-9), 0.0),
         ((7, 0), (0.0, 5.0), 0.0),
@@ -548,16 +566,16 @@ def test_k5_endpoint_limited_label_and_point_only_class() -> None:
     ],
 )
 def test_tail_ratio_cases(f: tuple, t: tuple, expected: float) -> None:
-    """The tail ratio r_A of rule R matches hand cases.
+    """The tail ratio r_A of the decision rule matches hand cases.
 
-    It is 0 if F(60 to 120) = 0 (the converged case; T is ignored), infinity if
+    It is 0 if F(60 to 120) = 0 (the converged case, T is ignored), infinity if
     F(30 to 60) = 0 < F(60 to 120), and otherwise the larger of the F ratio and
     the T ratio. Exact numbers, no tolerance.
     """
     assert lm.tail_ratio(f[0], f[1], t[0], t[1]) == expected
 
 
-# results trees ---------------------------------------------------------------
+# Results trees of the QoIs
 def results_with_h3c(
     e: Est,
     *,
@@ -596,10 +614,10 @@ def results_with_h3c(
 
 
 def probe_with_tail(tail: float | None, arms: tuple = (15, 30, 60)) -> dict:
-    """Return a Part A file of the stored shape, from the run of
-    ``provenance_block``.
+    """Return a Part A probe file of the stored shape.
 
-    It has an exact P0 at every arm in ``arms``.
+    The file comes from the run of ``provenance_block``. It has an exact
+    reproduction check (P0) at each arm in ``arms``.
     """
     block = provenance_block()
     return {
@@ -634,12 +652,11 @@ def probe_with_tail(tail: float | None, arms: tuple = (15, 30, 60)) -> dict:
 
 
 def test_build_comparison_h3c_arithmetic_and_projection() -> None:
-    """The comparison carries the classes, the arms' values and the transfer
-    factor.
+    """The comparison has the classes, the arm values and the transfer factor.
 
     H3c: the point is 1.0, 1.0625, 1.09375 with a design interval [0.5, 1.5] (hw
     = 1/2). Then D1 = 1/8 and D2 = 1/16, so d1 = 0.125 >= 0.1 and the class is
-    X; S = 1/4 (both ratio conditions hold, tail 0.25) and the size is S * hw =
+    X. S = 1/4 (both ratio conditions hold, tail 0.25) and the size is S * hw =
     1/8. The transfer factor is sqrt(1000/500) = sqrt(2) for H3c (``n_test``),
     and S times the factor is reported, not applied (the class stays X). Exact
     except the square root (hand value: ``math.sqrt(2)``, compared at
@@ -671,7 +688,7 @@ def test_build_comparison_h3c_arithmetic_and_projection() -> None:
 def test_build_comparison_without_the_other_qois_and_with_missing_parts() -> (
     None
 ):
-    """Absent QoIs are skipped; a part without its interval at one arm is U.
+    """Absent QoIs are skipped, and a part with no interval at one arm is U.
 
     No exception is raised.
     """
@@ -688,7 +705,7 @@ def test_build_comparison_without_the_other_qois_and_with_missing_parts() -> (
 
 
 def test_build_comparison_flags_a_changed_regime_count_as_structural() -> None:
-    """A change of A5's chosen K makes the H3c part not N (M7).
+    """A change of the chosen regime count K makes the H3c part not N.
 
     The reason is given in words.
     """
@@ -755,7 +772,7 @@ def results_with_h2a(
 def test_h2a_parts_are_read_one_by_one_and_a_part_in_one_arm_only_is_structural() -> (
     None
 ):
-    """H2a(i) and the parts of H2a(ii) are separate rows; a lone part is U.
+    """H2a(i) and the parts of H2a(ii) are separate rows. A lone part is U.
 
     Reference: the stored shape of ``analysis.h2a_initial_segments`` and
     ``h2a_part_ii`` (keys typed by hand from their docstrings). The point of (i)
@@ -792,7 +809,7 @@ def test_h2a_parts_are_read_one_by_one_and_a_part_in_one_arm_only_is_structural(
 
 
 def test_verdict_table_and_single_statistics() -> None:
-    """A changed verdict is flagged; changes of single statistics are exact."""
+    """A changed verdict is flagged. Changes of single statistics are exact."""
 
     def tree(slope: float, verdict: str) -> dict:
         return {
@@ -816,21 +833,21 @@ def test_verdict_table_and_single_statistics() -> None:
     assert (stat["delta_15_30"], stat["delta_30_60"]) == (0.25, 0.125)
 
 
-# leaf compare ----------------------------------------------------------------
+# Bitwise comparison of results trees (K3)
 def bits(x: float) -> bytes:
     """Return the 8 IEEE bytes of a float (little-endian)."""
     return struct.pack("<d", x)
 
 
 def test_k3_bitwise_comparison_rules() -> None:
-    """The bitwise comparison follows the rules of K3.
+    """The bitwise comparison (K3) follows its rules.
 
     0.0 and -0.0 differ. NaN equals NaN with the same bits. An int and a float
     differ, and so do a bool and an int. A key or list item on one side only
     differs. ``provenance`` and every ``seconds`` are ignored.
 
-    Reference: IEEE bit patterns made by ``struct.pack`` (typed in the test) and
-    the rules of K3.
+    Reference: IEEE bit patterns made by ``struct.pack`` (typed in the test),
+    and the rules above.
     """
     base = {
         "a": 0.0,
@@ -1035,11 +1052,11 @@ C0_EXAMPLES: list[tuple] = [
 
 
 def test_c0_one_example_per_pattern_matches_that_pattern() -> None:
-    """Each pattern of the M5 list matches its own example path.
+    """Each pattern of the C0 leaf list matches its own example path.
 
     Every pattern also has an example. Reference: the paths typed above from the
     stored shape (``results.json`` of a smoke run). A pattern that matches
-    nothing would be a dead guard; the producer line must be non-empty for each
+    nothing is a dead guard. The producer line must be non-empty for each
     pattern.
     """
     patterns = lm.C0_PATTERNS
@@ -1098,12 +1115,12 @@ def test_c0_one_example_per_pattern_matches_that_pattern() -> None:
 def test_c0_does_not_cover_leaves_that_can_read_a_plp_output(
     path: tuple,
 ) -> None:
-    """Leaves that read PLP arrays are not in the C0 list (they may differ)."""
+    """Leaves that read PLP arrays are not in the C0 list (they can differ)."""
     assert lm.c0_pattern_of(path) is None
 
 
 def test_c0_violations_pick_only_the_listed_leaves() -> None:
-    """A differing C0 leaf is a violation; a differing QoI leaf is not."""
+    """A differing C0 leaf is a violation. A differing QoI leaf is not."""
     diffs = [
         ("config", "estimator_refine_steps"),
         ("systems", "chua", "H3c", "ci", 0),
@@ -1122,11 +1139,11 @@ def test_report_halts_on_a_c0_violation_and_on_no_difference() -> None:
     """The report halts on a C0 violation and when the knob has no effect.
 
     A C0 leaf that differs between arms halts. So does an arm pair that differs
-    in nothing except the budget itself (K4: the set of differing leaves must
-    not be empty, the budget leaf excepted).
+    in nothing except the budget itself (the knob check: the set of differing
+    leaves must not be empty, the budget leaf excepted).
 
-    Reference: the rules of the plan, applied by hand to trees that differ in
-    one leaf. The 15 and 30 arms differ in the H3c point (a leaf that reads PLP
+    Reference: the halt rules, applied by hand to trees that differ in one
+    leaf. The 15 and 30 arms differ in the H3c point (a leaf that reads PLP
     output): no halt. The 30 and 60 arms are copies except for
     ``config.estimator_refine_steps``: halt. A third arm that changes
     ``H3c.n_states`` (a C0 leaf) halts with that path named.
@@ -1158,7 +1175,7 @@ def test_report_halts_on_a_c0_violation_and_on_no_difference() -> None:
     ]
 
 
-# P1 --------------------------------------------------------------------------
+# Monotonicity check (P1) of the lm summaries
 def lm_block(
     n: int,
     median: float | None,
@@ -1203,8 +1220,8 @@ def test_p1_exact_monotonicity_passes_with_equality() -> None:
 
     Reference: the prefix property (the scan of length 2k runs the length-k scan
     first), with hand numbers that fall or stay as k grows. The number of
-    comparisons is 6 keys x 2 steps x 2 nodes (pooled and oracle; eval has no
-    estimates) = 24.
+    comparisons is 6 keys x 2 steps x 2 nodes (pooled and oracle, because eval
+    has no estimates) = 24.
     """
     arms = {
         15: arm_with_lm(lm_block(10, 4.0, 9.0, 0.5, 2, 0.25, 9.0)),
@@ -1271,7 +1288,7 @@ def test_p1_none_reads_as_infinity_and_estimate_counts_must_agree() -> None:
     )
 
 
-# K6(a): Part A arrays --------------------------------------------------------
+# Part A statistics on hand-built arrays
 def seg(
     change: np.ndarray,
     *,
@@ -1328,13 +1345,13 @@ def test_k6a_doubling_stats_closed_forms_cluster_larger() -> None:
 
     Ten states, four draws each. States 0 to 4 move by 1/16 (ratio 1/16 < 0.1)
     and states 5 to 9 by 1/2 (ratio 1/2 > 0.1), since ``rho * nu_30 = 1``. By
-    hand: F = 20 of 40, so the fraction is 1/2; T = 20/16 + 10 = 11.25 exactly.
+    hand: F = 20 of 40, so the fraction is 1/2. T = 20/16 + 10 = 11.25 exactly.
     The pooled ratios sorted are 20 x 1/16 then 20 x 1/2, so q50 = (1/16 +
     1/2)/2 = 9/32 (index 19.5), q90 = 1/2 (index 35.1), q99 = 1/2, max = 1/2 and
     mean = 9/32. The per-state fractions are [0]*5 + [1]*5, so the clustered SE
     is ``sqrt(2.5/9)/sqrt(10) = sqrt(5/180)``. The means of the two blocks are 0
     and 1, so the batch-means SE is ``sd([0, 1], ddof=1)/sqrt(2) = 1/2``, the
-    larger. The square roots are compared at ``rel=1e-12``; the rest is exact.
+    larger. The square roots are compared at ``rel=1e-12``. The rest is exact.
     """
     change = np.vstack([np.full((5, 4), 0.0625), np.full((5, 4), 0.5)])
     stats = lm.doubling_stats([seg(change)], 15, 30)
@@ -1370,7 +1387,7 @@ def test_k6a_cluster_se_is_the_larger_when_blocks_agree() -> None:
 
     Per-state fractions [0, 1/4, 1/2, 3/4, 1] repeated twice make every block
     mean 1/2, so the block SE is 0 and the clustered SE
-    ``sqrt(1.25/9)/sqrt(10)`` is used. This uses ddof = 1; ddof = 0 would give
+    ``sqrt(1.25/9)/sqrt(10)`` is used. This uses ddof = 1. Ddof = 0 gives
     another number, which the test also rules out.
     """
     change = np.zeros((10, 4))
@@ -1406,7 +1423,7 @@ def test_k6a_reference_nu_is_the_30_iteration_estimate_at_every_doubling() -> (
 def test_k6a_replaced_estimates_are_excluded_at_any_level_and_counted() -> None:
     """An estimate replaced at any one level leaves every ratio, and is counted.
 
-    The rest stay. State 0, draw 0 is replaced at level 60 only; state 9, draw 3
+    The rest stay. State 0, draw 0 is replaced at level 60 only. State 9, draw 3
     at level 15 only. Both are excluded from the 15 to 30 statistics: n = 38,
     n_excluded = 2, and the per-state fraction of state 0 is taken over its 3
     remaining draws.
@@ -1428,7 +1445,7 @@ def test_k6a_fraction_above_the_realized_error_uses_the_30_iteration_error() -> 
 ):
     """F_true counts changes above 0.1 * ||s_30 - s_true||.
 
-    With a state error of 10 the threshold is 1, so none is above; with an error
+    With a state error of 10 the threshold is 1, so none is above. With an error
     of 1 all 40 are above.
     """
     change = np.full((10, 4), 0.5)
@@ -1440,9 +1457,10 @@ def test_k6a_chi2_crossings_shares_and_transitions() -> None:
     """Crossing counts and the shares of T and F match a hand case.
 
     One state, four draws, rho = 1 and threshold 10 (a stub for
-    ``gof_threshold``). Costs at 15 iterations: [20, 20, 5, 5]; at 30: [20, 5,
+    ``gof_threshold``). Costs at 15 iterations: [20, 20, 5, 5], at 30: [20, 5,
     5, 20]. Draw 1 crosses from above to below, and draw 3 from below to above
-    (impossible in the real loop, by P1; here it proves that the counter works).
+    (impossible in the real loop, where the cost never rises). Here it shows
+    that the counter works.
     The changes from 15 to 30 are [0.5, 0.25, 0.0625, 0.0625] and
     ``rho * nu_30 = 1``, so T = 0.875, the crossing draw 1 carries 0.25, and
     share_T = 2/7. F (changes above 0.1) = 2 (draws 0 and 1), the crossing
@@ -1483,8 +1501,8 @@ def test_k6a_weight_star_hand_values_and_the_package_formula() -> None:
 
     The formula is w* = (E_P - C)/(E_C + E_P - 2C), clipped to [0, 1].
 
-    Hand values for (E_C, E_P, C): (1, 1, 0) gives 1/2; (4, 1, 0) gives 1/5; (1,
-    4, 0) gives 4/5; (1, 4, 1) gives exactly 1 (C = E_C); (1, 1, 1) has zero
+    Hand values for (E_C, E_P, C): (1, 1, 0) gives 1/2, (4, 1, 0) gives 1/5, (1,
+    4, 0) gives 4/5, (1, 4, 1) gives exactly 1 (C = E_C). (1, 1, 1) has zero
     curvature and gives 0 (the floor 1e-300 keeps the division finite). The
     independent reference is ``lpcstudy.oracle.oracle_weight`` on the same
     arrays.
@@ -1510,8 +1528,8 @@ def test_k6a_eligibility_and_transition_counts() -> None:
     """Eligibility is a leading run of at least two small horizons (rms <= 0.5).
 
     The bound is closed (equal is small). Hand case, with squares 0.25 (rms 0.5,
-    small "s") and 1 (not small "n"): the row (s, s, s) is eligible; (s, n, s)
-    has a run of 1, so it is not; (n, s, s) has a run of 0, so it is not; (s, s,
+    small "s") and 1 (not small "n"). The row (s, s, s) is eligible. (s, n, s)
+    has a run of 1, so it is not. (n, s, s) has a run of 0, so it is not. (s, s,
     n) has a run of 2, so it is eligible. The transition matrices count (before,
     after).
     """
@@ -1547,7 +1565,7 @@ def test_k6a_mse_change_hand_values() -> None:
 
 
 def test_k6a_group_report_has_the_tail_ratio_only_with_the_120_level() -> None:
-    """r_A needs the 120 level; without it the tail ratio is None.
+    """r_A needs the 120 level. Without it, the tail ratio is None.
 
     r_A comes from the 30 to 60 and 60 to 120 doublings. By hand: 3 x 4
     estimates move by 0.5 from 30 to 60 (F = 12, T = 6) and by 0.25 from 60 to
@@ -1576,16 +1594,16 @@ def test_k6a_group_report_has_the_tail_ratio_only_with_the_120_level() -> None:
     assert report["tail_ratio"] == 1.0 and report["n_estimates"] == 12
 
 
-# P0 --------------------------------------------------------------------------
+# Reproduction check (P0)
 def test_p0_pooled_summary_equals_lm_summary_of_the_joined_arrays_and_mismatches_are_listed() -> (
     None
 ):
-    """Pooling joins the segments in order; ``compare_p0`` is exact.
+    """Pooling joins the segments in order, and ``compare_p0`` is exact.
 
     Reference: ``lm_summary`` of the package on the arrays joined by hand (the
-    pipeline builds the stored block the same way); the counts are sums. A
-    difference of one unit in the last place in the stored median is a mismatch;
-    None equals None; extra stored keys (``by_kind``) are ignored.
+    pipeline builds the stored block the same way). The counts are sums. A
+    difference of one unit in the last place in the stored median is a
+    mismatch. None equals None. Extra stored keys (``by_kind``) are ignored.
     """
     from lpcstudy.estimation import lm_summary
 
@@ -1625,14 +1643,14 @@ def test_p0_pooled_summary_equals_lm_summary_of_the_joined_arrays_and_mismatches
     ) == ["counts.nu_replacements: stored 4, probe 5"]
 
 
-# chunks and specs ------------------------------------------------------------
+# Row chunks and segment specs
 def test_chunk_rows_are_the_pipelines_chunks() -> None:
     """The row chunks are those of ``ensemble_moments``: 6000 // M states each.
 
-    The last chunk may be shorter.
+    The last chunk can be shorter.
 
-    Reference: the hand arithmetic of the Mathematics check (pilot: 600 = 20 x
-    30, 300 = 10 x 30 and 500 = 16 x 30 + 20 with M = 200; for the eval draws, M
+    Reference: hand arithmetic (pilot: 600 = 20 x
+    30, 300 = 10 x 30 and 500 = 16 x 30 + 20 with M = 200. For the eval draws, M
     = 2 gives one chunk of 500), and the rows that ``ensemble_moments`` passes
     to ``forecast_draws`` (recorded with a stub that returns zero batches of the
     right shape).
@@ -1696,8 +1714,8 @@ def test_segment_specs_and_groups_follow_the_pilot_design() -> None:
 
     Pilot: core oracle (200 draws) and eval (2 draws) on all splits, plus test
     rows 0 to 299 of each noise-sweep cell at a noise other than 1%. Groups: H2a
-    is the core test; H2b(i) is the core test rows 0 to 299 plus the sweeps;
-    H2b(ii) is the core test rows; H3c is the core oracle and eval on all
+    is the core test. H2b(i) is the core test rows 0 to 299 plus the sweeps.
+    H2b(ii) is the core test rows. H3c is the core oracle and eval on all
     splits.
 
     Reference: ``config.PILOT`` values and ``pipeline.cell_id`` (the key of
@@ -1759,7 +1777,7 @@ def test_kinds_are_the_pipelines() -> None:
     assert set(lm.LM_COUNTS) <= set(pipeline.CELL_COUNTERS)
 
 
-# refusals, lock, environment -------------------------------------------------
+# Refusals, GPU lock and thread environment
 @pytest.mark.parametrize(
     ("preset", "seed", "steps", "argv"),
     [
@@ -1819,7 +1837,7 @@ def test_thread_environment_matches_the_wrapper(
     """LPC_THREADS sets the thread variables as ``tools/run_preset.sh`` does.
 
     The default is 4 (as ``${LPC_THREADS:-4}``). The variables set are OMP, MKL,
-    OPENBLAS, PJRT_NPROC and NPROC; the device is the CPU and preallocation is
+    OPENBLAS, PJRT_NPROC and NPROC. The device is the CPU and preallocation is
     off. Reference: ``tools/run_preset.sh``, read by hand.
     """
     out = lm.thread_environment(env)
@@ -1907,7 +1925,7 @@ def test_the_tool_never_names_the_sealed_run_in_code_paths() -> None:
     assert "confirmatory_seed" not in text and "LEDGER_PATH" not in text
 
 
-# K6(b): the hazard (real LM) -------------------------------------------------
+# Cached-program hazard, with the real LM estimator
 EMBED, TAU = 7, 5
 INTERVAL = 1.0 / (30 * 0.9056)
 
@@ -1976,7 +1994,7 @@ def test_k6b_derived_estimator_runs_its_own_program_after_the_source_was_called(
     not converged at 15 iterations (probed: 12 of 32 estimates still fall). The
     hazard itself is shown alongside: a plain ``dataclasses.replace`` keeps the
     cached program and reproduces the 15-iteration residuals bitwise, which
-    would make the doubling read zero (M6).
+    would make the doubling read zero.
     """
     from lpcstudy.estimation import StateEstimator
 
@@ -2031,7 +2049,7 @@ def test_recorder_keeps_the_per_estimate_replacement_flags() -> None:
     assert recorder.flags[0].tolist() == [True, False, True]
 
 
-# compare, the CLI ------------------------------------------------------------
+# The compare subcommand
 def test_compare_cli_prints_the_table_and_returns_the_halt_code(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -2088,7 +2106,7 @@ def test_compare_cli_prints_the_table_and_returns_the_halt_code(
     assert lm.main(["compare", str(tmp_path / "missing"), str(arms[30])]) == 2
 
 
-# environment preconditions ---------------------------------------------------
+# Environment preconditions
 def provenance_block(
     threads: str = "8",
     commit: str = "abc",
@@ -2121,10 +2139,10 @@ def provenance_block(
 
 
 def test_precondition_mismatches_name_each_difference() -> None:
-    """The probe's run must equal the arm's; each difference is named.
+    """The run of the probe must equal the run of the arm, for each item.
 
     The checked items are the commit, LPC_THREADS and its mirrors, XLA_FLAGS and
-    the jax versions.
+    the jax versions. Each difference is named.
     """
     here = dict(provenance_block()["env"])
     versions = {"jax": "0.11.2", "jaxlib": "0.11.2"}
@@ -2183,7 +2201,7 @@ def arms_of(*blocks: dict) -> dict:
 
 
 def test_pairing_problems_list_what_differs_between_arms() -> None:
-    """Each difference between arms is a pairing problem (F4, M6).
+    """Each difference between arms is a pairing problem.
 
     The seed id, preset, commit, CPU, threads, XLA_FLAGS, jax versions, a dirty
     tree and a missing provenance are each a problem. Identical clean arms have
@@ -2232,7 +2250,7 @@ def test_unpaired_arms_halt_and_block_class_n() -> None:
 
     A commit that differs between arms, or a dirty arm, halts the comparison,
     and the part is not N even though the numbers say N (the hand dyadic case of
-    K5: S = 1/16, tail 0.25).
+    the decision-rule tests: S = 1/16, tail 0.25).
     """
 
     def arm(pt: float, **prov) -> dict:
@@ -2347,7 +2365,7 @@ def test_probe_problems_one_case_per_condition() -> None:
         }
     )
     assert len(lm.probe_problems(unrecorded_p0, arms)) == 3
-    # a probe run without --results has no P0; a P0 with a mismatch, or for
+    # a probe run without --results has no P0. A P0 with a mismatch, or for
     # fewer arms, is refused
     none = changed(**{"systems": {"lorenz63": {"groups": {}, "p0": []}}})
     assert lm.probe_problems(none, arms) == [
@@ -2416,7 +2434,7 @@ def test_labels_use_the_recorded_seed_id() -> None:
 def test_c0_coverage_counts_matches_and_reports_gaps() -> None:
     """Coverage counts the leaves matched per pattern and reports gaps.
 
-    A pattern with no match while its block is present is a gap; one whose block
+    A pattern with no match while its block is present is a gap. One whose block
     is absent is not (hand tree).
 
     The tree has the config and the P2c block (patterns 1 and 13 match), a
@@ -2467,7 +2485,7 @@ def test_render_probe_prints_every_group_and_the_p0_outcome(
     A probe halt makes ``compare`` halt too.
 
     Reference: a hand-built probe dict of the stored shape (keys typed from
-    ``group_report``); the expected substrings are typed from it. ``compare
+    ``group_report``). The expected substrings are typed from it. ``compare
     --probe`` returns 1 if the probe halted.
     """
     group = {
@@ -2536,7 +2554,7 @@ def test_k6a_states_left_out_of_the_standard_errors_are_counted() -> None:
     A state with no valid draw, and the remainder of the blocks of 5, are
     counted. Seven states of three draws: state 0 has all three draws replaced
     (no valid draw), so it is left out of the SEs (its three draws are in
-    ``n_excluded``); 7 states give one block of 5 and a remainder of 2.
+    ``n_excluded``). 7 states give one block of 5 and a remainder of 2.
     """
     flags = {60: np.zeros((7, 3), dtype=bool)}
     flags[60][0, :] = True
@@ -2652,10 +2670,9 @@ def test_empty_robustness_blocks_are_not_coverage_gaps_and_the_probe_line_is_hon
     """Empty robustness blocks are not coverage gaps.
 
     The smoke preset writes empty ``robustness`` and ``handling.robustness``
-    blocks. They hold no leaves, so they are not a gap. This was found on the
-    first clean smoke compare: the empty dict is a leaf of its own and made the
-    root look "present". The Part A line also says "none given" without a probe
-    file, not "accepted".
+    blocks. They hold no leaves, so they are not a gap. The empty dict is a
+    leaf of its own, so it can make the root look "present". Without a probe
+    file, the Part A line says "none given", not "accepted".
     """
     tree = {
         "config": {"seed": 1},

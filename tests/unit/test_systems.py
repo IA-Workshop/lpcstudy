@@ -1,11 +1,17 @@
-"""Tests for ``lpcstudy.systems``: the system registry, RK4 and the orbit guard.
+"""Tests of ``lpcstudy.systems``: the system registry, RK4 and the orbit guard.
 
-``systems.py`` defines the three chaotic systems of the study and turns each
+``systems.py`` defines the chaotic systems of the study. It turns each one
 into a flow map built from fixed-step RK4 (a fourth-order Runge-Kutta ODE
-solver). These tests give code verification of that flow map against exact
-solutions (WU-0005), check the registry of systems (WU-0002.1), and check the
-orbit guard that refuses a run when an orbit blows up or leaves the attractor
-bound (WU-0002.11c, DEF-0015).
+solver). These tests verify the flow map against exact solutions, check
+the registry of systems, and check the *orbit guard*. The orbit guard
+refuses a run when an orbit blows up or leaves the attractor bound B. It
+exists because a Chua start inside the bound that left the basin of the
+attractor once gave a finite, positive Lyapunov exponent. See DEF-0015
+(finite exponent for a diverging orbit) in docs/agent/records/defects.md.
+
+The references are exact solutions (``expm``, closed forms, exact rational
+arithmetic), an independent NumPy integrator, and numbers typed from the
+design documents. Each test justifies its tolerance.
 """
 
 from __future__ import annotations
@@ -65,39 +71,38 @@ def _linear_error(max_dt: float) -> tuple[np.ndarray, np.ndarray]:
 def test_rk4_observed_order_is_four() -> None:
     """RK4 on x' = A x matches ``expm(A t) x0`` with observed order 4.
 
-    The "observed order" is the slope of log(error) against log(step size).
-    It should be 4 for a fourth-order method. The leading error constant is
-    also checked.
+    The *observed order* is the slope of log(error) against log(step size).
+    It should be 4 for a fourth-order method. The test also checks the
+    leading error constant.
 
-    Reference: the exact solution ``scipy.linalg.expm(A T) @ x0``
-    (independent of the integrator; it agrees with a 50-digit Taylor series to
-    1.2e-15). Here A = S B S^-1 with B = [[-0.1, -2, 0], [2, -0.1, 0],
-    [0, 0, -0.5]] and S = [[1, .5, 0], [0, 1, .3], [.2, 0, 1]]. The
-    eigenvalues are -0.1 +- 2i and -0.5 (asserted), x0 = (1, 0.5, -0.3),
-    T = 1, and ``max_dt`` = h in {1/8, 1/16, 1/32} through ``make_flow_step``
-    on a ``SystemSpec`` built here.
+    Reference: the exact solution ``scipy.linalg.expm(A T) @ x0``. It is
+    independent of the integrator, and it agrees with a 50-digit Taylor
+    series to 1.2e-15. Here A = S B S^-1 with B = [[-0.1, -2, 0], [2, -0.1,
+    0], [0, 0, -0.5]] and S = [[1, .5, 0], [0, 1, .3], [.2, 0, 1]]. The
+    eigenvalues are -0.1 +- 2i and -0.5 (asserted), x0 = (1, 0.5, -0.3), T =
+    1, and ``max_dt`` = h in {1/8, 1/16, 1/32} through ``make_flow_step`` on
+    a ``SystemSpec`` built here.
 
-    Premises (asserted): the eigenvalues are as stated; the error at h = 1/8 is
-    below 1e-3 and at h = 1/32 above 1e-11 (round-off is about 1e-14, so the
-    finest error is well above it); the output is float64.
+    Premises (asserted): the eigenvalues are as stated. The error at h = 1/8
+    is below 1e-3 and at h = 1/32 above 1e-11. Round-off is about 1e-14, so
+    the finest error is well above it. The output is float64.
 
-    Tolerances (applied-mathematician, WU-0005 log, which tightens the
-    roadmap's [3.8, 4.2]). (1) The observed order log2(e_h / e_{h/2}) is in
-    [3.9, 4.1] for both pairs. The error is
-    (T h^4 / 120) ||A^5 e^{AT} x0|| + O(h^5), so the observed order deviates
-    from 4 by O(h). The measured values are 4.042 and 4.024 (deviations 0.042
-    and 0.024, halving with h), inside the band by a factor of 2.4 or more;
-    round-off moves it by about 1e-8. (2) The leading constant at h = 1/32:
-    ||(x_ref - x_h) - L h^4||_2 <= 0.10 ||L h^4||_2 with
-    L = (T / 120) A^5 expm(A T) x0. The measured value is 0.043, the O(h)
-    relative size of the next term, and the vector form also checks the sign
-    and direction. The measured errors are 6.94e-5, 4.21e-6 and 2.59e-7
-    (about 0.27 h^4).
+    Tolerances. These come from the applied mathematician and tighten the
+    ROADMAP band [3.8, 4.2]. (1) The observed order log2(e_h / e_{h/2}) is
+    in [3.9, 4.1] for both pairs. The error is (T h^4 / 120) ||A^5 e^{AT}
+    x0|| + O(h^5), so the observed order differs from 4 by O(h). The
+    measured values are 4.042 and 4.024 (deviations 0.042 and 0.024, which
+    halve with h). They are inside the band by a factor of 2.4 or more, and
+    round-off moves them by about 1e-8. (2) The leading constant at h =
+    1/32: ||(x_ref - x_h) - L h^4||_2 <= 0.10 ||L h^4||_2 with L = (T / 120)
+    A^5 expm(A T) x0. The measured value is 0.043, the O(h) relative size of
+    the next term. The vector form also checks the sign and direction. The
+    measured errors are 6.94e-5, 4.21e-6 and 2.59e-7 (about 0.27 h^4).
 
-    Limitation: a linear field exercises only the stability polynomial, which
-    is shared by all 4-stage order-4 methods; it cannot see the nonlinear
-    order conditions. ``test_rk4_observed_order_nonlinear_scalar`` adds a
-    partial check of them (see its docstring for what it does not cover).
+    Limitation: a linear field tests only the stability polynomial, which
+    all 4-stage order-4 methods share. It cannot see the nonlinear order
+    conditions. ``test_rk4_observed_order_nonlinear_scalar`` adds a partial
+    check of them (its docstring says what it does not cover).
     """
     assert np.allclose(
         np.sort_complex(np.linalg.eigvals(_A)),
@@ -125,17 +130,17 @@ def test_rk4_observed_order_is_four() -> None:
 def test_rk4_observed_order_nonlinear_scalar() -> None:
     """RK4 on y' = y^2, y(0) = 0.5 has observed order 4 (exact y(1) = 1).
 
-    Reference: the closed form y(t) = y0 / (1 - y0 t), so
-    y(1) = 0.5 / 0.5 = 1 exactly.
+    Reference: the closed form y(t) = y0 / (1 - y0 t), so y(1) = 0.5 / 0.5 =
+    1 exactly.
 
     What it checks: through the nonlinearity (f' and f'' are not zero), the
-    order-1 to order-3 conditions (including sum b c^2 = 1/3), plus one
-    weighted sum of the three non-tall order-4 conditions (for f = y^2 their
-    elementary differentials are all proportional to y^5, so a single scalar
-    ODE sees only one combination of their defects).
+    order-1 to order-3 conditions (sum b c^2 = 1/3 included). It also checks
+    one weighted sum of the three non-tall order-4 conditions. For f = y^2,
+    their elementary differentials are all proportional to y^5, so one
+    scalar ODE sees only one combination of their defects.
 
-    What it does not check: sum b c^3 = 1/4, because f''' = 0 for y' = y^2, so
-    that term never enters the error; and it cannot tell the individual
+    What it does not check: sum b c^3 = 1/4, because f''' = 0 for y' = y^2,
+    so that term never enters the error. It also cannot tell the individual
     order-4 conditions apart. It is a partial check of the nonlinear order
     conditions, not a proof of all of them. The linear test cannot see them
     at all. ``make_flow_step`` takes the field through
@@ -143,10 +148,10 @@ def test_rk4_observed_order_nonlinear_scalar() -> None:
     and h in {1/8, 1/16, 1/32}.
 
     Tolerance: the observed order is in [3.9, 4.1] for both pairs, the band
-    used for the linear test. The applied-mathematician measured errors
-    2.90e-6, 1.84e-7 and 1.16e-8 and orders 3.975 and 3.993 (WU-0005 log).
-    The deviation from 4 is O(h), so the margin to 3.9 is at least 0.075. The
-    errors are far above round-off (1e-16) and below 1e-5.
+    of the linear test. The applied mathematician measured errors 2.90e-6,
+    1.84e-7 and 1.16e-8 and orders 3.975 and 3.993. The deviation from 4 is
+    O(h), so the margin to 3.9 is at least 0.075. The errors are far above
+    round-off (1e-16) and below 1e-5.
     """
     errors = []
     for h in _STEPS:
@@ -165,17 +170,17 @@ def test_flow_step_respects_max_dt() -> None:
 
     Over T = 1, the substep count is ``ceil(T / max_dt)``.
 
-    Reference: construction. ``substeps = ceil(T / max_dt)`` is
-    ceil(3.33) = 4 for 0.3 and exactly 4 for 0.25, so dt = 0.25 in both and
-    the arithmetic is identical. The step is never larger than ``max_dt``
-    (0.25 <= 0.3). Contrast: ``max_dt`` = 0.5 gives 2 substeps of 0.5, whose
-    result differs from the 0.25 result by the truncation error (about
-    0.27 h^4 = 1.7e-2 by extrapolating the measured errors; asserted only
-    above 1e-6), many orders above the tolerance.
+    Reference: construction. ``substeps = ceil(T / max_dt)`` is ceil(3.33) =
+    4 for 0.3 and exactly 4 for 0.25. Thus dt = 0.25 in both, and the
+    arithmetic is identical. The step is never larger than ``max_dt`` (0.25
+    <= 0.3). Contrast: ``max_dt`` = 0.5 gives 2 substeps of 0.5. That result
+    differs from the 0.25 result by the truncation error, about 0.27 h^4 =
+    1.7e-2 by extrapolation of the measured errors (asserted only above
+    1e-6). This is many orders above the tolerance.
 
     Tolerance: ``atol=1e-15``, set before the run. The operations are
-    identical, so the results should be bitwise equal; 1e-15 allows one ulp of
-    XLA reordering on a state of norm about 1.
+    identical, so the results should be bitwise equal. 1e-15 allows one ulp
+    of XLA reordering on a state of norm about 1.
     """
     a_jax = jnp.asarray(_A)
     spec = lambda max_dt: _spec(  # noqa: E731
@@ -190,16 +195,16 @@ def test_flow_step_respects_max_dt() -> None:
 
 
 def test_registry_holds_exactly_the_three_v3_systems() -> None:
-    """The frozen registry entries are Lorenz-63, Rossler and Chua (Lorenz-96 is gone).
+    """The frozen registry entries are Lorenz-63, Rossler and Chua.
 
-    Reference: decision log D3 and proposal and methods v3 section 4 (three
-    systems), written out in the test, not read from the code. The extension
-    systems of WU-0021 (DEC-0037) are additional registry entries and are
-    listed separately, so the registry is the frozen three plus the extension
-    three. This test changed by design in WU-0021: it asserted
-    ``set(SYSTEMS) == {"lorenz63", "rossler", "chua"}``.
+    Lorenz-96 is not in the registry. Reference: decision D3 (core systems
+    are Lorenz-63, Rossler and Chua) in docs/study/decision_log_lpc.md, and
+    docs/study/proposal_and_methods_v3.md (v3), section 4 (three systems).
+    The names are written out in the test, not read from the code. The
+    extension systems are more registry entries and are listed separately.
+    Thus the registry is the frozen three plus the extension three.
 
-    Tolerance: none; the check is equality of sets of strings.
+    Tolerance: none. The check is equality of sets of strings.
     """
     frozen = {"lorenz63", "rossler", "chua"}
     extension = {
@@ -215,17 +220,16 @@ def test_registry_holds_exactly_the_three_v3_systems() -> None:
     assert not hasattr(systems, "lorenz96_field")
 
 
-# ------------------------------------ orbit guard (WU-0002.11c, DEF-0015)
+# Orbit guard
 #
-# Needs owner review before freeze: the guard sets the study's time unit.
 # Reference for the constants: the "Mathematics check" of
-# docs/agent/records/work/WU-0002.11c-orbit-guard.md (applied-mathematician,
-# fixed before the code, VV.3). Every number below is from there or from a
-# hand or exact-rational computation in this file; none is read from the code
-# under test.
+# docs/agent/records/work/WU-0002.11c-orbit-guard.md (the *guard check*),
+# fixed by the applied mathematician before the code was written. Each
+# number below comes from there, or from a hand or exact-rational
+# computation in this file. None is read from the code under test.
 
 BOUND = 3.0
-"""Bound of the linear test specs (the plan's B for G1 to G3)."""
+"""Bound B of the linear test specs."""
 
 
 def _linear_spec(
@@ -233,7 +237,7 @@ def _linear_spec(
     bound: float | None = BOUND,
     observed: int = 0,
 ) -> SystemSpec:
-    """Build the linear system ``f(s) = diag(rates) s`` (G2/G3 constants).
+    """Build the linear system ``f(s) = diag(rates) s``.
 
     The constants are max_dt 0.03 and start (1, 1, 1).
     """
@@ -259,14 +263,14 @@ def _rk4_factor(z: Fraction) -> Fraction:
 
 
 def test_guard_on_hand_arrays() -> None:
-    """G1: the closed bound, one ulp above it, NaN and inf in other coordinates.
+    """The guard on the closed bound, one ulp above it, NaN and inf.
 
-    Reference: hand arrays (B = 3). Tolerance: none; the results are exact. B
-    and -B are accepted and the returned maximum is exactly 3.
+    Reference: hand arrays (B = 3). Tolerance: none, the results are exact.
+    B and -B are accepted, and the returned maximum is exactly 3.
     ``nextafter(B, inf)`` is refused at its own row. A NaN in y only and an
     inf in z only are refused as "non-finite" at their rows. Large finite y
-    and z are accepted (the guard reads x only: z exceeds B on the Lorenz and
-    Chua attractors, M4).
+    and z are accepted. The guard reads x only, because z is above B on the
+    Lorenz and Chua attractors (guard check, item M4).
     """
     spec = _linear_spec((0.0, 0.0, 0.0))
     ok = np.array([[0.0, 0.0, 0.0], [BOUND, 0.0, 0.0], [-BOUND, 1e3, -1e3]])
@@ -302,9 +306,9 @@ def test_guard_rejects_bad_input() -> None:
 
     The error is ``ValueError`` in each case.
 
-    Reference: the plan (a missing bound is refused, never silently
-    unguarded, PRIME.4) and M4 (the guard reads coordinate 0 only; B was
-    derived for x). Tolerance: none.
+    Reference: the plan, which refuses a missing bound and never leaves a
+    run silently unguarded. Also the guard check, item M4: the guard reads
+    coordinate 0 only, and B was derived for x. Tolerance: none.
     """
     states = np.zeros((3, 3))
     for bad in (None, math.nan, math.inf, 0.0, -1.0):
@@ -333,10 +337,10 @@ def test_guard_rejects_bad_input() -> None:
 def test_registry_bounds_are_the_ratified_ones() -> None:
     """The registry bounds are Lorenz-63 40, Rossler 25 and Chua 3 (frozen).
 
-    These are the ratified values (DEC-0017 Q1, DEC-0026 item 3). The extension
-    systems of WU-0021 have their own bounds (specification note section 0:
-    S1 460, S2 185, S3 50). This test changed by design in WU-0021: it asserted
-    the dict of all registry bounds equal to the three frozen ones.
+    These are the ratified values: DEC-0017 (counting only, answers to Q1 to
+    Q7), answer Q1, and DEC-0026 (owner ratifies the recommendations), item
+    3, in docs/agent/records/decisions.md. The extension systems have their
+    own bounds: rossler_hyper 460, lorenz63_r166 185, rossler_z 50.
 
     Reference: the ratified numbers, typed here. Tolerance: none.
     """
@@ -359,22 +363,22 @@ def test_registry_bounds_are_the_ratified_ones() -> None:
 
 
 def test_first_failing_step_on_an_analytic_orbit() -> None:
-    """G2: the first failing step of ``x' = 0.5 x`` is 22 on every path (B = 3).
+    """The first failing step of ``x' = 0.5 x`` is 22 on every path (B = 3).
 
     Reference: exact rational arithmetic (``fractions``) on the RK4
-    amplification ``R(z)``, ``x_k = R(a dt)^(substeps k)`` with interval 0.1,
-    max_dt 0.03 (4 substeps, dt = 0.025, a dt = 1/80), and start x = 1. The
-    smallest ``k`` with ``x_k > 3`` is found by a loop in the test. The float
-    step is 0.1/4 rather than 1/40 (a relative difference of 1e-16), which
-    moves x_22 by about 1e-14, far inside the margin.
+    amplification ``R(z)``, ``x_k = R(a dt)^(substeps k)``, with interval
+    0.1, max_dt 0.03 (4 substeps, dt = 0.025, a dt = 1/80), and start x = 1.
+    A loop in the test finds the smallest ``k`` with ``x_k > 3``. The float
+    step is 0.1/4, not 1/40 (a relative difference of 1e-16). This moves
+    x_22 by about 1e-14, far inside the margin.
 
-    Tolerance: exact integer. The premise is asserted on both sides:
-    ``x_21 < B (1 - 1e-6)`` and ``x_22 > B (1 + 1e-6)`` (the relative margins
-    are 4.7e-2 and 1.4e-3 and the rounding of x_22 is about 4e-14), so
-    rounding cannot move the index. The ``lyapunov_guarded`` cases place the
-    crossing inside the burn-in (burn 50, where a burn-in-blind guard would
-    report 50) and inside the averaging scan (burn 10). Both must report 22
-    (the state counted from the start as 0, M2).
+    Tolerance: exact integer. The premise is asserted on both sides: ``x_21
+    < B (1 - 1e-6)`` and ``x_22 > B (1 + 1e-6)``. The relative margins are
+    4.7e-2 and 1.4e-3, and the rounding of x_22 is about 4e-14, so rounding
+    cannot move the index. The ``lyapunov_guarded`` cases put the crossing
+    inside the burn-in (burn 50, where a guard blind to the burn-in would
+    report 50) and inside the averaging scan (burn 10). Both must report 22.
+    The state is counted from the start as 0 (guard check, item M2).
     """
     factor = _rk4_factor(Fraction(1, 2) * Fraction(1, 40)) ** 4
     k = 0
@@ -403,22 +407,22 @@ def test_first_failing_step_on_an_analytic_orbit() -> None:
 
 
 def test_lyapunov_guarded_on_a_bounded_linear_orbit() -> None:
-    """G3: lambda and the maximum of ``x' = diag(-0.1, -0.5, -1) x`` are exact.
+    """Lambda and the maximum of ``x' = diag(-0.1, -0.5, -1) x`` are exact.
 
-    Reference: e_1 is the dominant eigendirection and QR of a diagonal matrix
-    leaves Q = I, so each step contributes ``ln R(-0.1 dt)`` with
-    ``dt = 0.1/4``, and ``lambda = 4 log1p(w) / 0.1`` with
-    ``w = z (1 + z/2 + z^2/6 + z^3/24)``, ``z = -0.0025`` (``R = 1 + w``;
-    equal to a 30-term rational series to the last digit, M4).
+    Reference: e_1 is the dominant eigendirection, and QR of a diagonal
+    matrix leaves Q = I. Thus each step contributes ``ln R(-0.1 dt)`` with
+    ``dt = 0.1/4``, and ``lambda = 4 log1p(w) / 0.1`` with ``w = z (1 + z/2
+    + z^2/6 + z^3/24)``, ``z = -0.0025`` (``R = 1 + w``). This equals a
+    30-term rational series to the last digit (guard check, item M4).
 
     Tolerance: relative 1e-12 (n_steps = 1000, burn-in 10). The bound comes
-    from the budget: Jacobian rounding at most 4.4e-14 relative to
-    ``|ln J_11| = 0.01``, plus 1000 u = 1.1e-13 for the sum, about 1.6e-13 in
-    total, so 1e-12 keeps a margin of 6; the observed error is 4e-15.
-    ``orbit_max_abs`` is exactly ``|x_0| = 1`` (the orbit decays and state 0 is
-    checked, burn-in included; the plan's burn-in-blind formula is replaced,
-    M2). The bitwise equality with ``estimate_lyapunov`` holds by delegation
-    and is not evidence (G4 carries it).
+    from the budget: Jacobian rounding at most 4.4e-14 relative to ``|ln
+    J_11| = 0.01``, plus 1000 u = 1.1e-13 for the sum, about 1.6e-13 in
+    total. Thus 1e-12 keeps a margin of 6. The observed error is 4e-15.
+    ``orbit_max_abs`` is exactly ``|x_0| = 1``, because the orbit decays and
+    the guard checks state 0, burn-in included (guard check, item M2). The
+    bitwise equality with ``estimate_lyapunov`` holds by delegation and is
+    not evidence. The regression test of the production exponents covers it.
     """
     spec = _linear_spec((-0.1, -0.5, -1.0))
     z = -0.0025
@@ -435,8 +439,8 @@ def _verbatim_benettin(
 ) -> float:
     """Return the Benettin loop of ``estimate_lyapunov`` at 529b90b, verbatim.
 
-    The code is copied unchanged. It has no guard. It is the pre-change code
-    and so a REGRESSION reference, not correctness evidence (skill
+    The code is copied unchanged. It has no guard. It is the code before the
+    guard, so it is a REGRESSION reference, not correctness evidence (skill
     numerical-test).
     """
     import jax
@@ -449,6 +453,7 @@ def _verbatim_benettin(
     )(state)
 
     def body(carry, _):
+        """Do one Benettin step: propagate the basis and orthonormalize it."""
         current, basis = carry
         propagated = jac_fn(current) @ basis
         q_mat, r_mat = jnp.linalg.qr(propagated)
@@ -471,26 +476,26 @@ G4_BANDS = {
 }
 """Band of ``orbit_max_abs`` at production settings.
 
-The bands come from block maxima of 3.2e6 independent states
-(applied-mathematician, M4): Lorenz 18.87 to 19.61, Rossler 11.4314 to
-11.4332, Chua 2.2628 to 2.2631. The upper limits catch a wrong-coordinate
-maximum (Rossler z reaches 22.85 <= B).
+The bands come from block maxima of 3.2e6 independent states (guard check,
+item M4): Lorenz 18.87 to 19.61, Rossler 11.4314 to 11.4332, Chua 2.2628 to
+2.2631. The upper limits catch a maximum of the wrong coordinate (Rossler z
+reaches 22.85 <= B).
 """
 
 
 @pytest.mark.parametrize("name", ["lorenz63", "rossler", "chua"])
 def test_regression_guarded_lambda_is_bitwise_unchanged(name: str) -> None:
-    """G4: production-setting exponents keep their pre-change value bit for bit.
+    """Production-setting exponents keep their earlier value bit for bit.
 
-    This is a REGRESSION GUARD against the verbatim 529b90b loop
-    (``_verbatim_benettin``), not correctness evidence. The guard carries a
+    This is a REGRESSION GUARD against the verbatim loop at 529b90b
+    (``_verbatim_benettin``), not correctness evidence. The guard keeps a
     running maximum and a first-failure index in the burn-in loop and the
-    scan, and must not move the XLA float path of lambda (DEF-0015, V4).
+    scan. It must not move the XLA float path of lambda.
 
     Production settings: interval ``20 max_dt``, 10^5 steps, burn-in 5000.
     Tolerance: bitwise (IEEE bytes). The evidence is for this CPU and XLA
-    build only; a GPU may contract differently. ``orbit_max_abs`` lies in
-    ``G4_BANDS`` (independent block maxima, see there) and is at most B.
+    build only. A GPU can contract differently. ``orbit_max_abs`` is in
+    ``G4_BANDS`` (independent block maxima) and is at most B.
     """
     spec = SYSTEMS[name]
     interval = 20 * spec.max_dt
@@ -516,6 +521,7 @@ def _chua_rk4_numpy(
     alpha, beta, m0, m1 = 15.6, 28.0, -1.143, -0.714
 
     def field(s: np.ndarray) -> np.ndarray:
+        """Return the Chua vector field at the state ``s``."""
         x, y, z = s
         if x > 1.0:
             g = m1 * x + (m0 - m1)
@@ -538,26 +544,29 @@ def _chua_rk4_numpy(
 
 
 def test_diverging_chua_start_refuses_the_run() -> None:
-    """G5: the DEF-0015 case: a Chua start with |x_0| <= 3 that diverges raises.
+    """A Chua start with |x_0| <= 3 that diverges refuses the run.
 
-    The start (0.6, -0.3, 1.0) has |x_0| inside the bound but leaves the
+    This is the case of DEF-0015 (finite exponent for a diverging orbit).
+    The start (0.6, -0.3, 1.0) has |x_0| inside the bound, but it leaves the
     basin of the attractor.
 
     Reference: registry parameters, interval 0.1, a NumPy RK4 written from
-    the equations in this file (``_chua_rk4_numpy``), and the
-    applied-mathematician's SciPy DOP853 values (M3): |x_80| = 2.679006 (RK4)
-    and 2.680819 (DOP853), |x_81| = 3.126980 and 3.128149, so the first
-    failing step is 81 (state 0 is the start). The margins are 0.134 below B
-    and 0.127 above it, and the two integrators differ by at most 2e-3 there.
+    the equations in this file (``_chua_rk4_numpy``), and the SciPy DOP853
+    values of the applied mathematician (guard check, item M3): |x_80| =
+    2.679006 (RK4) and 2.680819 (DOP853), |x_81| = 3.126980 and 3.128149.
+    Thus the first failing step is 81 (state 0 is the start). The margins
+    are 0.134 below B and 0.127 above it, and the two integrators differ by
+    at most 2e-3 there.
 
-    Tolerance: printed digits, so 5e-7 absolute on the two RK4 values; the
+    Tolerance: printed digits, so 5e-7 absolute on the two RK4 values. The
     index is an exact integer.
 
-    The old loop returns a finite positive exponent (0.3055) for this orbit.
-    The guarded one raises, naming the system, the orbit and step 81, with
-    the maximum "non-finite" at production length (the orbit has overflowed by
-    step 5000 + 10^5). A burn-in-blind guard would report step 5000, so the
-    case also pins the placement. The registry start passes (G4).
+    The unguarded loop returns a finite positive exponent (0.3055) for this
+    orbit. The guarded one raises, and names the system, the orbit and step
+    81, with the maximum "non-finite" at production length (the orbit has
+    overflowed by step 5000 + 10^5). A guard blind to the burn-in would
+    report step 5000, so the case also pins the placement. The registry
+    start passes (the regression test of the production exponents).
     """
     start = (0.6, -0.3, 1.0)
     orbit = _chua_rk4_numpy(start, 81)

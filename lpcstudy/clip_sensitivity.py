@@ -1,71 +1,110 @@
-"""Clip sensitivity of the verdicts (WU-0002.11e).
+"""Report how much each verdict depends on the level of the error clip.
 
-**Needs owner review before freeze** (verdict reporting and statistics code).
-Background: DEC-0017 Q6 and DEC-0026 item 8.
+The study design is docs/study/proposal_and_methods_v3.md (v3). The study
+measures forecast errors against the noise-free truth, and clips each error
+at ``ERROR_CLIP`` = 10 sigma_x (v3, section 4). Here sigma_x is the standard
+deviation of the x-coordinate. The clip is part of the estimated quantity,
+so no verdict depends on the clip level. This module only reports how
+sensitive each verdict is to that level: it recomputes the verdict
+statistics with the clip level doubled to 20 sigma_x. It reads the arrays
+that the forecast code stores, and it works on copies. It never changes a
+verdict, never marks a result provisional (v3, section 4), and draws no new
+random numbers.
 
-The study measures forecast errors against the noise-free truth and clips any
-error larger than ``ERROR_CLIP`` = 10 sigma_x (sigma_x is the standard deviation
-of the x-coordinate; v3 section 4). The clip is part of the quantity being
-estimated, so no verdict depends on it. This module only reports how sensitive
-each verdict is to the clip: it asks what would change if the clip level were
-doubled to 20 sigma_x. It reads the arrays that the forecast code already stores
-and recomputes the verdict statistics on copies. It never changes a verdict,
-never marks a result provisional (OD6), and draws no new random numbers.
+Each bootstrap gets a fresh ``make_rng`` generator with the same labels,
+system included, as the verdict that it reads again. Thus the resample
+indices are the same, and no shared generator advances. Otherwise a flag
+would measure the resampling noise, not the clip. See DEC-0012 (shared
+bootstrap and verdict helpers) in docs/agent/records/decisions.md.
 
-Every bootstrap is rebuilt from a fresh ``make_rng`` generator with exactly the
-labels (system included) of the verdict it re-reads (WU-0002.14). The resample
-indices are then the same, and no shared generator advances (DEC-0012).
-Otherwise the flags would measure resampling noise instead of the clip.
+``experiments`` calls ``clip_sensitivity_block`` for each system and stores
+the result in ``results["clip_sensitivity"]``. ``report`` prints it as the
+``clip`` column. Read ``clip_sensitivity_block`` and ``_compute`` first.
+Each ``*_part`` function reads one verdict again. The derivations are in
+docs/agent/records/work/WU-0002.11e-clip-sensitivity.md.
 
-``experiments.py`` calls ``clip_sensitivity_block`` for each system and stores
-the result in ``results["clip_sensitivity"]``; ``report.py`` prints it as the
-``clip`` column. Read ``clip_sensitivity_block`` and ``_compute`` first; the
-``*_part`` functions each re-read one verdict.
+Terms
+-----
 
-The perturbation P2
--------------------
+The hypotheses (v3, section 2) that this module reads are:
 
-Every clipped PLP error at ``H_ref`` (stored as ``sigma * L``, with ``sigma =
-+-1`` the sign and ``L`` the clip level) moves to ``sigma * 2 L``. Everything
-else is held fixed: the states, the draws, the unclipped entries, the proxies,
-the A3 network, the regime tree, its assignment of draws to regimes, the chosen
-``K``, and the bootstrap resample indices. On the stored arrays the update is
-exact:
+* H1b, "PLP error = seed x amplifier".
+* H1c, "Horizon law: horizon grows with log tolerance at rate 1/Lambda".
+* Q-N, "How much does N add to the other three?". N is the noise
+  sensitivity of the local predictability conditions.
+* H2a, "Separation: once the seeds are fixed, w* does not depend on
+  horizon or instability".
+* H2b, "w* rises with noise level, and with library size below
+  saturation".
+* H2c, "The closed-form allocator beats a global weight and the better
+  single forecaster".
+* H2d, "The closed form is within 10% of a learned allocator".
+* H2e, "Noise matching: CP and PLP errors become correlated as the library
+  grows".
+* H3a, "Regimes separate forecast horizons".
+* H3b, "Instability sets the horizon, not the weight".
+* H3c, "A few regimes cost almost nothing against the closed form".
 
-* an evaluation draw: ``e_P -> e_P + sigma L``;
-* the oracle moments of a state with ``q`` clipped draws out of ``M`` and ``chi
-  = (1/M) sum sigma e_C`` over them: ``E e_P^2 -> E e_P^2 + 3 L^2 q / M``, ``E
-  e_C e_P -> E e_C e_P + L chi``, and ``E e_C^2`` unchanged (CP never clips,
-  H-CP).
+The allocation rules (v3, section 5) give a weight on CP for each state and
+horizon. A0 is CP alone, A1 is PLP alone, and A2 is one global weight for
+each horizon. A3 is a learned allocator (a neural network), A4 is the closed
+form, and A4o is A4 with the exact seeds (a reference). A5 is a regime
+lookup: a regression tree with ``K`` leaves, with one weight for each leaf.
 
-For a raw value that is non-finite or has ``|raw| >= 2 L``, this is what the
-same code gives at clip level ``2 L``. For a finite raw value in ``(L, 2 L)`` it
-is the extreme case (the raw value is not stored), so the flag can only fire
-more often, never less.
+The doubled clip
+----------------
+
+Let ``L`` be the clip level and ``H_ref`` the primary horizon (steps). The
+code stores a clipped PLP error at ``H_ref`` as ``sigma * L``, with ``sigma
+= +-1`` its sign. The *doubled clip* (called P2 in the derivations) moves
+each such error to ``sigma * 2 L``. All else stays fixed: the states, the
+draws, the unclipped entries, the proxies, the A3 network, the regime tree,
+its assignment of draws to regimes, the chosen ``K``, and the bootstrap
+resample indices. On the stored arrays, the update is exact:
+
+* An evaluation draw: ``e_P -> e_P + sigma L``.
+* The oracle moments of a state with ``q`` clipped draws out of ``M``, and
+  ``chi = (1/M) sum sigma e_C`` over the clipped draws:
+  ``E e_P^2 -> E e_P^2 + 3 L^2 q / M`` and
+  ``E e_C e_P -> E e_C e_P + L chi``. ``E e_C^2`` does not change, because
+  CP never clips. This is the *CP hypothesis*, which ``_block`` checks.
+
+For a raw value that is not finite or has ``|raw| >= 2 L``, the update is
+what the same code gives at clip level ``2 L``. For a finite raw value in
+``(L, 2 L)``, the update is the extreme case, because the code does not
+store the raw value. So the flag can fire more often than necessary, never
+less often.
 
 The flag
 --------
 
-Take a verdict-bearing estimate ``T`` with interval ``[lo, hi]`` and verdict
-``v``, and the same quantities ``T2``, ``v2`` under P2. Let ``delta = T2 - T``
-and ``hw = (hi - lo) / 2``. Then ``flag = (10 |delta| > hw) or (v2 != v)``,
-multiplied out so that the edge is exact in floating point.
+Let ``T`` be the estimate that decides a verdict ``v``, with the interval
+``[lo, hi]``. Let ``T2`` and ``v2`` be the same quantities under the
+doubled clip. With ``delta = T2 - T`` and the half-width
+``hw = (hi - lo) / 2``, the flag is ``(10 |delta| > hw) or (v2 != v)``. The
+code multiplies the inequality out, so that the edge is exact in floating
+point.
 
-Each verdict belongs to one of four tiers. **A**: exact recomputation (H2c, H2d,
-H3c, H1b(PLP), H2a(ii), H2b(i), H2b(ii)). **B**: a bound from counts (H2e, the
-median of per-state differences). **C**: a count of affected states (Q-N, H3b).
-**D**: invariant under P2 by an argument that is checked at run time (H1c;
-H2a(i) through ``L^2 / M > max(theta_max, r_lin)^2``; H3a through "no clipped
-test evaluation entry"). H2a(i) is tier D and H2a(ii) is tier A.
+Each verdict is in one of four *tiers*:
 
-A quantity that cannot be computed is reported with ``status = "not_computed"``
-and a ``reason``, never as a False flag.
+* A, exact recomputation: H1b (PLP), H2a(ii), H2b(i), H2b(ii), H2c, H2d
+  and H3c.
+* B, a bound from counts: H2e, the median of the differences per state.
+* C, a count of the affected states: Q-N and H3b.
+* D, invariant under the doubled clip by an argument that the code checks
+  at run time: H1c and H2a(i) through
+  ``L^2 / M > max(theta_max, r_lin)^2``, and H3a through the absence of
+  clipped inputs (see ``invariance``). H2a(i) is tier D, and H2a(ii) is
+  tier A.
 
-Counted, not silent (DEF-0001, WU-0004f). The 1e-12 floor of the H1b regression
-is counted in the part entry (``n_floored``, ``n_floored_2L``; see ``h1b_part``
-for what is proved about it). Every exception that this report-only block
-swallows is counted in ``n_caught_exceptions`` of the block. Both counts are
-mirrored in ``handling.result_counts``.
+A quantity that the code cannot compute has ``status = "not_computed"`` and
+a ``reason``. It never has a False flag.
+
+The code counts each special case. The part entry of H1b counts the 1e-12
+floor of its regression (``n_floored``, ``n_floored_2L``). ``h1b_part``
+gives what is proved about these counts. The block counts each exception
+that it catches in ``n_caught_exceptions``. ``handling.result_counts``
+also holds both counts.
 """
 
 from __future__ import annotations
@@ -92,43 +131,47 @@ from .statistics import (
 
 LOG = logging.getLogger("lpcstudy")
 
-# The clip level of P2 (units of sigma_x): a doubling, upward only (the
-# clipped second moments are lower bounds of the unclipped ones; a halving
-# would clip regular on-attractor errors).
+# Clip level of the doubled clip (units of sigma_x). The change is upward
+# only. The clipped second moments are lower bounds of the unclipped ones,
+# and a halved level would clip regular errors on the attractor.
 PERTURBED_LEVEL: float = 2.0 * ERROR_CLIP
 
-# A shift of one tenth of the interval half-width is immaterial (NVVUQ.9: a
-# non-sampling row at least 10 times below the sampling half-width): the flag
-# fires when ``FLAG_FACTOR * |delta| > hw``.
+# The flag fires when ``FLAG_FACTOR * |delta| > hw`` (dimensionless). A
+# shift below one tenth of the interval half-width is immaterial: a
+# numerical error at least 10 times below the sampling half-width can be
+# ignored (NVVUQ.9, "numerical error estimated", in
+# docs/agent/governance/LVL1-profile-NVVUQ.md).
 FLAG_FACTOR: float = 10.0
 
-# Rules whose per-state MSE at ``H_ref`` is recomputed (``A*`` feeds no
-# verdict).
+# Rules whose mean squared error (MSE) for each state at ``H_ref`` is
+# recomputed. The state-optimal rule ``A*`` feeds no verdict.
 STATE_RULES: tuple[str, ...] = ("A0", "A1", "A2", "A3", "A4", "A5", "A4o")
 
+# Words of the tier-D statements of ``invariance``. "not_computed" is the
+# word of a block that the code cannot compute.
 INVARIANCE_EXACT = "exact"
 INVARIANCE_NOT_GUARANTEED = "not guaranteed"
 INVARIANCE_OUTSIDE = "outside the invariance hypothesis"
 INVARIANCE_NOT_COMPUTED = "not_computed"
 
 
-# --- The perturbation (pure functions) ---
+# The doubled clip, as pure functions.
 def clipped_draws(handled: np.ndarray) -> np.ndarray:
-    """Return, per state, the number of clipped PLP draws at ``H_ref``.
+    """Return the number of clipped PLP draws at ``H_ref`` for each state.
 
-    A draw counts if its error is finite beyond the clip or non-finite.
+    A draw counts if its error is finite and beyond the clip, or not finite.
 
     Parameters
     ----------
     handled : np.ndarray
-        The per-state ``handled`` array of moments or evaluation draws,
-        shape ``(n, len(DRAW_COUNTERS))``.
+        The ``handled`` counters of the moments or evaluation draws, shape
+        ``(n, len(DRAW_COUNTERS))`` for ``n`` states.
 
     Returns
     -------
     np.ndarray
-        Shape ``(n,)``, int64: ``error_clips_plp_href +
-        error_clips_nonfinite_href``.
+        ``error_clips_plp_href + error_clips_nonfinite_href``, shape
+        ``(n,)``, int64.
     """
     return (
         handled[:, DRAW_COLUMN["error_clips_plp_href"]]
@@ -139,48 +182,46 @@ def clipped_draws(handled: np.ndarray) -> np.ndarray:
 def perturb_moments(
     moments: EnsembleMoments, column: int, n_draws: int
 ) -> EnsembleMoments:
-    """Return the oracle moments after P2.
+    """Return the oracle moments under the doubled clip.
 
-    Every clipped PLP error at ``H_ref`` moves from ``+-clip`` to ``+-2 clip``.
-    Only the second moments ``sq_plp`` and ``cross`` at ``column`` change (the
-    increments are in the module docstring); ``sq_cp`` is unchanged under H-CP.
-    **The first moment ``mean_plp``, the correlation fields and ``kept`` are NOT
-    updated.** The result is meant for ``oracle_weight``, ``curvature``,
-    ``global_weight`` and ``regime_weight``, which read the three second moments
-    only. The input is not modified, and a state with no clipped draw gets ``+
-    0.0`` (bitwise unchanged).
-
-    The ``1e-300`` floors of ``oracle_weight``, ``global_weight`` and
-    ``regime_weight`` that run on these perturbed moments are not counted here,
-    by this argument (DEF-0001, WU-0004f O-2). The curvature is ``c = E sq_cp -
-    2 E cross + E sq_plp``. With the CP sentinel at 0 (checked by ``_block``: CP
-    never clips, so ``|e_C| <= L`` and ``|chi| <= L q / M``), the perturbation
-    changes it by ``c' - c = 3 L^2 q / M - 2 L chi >= L^2 q / M >= 0``. With ``q
-    = 0`` it is bitwise unchanged. So a floor binds under P2 only where it
-    already binds in the original, and those cases are counted by
-    ``curvature_floor`` and ``pooled_curvature_floor``.
+    Only ``sq_plp`` and ``cross`` at ``column`` change, by the increments of
+    the module docstring. ``sq_cp`` does not change (CP hypothesis). The
+    first moment ``mean_plp``, the correlation fields and ``kept`` are NOT
+    updated. So use the result only in ``oracle_weight``, ``curvature``,
+    ``global_weight`` and ``regime_weight``, which read only the three
+    second moments. A state with no clipped draw gets ``+ 0.0``, so it does
+    not change bit for bit. The input does not change.
 
     Parameters
     ----------
     moments : EnsembleMoments
-        Moments built by ``ensemble_moments`` with a reference horizon (they
-        carry ``handled`` and ``clip_cross_ref``).
+        Moments from ``ensemble_moments`` with a reference horizon, so they
+        have ``handled`` and ``clip_cross_ref``.
     column : int
         Column of ``H_ref`` in the moment arrays.
     n_draws : int
-        Oracle draws ``M`` per state.
+        Number ``M`` of oracle draws for each state.
 
     Returns
     -------
     EnsembleMoments
-        A copy with the perturbed ``sq_plp`` and ``cross``.
+        A copy with the new ``sq_plp`` and ``cross``.
 
     Raises
     ------
     ValueError
-        If the moments carry no ``handled`` or no ``clip_cross_ref``
-        (hand-built, or built without a reference horizon).
+        If ``handled`` or ``clip_cross_ref`` is None: the moments are made
+        by hand, or without a reference horizon.
     """
+    # The 1e-300 curvature floors of oracle_weight, global_weight and
+    # regime_weight are not counted for these moments, for this reason.
+    # The curvature is c = E sq_cp - 2 E cross + E sq_plp. CP never clips
+    # (checked in _block), so |e_C| <= L and |chi| <= L q / M. Thus the
+    # doubled clip changes the curvature by
+    # c' - c = 3 L^2 q / M - 2 L chi >= L^2 q / M >= 0, and with q = 0 the
+    # curvature does not change bit for bit. So a floor binds under the
+    # doubled clip only where it binds already, and the counters
+    # curvature_floor and pooled_curvature_floor count those cases.
     if moments.handled is None or moments.clip_cross_ref is None:
         raise ValueError(
             "perturb_moments needs moments with handled and clip_cross_ref "
@@ -200,21 +241,22 @@ def perturb_moments(
 
 
 def perturb_errors(plp_err: np.ndarray, sign: np.ndarray) -> np.ndarray:
-    """Return the PLP errors after P2: ``e_P + sign * ERROR_CLIP``.
-
-    ``sign`` is 0 where the entry was not clipped.
+    """Return the PLP errors under the doubled clip: ``e_P + sign * L``.
 
     Parameters
     ----------
     plp_err : np.ndarray
-        Stored (clipped) PLP errors at ``H_ref``, any shape.
+        Stored PLP errors at ``H_ref``, after the clip, any shape (units of
+        sigma_x).
     sign : np.ndarray
-        ``clip_sign_ref`` of the same shape, values -1, 0, +1.
+        ``clip_sign_ref``, the same shape, with the values -1, 0 and +1.
+        The value is 0 where the entry is not clipped.
 
     Returns
     -------
     np.ndarray
-        New array; entries with ``sign == 0`` are bitwise equal to ``plp_err``.
+        A new array (units of sigma_x). The entries with ``sign == 0`` are
+        equal to ``plp_err`` bit for bit.
     """
     return plp_err + ERROR_CLIP * sign
 
@@ -222,53 +264,56 @@ def perturb_errors(plp_err: np.ndarray, sign: np.ndarray) -> np.ndarray:
 def rule_state_mse(
     weight: np.ndarray, cp_err: np.ndarray, plp_err: np.ndarray
 ) -> np.ndarray:
-    """Return the per-state squared error of an allocation rule at one horizon.
+    """Return the MSE of an allocation rule for each state at one horizon.
 
-    The expression is the one used by ``score_rules``, so the recomputation can
-    be checked against the stored baseline.
+    The expression is that of ``score_rules``. Thus the code can compare the
+    recomputation with the stored baseline.
 
     Parameters
     ----------
     weight, cp_err, plp_err : np.ndarray
-        Arrays of shape ``(n, E)``: the weight on CP and the two errors at
-        ``H_ref``.
+        The weight on CP (dimensionless) and the CP and PLP errors at
+        ``H_ref`` (units of sigma_x). The shape is ``(n, E)`` for ``n``
+        states and ``E`` evaluation draws.
 
     Returns
     -------
     np.ndarray
-        Shape ``(n,)``: ``mean_r (w e_C + (1 - w) e_P)^2``.
+        ``mean_r (w e_C + (1 - w) e_P)^2`` over the draws ``r``, shape
+        ``(n,)`` (squared error units).
     """
+
     err = weight * cp_err + (1 - weight) * plp_err
     return (err**2).mean(axis=1)
 
 
-# --- The flag rule ---
+# The flag rule.
 def flag_rule(
     delta: float, lower: float, upper: float, verdict: str, verdict_2l: str
 ) -> tuple[bool, float | None]:
-    """Return the flag: ``10 |delta| > hw`` or a changed verdict (OD2).
+    """Return the flag: ``10 |delta| > hw``, or a changed verdict.
 
     Here ``hw = (upper - lower) / 2`` is the half-width of the reported
-    interval. The inequality is strict and is written multiplied out (never
-    ``|delta| / hw > 0.1``), so the edge is exact in floating point. If ``hw``
-    is not finite (failed resamples at the A3 tail), only the verdict clause
-    applies. If ``hw = 0``, the first clause reads ``delta != 0``.
+    interval. The inequality is strict. The code writes it multiplied out,
+    never as ``|delta| / hw > 0.1``, so the edge is exact in floating point.
+    If ``hw`` is not finite, only the verdict clause applies. This occurs
+    with failed resamples at the A3 tail. If ``hw = 0``, the first clause
+    is ``delta != 0``.
 
     Parameters
     ----------
     delta : float
         ``T2 - T``, the change of the estimate.
     lower, upper : float
-        The reported interval of the verdict (the original, not the
-        perturbed one).
+        The reported interval of the verdict, at the original clip level.
     verdict, verdict_2l : str
-        The verdict and the verdict recomputed under P2.
+        The verdict, and the verdict under the doubled clip.
 
     Returns
     -------
     tuple[bool, float | None]
-        The flag and the ratio ``|delta| / hw`` (``None`` when ``hw`` is not
-        finite or is 0).
+        The flag, and the ratio ``|delta| / hw``. The ratio is None if
+        ``hw`` is not finite or is 0.
     """
     half_width = (upper - lower) / 2.0
     usable = bool(np.isfinite(half_width))
@@ -283,9 +328,23 @@ def flag_rule(
 
 
 def not_computed(reason: str, n_clipped: int = 0, bound: bool = False) -> dict:
-    """Return an entry for a quantity that cannot be computed.
+    """Return the entry of a quantity that the code cannot compute.
 
-    The entry is visible in the results and is never a False flag (PRIME.4).
+    The entry is visible in the results, and its flag is None, never False.
+
+    Parameters
+    ----------
+    reason : str
+        Why the code cannot compute the quantity.
+    n_clipped : int
+        Number of clipped ``H_ref`` draws in the inputs.
+    bound : bool
+        True for a tier-B entry, with ``delta_bound`` and no ``verdict_2L``.
+
+    Returns
+    -------
+    dict
+        The entry, with ``status = "not_computed"``.
     """
     out = {
         "status": "not_computed",
@@ -309,26 +368,27 @@ def part_entry(
     verdict_2l: str,
     n_clipped: int,
 ) -> dict:
-    """Return the clip-sensitivity entry of one decided part (tier A).
+    """Return the clip-sensitivity entry of one part with a verdict (tier A).
 
     Parameters
     ----------
     estimate, interval, verdict
-        ``T``, its interval and its verdict as the verdict code reports them
-        (``None`` if it was not computed).
+        ``T``, its interval and its verdict, as the verdict code gives them.
+        The estimate and the interval are None if not computed.
     estimate_2l, interval_2l, verdict_2l
-        The same under P2 (``interval_2l`` is only checked for presence).
+        The same under the doubled clip. The code only checks that
+        ``interval_2l`` is not None.
     n_clipped : int
-        Clipped ``H_ref`` draws among the perturbed inputs of this part (0
-        means the part is not affected).
+        Number of clipped ``H_ref`` draws in the changed inputs of this
+        part. The value 0 means that the doubled clip does not affect it.
 
     Returns
     -------
     dict
-        ``status``, ``reason``, ``delta`` (``T2 - T``), ``ratio`` (``|delta|
-        / hw``), ``flag``, ``verdict_2L`` and ``n_clipped_inputs``. The
-        status is "not_computed", with a ``reason`` and no flag, if ``T`` or
-        ``T2`` is absent or not finite.
+        ``status``, ``reason``, ``delta`` (``T2 - T``), ``ratio``
+        (``|delta| / hw``), ``flag``, ``verdict_2L`` and
+        ``n_clipped_inputs``. If ``T`` or ``T2`` is absent or not finite, the
+        status is "not_computed", with a ``reason`` and no flag.
     """
     if estimate is None or interval is None:
         return not_computed("the verdict itself is not computed", n_clipped)
@@ -356,30 +416,28 @@ def part_entry(
 
 
 def median_bound(diffs: np.ndarray, n_changed: int) -> float:
-    """Return the largest possible move of the median (H2e, tier B).
+    """Return the largest move of the median if ``n_changed`` values change.
 
-    The move is the most the median can shift when at most ``n_changed`` values
-    change.
-
-    This is the bound for H2e (tier B). Let ``d(1) <= ... <= d(n)`` be the
-    sorted values and ``a = n_changed``. Changing at most ``a`` values of the
-    sample keeps the median inside ``[d(m+1-a), d(m+1+a)]`` for ``n = 2m + 1``,
-    and inside ``[(d(m-a) + d(m+1-a)) / 2, (d(m+a) + d(m+1+a)) / 2]`` for ``n =
-    2m``. An index below 1 is replaced by the lower range limit -2, and one
-    above ``n`` by +2 (the values are correlation differences, so they lie in
-    ``[-2, 2]``).
+    This is the tier-B bound of H2e. Let ``d(1) <= ... <= d(n)`` be the
+    sorted values and ``a = n_changed``. If at most ``a`` values change, the
+    median stays in ``[d(m+1-a), d(m+1+a)]`` for ``n = 2m + 1``, and in
+    ``[(d(m-a) + d(m+1-a)) / 2, (d(m+a) + d(m+1+a)) / 2]`` for ``n = 2m``.
+    The values are differences of correlations, so they are in ``[-2, 2]``.
+    Thus ``d(j)`` is -2 for ``j < 1`` and +2 for ``j > n``.
 
     Parameters
     ----------
     diffs : np.ndarray
-        The per-state differences, finite, 1-D, not empty.
+        The differences for each state, finite, 1-D, not empty
+        (dimensionless).
     n_changed : int
-        ``a``: the number of states whose value may change.
+        ``a``, the number of states whose value can change.
 
     Returns
     -------
     float
-        The larger of the distances from the median to the two limits.
+        The larger distance from the median to the two limits
+        (dimensionless).
 
     Raises
     ------
@@ -395,7 +453,8 @@ def median_bound(diffs: np.ndarray, n_changed: int) -> float:
 
     def at(
         j: int,
-    ) -> float:  # 1-based order statistic, the range limit outside 1..n
+    ) -> float:
+        """Return ``d(j)`` (1-based), or the range limit outside 1 to n."""
         return -2.0 if j < 1 else 2.0 if j > n else float(d[j - 1])
 
     m = n // 2
@@ -411,9 +470,23 @@ def median_bound(diffs: np.ndarray, n_changed: int) -> float:
 def bound_entry(interval: list | None, bound: float, n_clipped: int) -> dict:
     """Return the clip-sensitivity entry of a tier-B quantity.
 
-    The entry holds ``delta_bound`` and compares it with the half-width. The
-    flag is ``10 * bound > hw``; there is no second clause because no verdict is
-    recomputed. If the half-width is not finite, the entry is ``not_computed``.
+    The flag is ``10 * bound > hw``. It has no verdict clause, because the
+    code does not recompute a verdict.
+
+    Parameters
+    ----------
+    interval : list or None
+        The reported interval ``[lo, hi]`` of the verdict.
+    bound : float
+        The bound on the change of the estimate, ``delta_bound``.
+    n_clipped : int
+        Number of clipped ``H_ref`` draws in the inputs.
+
+    Returns
+    -------
+    dict
+        The entry. If the half-width is not finite, the status is
+        "not_computed".
     """
     half_width = (
         np.nan if interval is None else (interval[1] - interval[0]) / 2.0
@@ -436,11 +509,11 @@ def bound_entry(interval: list | None, bound: float, n_clipped: int) -> dict:
 
 
 def aggregate_flag(parts: dict[str, dict], extra: bool = False) -> bool | None:
-    """Return the flag of a criterion made of several parts.
+    """Return the flag of a criterion with several parts.
 
-    The flag is True if a part fired (or ``extra`` is true). It is False if
-    every part was computed and none fired. It is None if some part could not be
-    computed and none fired.
+    The flag is True if a part fired, or if ``extra`` is True. It is False if
+    the code computed every part and no part fired. It is None if the code
+    could not compute some part and no part fired.
     """
     flags = [p["flag"] for p in parts.values()]
     if extra or any(f is True for f in flags):
@@ -451,25 +524,32 @@ def aggregate_flag(parts: dict[str, dict], extra: bool = False) -> bool | None:
 def _hypothesis(parts: dict[str, dict], **extra: object) -> dict:
     """Return ``{parts, flag, **extra}`` for one hypothesis.
 
-    The key ``extra['extra_flag']`` is consumed here and adds to the flag.
+    This function removes the key ``extra_flag`` from ``extra``. If its value
+    is True, the flag fires.
     """
     fired = bool(extra.pop("extra_flag", False))
     return {"parts": parts, "flag": aggregate_flag(parts, fired), **extra}
 
 
-# --- Recomputation of the tier-A verdict statistics ---
+# Recomputation of the tier-A verdict statistics.
 def _counted(entry: dict, n_failed: int | None, **more: int) -> dict:
-    """Return ``entry`` plus the counts of the P2 recomputation.
+    """Return ``entry`` plus the counts of the recomputation.
 
-    The counts are those that the entry would otherwise drop.
+    Without these keys, the entry would drop the counts.
 
-    (DEF-0001, WU-0004f.) ``n_failed_resamples`` is the number of non-finite
-    bootstrap resamples of the recomputed statistic. They are placed at the
-    unfavorable tail of the interval, as in the verdict code. It is ``None`` if
-    the recomputation did not report one. ``more`` adds further integer counts
-    (such as ``n_constant_states``). Only keys are added: no existing key of
-    ``entry`` changes.
+    Parameters
+    ----------
+    entry : dict
+        A part entry. The function adds keys and changes no key.
+    n_failed : int or None
+        Number of failed bootstrap resamples of the recomputed statistic,
+        as in the verdict code (*failure rule*: a resample fails if its value
+        is not finite, and goes to the unfavorable tail). It is None if the
+        recomputation gives no count. The key is ``n_failed_resamples``.
+    **more : int
+        Other counts, such as ``n_constant_states``.
     """
+
     return {
         **entry,
         "n_failed_resamples": None if n_failed is None else int(n_failed),
@@ -485,9 +565,10 @@ def h3c_part(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H3c under P2: ``an.h3c_ratio`` on the perturbed per-state MSEs.
+    """Return H3c under the doubled clip, from ``an.h3c_ratio``.
 
-    The bootstrap generator uses the same labels as the original verdict.
+    The inputs are the new MSEs of A5 and A4 for each state. The bootstrap
+    generator has the same labels as the original verdict.
     """
     out = an.h3c_ratio(a5_2, a4_2, config, system)
     return _counted(
@@ -512,12 +593,10 @@ def h2d_part(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H2d under P2 (``an.h2d_empirical_comparison``).
+    """Return H2d under the doubled clip, from ``an.h2d_empirical_comparison``.
 
-    The function runs on the perturbed per-state MSEs of A3 and A4.
-
-    The per-state MSEs are those of A3 and A4, and the generator labels are the
-    same as in the original verdict.
+    The inputs are the new MSEs of A3 and A4 for each state. The generator
+    labels are the same as in the original verdict.
     """
     out = an.h2d_empirical_comparison(
         {
@@ -549,13 +628,11 @@ def h2c_parts(
     system: str,
     n_clipped: dict[str, int],
 ) -> dict:
-    """Return H2c under P2 (``an.h2c_state_dependence``).
+    """Return H2c under the doubled clip, from ``an.h2c_state_dependence``.
 
-    The function runs on the perturbed MSEs and calibration draws.
-
-    If the better single forecaster of the calibration split changes
-    (``best_single_2L``), the two parts no longer compare the same rules. The
-    second part then has ``delta = None``, ``flag = True`` and ``reason = "best
+    The better single forecaster on the calibration split can change
+    (``best_single_2L``). Then the second part no longer compares the same
+    rules. It gets ``delta = None``, ``flag = True`` and ``reason = "best
     single changes at 2L"``, and the flag of the criterion fires.
 
     Parameters
@@ -563,18 +640,17 @@ def h2c_parts(
     original : dict
         The ``H2c`` result.
     mse_2 : dict[str, np.ndarray]
-        Per-state MSE at ``H_ref`` under P2 of at least A2, A4, A4o and both
-        single forecasters.
+        New MSE at ``H_ref`` for each state, for A2, A4, A4o and both single
+        forecasters at least (squared error units).
     calibration_2 : SimpleNamespace
-        ``.evals`` with ``horizons``, ``cp_err`` and the perturbed
-        ``plp_err`` of the calibration split.
+        ``.evals`` with ``horizons``, ``cp_err`` and the new ``plp_err`` of
+        the calibration split.
     config : StudyConfig
         Configuration.
     system : str
-        System name (a label of the bootstrap generator of the verdict this
-        re-reads).
+        System name, a label of the bootstrap generator of the verdict.
     n_clipped : dict[str, int]
-        Clipped ``H_ref`` draws among the inputs of each part, by part name.
+        Number of clipped ``H_ref`` draws in the inputs, by part name.
 
     Returns
     -------
@@ -629,43 +705,45 @@ def h1b_part(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H1b (PLP) under P2.
+    """Return H1b (PLP) under the doubled clip.
 
-    The statistic is the OLS slope of ``0.5 ln E e_P^2`` on ``ln(g delta /
-    sqrt(m))``.
+    The statistic is the ordinary least squares (OLS) slope of
+    ``y = 0.5 ln max(E e_P^2, 1e-12)`` on ``x = ln(g d / sqrt(m))``. The
+    statistic, the generator and the verdict are those of the PLP regression
+    in ``analysis.h1b_seed_amplifier``. The generator is a fresh
+    ``make_rng(config.seed, system, "bootstrap", "H1b")``. The regressor
+    ``x`` does not depend on the errors. If the set of regression states
+    with finite values changes, or is empty, the part is not computed.
 
-    The statistic, the bootstrap generator and the verdict are those of the PLP
-    regression in ``analysis.h1b_seed_amplifier`` (floor 0): ``y = 0.5 ln max(E
-    e_P^2, 1e-12)``. The generator is a fresh ``make_rng(config.seed, system,
-    "bootstrap", "H1b")``, the label of the PLP regression. The regressor ``x``
-    does not depend on the errors. If the set of finite regression states
-    changes, the part is not computed.
-
-    The floor is counted, not silent (DEF-0001, WU-0004f; row N4 of the
-    inventory is the original's counterpart). The entry carries ``n_floored``
-    (regression states of the original with ``E e_P^2 < 1e-12``; the same
-    expression and the same inputs as ``H1b.PLP.n_floored``, so the two are
-    equal) and ``n_floored_2L`` (the same states, under P2), also when the part
-    is not computed. Two facts hold by construction.
-
-    (i) Under P2, ``sq_plp_2 = sq_plp + 3 L^2 q / M`` with ``q >= 0``
-    (``perturb_moments``). So ``sq_plp_2 >= sq_plp`` (the sum of a float and a
-    non-negative float is not below the float) and ``n_floored_2L <=
-    n_floored``: the floor can bind under P2 only where it binds in the
-    original.
-
-    (ii) A state with ``q >= 1`` has ``sq_plp_2 >= 3 L^2 / M``, which is above
-    1e-12 for every ``M <= 3e14``. So under P2 the floor binds only on states
-    with no clipped draw. Where the floor does not bind, ``np.maximum`` returns
-    its first argument unchanged. That it does not bind at all is not proved: it
-    is the sentinel ``n_floored`` (it should read 0), reported.
+    Parameters
+    ----------
+    sq_plp, sq_plp_2 : np.ndarray
+        ``E e_P^2`` at ``H_ref``, original and under the doubled clip
+        (squared error units).
+    gain, seed_err, dim
+        The amplifier gain ``g`` (dimensionless), the PLP seed size ``d``
+        (v3 writes delta, units of sigma_x) and the dimension ``m``.
 
     Returns
     -------
     dict
-        ``part_entry`` or ``not_computed`` output, plus the two integer
-        counts ``n_floored`` and ``n_floored_2L``.
+        A ``part_entry`` or ``not_computed`` entry, plus ``n_floored`` and
+        ``n_floored_2L``. These count the regression states with
+        ``E e_P^2 < 1e-12``, original and under the doubled clip. The entry
+        has them also if the part is not computed.
     """
+    # Why the floor counts are sufficient. n_floored has the same expression
+    # and inputs as H1b.PLP.n_floored, so the two are equal.
+    # (i) Under the doubled clip, sq_plp_2 = sq_plp + 3 L^2 q / M with q >= 0
+    # (perturb_moments). The sum of a float and a non-negative float is not
+    # below the float. So sq_plp_2 >= sq_plp and n_floored_2L <= n_floored:
+    # the floor binds under the doubled clip only where it binds already.
+    # (ii) A state with q >= 1 has sq_plp_2 >= 3 L^2 / M, above 1e-12 for
+    # each M <= 3e14. So under the doubled clip the floor binds only on
+    # states with no clipped draw. Where the floor does not bind,
+    # np.maximum returns its first argument unchanged. The code does not
+    # prove that the floor never binds: n_floored is a sentinel (expected
+    # value 0), and the entry reports it.
     x_all = np.log(gain * seed_err / np.sqrt(dim))
     keep = np.isfinite(x_all) & np.isfinite(
         0.5 * np.log(np.maximum(sq_plp, 1e-12))
@@ -674,9 +752,9 @@ def h1b_part(
     floored = {
         "n_floored": int(
             (sq_plp < 1e-12)[keep].sum()
-        ),  # the floor binds in the original
+        ),  # the floor binds at the original clip level
         "n_floored_2L": int((sq_plp_2 < 1e-12)[keep].sum()),
-    }  # ... and under P2
+    }  # ... and under the doubled clip
     if not np.array_equal(keep, np.isfinite(x_all) & np.isfinite(y_2)):
         return {
             **not_computed("regression states change at 20 sigma_x", n_clipped),
@@ -723,15 +801,15 @@ def h2a_parts(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H2a(ii) under P2 (``an.h2a_part_ii``).
+    """Return H2a(ii) under the doubled clip, from ``an.h2a_part_ii``.
 
-    The function runs on the perturbed ``w*(H_ref)``.
-
-    The generator labels are those of the original verdict. A part of the
-    original that is absent under P2 (the ``w* = 1`` part is added only above 5%
-    of the states) is not computed. A part that appears only under P2 has no
-    entry of its own and sets the flag of the criterion (``parts_2L`` lists the
-    parts under P2).
+    The input is the new best weight ``w*(H_ref)``. The generator labels are
+    those of the original verdict. The ``w* = 1`` part exists only if
+    ``w* = 1`` holds for more than 5% of the states. So a part can exist at
+    one clip level and not at the other. A part of the original that is
+    absent under the doubled clip is not computed. A part that only the
+    doubled clip has gets no entry, but it fires the flag of the criterion.
+    ``parts_2L`` lists the parts under the doubled clip.
     """
     out = an.h2a_part_ii(
         w_ref_2,
@@ -776,13 +854,12 @@ def h2b_noise_part(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H2b(i) under P2.
+    """Return H2b(i) under the doubled clip.
 
-    The statistic is the mean per-state Spearman correlation of ``w*(H_ref)``
-    with ``rho``.
-
-    The statistic, the generator ``make_rng(config.seed, system, "bootstrap",
-    "H2b-noise")``, the level ``1 - 0.05/3`` and the verdict rule are those of
+    The statistic is the mean over the states of the Spearman correlation of
+    ``w*(H_ref)`` with the noise level ``rho``. The statistic, the generator
+    ``make_rng(config.seed, system, "bootstrap", "H2b-noise")``, the level
+    ``1 - 0.05/3`` and the verdict rule are those of
     ``analysis.h2b_knob_response``.
     """
     rho_corr, n_constant = an._per_state_spearman_counted(levels, w_by_noise_2)
@@ -826,10 +903,12 @@ def h2b_library_part(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H2b(ii) under P2: ``an._paired_change`` on the perturbed weights.
+    """Return H2b(ii) under the doubled clip, from ``an._paired_change``.
 
-    The labels and the level are the same as in the original verdict.
+    The inputs are the new weights. The labels and the level are the same as
+    in the original verdict.
     """
+
     fields, verdict_2, _ = an._paired_change(
         low_2,
         high_2,
@@ -853,11 +932,11 @@ def h2b_library_part(
     )
 
 
-# --- Orchestration ---
+# Orchestration.
 def _part_names(results: dict) -> dict[str, list[str]]:
     """Return the parts of each tier-A or tier-B criterion in ``results``.
 
-    The order is the report order.
+    The parts are in the order of the report.
     """
     names: dict[str, list[str]] = {}
     if "H1b" in results:
@@ -881,17 +960,17 @@ def _part_names(results: dict) -> dict[str, list[str]]:
 
 
 class _BaselineMismatch(Exception):
-    """The stored weights or MSEs are not reproduced by the recomputation.
+    """Signal that the recomputation does not give the stored weights or MSEs.
 
-    This is a defect, not a finding; the block then reports "not computed" with
-    the reason.
+    This is a defect, not a finding. The block then reports "not_computed"
+    with the reason.
     """
 
 
 def _all_not_computed(results: dict, reason: str) -> dict:
-    """Return every part as not computed, with ``reason``.
+    """Return each part as not computed, with ``reason``.
 
-    This is the block-level fallback.
+    This is the fallback for the whole block.
     """
     return {
         h: _hypothesis({n: not_computed(reason) for n in parts})
@@ -900,9 +979,18 @@ def _all_not_computed(results: dict, reason: str) -> dict:
 
 
 def _arrays_missing(cells: list) -> str | None:
-    """Return a reason if a cell lacks the two internal arrays, else ``None``.
+    """Return a reason if a moments object lacks the two clip arrays.
 
-    The cells are moments or evaluation objects.
+    Parameters
+    ----------
+    cells : list
+        Pairs ``(name, moments)``.
+
+    Returns
+    -------
+    str or None
+        The reason, or None if each object has ``handled`` and
+        ``clip_cross_ref``.
     """
     for name, moments in cells:
         if moments.handled is None or moments.clip_cross_ref is None:
@@ -914,11 +1002,9 @@ def _arrays_missing(cells: list) -> str | None:
 
 
 def _cp_clips(objects: list) -> int:
-    """Return the total ``error_clips_cp`` of the objects with totals.
+    """Return the sum of ``error_clips_cp`` over the objects with totals.
 
-    Views carry no totals and are skipped.
-
-    Views carry no totals and are skipped.
+    The function skips views, because they have no totals.
     """
     return int(
         sum(
@@ -932,7 +1018,7 @@ def _cp_clips(objects: list) -> int:
 def _unique_cells(*groups: dict) -> list:
     """Return the distinct cells of the sweep dictionaries, in a stable order.
 
-    A cell may sit in both dictionaries.
+    A cell can be in both dictionaries.
     """
     seen: dict[int, object] = {}
     for group in groups:
@@ -953,26 +1039,30 @@ def clip_sensitivity_block(
 ) -> dict:
     """Return the ``clip_sensitivity`` result of one system.
 
-    The module docstring gives the definition.
+    The module docstring gives the definitions. This is a report-only
+    block. It catches each exception in it, so that a defect here cannot
+    stop a run and lose the verdicts.
 
     Parameters
     ----------
     cell : Cell
         The core cell (all splits, all horizons, with evaluation draws).
     rules : FittedRules
-        The rules fitted on it.
+        The rules fitted on the core cell.
     weights : dict[str, np.ndarray]
-        ``rule_weights`` of the test split, ``(n, E, nH)`` per rule.
+        ``rule_weights`` of the test split for each rule, shape
+        ``(n, E, nH)`` for ``nH`` horizons (dimensionless).
     scores : dict[str, RuleScores]
-        ``score_rules`` of the test split (``state_mse_ref`` is the
-        recomputation baseline).
+        ``score_rules`` of the test split. Its ``state_mse_ref`` is the
+        baseline of the recomputation.
     noise_cells : dict[float, Cell]
-        The noise sweep (as passed to ``h2b_knob_response``).
+        The noise sweep, as given to ``h2b_knob_response``.
     library_cells : dict[tuple[float, int], Cell]
         The library sweep.
     results : dict
-        The system's results so far: ``H1b``, ``H2a``, ``H2b``, ``H2c``,
-        ``H2d``, ``H2e``, ``H3c`` (a criterion that is absent is skipped).
+        The results of the system so far: ``H1b``, ``H2a``, ``H2b``,
+        ``H2c``, ``H2d``, ``H2e`` and ``H3c``. The block skips an absent
+        criterion.
     config : StudyConfig
         Configuration.
 
@@ -982,28 +1072,27 @@ def clip_sensitivity_block(
         ``clip_level``, ``perturbed_level``, ``status`` ("computed" or
         "not_computed", with ``reason``), ``href_clipped_draws``,
         ``held_fixed_entries``, ``test_eval_clipped_entries``,
-        ``share_test``, ``weight_shift``, ``by_hypothesis`` (per criterion
-        ``parts`` and ``flag``), ``invariance``, ``affected_states`` and
-        ``n_caught_exceptions``. The entry ``share_test`` gives, per rule,
-        the share of the pooled squared error on the test draws whose PLP
-        error is clipped; it describes where the error sits (for A0 it is
-        the CP squared-error share), and only its change under P2 is 0
-        (Amendment 1 A1.4).
+        ``share_test``, ``weight_shift``, ``by_hypothesis`` (``parts`` and
+        ``flag`` for each criterion), ``invariance``, ``affected_states``
+        and ``n_caught_exceptions``.
 
-    Nothing here changes a verdict or marks a result provisional (OD6), and the
-    recomputation consumes no randomness. This is a report-only block: **any**
-    exception inside it is caught and recorded (``status = "not_computed"``,
-    ``reason = "error: <repr>"``, ``LOG.exception``), so that a defect here can
-    never end a run and lose the verdicts (the pattern of ``run_robustness``).
+    Notes
+    -----
+    ``share_test`` gives, for each rule, the share of the pooled squared
+    error on the test draws with a clipped PLP error. It shows where the
+    error is. For A0 it is the share of the CP squared error. Only its
+    change under the doubled clip is 0.
 
-    **Every swallowed exception is counted** (DEF-0001, WU-0004f).
-    ``n_caught_exceptions`` is the number of exceptions that the three broad
-    ``except`` clauses of this module caught while building the block: one per
-    failed criterion in ``_guarded``, one for the whole block here, and one for
-    a failed listing of the parts in ``_failed``. It is present, and 0, when
-    nothing was caught. A refusal that carries its own reason (arrays absent, a
-    CP clip, a baseline not reproduced) is not an exception and is not counted;
-    its ``reason`` says it. The count is a sentinel (it should be 0).
+    The block catches each exception, records it as ``status =
+    "not_computed"`` with ``reason = "error: <repr>"``, and logs it with
+    ``LOG.exception``. ``run_robustness`` uses the same pattern.
+    ``n_caught_exceptions`` counts the exceptions that the three broad
+    ``except`` clauses of this module catch: one for each failed criterion
+    in ``_guarded``, one for the whole block here, and one for a failed list
+    of the parts in ``_failed``. The count is 0 if there is no exception. It
+    is a sentinel, with the expected value 0. A refusal with its own reason
+    (absent arrays, a CP clip, a baseline that the code does not reproduce)
+    is not an exception, and the count does not include it.
     """
     caught: list[str] = []
     try:
@@ -1018,7 +1107,7 @@ def clip_sensitivity_block(
             config,
             caught,
         )
-    # Report-only block: the error is recorded and logged, never fatal.
+    # Report-only block: record and log the error, and do not stop the run.
     except Exception as exc:  # noqa: BLE001
         LOG.exception("clip sensitivity: block not computed: %r", exc)
         caught.append(repr(exc))
@@ -1026,17 +1115,28 @@ def clip_sensitivity_block(
 
 
 def _failed(results: dict, reason: str, n_caught: int = 0) -> dict:
-    """Return a block that was not computed, with every part not computed.
+    """Return a block that is not computed, with each part not computed.
 
-    The reason is given for each part, and no part is ever False.
+    Each part has the reason, and no part has a False flag.
 
-    No part is ever False. ``n_caught`` is the number of exceptions already
-    swallowed on the way here; a failure to list the parts adds one (and is
-    logged: it was silent before WU-0004f).
+    Parameters
+    ----------
+    results : dict
+        The results of the system, for the list of the parts.
+    reason : str
+        Why the block is not computed.
+    n_caught : int
+        Number of exceptions that the code caught before this call. If the
+        list of the parts fails, the function logs it and adds one.
+
+    Returns
+    -------
+    dict
+        The block, with ``status = "not_computed"``.
     """
     try:
         by_hypothesis = _all_not_computed(results, reason)
-    # Malformed results: there are no parts to list; the reason stays.
+    # Malformed results: there are no parts to list, but the reason stays.
     except Exception as exc:  # noqa: BLE001
         LOG.exception(
             "clip sensitivity: the parts of the failed block could not be "
@@ -1072,11 +1172,11 @@ def _block(
 ) -> dict:
     """Return the body of ``clip_sensitivity_block``.
 
-    The caller catches whatever this function raises.
-
-    ``caught`` collects the repr of every exception swallowed while building the
-    block. It belongs to the caller, so a later failure of the whole block keeps
-    the count.
+    The function checks the inputs first: the clip arrays, and the CP
+    hypothesis. The caller catches each exception that this function
+    raises. ``caught`` collects the repr of each exception that the code
+    catches while it builds the block. The list belongs to the caller, so
+    the count stays if the whole block fails later.
     """
     out: dict = {
         "clip_level": ERROR_CLIP,
@@ -1137,13 +1237,10 @@ def _block(
 
 
 def _guarded(names: list[str], build, tier_b: bool, caught: list[str]) -> dict:
-    """Return ``build()``; if it raises, return every part not computed.
+    """Return ``build()``, or each part not computed if ``build`` raises.
 
-    The error is logged and counted: its repr is appended to ``caught`` (the
-    block's ``n_caught_exceptions``).
-
-    The error is logged and counted: its repr is appended to ``caught`` (the
-    block's ``n_caught_exceptions``).
+    The function logs and counts the error: it appends its repr to
+    ``caught``, which gives ``n_caught_exceptions`` of the block.
     """
     try:
         return build()
@@ -1170,13 +1267,20 @@ def _compute(
 ) -> dict:
     """Return the body of ``clip_sensitivity_block`` for inputs with the arrays.
 
-    The function recomputes the weights of A2 and A5 from the perturbed oracle
-    moments, checks that the unperturbed recomputation reproduces the stored
-    baseline, then rebuilds each criterion. ``caught`` receives the repr of each
-    criterion whose builder raised (see ``_guarded``).
+    The function recomputes the weights of A2 and A5 from the new oracle
+    moments. It makes sure that the recomputation at the original clip level
+    gives the stored baseline. Then it builds each criterion again.
+    ``caught`` gets the repr of each failed criterion (see ``_guarded``).
+
+    Raises
+    ------
+    _BaselineMismatch
+        If the recomputation does not give the stored baseline, the clip
+        arrays disagree, or the bitwise A5 check of H3a fails.
     """
 
     def guard(names: list[str], build, tier_b: bool = False) -> dict:
+        """Return ``_guarded`` with the ``caught`` list of this block."""
         return _guarded(names, build, tier_b, caught)
 
     ref, m_draws, lt = (
@@ -1221,8 +1325,8 @@ def _compute(
         "test_eval_clipped_entries": int(entries(test.evals)),
     }
 
-    # --- fitting channel: A2 and A5 from the perturbed oracle moments,
-    # the tree and assignment held fixed
+    # Fitted weights: A2 and A5 from the new oracle moments. The tree and
+    # the assignment stay fixed.
     col = con.moments.at(ref)
     con_2 = perturb_moments(con.moments, col, m_draws)
     cal_2 = perturb_moments(cal.moments, col, m_draws)
@@ -1234,8 +1338,8 @@ def _compute(
     regime_cal, regime_test = rmap.assign(profile(cal)), rmap.assign(
         profile(test)
     )
-    # a regime with no calibration member takes the fallback A2' (the
-    # construction oracle)
+    # A regime with no calibration member takes the fallback weight A2' (from
+    # the construction oracle).
     empty = np.array(
         [not (regime_cal == k).any() for k in range(rmap.n_regimes)]
     )
@@ -1251,8 +1355,8 @@ def _compute(
     def regime_weights(
         fallback: np.ndarray, moments: EnsembleMoments
     ) -> np.ndarray:
-        # The weights of calibrate_regimes: an empty regime keeps the
-        # fallback, others regime_weight.
+        """Return the weights of calibrate_regimes, one row per regime."""
+        # An empty regime keeps the fallback. The others get regime_weight.
         table = np.tile(fallback, (rmap.n_regimes, 1)).astype(float)
         for k in range(rmap.n_regimes):
             members = np.nonzero(regime_cal == k)[0]
@@ -1272,8 +1376,8 @@ def _compute(
         "A5_max": float(np.max(np.abs(a5_2[:, col] - a5_0[:, col]))),
     }
 
-    # --- evaluation channel: per-state MSE at H_ref of every rule,
-    # original and perturbed
+    # Evaluation: the MSE at H_ref of each rule for each state, at the
+    # original clip level and under the doubled clip.
     ecol = int(np.nonzero(test.evals.horizons == ref)[0][0])
     cp_t, plp_t = test.evals.cp_err[:, :, ecol], test.evals.plp_err[:, :, ecol]
     plp_t2 = perturb_errors(plp_t, test.evals.clip_sign_ref)
@@ -1299,6 +1403,7 @@ def _compute(
     mask = test.evals.clip_sign_ref != 0
 
     def share(rule: str) -> float | None:
+        """Return the share of the squared error on clipped test draws."""
         h2 = (w_0[rule] * cp_t + (1 - w_0[rule]) * plp_t) ** 2
         return float(h2[mask].sum() / h2.sum()) if h2.sum() > 0 else None
 
@@ -1306,7 +1411,7 @@ def _compute(
         r: share(r) for r in ("A0", "A1", "A2", "A3", "A4", "A5")
     }
 
-    # --- the criteria
+    # The criteria.
     by_hypothesis: dict = {}
     n_test_eval = href["test_eval"]
     if "H3c" in names:
@@ -1346,6 +1451,7 @@ def _compute(
     if "H2c" in names:
 
         def build_h2c() -> dict:
+            """Return H2c, with the new calibration errors."""
             plp_cal = cal.evals.plp_err.copy()
             cecol = int(np.nonzero(cal.evals.horizons == ref)[0][0])
             plp_cal[:, :, cecol] = perturb_errors(
@@ -1397,6 +1503,7 @@ def _compute(
     if "H2a" in names:
 
         def build_h2a() -> dict:
+            """Return H2a(ii), with the two seeds as controls."""
             seeds = np.column_stack(
                 [
                     np.log(m_test.analog_seed / cell.noise),
@@ -1429,7 +1536,7 @@ def _compute(
         )
     out["by_hypothesis"] = by_hypothesis
 
-    # --- tier C (counts) and tier D (invariance, checked here)
+    # Tier C (counts) and tier D (invariance, checked here).
     out["affected_states"] = {
         "Q-N": int(
             (q["construction_oracle"] > 0).sum()
@@ -1454,11 +1561,12 @@ def _compute(
         config, counts, out["weight_shift"]["A5_max"], empty_used
     )
     if out["invariance"]["H3a"] == INVARIANCE_EXACT:
-        # P-c of Amendment 1: with no clipped entry feeding A5 or the
-        # Kaplan-Meier order, the A5 weights at H_ref that H3a reads
-        # must be bitwise unchanged (the rows of an empty regime only
-        # matter if a test draw falls in one). A failure is a defect,
-        # not a finding.
+        # Bitwise check of the A5 weights (called P-c in the derivations).
+        # If no clipped entry feeds A5 or the Kaplan-Meier order, the A5
+        # weights at H_ref that H3a reads cannot change. The rows of an
+        # empty regime matter only if a test draw is in one. A failure is
+        # a defect, not a finding.
+
         rows = ~empty | empty_used
         if not np.array_equal(a5_2[rows, col], a5_0[rows, col]):
             raise _BaselineMismatch(
@@ -1474,49 +1582,50 @@ def invariance(
     a5_shift: float = 0.0,
     empty_regime_used: bool = False,
 ) -> dict[str, str]:
-    """Return the tier-D statements, checked at run time (Amendment 1).
+    """Return the tier-D statements, checked at run time.
 
-    They follow NVVUQ.14.
+    The code checks the hypotheses of each argument, as NVVUQ.14 ("theorem
+    hypotheses", docs/agent/governance/LVL1-profile-NVVUQ.md) requires.
+    H1c and H2a(i) read only the test oracle, never a fitted weight. A
+    horizon where the doubled clip changes a value has a clipped draw, so
+    its mean square is at least ``L^2 / M``. Let ``theta_max`` be the
+    largest error tolerance and ``r_lin`` the error limit of the small-error
+    regime (units of sigma_x). If ``L^2 / M > max(theta_max, r_lin)^2``, the
+    statistic is already above the threshold, or not small, at ``L``. Then
+    it does not change. If the inequality fails, the statement is "outside
+    the invariance hypothesis".
 
-    H1c and H2a(i) read the test oracle only (never a fitted weight). A horizon
-    at which P2 changes anything carries a clipped draw, so its mean square is
-    at least ``L^2 / M``. If ``L^2 / M > max(theta_max, r_lin)^2`` (H-M1, H-M2),
-    the statistic exceeded the threshold (or was non-small) at ``L`` already,
-    and it is unchanged. This is asserted here; if it fails, the statement is
-    "outside the invariance hypothesis".
-
-    H3a reads the A5 weights and the Kaplan-Meier regime order, which come from
-    the calibration oracle (and, for a regime with no calibration member, from
-    the construction oracle), and the test and calibration evaluation errors. It
-    is "exact" only if none of those inputs holds a clipped entry at any
-    horizon: no test evaluation entry, no calibration evaluation entry, no
-    calibration oracle entry, and no construction oracle entry if some test draw
-    falls in an empty regime. Otherwise it is ``"not guaranteed: " + ";
-    ".join(causes)``, each cause naming the source, its total, its count at
-    ``H_ref`` and what it feeds. "Not guaranteed" does not mean "changed".
+    H3a reads the A5 weights and the Kaplan-Meier regime order, from the
+    calibration oracle. A regime with no calibration member gets its weight
+    from the construction oracle. H3a also reads the test and calibration
+    evaluation errors. H3a is "exact" only if none of these inputs has a
+    clipped entry at a horizon. The construction oracle counts only if a
+    test draw is in an empty regime. Otherwise the statement is
+    ``"not guaranteed: " + "; ".join(causes)``. Each cause gives the source,
+    its total, its count at ``H_ref`` and what it feeds. "Not guaranteed"
+    does not mean "changed".
 
     Parameters
     ----------
     config : StudyConfig
-        Configuration (``thresholds``, ``linear_regime_rms``,
-        ``n_oracle_draws``).
+        Configuration: ``thresholds``, ``linear_regime_rms`` and
+        ``n_oracle_draws``.
     counts : dict[str, tuple[int, int]]
         For ``test_eval``, ``calibration_eval``, ``calibration_oracle`` and
-        ``construction_oracle``: the clipped PLP entries (finite beyond the
-        clip, or non-finite) at all horizons, and the clipped draws at
-        ``H_ref``.
+        ``construction_oracle``: the clipped PLP entries at all horizons,
+        and the clipped draws at ``H_ref``. A clipped entry is finite and
+        beyond the clip, or not finite.
     a5_shift : float, optional
-        ``max_k |A5'_k - A5_k|`` at ``H_ref`` (named in the
-        calibration-oracle cause).
+        ``max_k |A5'_k - A5_k|`` at ``H_ref``, for the calibration-oracle
+        cause (dimensionless).
     empty_regime_used : bool, optional
-        Some test draw falls in a regime with no calibration member.
+        True if a test draw is in a regime with no calibration member.
 
     Returns
     -------
     dict[str, str]
-        ``H1c``, ``H2a_i`` (``"exact"`` or "outside the invariance
-        hypothesis") and ``H3a`` (``"exact"`` or ``"not guaranteed:
-        <causes>"``).
+        ``H1c`` and ``H2a_i`` ("exact" or "outside the invariance
+        hypothesis"), and ``H3a`` ("exact" or "not guaranteed: <causes>").
     """
     holds = ERROR_CLIP**2 / config.n_oracle_draws > max(
         max(config.thresholds) ** 2, config.linear_regime_rms**2
@@ -1557,10 +1666,10 @@ def invariance(
 def _weights_at_ref(
     cell, config: StudyConfig, m_draws: int
 ) -> tuple[np.ndarray, np.ndarray, int]:
-    """Return ``w*(H_ref)`` of a sweep cell's test states under P2.
+    """Return ``w*(H_ref)`` of the test states of a sweep cell, doubled clip.
 
-    The function also returns the clipped draws per state and the column of
-    ``H_ref``.
+    The function also returns the number of clipped draws for each state,
+    and the column of ``H_ref``.
     """
     m = cell.splits["test"].moments
     col = m.at(config.reference_horizon)
@@ -1578,9 +1687,9 @@ def _h2b(
     config: StudyConfig,
     m_draws: int,
 ) -> dict:
-    """Return H2b(i) and H2b(ii) under P2.
+    """Return H2b(i) and H2b(ii) under the doubled clip.
 
-    The sweep cells carry their own clip arrays.
+    The sweep cells have their own clip arrays.
     """
     levels = np.array(sorted(noise_cells))
     pieces = [_weights_at_ref(noise_cells[r], config, m_draws) for r in levels]
@@ -1618,9 +1727,10 @@ def _h2b(
 
 
 def _h2e(original: dict, library_cells: dict, config: StudyConfig) -> dict:
-    """Return H2e under P2: the bound on the median change from the counts.
+    """Return H2e under the doubled clip: a bound on the median change.
 
-    This is tier B, so no verdict is recomputed.
+    The bound comes from the counts of clipped states. This is tier B, so
+    the code does not recompute a verdict.
     """
     ref = config.reference_horizon
     parts = {}
@@ -1651,11 +1761,12 @@ def _h2e(original: dict, library_cells: dict, config: StudyConfig) -> dict:
     return _hypothesis(parts)
 
 
-# --- Reading and logging ---
+# Reading and logging.
 def part_state(entry: dict) -> str:
     """Return the state of one entry: "none", "ok", "fired" or "not_computed".
 
-    "none" means no input is clipped.
+    "none" means that no input is clipped. "ok" means that some input is
+    clipped and the flag did not fire.
     """
     if entry["status"] != "computed":
         return "not_computed"
@@ -1665,22 +1776,26 @@ def part_state(entry: dict) -> str:
 
 
 def log_flags(system: str, block: dict) -> int:
-    """Write one WARNING line per fired flag, event and block failure.
+    """Write one WARNING line for each fired flag, event and block failure.
 
-    The lines make every flag visible in the log (PRIME.4).
+    The lines make each flag visible in the log. The events are an H2a part
+    set that changes, an H3a statement "not guaranteed", a tier-D statement
+    outside the invariance hypothesis, and clipped entries in inputs that
+    stay fixed.
 
     Parameters
     ----------
     system : str
-        System name (for the line text).
+        System name, for the text of the line.
     block : dict
         The ``clip_sensitivity`` result.
 
     Returns
     -------
     int
-        The number of WARNING lines written.
+        The number of WARNING lines.
     """
+
     lines = 0
     if block["status"] != "computed":
         LOG.warning(

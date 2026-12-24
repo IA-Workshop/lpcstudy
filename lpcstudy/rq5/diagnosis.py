@@ -1,14 +1,22 @@
-"""T5b: failure diagnosis with LPC features against a raw-history model (H5b).
+"""Compare two classifiers that diagnose the cause of a forecast failure.
 
-**Needs owner review before freeze** (statistics code: ``fit_matched``,
-``paired_f1_bootstrap``, ``h5b_reading``).
+The study design is docs/study/proposal_and_methods_v3.md (v3). An *origin*
+is a pair (test state, noise draw). A *failed* origin is one where the
+blend forecast leaves the tolerance in the window. Interventions give it a
+*category*: A if only CP responds, B if only PLP responds, C if both
+respond, and D if neither responds. A *stable* origin keeps its category
+at the other windows and is not near the response threshold.
 
-Both models are the same learner family on the same training origins with the
-same folds, class weights and selection metric. The empirical side also tunes
-the history length, which is conservative toward it. The primary outcome is
-the system-averaged macro-F1 difference between the LPC model and the
-empirical model on held-out stable failed origins, with a seed-stratified
-moving-block bootstrap over test states (AM-8, AM-28).
+The *LPC model* classifies from the profile of the four local
+predictability conditions (LPC). The *empirical model* classifies from the
+raw noisy history. Both models use the same learner family, training
+origins, folds, class weights and selection metric. Only the empirical
+model also tunes the history length, which favors it. The *macro-F1* is
+the mean of the F1 scores of the classes. Hypothesis H5b says that the
+LPC model diagnoses better. Its outcome is the mean over the systems of
+the macro-F1 difference on the held-out stable failed origins. Its
+interval comes from a moving-block bootstrap of the test states in each
+seed. See test T5b in docs/agent/notes/rq5/plan-t5bde.md, section 4.4.
 """
 
 from __future__ import annotations
@@ -34,33 +42,59 @@ from lpcstudy.statistics import (
 )
 
 SPEC = RQ5Spec("t5b", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
+"""Name, stages and core systems of this test."""
 HELD_OUT_SEEDS: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(10, 15))
+"""Held-out development seeds DEV-10 to DEV-14."""
 PRACTICAL_MARGIN = 0.05
-"""Smallest macro-F1 difference read as meaningful (AM-12)."""
+"""Smallest mean macro-F1 difference that is meaningful (dimensionless)."""
 EMPTY_CLASS_FLAG = 0.01
-"""Share of resamples with an empty true class that flags a reading (AM-28)."""
+"""Fraction of resamples with an empty true class that flags a reading.
+
+The value is dimensionless.
+"""
 SEED_LABELS = ("rq5", "t5b")
+"""First labels of each random stream of this module."""
 BLOCK_SENSITIVITY: tuple[int, ...] = (20, 40)
-"""Blocks of the fixed sensitivity rows of the average (AM-11)."""
+"""Block lengths of the fixed sensitivity rows of the mean, in test states.
+"""
 BLOCK_RESAMPLES = 2000
+"""Number of resamples of each sensitivity row."""
 HOLM_LEVELS: tuple[float, ...] = (0.95, 0.975)
-"""One-sided levels of a two-hypothesis Holm step (AM-43)."""
+"""One-sided levels of a Holm step with two hypotheses (dimensionless)."""
 LABEL_KEY = "t5b_label"
+"""Store key of the true category code of each origin."""
 PRED_LPC_KEY = "t5b_pred_lpc"
+"""Store key of the category code that the LPC model predicts."""
 PRED_EMP_KEY = "t5b_pred_emp"
+"""Store key of the category code that the empirical model predicts."""
 NOT_PRIMARY = -1
-"""Code of an origin outside the stable failed population."""
+"""Code of an origin that is not a stable failed origin."""
 MEETS = "meets the H5b criteria (development)"
+"""Reading if the lower bound is above 0 and the mean reaches the margin."""
 NOT_MEETS = "does not meet"
+"""Reading if the H5b criteria are not met."""
 INCONCLUSIVE = "inconclusive"
+"""Reading if fewer than two systems are estimable."""
 
 
-def label_text(seed_id: str) -> str:
-    """Return the label of every T5b record (AM-5)."""
-    return f"{LABEL.format(seed_id=seed_id)}; provisional thresholds"
+def label_text(seed_id: str | Sequence[str]) -> str:
+    """Return the development label of each record of this test.
+
+    A pooled record gives the sequence of its seeds. Then the label names
+    all of them, joined by "/".
+    """
+    seeds = seed_id if isinstance(seed_id, str) else "/".join(seed_id)
+    return f"{LABEL.format(seed_id=seeds)}; provisional thresholds"
 
 
 def _codes(values: np.ndarray, labels: Sequence[str]) -> np.ndarray:
+    """Return the position in ``labels`` of each value, as a flat array.
+
+    Raises
+    ------
+    ValueError
+        If a value is not in ``labels``.
+    """
     values = np.asarray(values)
     lookup = {name: k for k, name in enumerate(labels)}
     try:
@@ -77,19 +111,19 @@ def confusion_counts(
     Parameters
     ----------
     y, y_hat : np.ndarray
-        True and predicted labels, equal length.
+        True and predicted labels, of the same shape.
     labels : sequence of str
-        Class names in matrix order.
+        Class names, in the order of the matrix.
 
     Returns
     -------
     np.ndarray
-        Integer ``(K, K)`` counts.
+        Integer counts, shape ``(K, K)`` for ``K`` classes.
 
     Raises
     ------
     ValueError
-        For unequal lengths or an unknown label.
+        If the shapes differ, or for an unknown label.
     """
     y, y_hat = np.asarray(y), np.asarray(y_hat)
     if y.shape != y_hat.shape:
@@ -100,6 +134,11 @@ def confusion_counts(
 
 
 def _f1_from_counts(counts: np.ndarray) -> np.ndarray:
+    """Return the F1 of each class from a confusion matrix.
+
+    The F1 is ``2 TP / (2 TP + FP + FN)``. It is 0 for a class with no true
+    member and no prediction.
+    """
     true_pos = np.diag(counts).astype(np.float64)
     false_neg = counts.sum(axis=1) - true_pos
     false_pos = counts.sum(axis=0) - true_pos
@@ -115,9 +154,10 @@ def _f1_from_counts(counts: np.ndarray) -> np.ndarray:
 def class_f1(
     y: np.ndarray, y_hat: np.ndarray, labels: Sequence[str] = CATEGORIES
 ) -> np.ndarray:
-    """Return the F1 of each class; a class with no support or prediction is 0.
+    """Return the F1 of each class.
 
-    Use ``unpredicted_classes`` to count the classes with no prediction.
+    A class with no true member and no prediction has the F1 0.
+    ``unpredicted_classes`` counts the classes with no prediction.
     """
     return _f1_from_counts(confusion_counts(y, y_hat, labels))
 
@@ -125,19 +165,27 @@ def class_f1(
 def macro_f1(
     y: np.ndarray, y_hat: np.ndarray, labels: Sequence[str] = CATEGORIES
 ) -> float:
-    """Return the unweighted mean of the class F1 values."""
+    """Return the macro-F1: the unweighted mean of the F1 of the classes."""
     return float(class_f1(y, y_hat, labels).mean())
 
 
 def unpredicted_classes(
     y_hat: np.ndarray, labels: Sequence[str] = CATEGORIES
 ) -> int:
-    """Count the classes that never appear in the predictions (PRIME.4)."""
+    """Return the number of classes that no prediction gives.
+
+    The callers report this count, so no empty class is hidden.
+    """
     present = set(np.asarray(y_hat).ravel().tolist())
     return sum(1 for name in labels if name not in present)
 
 
 def _class_weights(y: np.ndarray, labels: Sequence[str]) -> np.ndarray:
+    """Return the weight of each sample, inverse to the frequency of its class.
+
+    The weight of class ``c`` is ``n / (k n_c)``, with ``n`` samples, ``k``
+    classes present and ``n_c`` samples of class ``c``.
+    """
     counts = {name: int(np.sum(y == name)) for name in labels}
     present = sum(1 for c in counts.values() if c > 0)
     weight = {n: len(y) / (present * c) for n, c in counts.items() if c > 0}
@@ -146,7 +194,7 @@ def _class_weights(y: np.ndarray, labels: Sequence[str]) -> np.ndarray:
 
 @dataclass
 class MatchedFit:
-    """The selected model of one feature family.
+    """Hold the selected model of one feature family.
 
     Attributes
     ----------
@@ -155,17 +203,17 @@ class MatchedFit:
     setting : Setting
         Selected complexity setting.
     model : object
-        The classifier refit on all training origins.
+        The classifier, fit again on all training origins.
     cv_scores : dict
         ``(candidate, setting)`` to the mean leave-one-seed-out macro-F1.
     n_configs : int
-        Candidates times settings searched.
+        Number of candidates times the number of settings.
     train_index : np.ndarray
-        Indices of the training origins (identical across families).
+        Indices of the training origins. They are the same for each family.
     folds : tuple[str, ...]
         Held-out seed of each fold, in order.
     unpredicted : int
-        Classes with no prediction summed over the CV folds (counted).
+        Classes with no prediction, summed over the cross-validation folds.
     """
 
     name: str
@@ -185,21 +233,22 @@ def fit_matched(
     learner: Learner,
     labels: Sequence[str] = CATEGORIES,
 ) -> MatchedFit:
-    """Fit one family with leave-one-seed-out selection of macro-F1.
+    """Fit one feature family, with leave-one-seed-out selection on macro-F1.
 
-    Every candidate in ``features`` is crossed with every setting of
-    ``learner.grid``. Classes are weighted by inverse frequency in each
-    training set. The winner is refit on all origins. Ties go to the earlier
-    candidate and the more complex setting, in grid order.
+    The search crosses each candidate in ``features`` with each setting of
+    ``learner.grid``. The class weights are inverse to the class frequency
+    in each training set. The best pair is fit again on all origins. A tie
+    goes to the earlier candidate, then to the earlier setting of the grid
+    (the more complex one).
 
     Parameters
     ----------
     features : mapping
-        Candidate name to its ``(n, p)`` matrix. All share ``y``.
-    y : np.ndarray
-        Category of each training origin.
-    seed_id : np.ndarray
-        Seed id of each origin; the folds hold out one seed each.
+        Candidate name to its matrix of shape ``(n, p)``: ``n`` origins and
+        ``p`` features. All candidates use the same ``y``.
+    y, seed_id : np.ndarray
+        Category and seed ID of each training origin. Each fold holds out
+        one seed.
     learner : Learner
         Master seed and grid.
     labels : sequence of str
@@ -208,12 +257,13 @@ def fit_matched(
     Returns
     -------
     MatchedFit
+        The selected model and its search record.
 
     Raises
     ------
     ValueError
-        For no candidates, mismatched lengths, non-finite features or fewer
-        than two seeds.
+        For no candidate, fewer than two seeds, lengths that do not agree,
+        or features that are not finite.
     """
     y, seed_id = np.asarray(y), np.asarray(seed_id)
     seeds_present = tuple(sorted(set(seed_id.tolist())))
@@ -261,18 +311,19 @@ def fit_matched(
 
 @dataclass
 class PairedF1:
-    """Paired macro-F1 bootstrap of one system.
+    """Hold the paired macro-F1 bootstrap of one system.
 
     Attributes
     ----------
     f1_lpc, f1_emp, delta : np.ndarray
-        ``(B,)`` resampled macro-F1 values and their difference.
+        Macro-F1 of the two models on each resample, and the difference
+        LPC minus empirical, shape ``(B,)`` for ``B`` resamples.
     f1_lpc_hat, f1_emp_hat, delta_hat : float
-        Values on the original data.
+        The same values on the original data.
     empty_class_resamples : int
-        Resamples in which a class had no true member (counted, AM-28).
+        Number of resamples in which a class had no true member.
     n_resamples, block : int
-        Bootstrap size and block length.
+        Number of resamples, and the block length in test states.
     """
 
     f1_lpc: np.ndarray
@@ -287,7 +338,7 @@ class PairedF1:
 
     @property
     def empty_share(self) -> float:
-        """Share of resamples with an empty true class."""
+        """Return the fraction of resamples with an empty true class."""
         return self.empty_class_resamples / self.n_resamples
 
 
@@ -305,47 +356,42 @@ def paired_f1_bootstrap(
     block: int = 5,
     labels: Sequence[str] = CATEGORIES,
 ) -> PairedF1:
-    """Bootstrap the paired macro-F1 difference of one system (AM-28).
+    """Bootstrap the paired macro-F1 difference of one system.
 
-    **Needs owner review before freeze** (statistics code).
-
-    Within each seed, blocks of ``block`` consecutive test states are drawn in
-    time order over all ``n_states`` test states, with
-    ``statistics.block_resample_indices``. A stable failed origin is kept with
-    the multiplicity of its state. Both models use the same resample. Seeds are
-    strata; each has its own stream, so systems and seeds are independent.
+    In each seed, ``statistics.block_resample_indices`` draws blocks of
+    ``block`` consecutive test states, in time order over all ``n_states``
+    test states. Each stable failed origin gets the multiplicity of its
+    state. Both models use the same resample. Each seed has its own stream,
+    so the systems and the seeds are independent.
 
     Parameters
     ----------
     y, pred_lpc, pred_emp : np.ndarray
-        True and predicted category of each primary origin.
-    state_index : np.ndarray
-        Test state (``0..n_states-1``) of each origin.
-    seed_index : np.ndarray
-        Position in ``seed_labels`` of each origin's seed.
+        True and predicted category of each stable failed origin.
+    state_index, seed_index : np.ndarray
+        Test state (``0..n_states-1``) of each origin, and the position of
+        its seed in ``seed_labels``.
     n_states : int
-        Test states per seed, primary or not.
-    rng_seed : int
-        Master seed.
-    system : str
-        System name, a stream label.
+        Number of test states of each seed, of all origin types.
+    rng_seed, system : int, str
+        Master seed, and the system name as a stream label.
     seed_labels : sequence of str
-        Seed ids in index order; stream labels.
-    n_resamples : int
-        ``B`` (10 000 for the primary, 2000 elsewhere).
-    block : int
-        Block length.
+        Seed IDs in index order. They are also stream labels.
+    n_resamples, block : int
+        Number of resamples ``B`` (10 000 for the primary, 2000 for the
+        other rows), and the block length in test states.
     labels : sequence of str
         Class names.
 
     Returns
     -------
     PairedF1
+        The resampled and the original macro-F1 values.
 
     Raises
     ------
     ValueError
-        For inconsistent lengths, an out-of-range index or ``B < 20``.
+        If the lengths do not agree, an index is out of range, or ``B < 20``.
     """
     y_code = _codes(y, labels)
     lpc_code = _codes(pred_lpc, labels)
@@ -409,36 +455,40 @@ def paired_f1_bootstrap(
 
 @dataclass(frozen=True)
 class H5bReading:
-    """The system-averaged outcome and its development reading.
+    """Hold the outcome, as a mean over the systems, and its reading.
+
+    ``delta*`` is the mean difference on one resample. All values are
+    macro-F1 differences or probabilities (dimensionless).
 
     Attributes
     ----------
     systems : tuple[str, ...]
-        Estimable systems in the average.
+        Estimable systems in the mean.
     delta_hat : float
-        Average of the per-system ``delta_hat``.
+        Mean of ``delta_hat`` over the systems.
     n_resamples : int
-        ``B``.
+        Number of resamples ``B``.
     lower_95, lower_975 : float
-        One-sided 5 % and 2.5 % lower bounds of the average (AM-8).
+        One-sided lower bounds of the mean at 95 % and 97.5 %.
     mc_error : float or None
         Monte Carlo error of the bound at ``level``.
     at_margin : bool
-        ``|bound| < 2 * mc_error`` at ``level`` (AM-9); label only.
+        True if ``|bound| < 2 * mc_error`` at ``level``. It is a label only.
     p_value : float
-        ``(1 + #{delta* <= 0}) / (B + 1)``; 1 if inconclusive (AM-8).
+        ``(1 + #{delta* <= 0}) / (B + 1)``, or 1 if inconclusive.
     bound_p_disagree : bool
-        ``lower_95 > 0`` disagrees with ``p_value < 0.05`` (counted).
+        True if ``lower_95 > 0`` disagrees with ``p_value < 0.05``.
     by_system : dict
-        Per system ``delta_hat``, 5 % lower bound and 95 % upper bound.
+        For each system: ``delta_hat``, and the one-sided 95 % lower and
+        upper bounds.
     empty_flag : bool
-        Some system had empty-class resamples above 1 % (AM-28).
+        True if a system has more than 1 % of resamples with an empty class.
     not_replicated : bool
-        The range of the refit ``delta_hat`` contains 0 (AM-10).
+        True if the range of ``delta_hat`` over the refits contains 0.
     reading : str
-        Development reading with qualifiers; no verdict word.
+        Development reading with qualifiers. It has no verdict word.
     label : str
-        The AM-5 label.
+        The development label.
     """
 
     systems: tuple[str, ...]
@@ -456,54 +506,52 @@ class H5bReading:
     reading: str
     label: str
     by_level: dict[str, dict[str, object]] = field(default_factory=dict)
-    """At-margin label and reading at each of ``HOLM_LEVELS`` (AM-9, AM-43)."""
+    """At-margin label and reading at each level of ``HOLM_LEVELS``."""
 
 
 def h5b_reading(
     delta_by_system: Mapping[str, np.ndarray],
     delta_hat: Mapping[str, float],
-    seed_id: str,
+    seed_id: str | Sequence[str],
     practical: float = PRACTICAL_MARGIN,
     level: float = 0.95,
     empty_share: Mapping[str, float] | None = None,
     refit_range: tuple[float, float] | None = None,
 ) -> H5bReading:
-    """Read the system-averaged macro-F1 difference (AM-8, AM-10, AM-22).
+    """Read the mean over the systems of the macro-F1 difference.
 
-    **Needs owner review before freeze** (statistics code).
-
-    ``delta_by_system`` holds only the estimable systems. With fewer than two,
-    the reading is "inconclusive" and the p-value is 1. Otherwise it is "meets
-    the H5b criteria (development)" if the 5 % lower bound of the average is
-    above 0 and the average is at least ``practical``, else "does not meet".
-    The Holm-adjusted reading is made in ``family.holm_family``.
+    ``delta_by_system`` holds only the estimable systems. With fewer than
+    two, the reading is "inconclusive" and the p-value is 1. Otherwise the
+    reading is "meets the H5b criteria (development)" if the one-sided 95 %
+    lower bound of the mean is above 0 and the mean is at least
+    ``practical``. If not, it is "does not meet". ``family.holm_family``
+    makes the reading after the Holm adjustment.
 
     Parameters
     ----------
-    delta_by_system : mapping
-        System to its ``(B,)`` resampled differences, drawn independently.
-    delta_hat : mapping
-        System to its difference on the original data.
-    seed_id : str
-        Id for the label.
-    practical : float
-        Smallest average difference read as meaningful.
-    level : float
-        One-sided level of the at-margin label (the Holm-used level).
+    delta_by_system, delta_hat : mapping
+        System to its resampled differences ``(B,)``, drawn independently,
+        and to its difference on the original data.
+    seed_id : str or sequence of str
+        Seed ID or IDs for the label.
+    practical, level : float
+        Smallest meaningful mean difference, and the one-sided level of the
+        at-margin label (the level that the Holm step used).
     empty_share : mapping, optional
-        System to its share of resamples with an empty true class.
+        System to its fraction of resamples with an empty true class.
     refit_range : tuple, optional
-        Smallest and largest ``delta_hat`` over the leave-one-training-seed-out
-        refits.
+        Smallest and largest ``delta_hat`` over the refits that leave out
+        one training seed.
 
     Returns
     -------
     H5bReading
+        The mean outcome and its reading.
 
     Raises
     ------
     ValueError
-        For unequal resample counts or a system missing from ``delta_hat``.
+        If the resample counts differ, or ``delta_hat`` misses a system.
     """
     names = tuple(delta_by_system)
     lengths = {len(v) for v in delta_by_system.values()}
@@ -543,6 +591,7 @@ def h5b_reading(
     base = MEETS if meets else NOT_MEETS
 
     def text(at: bool) -> str:
+        """Return the reading with its active qualifiers."""
         out = base
         for note, active in (
             ("at the margin", at),
@@ -586,10 +635,11 @@ def distinct_states(
     y: np.ndarray, state_index: np.ndarray, seed_index: np.ndarray,
     labels: Sequence[str] = CATEGORIES,
 ) -> dict[str, int]:
-    """Return the number of distinct (seed, state) pairs of each class (AM-27).
+    """Return the number of distinct pairs (seed, state) of each class.
 
-    An empty input has zero states in every class (AM-44: a training pool with
-    no stable failed origin reads "not estimable (class count)", AM-22).
+    The class-count rule needs 50 distinct states in each class. An empty
+    input gives zero states in each class. Thus a training pool with no
+    stable failed origin reads "not estimable (class count)".
     """
     if np.size(state_index) == 0:
         return {name: 0 for name in labels}
@@ -607,31 +657,34 @@ def run(
     n_resamples: int = 10_000,
     learner: Learner | None = None,
 ) -> Mapping[str, object]:
-    """Run a T5b stage (the ``RQ5Run`` protocol).
+    """Run one stage of this test (the ``RQ5Run`` protocol).
 
-    Stage ``train`` builds the tables of DEV-1 to DEV-4 from the store, tunes
-    both models (``t5b_train.train_system``), writes the leave-one-seed-out
-    predictions of each training cell, the models and ``t5b_train.json``.
-    Stage ``heldout`` predicts each held-out cell with the trained models
-    (a system without a model is not estimable, counted), then analyzes the
-    predictions as below.
-
-    ``seed_id`` keys the bootstrap stream. Each held-out seed goes through
-    ``guard.resolve_seed``. A system is estimable if every category has at
-    least ``MIN_STATES`` distinct states in the pooled held-out origins
-    (AM-27). If ``out_dir/overrides.json`` exists, one held-out seed is read at
-    the condition it names (``rq5.variation``). Reads each cell's ``t5b_predictions.npz`` only, which the T5b fit stage writes (AM-32). The summary is written
-    to ``out_dir/t5b_analysis.json``.
+    Stage ``train`` builds the tables of DEV-1 to DEV-4 from the store and
+    tunes both models (``t5b_train.train_system``). It writes the
+    leave-one-seed-out predictions of each training cell, the models and
+    ``t5b_train.json``. Stage ``heldout`` predicts each held-out cell with
+    the trained models, then analyzes only the ``t5b_predictions.npz`` of
+    each cell. A system with no model is not estimable, and the summary
+    records it. A system is estimable if each category has at least
+    ``MIN_STATES`` distinct states in the pooled held-out origins.
+    ``seed_id`` is the key of the bootstrap stream. Each held-out seed goes
+    through ``guard.resolve_seed``. If ``out_dir/overrides.json`` exists,
+    one held-out seed is read at its condition (``rq5.variation``). The
+    summary goes to ``out_dir/t5b_analysis.json``.
 
     Raises
     ------
     ValueError
-        For an unknown stage.
+        For an unknown stage, or held-out seeds with different test counts.
+    FileExistsError
+        If ``t5b_analysis.json`` already exists.
     lpcstudy.rq5.guard.RQ5Refusal
-        For a refused seed id.
+        For a refused seed ID.
     """
+    # Import here: t5b_train imports this module (circular import).
     from lpcstudy.rq5 import t5b_train
 
+    # Import here: variation imports this module (circular import).
     from lpcstudy.rq5 import variation
 
     rng_seed = spec.check(seed_id, stage)
@@ -748,7 +801,7 @@ def run(
     )
     refit_range = (min(averages), max(averages)) if averages else None
     reading = h5b_reading(
-        deltas, hats, seed_id, empty_share=empties, refit_range=refit_range
+        deltas, hats, HELD_OUT_SEEDS, empty_share=empties, refit_range=refit_range
     )
     sensitivity = {}
     for width, per_system in blocks.items():
@@ -763,7 +816,7 @@ def run(
                 "failed_resamples": int(failed),
             }
     summary = {
-        "systems": results, "h5b": asdict(reading), "label": label_text(seed_id),
+        "systems": results, "h5b": asdict(reading), "label": label_text(HELD_OUT_SEEDS),
         "refit_delta_avg": averages, "block_sensitivity": sensitivity,
     }
     out_dir.mkdir(parents=True, exist_ok=True)

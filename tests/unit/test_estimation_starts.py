@@ -1,11 +1,14 @@
-"""Tests of the multi-start state estimator (WU-0039, fixes F1 and F2).
+"""Tests of the multi-start state estimator.
 
-The V7 diagnosis (note ``docs/agent/notes/2026-10-25-v7-diagnosis.md``,
-sections 5 and 6) found that on S2, S4, S5 and S6 the Levenberg-Marquardt
-(LM) refinement from the network start often ends in a wrong local minimum.
-Fix F1 refines from a second start, the nearest of the estimator's own
-training pairs, and keeps the lower final cost; F2 adds a window-continuation
-start. The switch is ``SystemSpec.estimator_starts``.
+The estimator refines a start state with the Levenberg-Marquardt (LM) method.
+On four extension systems (lorenz63_r166, hindmarsh_rose, hyper_jha and
+lorenz96_4) the refinement from the network start often ends in a wrong
+local minimum. Then the estimator efficiency check (V7) fails. The *pair
+start* fix refines from a second start, the nearest of the training pairs of
+the estimator, and keeps the lower final cost. The *continuation start* fix
+adds a third start, from a continuation over the delay window. The switch is
+``SystemSpec.estimator_starts``. See sections 5 and 6 of
+docs/agent/notes/2026-10-25-v7-diagnosis.md.
 
 What is checked, with the independent reference of each check:
 
@@ -14,16 +17,17 @@ What is checked, with the independent reference of each check:
   truth.
 * Ties go to the network start, and the selection counts equal the counts
   known by construction.
-* With the switch off, the multi-start code is never entered (the single-start
-  function is bitwise the one ``test_estimation.py::test_l4`` pins).
+* With the switch off, the multi-start code is never entered. The
+  single-start function is bitwise the one that
+  ``test_estimation.py::test_l4`` pins.
 * The pair search equals a brute-force argmin of the distances.
 * The continuation stages ignore the newest delay coordinate (bitwise), and
   are the identity when ``D <= m + 1``.
-* Non-finite events of every start are counted; bad input raises.
+* Non-finite events of each start are counted. Bad input raises an error.
 * The tallies reach the ``handling`` block only for a multi-start system.
 
 The toy world is built by hand: a two-component map, ``D = 7``, delay 1,
-identity whitening, mean 0, and a stub network returning the chosen start.
+identity whitening, mean 0, and a stub network that returns the chosen start.
 Data come from literal ``np.random.default_rng(<int>)`` (development, not a
 study seed).
 """
@@ -61,13 +65,13 @@ GRID_STEP = 1e-4
 
 
 def toy_step(state: jnp.ndarray) -> jnp.ndarray:
-    """The toy map ``(x, y) -> (y^2 + y/2, 0.9 y)``.
+    """Apply the toy map ``(x, y) -> (y^2 + y/2, 0.9 y)``.
 
     The observed ``x`` after ``n >= 1`` steps is ``a_n y^2 + b_n y`` with
     ``a_n = 0.81^(n-1)`` and ``b_n = 0.5 * 0.9^(n-1)``. The ratio ``b_n / a_n``
     changes with ``n``, so a negative ``y`` can fit the window only
     approximately: the cost has a global minimum near the truth ``y = 1`` and
-    a second, local minimum near ``y = -1.58`` (cost about 0.17; found by the
+    a second, local minimum near ``y = -1.58`` (cost about 0.17, found by the
     grid scan below, not assumed).
     """
     x, y = state[0], state[1]
@@ -75,7 +79,7 @@ def toy_step(state: jnp.ndarray) -> jnp.ndarray:
 
 
 class _StubNetwork:
-    """A network whose ``predict`` returns the start ``u0`` the test sets."""
+    """Hold a stub network whose ``predict`` returns the start ``u0``."""
 
     width = 0
 
@@ -161,14 +165,14 @@ def _starts() -> np.ndarray:
 
 
 def test_two_start_lm_reaches_the_global_minimum_of_a_two_basin_cost() -> None:
-    """F1 keeps the global minimum where the network start finds a local one.
+    """The pair start keeps the global minimum, the network start a local one.
 
     Reference: per row, the grid scan of the cost in ``y`` (no LM), which
     shows two local minima, the global one near the truth ``y = 1``.
     Tolerance: the LM cost is at most the grid minimum plus ``1e-12`` (LM
     converges below the grid) and at least the grid minimum minus ``1e-7``
     (on a grid of step ``h = 1e-4`` the grid minimum exceeds the true one by
-    at most ``c'' (h / 2)^2 / 2``, about ``4e-8`` with ``c'' <= 30``); the
+    at most ``c'' (h / 2)^2 / 2``, about ``4e-8`` with ``c'' <= 30``). The
     LM ``y`` is within ``h`` of the grid minimizer (``h / 2`` of grid
     resolution plus convergence error far below it). ``y`` is read off the
     end-of-window state, ``s_t[1] = 0.9^6 y`` (six multiplications, error
@@ -197,7 +201,7 @@ def test_two_start_lm_reaches_the_global_minimum_of_a_two_basin_cost() -> None:
     picked = lm_two.start_selected
     assert picked[: len(WRONG)].tolist() == [1, 1, 1]
     assert lm_two.start_material[: len(WRONG)].all()
-    # Rows 3-5: both starts reach the same minimum; any switch is round-off,
+    # Rows 3-5: both starts reach the same minimum. Any switch is round-off,
     # never material (the costs are about 4e-4, far above round-off).
     assert not lm_two.start_material[len(WRONG) :].any()
 
@@ -207,7 +211,7 @@ def test_start_counts_equal_the_counts_known_by_construction() -> None:
 
     Reference: the selections of the rows, known from the construction of
     the previous test (three material switches in six rows) and recounted
-    from the per-estimate arrays; two calls add up. Tolerance: none.
+    from the per-estimate arrays. Two calls add up. Tolerance: none.
     """
     targets = _noisy_targets(6, seed=3901)
     two = _estimator(_starts(), F1_STARTS)
@@ -235,7 +239,7 @@ def test_material_switch_needs_a_relative_decrease_above_the_threshold() -> (
     function, not the code under test) and of the selected run, compared by
     the definition in NumPy. Rows where the two differ by less than ``1e-3``
     relative are left out: there the network run of the multi-start function
-    and of the single-start function may differ by round-off. Tolerance: none
+    and of the single-start function can differ by round-off. Tolerance: none
     on the flag.
     """
     targets = _noisy_targets(6, seed=3902)
@@ -255,7 +259,7 @@ def test_ties_go_to_the_network_start() -> None:
 
     Reference: construction. The only pair is the network start itself (its
     delay vector is the query's nearest training input), so the two runs are
-    the same arithmetic on the same numbers and their costs are equal; the
+    the same arithmetic on the same numbers, and their costs are equal. The
     rule keeps the strictly lower cost and gives ties to the network.
     Tolerance: none.
     """
@@ -289,11 +293,10 @@ def test_switch_off_never_enters_the_multi_start_code(monkeypatch) -> None:
     Reference: ``_build_multi`` is replaced by a function that raises, so any
     use of it fails the test. The single-start function is the one that
     ``test_estimation.py::test_l4_no_number_changes_bitwise_against_the_pre_
-    change_function`` compares bitwise with a verbatim copy of the old code;
-    this test shows the switch keeps the frozen systems on it. It also checks
-    that the default is the single start, and that no tally is kept. The
-    frozen run itself is checked by the WU-0039 smoke leafdiff. Tolerance:
-    none.
+    change_function`` compares bitwise with a verbatim copy of the old code.
+    This test shows that the switch keeps the frozen systems on it. It also
+    checks that the default is the single start, and that no tally is kept.
+    A smoke leaf comparison checks the frozen run itself. Tolerance: none.
     """
 
     def refuse(self):
@@ -323,10 +326,11 @@ def test_switch_off_never_enters_the_multi_start_code(monkeypatch) -> None:
 
 
 def test_frozen_and_unfixed_systems_keep_the_single_start() -> None:
-    """Only S2, S4, S5 and S6 set F1; no system sets F2 (off by default).
+    """Only four systems use the pair start, and none the continuation start.
 
-    Reference: the brief of the V7 diagnosis (note 2026-10-25, section 6
-    item 1), typed here. Tolerance: none.
+    The four systems are lorenz63_r166, hindmarsh_rose, hyper_jha and
+    lorenz96_4. The continuation start is off by default. Reference: section 6
+    item 1 of the V7 diagnosis note, typed here. Tolerance: none.
     """
     fixed = {"lorenz63_r166", "hindmarsh_rose", "hyper_jha", "lorenz96_4"}
     for name, spec in SYSTEMS.items():
@@ -376,7 +380,7 @@ def test_pair_index_equals_a_brute_force_argmin() -> None:
 
 
 def test_continuation_ignores_the_newest_coordinate_bitwise() -> None:
-    """The F2 stages never read the newest delay coordinate.
+    """The continuation stages never read the newest delay coordinate.
 
     Reference: construction. The stages fit the ``j`` oldest coordinates for
     ``j = m + 1, ..., D - 1`` (here 3 to 6 of 7), so the newest coordinate
@@ -411,7 +415,7 @@ def test_continuation_ignores_the_newest_coordinate_bitwise() -> None:
 
 
 def test_f2_keeps_the_global_minimum_and_counts_three_starts() -> None:
-    """F2 (three starts) also keeps the global minimum on the toy problem.
+    """Three starts also keep the global minimum on the toy problem.
 
     Reference: the grid scan of the first test (global minimum near
     ``y = 1``). Tolerance: as in that test.
@@ -433,10 +437,10 @@ def test_f2_keeps_the_global_minimum_and_counts_three_starts() -> None:
 
 @pytest.mark.parametrize("starts", [F1_STARTS, F2_STARTS])
 def test_nonfinite_events_of_every_start_are_counted(starts) -> None:
-    """A model that returns NaN sets both flags; the network is kept.
+    """A model that returns NaN sets both flags, and the network is kept.
 
-    Reference: construction (``s * nan``): every cost is mapped to ``inf``
-    and every Jacobian entry is not finite, in every start and stage. All
+    Reference: construction (``s * nan``). Each cost is mapped to ``inf``
+    and each Jacobian entry is not finite, in each start and stage. All
     costs tie at ``inf``, so the network start is kept and no switch is
     material. Tolerance: none.
     """

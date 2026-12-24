@@ -1,23 +1,29 @@
-"""Tests for V7 (estimator efficiency) and the validation gate (WU-0002.10).
+"""Tests of V7 (estimator efficiency), the validation gate and the P2(c) check.
 
 Why these tests exist
 ---------------------
 Before the study trusts its real results, it must pass a *validation gate*:
-a short list of checks (V1, V2, V4, V5, V6 and V7) that show the estimators
-and numerical methods work. V7 asks whether the state estimator is
-*efficient*, that is, whether it reaches the Cramer-Rao scaling (the Cramer-Rao
-bound is the smallest error any unbiased estimator can reach): for each state,
-the estimation error ``delta`` should be close to ``rho * nu``, the noise
-level ``rho`` times the state's oracle factor ``nu``. The ratio
-``delta / (rho * nu)`` is the *efficiency*. V7 passes when the median efficiency lies in the closed band
-[0.9, 1.1] at every noise level AND the median log-log slope of ``delta``
-against ``rho`` lies in [0.9, 1.1] (the error should grow in proportion to
-the noise). ``lpcstudy.analysis.v7_efficiency`` computes this from arrays;
-``v7_noise_scaling`` only pulls the arrays out of the study's result cells and
-calls it; ``gate_status`` combines V7 with the other checks into the flag
-``gate_pass``. This file also holds further tests of the validation module
-(the P2 bound and ``check_cp_horizon``), which are documented where they
-appear.
+a short list of checks (V1, V2, V4, V5, V6 and V7) that show that the
+estimators and numerical methods work. V7 asks if the state estimator is
+*efficient*, that is, if it reaches the Cramer-Rao scaling. The Cramer-Rao
+bound is the smallest error that an unbiased estimator can reach. For each
+state, the estimation error ``delta`` should be close to ``rho * nu``: the
+noise level ``rho`` (a fraction of sigma_x) times the oracle factor ``nu`` of
+the state. The ratio ``delta / (rho * nu)`` is the *efficiency*
+(dimensionless). V7 passes if and only if two conditions hold:
+
+* the median efficiency is in the closed band [0.9, 1.1] at every noise
+  level;
+* the median log-log slope of ``delta`` against ``rho`` is in [0.9, 1.1],
+  because the error should grow in proportion to the noise.
+
+``lpcstudy.analysis.v7_efficiency`` computes this from arrays.
+``v7_noise_scaling`` only takes the arrays from the result cells of the
+study and calls it. ``gate_status`` combines V7 with the other checks into
+the flag ``gate_pass``. The file also tests ``check_cp_horizon`` and the
+check of Theorem P2(c), a bound on the noise sensitivity of the analog
+retrieval (docs/study/proposal_and_methods_v3.md (v3)). Those tests give
+their references where they appear.
 
 How the V7 tests get their references
 -------------------------------------
@@ -26,13 +32,14 @@ Every V7 input is built as an exact product,
 or comes from an expression independent of the code under test
 (``np.polyfit``, ``np.median``, ``1.1 ** 0.2``).
 
-Common value tolerance: ``abs 1e-12``. The ratios and the least-squares fit
-(OLS) use at most 4 noise levels and values of size at most 6, so they lose
-at most about 1e-14 to round-off (the applied mathematician measured 2e-16
-for 4 levels and 8e-15 for the two close levels). Every decision margin
-below is at least 1e-4, far above that. The bootstrap interval (a spread
-found by resampling) is only reported; it enters no assertion except where
-every state is identical, which gives an interval of zero width.
+Common value tolerance: ``abs 1e-12``. The ratios and the ordinary
+least-squares (OLS) fit use at most 4 noise levels and values of size at
+most 6. So they lose at most about 1e-14 to round-off. The measured
+round-off is 2e-16 for 4 levels and 8e-15 for the two close levels. Every
+decision margin below is at least 1e-4, far above that. The bootstrap
+interval (a spread from resampling) is only reported. It enters no
+assertion, except where every state is identical, which gives an interval
+of zero width.
 """
 
 from __future__ import annotations
@@ -75,7 +82,7 @@ def _exact(
     """Build exact test errors ``delta_i(rho) = factor * rho * nu_i``.
 
     The result has shape (n_states, n_levels). With ``factor = 1`` every
-    state has efficiency exactly 1; any other ``factor`` is the efficiency.
+    state has efficiency exactly 1. Any other ``factor`` is the efficiency.
     """
     return factor * levels[None, :] * nu[:, None]
 
@@ -83,16 +90,15 @@ def _exact(
 def test_v7_passes_at_unit_efficiency_and_fails_at_085() -> None:
     """V7 passes at efficiency 1 and fails at 0.85, with the slope still 1.
 
-    Reference: the ROADMAP acceptance rule (item D-28) and exact
-    products. With delta = c * rho * nu_i, every efficiency
-    equals c, and ln(delta) has slope exactly 1 against ln(rho). A variant
-    that divided by the mean of nu instead of each state's own nu would give
-    median(nu) / mean(nu) = 0.5824 here (a hand value, also computed below).
-    That is outside the band, so the test is not vacuous: only the
-    per-state oracle nu gives 1.
+    Reference: the V7 acceptance rule of ROADMAP.md and exact products. With
+    delta = c * rho * nu_i, every efficiency equals c, and ln(delta) has slope
+    exactly 1 against ln(rho). A variant that divided by the mean of nu instead
+    of each state's own nu would give median(nu) / mean(nu) = 0.5824 here (a
+    hand value, also computed below). That is outside the band, so the test is
+    not vacuous: only the per-state oracle nu gives 1.
 
-    Tolerance: abs 1e-12 (see the module docstring: round-off is about
-    1e-14); the decision margins are 0.05 and 0.15, far larger.
+    Tolerance: abs 1e-12. The module docstring gives the round-off, about
+    1e-14. The decision margins are 0.05 and 0.15, far larger.
     """
     out = v7_efficiency(LEVELS, _exact(LEVELS, NU11), NU11, CONFIG, SYSTEM)
     assert out["pass"] is True and out["slope_pass"] is True
@@ -136,8 +142,8 @@ def test_v7_passes_at_unit_efficiency_and_fails_at_085() -> None:
 def test_v7_slope_band_is_part_of_pass() -> None:
     """A slope outside [0.9, 1.1] fails V7 even if every efficiency passes.
 
-    This is item A2 of DEC-0008 (the owner's rulings): the slope band is
-    part of the pass rule, not decoration.
+    The slope band is part of the pass rule, not decoration. See DEC-0008
+    A2 (ROADMAP wording) in docs/agent/records/decisions.md.
 
     Reference: two close noise levels (0.01 and 0.011) and
     delta = nu_i * rho * (rho / 0.01)^b. Then
@@ -148,8 +154,8 @@ def test_v7_slope_band_is_part_of_pass() -> None:
     the efficiency is 1.004777.
 
     Tolerance: abs 1e-12 against the independent expression ``1.1 ** b``
-    (round-off level); abs 1e-6 against the six-digit hand values, which are
-    rounded to six digits.
+    (round-off level). Abs 1e-6 against the hand values, which are rounded
+    to six digits.
     """
     levels = np.array([0.01, 0.011])
     for b, slope_ok in ((0.2, False), (0.05, True)):
@@ -173,7 +179,7 @@ def test_v7_holds_at_every_noise_level() -> None:
     The rule says "at every rho", so a single failing level must be enough.
 
     Reference: delta = rho * nu_i except that it is multiplied by 1.15 at
-    rho = 0.05. The efficiency at 0.05 is then 1.15 (fails); the other three
+    rho = 0.05. The efficiency at 0.05 is then 1.15 (fails). The other three
     levels have efficiency 1. The slope, by hand: let x = ln(rho) and
     d = x - mean(x). Then sum of d^2 = 2.903624 and d_4 = 1.207078, so the
     slope is 1 + ln(1.15) * d_4 / sum(d^2) =
@@ -182,8 +188,8 @@ def test_v7_holds_at_every_noise_level() -> None:
     over all (state, rho) pairs is 1, because three quarters of the entries
     equal 1, so a pooled rule would wrongly pass.
 
-    Tolerance: abs 1e-12 against ``np.polyfit`` (round-off level); abs 1e-7
-    against the eight-digit hand slope, which is rounded to eight digits.
+    Tolerance: abs 1e-12 against ``np.polyfit`` (round-off level). Abs 1e-7
+    against the hand slope, which is rounded to eight digits.
     """
     deltas = _exact(LEVELS, NU11)
     deltas[:, 3] *= 1.15
@@ -208,7 +214,9 @@ def test_v7_holds_at_every_noise_level() -> None:
 
 
 def test_v7_uses_medians_over_states_not_means_or_ratios_of_medians() -> None:
-    """Efficiency is a median of per-state ratios, not a mean or a ratio of medians.
+    """Make sure that the efficiency is the median of the state ratios.
+
+    It is not a mean, and not a ratio of medians.
 
     The slope is likewise the median of the per-state least-squares slopes.
     Three tempting but wrong summaries would give different answers, and the
@@ -223,11 +231,11 @@ def test_v7_uses_medians_over_states_not_means_or_ratios_of_medians() -> None:
 
     Reference, slope part: levels (0.01, 0.02) and
     delta = nu * rho * (rho / 0.01)^b_i with b = (-0.5, 0, 0.05, 0.1, 3). The
-    per-state slopes are 1 + b = (0.5, 1, 1.05, 1.1, 4); their median 1.05
-    passes, while their mean 1.53 would fail. The efficiencies at 0.02 are
+    per-state slopes are 1 + b = (0.5, 1, 1.05, 1.1, 4). Their median 1.05
+    passes, but their mean 1.53 would fail. The efficiencies at 0.02 are
     2^b = (0.7071, 1, 1.0353, 1.0718, 8), with median 2^0.05 = 1.0353.
 
-    Tolerance: abs 1e-12 (round-off level); the decision margins are at
+    Tolerance: abs 1e-12 (round-off level). The decision margins are at
     least 0.05.
     """
     nu = np.array([2.0, 4.0, 0.5, 1.0, 8.0])
@@ -259,13 +267,13 @@ def test_v7_uses_medians_over_states_not_means_or_ratios_of_medians() -> None:
 
 
 def test_v7_band_is_closed_and_edges_are_sharp() -> None:
-    """Efficiencies 0.9001 and 1.0999 pass; 0.8999 and 1.1001 fail.
+    """Make sure that 0.9001 and 1.0999 pass, and 0.8999 and 1.1001 fail.
 
     This is checked at every noise level, so the band edges are sharp on both
     sides.
 
     Reference: delta = c * rho * nu_i with c set to an edge (0.9 or 1.1)
-    plus or minus 1e-4; the slope is then exactly 1. The margin 1e-4 is about
+    plus or minus 1e-4. The slope is then exactly 1. The margin 1e-4 is about
     twelve orders of magnitude above the round-off of the ratio (about
     1e-16), so the pass/fail decisions are exact and no tolerance is needed.
     """
@@ -286,11 +294,11 @@ def test_v7_band_is_closed_and_edges_are_sharp() -> None:
 
 
 def test_v7_band_edges_are_inside_exactly() -> None:
-    """An efficiency of exactly 1.1 or exactly 0.9 passes: the band is closed.
+    """Make sure that an efficiency of exactly 1.1 or 0.9 passes (closed band).
 
-    Reference: the study's methods document v3 (rule E0) and DEC-0008 item A1
-    (the owner's ruling that the band [0.9, 1.1] includes its end points),
-    written out as a test. Noise levels are (0.25, 0.5) and nu = 1, and
+    Reference: rule E0 of v3, and DEC-0008 A1 (boundary convention) in
+    docs/agent/records/decisions.md. By that ruling, the band [0.9, 1.1]
+    includes its end points. Noise levels are (0.25, 0.5) and nu = 1, and
     delta = c * rho with c the float64 number nearest to 1.1 (or 0.9).
     Multiplying by 0.25 or 0.5 is exact in binary arithmetic (a power of two
     only shifts the exponent), and so is dividing by rho * nu again. The
@@ -299,8 +307,8 @@ def test_v7_band_edges_are_inside_exactly() -> None:
     values is that number. A strict inequality in the code would fail this
     test.
 
-    Tolerance: none; the decisions are exact. The slope is 1 up to about
-    1e-16, far from its edges.
+    Tolerance: none, because the decisions are exact. The slope is 1 to
+    about 1e-16, far from its edges.
     """
     levels = np.array([0.25, 0.5])
     nu = np.ones(5)
@@ -319,11 +327,12 @@ def test_v7_band_edges_are_inside_exactly() -> None:
 
 
 def test_v7_counts_non_finite_input_and_fails() -> None:
-    """Bad input (NaN, infinite or non-positive values) is counted and fails V7.
+    """Make sure that bad input is counted and fails V7.
 
-    This follows the project rule PRIME.4: never replace or drop bad values
-    silently; count them and report them. A NaN ("not a number") error, or a
-    nu that is not finite and positive, must show up in ``n_nonfinite``.
+    Bad input is NaN, infinite or non-positive. The project rule is: never
+    replace or drop bad values silently, but count them and report them. A NaN
+    ("not a number") error, or a nu that is not finite and positive, must show
+    up in ``n_nonfinite``.
 
     Reference: hand counts. One NaN delta in state 2 gives ``n_nonfinite`` 1.
     With nu_5 = -1 as well, the count is 2 (two distinct states). Each of
@@ -333,7 +342,7 @@ def test_v7_counts_non_finite_input_and_fails() -> None:
     NaN spreads into the median, so the point statistics are NaN and fail the
     band.
 
-    Tolerance: none; the counts and flags are exact.
+    Tolerance: none, because the counts and flags are exact.
     """
     base = _exact(LEVELS, NU11)
 
@@ -368,16 +377,16 @@ def test_v7_counts_non_finite_input_and_fails() -> None:
 
 
 def test_v7_rejects_malformed_arrays() -> None:
-    """Wrong array shapes or noise levels are refused where the data enter.
+    """Make sure that bad array shapes or noise levels are refused.
 
-    This follows design rule DSGN.2 (check inputs at the boundary).
+    The function checks its inputs where the data enter.
 
     Reference: the stated contract of ``v7_efficiency``. ``deltas`` has shape
     (n_states, n_levels), ``nu`` has shape (n_states,), and there are at
     least two distinct positive noise levels. Each broken case must raise
     ``ValueError``.
 
-    Tolerance: none; raising or not is exact.
+    Tolerance: none, because the outcome (raise or not) is exact.
     """
     good = _exact(LEVELS, NU11)
     with pytest.raises(ValueError):
@@ -397,9 +406,9 @@ def test_v7_rejects_malformed_arrays() -> None:
 def _stub_cell(est_seed: np.ndarray, nu: np.ndarray) -> SimpleNamespace:
     """Build a minimal stand-in for one result cell at one noise level.
 
-    It has only the three attributes ``v7_noise_scaling`` reads: the system
-    label, the test-split moments (``est_seed``, the errors) and the oracle
-    ``nu``.
+    It has only the three attributes that ``v7_noise_scaling`` reads: the
+    system label, the test-split moments (``est_seed``, the errors) and the
+    oracle ``nu``.
     """
     moments = SimpleNamespace(est_seed=est_seed)
     return SimpleNamespace(
@@ -410,15 +419,15 @@ def _stub_cell(est_seed: np.ndarray, nu: np.ndarray) -> SimpleNamespace:
 
 
 def test_v7_wrapper_sorts_the_levels_and_only_extracts_arrays() -> None:
-    """``v7_noise_scaling`` only sorts the levels and extracts the arrays.
+    """Make sure that ``v7_noise_scaling`` only sorts levels and gets arrays.
 
     On stub cells inserted in unsorted order, it must return exactly what
     ``v7_efficiency`` returns on the same arrays sorted by noise level.
 
-    Reference: the plan (item 2, test ix): the wrapper does nothing but
-    extract the arrays. The deltas are exact products times a seeded
-    (``default_rng(7)``) lognormal factor with standard deviation 0.02, so the
-    output has distinct, non-trivial values.
+    Reference: the plan, by which the wrapper only extracts the arrays. The
+    deltas are exact products times a seeded (``default_rng(7)``) lognormal
+    factor with standard deviation 0.02, so the output has distinct,
+    non-trivial values.
 
     Tolerance: none. The comparison is a dictionary equality, because both
     paths perform the same float64 operations in the same order. This is a
@@ -452,12 +461,14 @@ def _passing_validation() -> dict:
 
 
 def test_gate_status_requires_and_reports_v7() -> None:
-    """``gate_status`` reports V1, V2, V4, V5, V6 and V7; the gate is their AND.
+    """Make sure that ``gate_status`` reports V1 to V7 and requires each.
+
+    The checks are V1, V2, V4, V5, V6 and V7, and the gate is their AND.
 
     The validation gate passes only if every check passes, so V7 must be
     both reported and required.
 
-    Reference: the plan (item 3). The V7 flag is ``v7["pass"]`` and
+    Reference: the plan. The V7 flag is ``v7["pass"]`` and
     ``gate_pass`` requires it (the precedent is V4, which uses
     ``convergence["pass"]``). Hand cases: when all checks pass there are
     exactly seven keys, all true. When V7 fails, the V7 flag and ``gate_pass``
@@ -465,7 +476,7 @@ def test_gate_status_requires_and_reports_v7() -> None:
     ``gate_pass`` flip but not V7. Calling without the ``v7`` argument raises
     ``TypeError``, so V7 cannot be forgotten.
 
-    Tolerance: none; the booleans are exact.
+    Tolerance: none, because the booleans are exact.
     """
     good = gate_status(_passing_validation(), {"pass": True})
     assert set(good) == {"V1", "V2", "V4", "V5", "V6", "V7", "gate_pass"}
@@ -490,7 +501,7 @@ def test_gate_status_requires_and_reports_v7() -> None:
 def test_check_cp_horizon_returns_counts_under_one_key_and_keeps_the_value(
     monkeypatch,
 ) -> None:
-    """``check_cp_horizon`` keeps its value and puts its counts under one key.
+    """Make sure that ``check_cp_horizon`` keeps its value and groups counts.
 
     The one key is ``handling``.
 
@@ -535,6 +546,7 @@ def test_check_cp_horizon_returns_counts_under_one_key_and_keeps_the_value(
         horizons,
         reference_horizon=None,
     ):
+        """Return planned forecast draws in place of the real ones."""
         assert reference_horizon == 3
         return ensemble.DrawBatch(
             cp_err=np.full((len(rows), 1, len(horizons)), 0.5),
@@ -587,16 +599,14 @@ def test_check_cp_horizon_returns_counts_under_one_key_and_keeps_the_value(
     )
     assert info["clip_entries"] == entries
     assert (info["n_states"], info["n_draws"], info["n_horizons"]) == (4, 1, 6)
-    # WU-0005.4: the noise level and the batch's LM arrays travel in the same
-    # dict (popped by the caller).
+    # The noise level and the Levenberg-Marquardt (LM) arrays of the batch
+    # travel in the same dict, which the caller pops.
     assert info["noise"] == 0.01 and info["dof"] == 4  # D - m = 7 - 3
     assert all(got is planned for got, planned in zip(info["lm"], lm_planned))
 
 
-# ---------------------------------------------------------------------------
-# Theorem P2(c) verification (WU-0005.5b). Design numbers: the WU-0005.5a
-# block of the unit file.
-# ---------------------------------------------------------------------------
+# Verification of Theorem P2(c), v3. The design numbers are in
+# docs/agent/records/work/WU-0005.5-p2c-bound.md.
 DIM = 7
 KAPPA = P2C_KAPPA
 
@@ -606,8 +616,8 @@ def _library(
 ) -> AnalogLibrary:
     """Build an ``AnalogLibrary`` over ``vectors`` (time index = row).
 
-    With ``offset`` or ``cls`` it builds a mutant class instead, used to
-    plant defects.
+    With ``offset`` or ``cls``, it builds a mutant class instead, which
+    plants a defect.
     """
     cls = cls or (_OffsetLibrary if offset else AnalogLibrary)
     return cls(
@@ -621,6 +631,7 @@ class _OffsetLibrary(AnalogLibrary):
     """Mutant library whose ``analog_vectors`` is off by one (a bug)."""
 
     def analog_vectors(self, lib_idx: np.ndarray) -> np.ndarray:
+        """Return the vectors one row after the true analogs (planted bug)."""
         last = len(self.tree.data) - 1
         return self.tree.data[
             np.minimum(lib_idx - self.indices[0] + 1, last)
@@ -634,6 +645,7 @@ def _chi_integral(power: int, offset: float, lower: float) -> float:
     """
 
     def integrand(x: float) -> float:
+        """Return the integrand: (offset + x)^power times the chi density."""
         if x <= 0:
             return 0.0
         log_density = (
@@ -666,19 +678,19 @@ def _chi_integral(power: int, offset: float, lower: float) -> float:
 
 @pytest.mark.parametrize("rho", [1.0, 0.02])
 def test_p2_population_bound_matches_quadrature(rho: float) -> None:
-    """U1: B_inf in closed form equals numerical integration of the chi density.
+    """Make sure that the closed form of B_inf equals a chi-density quadrature.
 
-    This is v3 Theorem P2(c).
+    B_inf is the population bound of Theorem P2(c), v3.
 
     Reference: ``scipy.integrate.quad`` of ``(r1/rho + x)^2 f_D(x)`` on
     ``[Delta/(2 rho), inf)`` with D = 7 and ``epsrel = 1e-13`` (its own error
     estimate is at most 8e-14), so ``B_inf = 4 / D * integral``. The grid of
-    (r1/rho, Delta/rho) is {0, 1, 10} x {0, 0.5, 2, 8, 16}; the value 16 puts
-    the far tail (Q about 1e-10) in.
+    (r1/rho, Delta/rho) is {0, 1, 10} x {0, 0.5, 2, 8, 16}. The value 16
+    includes the far tail (Q about 1e-10).
 
-    Tolerance: relative 1e-12 (WU-0005.5a, A2). The gamma-function ratio and
-    ``gammaincc`` have about 1e-15 relative error; the observed worst case is
-    2.5e-15.
+    Tolerance: relative 1e-12, from the design. The gamma-function ratio and
+    ``gammaincc`` have about 1e-15 relative error. The observed worst case
+    is 2.5e-15.
     """
     for a in (0.0, 1.0, 10.0):
         for d in (0.0, 0.5, 2.0, 8.0, 16.0):
@@ -690,9 +702,9 @@ def test_p2_population_bound_matches_quadrature(rho: float) -> None:
 
 
 def test_p2_population_variance_matches_quadrature_and_simulation() -> None:
-    """U1b: the variance of one per-draw term, by quadrature and by simulation.
+    """Make sure that the variance of one draw term agrees by two methods.
 
-    This is item M2.
+    The methods are quadrature and simulation.
 
     Reference 1: ``Var(b) = (4/D)^2 (I4 - I2^2)`` with
     ``I_p = int (a + x)^p f_D`` by ``quad``, on ``Delta/rho`` in {0, 0.5, 2}.
@@ -732,7 +744,9 @@ def test_p2_population_variance_matches_quadrature_and_simulation() -> None:
 
 
 def test_chi_tail_moments_at_zero_threshold() -> None:
-    """U1c: with no threshold the tail moments are 1 and D (the chi moments).
+    """Make sure that with no threshold the tail moments are 1 and D.
+
+    These are the chi moments.
 
     This is the case Delta = 0 (ties).
 
@@ -770,18 +784,16 @@ def _stable_library(rng: np.random.Generator, dyadic: bool) -> np.ndarray:
 
 
 def test_p2_stable_case_is_exact_on_dyadic_library() -> None:
-    """U2: when no draw can switch the retrieval, A = B = N = 0 exactly.
+    """Make sure that A = B = N = 0 exactly when no draw can switch retrieval.
 
-    This follows from P2(a) (see the ROADMAP).
-
-    Reference: P2(a), by construction. The query is x = 0, X_1 is at
-    r1 = 0.5, and every other vector is at distance 1.5 or more, so
-    Delta >= 1. Here rho = 0.02, M = 200, and ``default_rng(50055)``. The
-    premise ``max ||eta|| < Delta / 2`` is asserted. The coordinates are
-    multiples of 2**-4, so the sum of 200 equal copies and its division by
-    200 are exact: the centered values are exactly 0 and ``N == 0.0`` with no
-    tolerance. Also ``A == B == 0.0``, because every ``Y_r`` is bitwise
-    ``X_1``.
+    This follows from Theorem P2(a), v3. Reference: P2(a), by construction. The
+    query is x = 0, X_1 is at r1 = 0.5, and every other vector is at distance
+    1.5 or more, so Delta >= 1. Here rho = 0.02, M = 200, and
+    ``default_rng(50055)``. The premise ``max ||eta|| < Delta / 2`` is
+    asserted. The coordinates are multiples of 2**-4, so the sum of 200 equal
+    copies and its division by 200 are exact. So the centered values are
+    exactly 0, and ``N == 0.0`` with no tolerance. Also ``A == B == 0.0``,
+    because every ``Y_r`` is bitwise ``X_1``.
     """
     rho, m = 0.02, 200
     lib = _stable_library(np.random.default_rng(50054), dyadic=True)
@@ -801,18 +813,17 @@ def test_p2_stable_case_is_exact_on_dyadic_library() -> None:
 
 
 def test_p2_stable_case_generic_coordinates_centering_round_off() -> None:
-    """U3: the same design with generic coordinates (an added check).
+    """Make sure that with generic coordinates A = B = 0 and N <= tau_N.
 
-    A = B = 0 exactly, and N is at most tau_N.
+    Reference: P2(a), as in the dyadic test (the premise ``max eta < Delta/2 -
+    max s`` is asserted), with the library rescaled to the same distances.
+    Still ``A == B == 0.0`` (``Y_r`` is bitwise ``X_1``), but ``N`` is the
+    round-off of the mean of 200 equal vectors, which is not 0.
 
-    Reference: P2(a) as in U2 (the premise ``max eta < Delta/2 - max s`` is
-    asserted), with the library rescaled to the same distances. Still
-    ``A == B == 0.0`` (``Y_r`` is bitwise ``X_1``), but ``N`` is the round-off
-    of the mean of 200 equal vectors, which is not 0.
-
-    Tolerance: ``tau_N = M u max|Y| / rho`` per state, the first-order bound
-    on the centering error of the sequential mean (WU-0005.5a, M4); observed
-    1.5e-14 against 5e-13. U2 keeps the exact zero.
+    Tolerance: ``tau_N = M u max|Y| / rho`` for each state, the first-order
+    bound on the centering error of the sequential mean. Here u is the unit
+    round-off. The observed value is 1.5e-14 against 5e-13. The dyadic test
+    keeps the exact zero.
     """
     rho, m = 0.02, 200
     lib = _stable_library(np.random.default_rng(50054), dyadic=False)
@@ -874,9 +885,10 @@ def _collinear_states(
 
 
 def test_p2_chain_holds_on_switching_states_against_closed_forms() -> None:
-    """U4: on 300 collinear switching states the chain holds; N, A match.
+    """Make sure that the chain holds on 300 collinear states, with N and A.
 
-    The "chain" is the inequality N^2 <= A <= B of Theorem P2(c).
+    The *chain* is the inequality N^2 <= A <= B of Theorem P2(c). N and A
+    also match their closed forms.
 
     Reference (independent of the code): with two retrievable vectors at
     distance ``L = 2 r1 + Delta``, let ``K`` be the number of draws with
@@ -885,9 +897,9 @@ def test_p2_chain_holds_on_switching_states_against_closed_forms() -> None:
     ``N^2 = L^2 p (1 - p) / (rho^2 D)``, ``A = L^2 p / (rho^2 D)``, and
     ``||Ybar - X_1||^2 / (rho^2 D) = L^2 p^2 / (rho^2 D)`` (Huygens:
     ``N^2 = A - center``). The design is rho = 0.1, r1 = 5 rho,
-    ``default_rng(50056)`` (WU-0005.5a, M7).
+    ``default_rng(50056)``.
 
-    Tolerances (M4/M7): ``|N - N_ref| <= tau_N + kappa N_ref``,
+    Tolerances, from the design: ``|N - N_ref| <= tau_N + kappa N_ref``,
     ``|A - A_ref| <= kappa A_ref``, and
     ``|N^2 - (A - center)| <= tau_N^2 + 2 kappa A``. The center term is also
     compared with ``L^2 p^2 / (rho^2 D)`` at relative 1e-9 (absolute 1e-24
@@ -935,14 +947,13 @@ def test_p2_chain_holds_on_switching_states_against_closed_forms() -> None:
 
 
 def test_p2_bound_is_tight_enough_to_catch_a_factor_two() -> None:
-    """U5: power. With r1 = 50 rho the bounds are nearly attained.
+    """Make sure that the bound is tight enough to detect a factor of two.
 
-    "Power" means the check would notice a mistake: if the bound were loose
-    by a large factor, a wrong constant could slip through.
-
-    Reference: the same collinear design as U4 with r1 = 50 rho
-    (``default_rng(50057)``). The premises (WU-0005.5a, A5) were fixed before
-    the result. The largest per-draw ratio
+    With r1 = 50 rho the bounds are almost reached. This is the *power* of
+    the check: if the bound were loose by a large factor, a wrong constant
+    could pass. Reference: the collinear design of the chain test with
+    r1 = 50 rho (``default_rng(50057)``). The premises were fixed before the
+    result. The largest per-draw ratio
     ``||Y_r - X_1|| / (2 (r1 + eta_r))`` is at least 0.9, so a triangle bound
     with constant 1 instead of 2 (a factor 4 in B) would fail (1.8 > 1). The
     largest state-level ``A_M / B_M`` is at least 0.3, which exceeds 1/4, so
@@ -958,14 +969,12 @@ def test_p2_bound_is_tight_enough_to_catch_a_factor_two() -> None:
 
 
 def test_p2_check_detects_an_indexing_defect() -> None:
-    """The chain catches an off-by-one in ``analog_vectors``.
+    """Make sure that the chain detects an off-by-one in ``analog_vectors``.
 
-    This is a mutation test: a bug is planted on purpose to see whether the
-    check notices it (WU-0005.5a M3).
-
-    Reference: the U4 design (Delta/rho = 2) with a library whose
-    ``analog_vectors`` returns the next vector. The retrieved vectors are then
-    not the nearest ones: the consistency check (``||q - Y||`` against the
+    This is a mutation test: the test plants a bug to see if the check detects
+    it. Reference: the design of the chain test (Delta/rho = 2) with a library
+    whose ``analog_vectors`` returns the next vector. The retrieved vectors are
+    then not the nearest ones. The consistency check (``||q - Y||`` against the
     tree distance) fails on every draw, and the state is a violation. The
     honest library on the same data has none.
     """
@@ -995,6 +1004,7 @@ class _SecondNearestLibrary(AnalogLibrary):
     def query(
         self, vectors: np.ndarray, n_analogs: int
     ) -> tuple[np.ndarray, np.ndarray]:
+        """Return the second nearest vector and its distance."""
         dist, pos = self.tree.query(vectors, k=2)
         return self.indices[pos[:, 1:2]], dist[:, 1:2]
 
@@ -1002,7 +1012,7 @@ class _SecondNearestLibrary(AnalogLibrary):
 def test_p2_chain_items_fire_on_planted_defects(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Mutation test (review R1): each chain item fires on a planted defect.
+    """Mutation test: make sure that each chain item fires on a planted defect.
 
     The items are p2a, triangle, A_le_B, N_le_A and the headline check.
 
@@ -1011,27 +1021,26 @@ def test_p2_chain_items_fire_on_planted_defects(
     design must report 0 violations (so the test is not vacuous). The integer
     counts below are exact, with no tolerance.
 
-    (a) U4 design (``default_rng(50056)``, r1 = 5 rho), with a library whose
-    ``query`` returns the second nearest vector with its true distance.
-    ``consistency`` passes (0). On every draw with ``eta < Delta/2`` the
-    nearest is X_1, the retrieved vector is X_2 and
-    ``||X_2 - X_1|| = 2 r1 + Delta > 2 (r1 + eta)``, so ``n_p2a`` and
-    ``n_triangle`` both equal the count of draws with
-    ``rho ||z|| < Delta/2`` (such a draw has ``rho z_1 > -Delta/2``, so X_1 is
-    the nearest). On the 50 states with Delta/rho = 16, B = 0 < A, so
-    ``A_le_B`` fires in all 50.
+    (a) The design of the chain test (``default_rng(50056)``, r1 = 5 rho), with
+    a library whose ``query`` returns the second nearest vector with its true
+    distance. ``consistency`` passes (0). On every draw with ``eta < Delta/2``
+    the nearest is X_1, the retrieved vector is X_2 and ``||X_2 - X_1|| = 2 r1
+    + Delta > 2 (r1 + eta)``, so ``n_p2a`` and ``n_triangle`` both equal the
+    count of draws with ``rho ||z|| < Delta/2`` (such a draw has ``rho z_1 >
+    -Delta/2``, so X_1 is the nearest). On the 50 states with Delta/rho = 16, B
+    = 0 < A, so ``A_le_B`` fires in all 50.
 
-    (b) U5 design (``default_rng(50057)``, r1 = 50 rho), with N multiplied by
-    f = 2 and by f = 3 through patching ``retrieval_spread``. With
-    p = K/M the switching fraction, ``N^2 = L^2 p (1-p) / (rho^2 D)`` and
-    ``A = L^2 p / (rho^2 D)``, so ``f^2 N^2 > A`` exactly when ``K > 0`` and
-    ``f^2 (M - K) > M`` (integers): ``N_le_A`` fires in exactly those states
-    (for f = 2, ``0 < K < 150``). The headline ``f^2 N^2 > B`` fires in
-    exactly the states where the closed form says so (B written out from
-    ``rho ||z||``). On this design the largest ``N^2 / B`` is 0.228 (the 0.46
-    of U5 is the largest ``A / B``), below 1/4, so f = 2 is seen by
-    ``N_le_A`` only (the headline count is exactly 0), and f = 3
-    (9 * 0.228 > 1) is seen by the headline too.
+    (b) The design of the power test (``default_rng(50057)``, r1 = 50 rho),
+    with N multiplied by f = 2 and by f = 3 through patching
+    ``retrieval_spread``. With p = K/M the switching fraction, ``N^2 = L^2 p
+    (1-p) / (rho^2 D)`` and ``A = L^2 p / (rho^2 D)``, so ``f^2 N^2 > A``
+    exactly when ``K > 0`` and ``f^2 (M - K) > M`` (integers): ``N_le_A`` fires
+    in exactly those states (for f = 2, ``0 < K < 150``). The headline ``f^2
+    N^2 > B`` fires in exactly the states where the closed form says so (B
+    written out from ``rho ||z||``). On this design the largest ``N^2 / B`` is
+    0.228 (the 0.46 of the power test is the largest ``A / B``), below 1/4, so
+    f = 2 is seen by ``N_le_A`` only (the headline count is exactly 0), and f =
+    3 (9 * 0.228 > 1) is seen by the headline too.
     """
     rho, m = 0.1, 200
     honest = _collinear_states(5.0, 50056, rho, m)
@@ -1099,9 +1108,9 @@ def test_p2_chain_items_fire_on_planted_defects(
             got_head += bool(t["fail_headline"][0])
         assert (got_a, got_head) == (want_a, want_head) and want_a > 0
         heads[factor] = want_head
-    # The largest N^2/B on this design is 0.228 < 1/4 (the reviewer's 0.46 is
-    # the largest A/B), so a factor 2 is seen by N_le_A only; a factor 3
-    # (9 * 0.228 > 1) is seen by the headline too.
+    # The largest N^2/B on this design is 0.228 < 1/4. The value 0.46 is the
+    # largest A/B. So only N_le_A detects a factor 2, and the headline also
+    # detects a factor 3 (9 * 0.228 > 1).
     assert heads[2] == 0 and heads[3] > 0
 
 
@@ -1117,7 +1126,9 @@ def _random_case():
 
 
 def test_p2_terms_match_brute_force() -> None:
-    """The terms equal an exhaustive-search computation (independent algorithm).
+    """Make sure that the terms equal an exhaustive-search computation.
+
+    The exhaustive search is an independent algorithm.
 
     Reference: ``np.argmin`` over all pairwise distances for the retrieval,
     ``np.sort`` for r1 and r2, ``eta = rho ||z||`` (not ``q - x``), and the
@@ -1126,9 +1137,9 @@ def test_p2_terms_match_brute_force() -> None:
     distances differ by more than 1e-9, and no draw lies within 1e-9 of the
     threshold ``Delta/2``.
 
-    Tolerance: indices exact; real quantities relative 1e-12 (sums of at most
-    20 positive terms of distances with relative round-off about 6u = 7e-16,
-    squared).
+    Tolerance: indices exact. Real quantities relative 1e-12: they are sums
+    of at most 20 positive terms of squared distances, with relative
+    round-off about 6u = 7e-16.
     """
     lib, clean, z, rho = _random_case()
     n, m, _ = z.shape
@@ -1202,16 +1213,14 @@ def test_p2_terms_match_brute_force() -> None:
 
 
 def test_p2_check_reports_same_draws_and_refuses_bad_input() -> None:
-    """``check_p2_bound`` compares N bitwise with the cell's ``noise_sens``.
+    """Make sure that ``check_p2_bound`` uses the same draws as the cell.
 
-    It also checks its input (P1: the check must use the same draws as the
-    cell).
-
-    Reference: the bitwise-equal array is accepted, and the same array with
-    one entry moved by one ulp is not (exact comparison, no tolerance;
-    PRIME.2). A missing comparison is ``None`` (not compared), not ``True``.
-    Bad input raises (PRIME.4): a non-positive noise, a one-vector library,
-    and mismatched shapes.
+    The check compares N bitwise with the ``noise_sens`` of the cell, and it
+    checks its input. Reference: the bitwise-equal array is accepted, and
+    the same array with one entry moved by one ulp is not (exact, no
+    tolerance). A missing comparison is None (not compared), not True. Bad
+    input raises: a non-positive noise, a one-vector library, and shapes
+    that do not match.
     """
     lib, clean, z, rho = _random_case()
     library = _library(lib)

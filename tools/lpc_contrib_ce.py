@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
-"""Phase J experiments C and E on one run directory (WU-0049).
+"""Run phase J experiments C and E on one run directory.
 
-DEVELOPMENT, exploratory: every table and figure carries "DEVELOPMENT
-(DEV-n): exploratory, not a hypothesis test". No causal claim; nothing is set
-beside CONF-1. The tool reads one run's state dumps (schema /3), its
-``results.json`` and, for C1 and the Shapley rank correlation of C2, the A/D
-record ``contrib.json`` that ``tools/lpc_contrib.py`` wrote for the same run.
-It runs ``lpcstudy.joint_decisions.analyze_joint`` (C2, C3) and the
-``lpcstudy.mechanisms`` blocks (E-H2a, E-H2e, E-H3c) per system on the CPU and
-writes ``ce.json``, ``ce.md`` and ``figures/*.png`` to the output directory.
+DEVELOPMENT, exploratory: each table and figure carries "DEVELOPMENT
+(DEV-n): exploratory, not a hypothesis test". The tool makes no causal
+claim. No number of it is set beside the promoted confirmatory study
+(CONF-1). Experiment C asks if one profile of the four local predictability
+conditions (LPC) serves both decisions, the allocation and the horizon. Its
+parts are C1 (separate performance), C2 (shared information) and C3 (the
+deployable chain). Experiment E (mechanisms) has three explanatory blocks:
+E-H2a, "directional amplification", E-H2e, "library size and correlation",
+and E-H3c, "why A5 against A4 varies by system". See section 4 of
+docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md.
+
+The tool reads the state dumps of one run (schema version 3) and its
+``results.json``. For C1 and for the Shapley rank correlation of C2, it
+also reads the A/D record ``contrib.json`` that ``tools/lpc_contrib.py``
+wrote for the same run. For each system, on the CPU, it runs
+``lpcstudy.joint_decisions.analyze_joint`` (C2, C3) and the
+``lpcstudy.mechanisms`` blocks (E-H2a, E-H2e, E-H3c). It writes
+``ce.json``, ``ce.md`` and ``figures/*.png`` to the output directory.
 
 Usage::
 
@@ -17,19 +27,20 @@ Usage::
     python tools/lpc_contrib_ce.py --figures-from <ce.json> --out <dir>
     python tools/lpc_contrib_ce.py --crossseed <ce.json> ... --out <file.md>
 
-Figures are drawn from the written ``ce.json`` (read back), with the Agg
-backend and no metadata, so ``--figures-from`` regenerates them byte for
-byte. Refusals (exit 64, nothing written) are those of
-``tools/lpc_contrib.py`` (confirmatory, non-development run, held-out seed
-without ``--replication``, failed run, foreign dump), plus an A/D record of
-another seed or run.
+The tool draws the figures from the written ``ce.json`` (read back), with
+the Agg backend and no metadata. Thus ``--figures-from`` makes them again
+byte for byte. The refusals (exit 64, nothing written) are those of
+``tools/lpc_contrib.py``: a confirmatory argument, a run that is not a
+development run, a held-out seed without ``--replication``, a failed run,
+or a dump of another seed. The tool also refuses an A/D record of another
+seed or run.
 
-``--sealed`` (WU-0054) is the sealed-run mode of ``tools/lpc_contrib.py``:
-the same checks (sealed run, pinned cache, the master seed from the verified
-``LPC_CONF_SEED``, never written), the sealed label on the record, tables
-and figures, and the ``sealed`` block. It also needs ``--abd``, an A/D record
-written with ``--sealed`` (its label is the sealed one). **Needs owner review
-before freeze (LPC.PC.11):** this path reads the sealed seed.
+``--sealed`` is the sealed-run mode of ``tools/lpc_contrib.py``. It does
+the same checks: a sealed run, the pinned cache, and the master seed from
+the verified ``LPC_CONF_SEED``, which is never written. It puts the sealed
+label on the record, the tables and the figures, and adds the ``sealed``
+block. It also needs ``--abd``: an A/D record written with ``--sealed``,
+whose label is the sealed one. This path reads the sealed seed.
 """
 
 from __future__ import annotations
@@ -61,15 +72,23 @@ from lpcstudy import joint_decisions as jd  # noqa: E402
 from lpcstudy import mechanisms as me  # noqa: E402
 from lpcstudy.ablation import CONDITIONS  # noqa: E402
 
+# Shared table formatters and the refusal exception of lpc_contrib.
 fmt, ci, Refusal = base.fmt, base.ci, base.Refusal
 SYSTEMS = ("lorenz63", "rossler", "chua")
+# Names of the three terciles of a condition, low to high.
 TERCILES = ("low", "mid", "high")
+# Resolution of the PNG figures (dots per inch).
 FIGURE_DPI = 110
 
 
-# ------------------------------------------------------------------ compute
 def check_abd(abd: dict, run: Path, seed_id: str) -> None:
-    """The A/D record must belong to the same run and seed."""
+    """Make sure that the A/D record belongs to the same run and seed.
+
+    Raises
+    ------
+    Refusal
+        If the seed id or the run directory differs.
+    """
     if abd["run"]["seed_id"] != seed_id:
         raise Refusal(f"A/D record of {abd['run']['seed_id']}, run {seed_id}")
     if Path(abd["run"]["dir"]).resolve() != run.resolve():
@@ -77,7 +96,11 @@ def check_abd(abd: dict, run: Path, seed_id: str) -> None:
 
 
 def b_link(abd_system: dict) -> dict:
-    """E-H2a beside B and A: R x I, O x I (oracle, logit) and drop-I."""
+    """Return the B and A readings that E-H2a shows beside its rows.
+
+    For each horizon key, these are the B pair readings R x I and O x I
+    (oracle profile, logit scale) and the A drop-I readings.
+    """
     out = {}
     for hkey, kinds in abd_system["interactions"].items():
         pairs = kinds["oracle"].get("logit", {}).get("pairs", {})
@@ -93,10 +116,11 @@ def b_link(abd_system: dict) -> dict:
 
 
 def g_reproduction(joint: dict, abd_system: dict) -> dict:
-    """Largest |value here - value of the A/D record| per profile.
+    """Return the largest difference from the A/D record for each profile.
 
-    ``MSE`` of the refit ``A/ROIN`` and ``L_w`` of the refit ``W/ROIN``
-    (the same jobs and seed as WU-0048, so 0 is expected).
+    The values are the MSE of the refit ``A/ROIN`` and the ``L_w`` of the
+    refit ``W/ROIN``, as absolute differences. The refits use the same jobs
+    and seed as ``tools/lpc_contrib.py``, so 0 is expected.
     """
     out = {}
     for kind, by_h in joint["checks"]["g_mse"].items():
@@ -115,9 +139,21 @@ def g_reproduction(joint: dict, abd_system: dict) -> dict:
 def analyze(
     args, results: dict, datas: dict, dumps: dict, abd, seed: int
 ) -> dict:
-    """Every block of every system; the seed-level E-H3c reading.
+    """Return the C/E record: each block of each system, and E-H3c.
 
-    ``seed`` is the run's master seed (``lpc_contrib.master_seed``).
+    The seed-level E-H3c reading needs all three systems.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The command-line arguments (``run``, ``abd``, ``jobs``).
+    results, datas, dumps : dict
+        The ``results.json`` of the run, the system data and the state
+        dumps, by system.
+    abd : dict or None
+        The A/D record, or None.
+    seed : int
+        The master seed of the run (``lpc_contrib.master_seed``).
     """
     seed_id = results["provenance"]["seed_id"]
     config = results["config"]
@@ -145,6 +181,7 @@ def analyze(
     with ProcessPoolExecutor(args.jobs, mp_context=context) as pool:
 
         def mapper(func, items):
+            """Map ``func`` over ``items`` in the worker pool."""
             return pool.map(func, items, chunksize=2)
 
         for system, data in datas.items():
@@ -188,19 +225,26 @@ def analyze(
     return record
 
 
-# ------------------------------------------------------------------ figures
 def save_figure(fig, path: Path) -> None:
-    """PNG with no software tag or timestamp (byte-identical reruns)."""
+    """Save a PNG with no software tag or timestamp, then close the figure.
+
+    With no metadata, a rerun gives the same bytes.
+    """
     fig.savefig(path, dpi=FIGURE_DPI, metadata={"Software": None})
     plt.close(fig)
 
 
 def _series(values: list) -> np.ndarray:
+    """Return the values as a float array, with NaN for None."""
     return np.array([np.nan if v is None else v for v in values], dtype=float)
 
 
 def figure_h2a(system: str, block: dict, label: str):
-    """Median m(H), w* drift and error correlation by I tercile."""
+    """Draw the medians of m(H), the w* drift and the correlation by I tercile.
+
+    ``m(H)`` is the amplification mismatch of E-H2a (dimensionless). The
+    horizon axis is in Lyapunov times.
+    """
     fig_data = block["figure"]
     lt = block["steps_per_lt"]
     h = np.array(fig_data["H"], dtype=float) / lt
@@ -226,7 +270,11 @@ def figure_h2a(system: str, block: dict, label: str):
 
 
 def figure_h2e(system: str, block: dict, label: str):
-    """Delta corr against Delta R per noise level (zero-variance marked)."""
+    """Draw Delta corr against Delta R for each noise level of E-H2e.
+
+    The states whose correlation is 0 by convention at the smallest library
+    (an error constant over the draws) have their own marker.
+    """
     levels = block["levels"]
     fig, axes = plt.subplots(1, len(levels), figsize=(4.2 * len(levels), 3.4))
     axes = np.atleast_1d(axes)
@@ -248,7 +296,12 @@ def figure_h2e(system: str, block: dict, label: str):
 
 
 def figure_h3c(system: str, block: dict, label: str):
-    """Cumulative share of |A5 - A4|; deployable marginals with top states."""
+    """Draw the E-H3c share of |A5 - A4| and the deployable LPC marginals.
+
+    The first panel is the cumulative share of the sum of |A5 - A4| over
+    the top states. The other panels are histograms of the deployable
+    conditions, with the top 1 % of states by oracle |d| in red.
+    """
     f = block["figure"]
     fig, axes = plt.subplots(1, 5, figsize=(15, 3.2))
     share = np.array(f["cumulative_share"])
@@ -273,7 +326,12 @@ def figure_h3c(system: str, block: dict, label: str):
 
 
 def figure_c3(record: dict, label: str):
-    """Mean trusted horizon against the false-trust rate, per policy."""
+    """Draw the C3 mean trusted horizon against the false-trust rate.
+
+    The *false-trust rate* is ``P(T_realized <= q_0.1)``, with target 10 %.
+    The trusted horizon ``q_0.1`` is in Lyapunov times. Each policy has a
+    point with its 95 % intervals.
+    """
     systems = list(record["systems"])
     fig, axes = plt.subplots(1, len(systems), figsize=(4.4 * len(systems), 3.6))
     axes = np.atleast_1d(axes)
@@ -303,7 +361,13 @@ def figure_c3(record: dict, label: str):
 
 
 def write_figures(record: dict, out: Path) -> dict[str, str]:
-    """Draw every figure from a (JSON-loaded) record; return sha256 by name."""
+    """Draw each figure from a record loaded from JSON.
+
+    Returns
+    -------
+    dict[str, str]
+        The sha256 hex digest of each figure file, by file name.
+    """
     folder = out / "figures"
     folder.mkdir(parents=True, exist_ok=True)
     label = record["label"]
@@ -324,19 +388,19 @@ def write_figures(record: dict, out: Path) -> dict[str, str]:
     }
 
 
-# ----------------------------------------------------------------- markdown
 def rd(row: dict) -> str:
-    """Estimate (or ratio) with its interval."""
+    """Return the estimate, ratio or difference of a row with its interval."""
     value = row.get("estimate", row.get("ratio", row.get("difference")))
     return f"{fmt(value)} {ci(row)}"
 
 
 def reading(row: dict) -> str:
+    """Return the reading word of a row, with its reason if it has one."""
     return base.reading(row)
 
 
 def markdown(record: dict) -> str:
-    """The condensed tables of C and E for every system."""
+    """Return the Markdown report: the C and E tables of each system."""
     label = record["label"]
     lines = [
         f"# Phase J experiments C and E: {record['run']['seed_id']}",
@@ -389,6 +453,7 @@ def markdown(record: dict) -> str:
 
 
 def _checks(res: dict) -> list[str]:
+    """Return the table of the consistency checks of one system."""
     chk = res["checks"]
     cc = chk["crossing_counts"]
     return [
@@ -418,6 +483,7 @@ def _checks(res: dict) -> list[str]:
 
 
 def _c1(res: dict) -> list[str]:
+    """Return the C1 tables of one system: allocation and horizon."""
     c1 = res["C1"]
     out = [
         "### C1. Separate performance (from the A/D record, no refit)",
@@ -463,6 +529,11 @@ def _c1(res: dict) -> list[str]:
 
 
 def _c2(res: dict) -> list[str]:
+    """Return the C2 tables of one system.
+
+    The tables are the retained skill, the prediction check, the oracle
+    against deployable difference and, if present, the Shapley rank rows.
+    """
     c2 = res["C2"]
     out = [
         "### C2. Shared information (oracle and deployable profiles)",
@@ -547,6 +618,12 @@ def _c2(res: dict) -> list[str]:
 
 
 def _c3(res: dict) -> list[str]:
+    """Return the C3 tables of one system.
+
+    The tables are the false trust and trusted horizon of each policy, the
+    MSE ratios to A2, the full system minus each comparator, and the
+    horizon models.
+    """
     c3 = res["C3"]
     pol = c3["policies"]
     names = list(pol)
@@ -618,6 +695,7 @@ def _c3(res: dict) -> list[str]:
 
 
 def _h2a(res: dict) -> list[str]:
+    """Return the E-H2a table and reading of one system."""
     b = res["E_H2a"]
     link = b.get("b_link", {})
     out = [
@@ -656,12 +734,14 @@ def _h2a(res: dict) -> list[str]:
 
 
 def _detail(reading_record: dict) -> str:
+    """Return each field of a reading record except the word, as text."""
     return ", ".join(
         f"{k}: {v}" for k, v in reading_record.items() if k != "reading"
     )
 
 
 def _h2e(res: dict) -> list[str]:
+    """Return the E-H2e tables and readings of one system."""
     b = res["E_H2e"]
     out = [
         "### E-H2e. Library size and error correlation (sweep states)",
@@ -715,6 +795,7 @@ def _h2e(res: dict) -> list[str]:
 
 
 def _h3c(res: dict) -> list[str]:
+    """Return the E-H3c table of one system."""
     b = res["E_H3c"]
     h = b["H3c"]
     top = b["top_abs_difference"]
@@ -771,9 +852,11 @@ def _h3c(res: dict) -> list[str]:
     return out
 
 
-# ---------------------------------------------------------------- crossseed
 def crossseed(records: list[dict]) -> str:
-    """Readings and headline numbers side by side, one column per seed."""
+    """Return a Markdown table of readings and main numbers for each seed.
+
+    Each seed has one column. A cell that a record does not have is "-".
+    """
     seeds = [r["run"]["seed_id"] for r in records]
     label = (
         "DEVELOPMENT ("
@@ -793,6 +876,7 @@ def crossseed(records: list[dict]) -> str:
     ]
 
     def row(system: str, item: str, get) -> None:
+        """Add one table row with ``get`` applied to each seed's system."""
         cells = []
         for r in records:
             try:
@@ -912,8 +996,8 @@ def crossseed(records: list[dict]) -> str:
     return base.label_tables("\n".join(lines) + "\n", label)
 
 
-# ------------------------------------------------------------------- main
 def main(argv: list[str] | None = None) -> int:
+    """Run the command line and return the exit code: 0, or 64 on refusal."""
     argv = sys.argv[1:] if argv is None else argv
     if any("confirmatory" in a.lower() for a in argv):
         print("lpc_contrib_ce: refused: confirmatory", file=sys.stderr)

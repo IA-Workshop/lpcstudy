@@ -1,20 +1,28 @@
-"""Tests of ``lpcstudy/rq5/interventions.py`` (T1 to T6, T8 of the T5b plan).
+"""Test ``lpcstudy/rq5/interventions.py``, the data of the failure diagnosis.
 
-T7 of the plan (``noisy_history``) is replaced by O1 and O2 in
-``test_rq5_origins.py`` (AM-4). T3 is a regression guard (AM-7, LPC.PC.21): it
-compares the CP and PLP halves with ``ensemble.forecast_draws`` on the same
-inputs. Other references are independent: hand-computed arrays with dyadic
-values (exact in binary floating point), an explicit loop over steps, a brute
-force nearest-neighbor search, the LM accept-only-decrease property, and
-invariance under NaN-filling of unused data. Inputs come from literal
-``np.random.default_rng(<int>)`` generators, not study seeds.
+The module makes the data of test T5b (failure diagnosis) in
+docs/agent/notes/rq5/plan-t5bde.md: window losses, failed origins, the CP
+and PLP forecasts under an intervention, and response categories. The
+history of the noisy inputs comes from ``rq5.origins``, which
+``test_rq5_origins.py`` tests.
 
-Tolerances. T1, T2, T8: none; the values are dyadic, so the arithmetic is
-exact. T3, T6: bitwise, the same operations in the same order. T4: brute-force
-distances agree to 1e-12, the round-off of a Euclidean norm of order-one
-vectors (a few eps64 times the norm); the nesting inequality is exact because
-the k-d tree and the brute force search a superset. T5: ``c2 <= c0 (1 + 1e-12)``
-as in V2 (unit roundoff 1.1e-16 times fewer than 1e4 operations).
+The test of the forecast halves is a regression guard: it compares the CP
+and PLP halves with ``ensemble.forecast_draws`` on the same inputs. The
+other references are independent: arrays computed by hand with dyadic
+values (exact in binary floating point), an explicit loop over steps, a
+brute-force nearest-neighbor search, the property that Levenberg-Marquardt
+(LM) accepts only a decrease, and invariance when unused data are NaN.
+Inputs come from literal ``np.random.default_rng(<int>)`` generators, not
+study seeds.
+
+Tolerances. Window loss, failed origins and categories: none, because the
+values are dyadic and the arithmetic is exact. Forecast halves and leakage:
+bitwise, the same operations in the same order. Library nesting:
+brute-force distances agree to 1e-12, the round-off of a Euclidean norm of
+order-one vectors (a few eps64 times the norm). The nesting inequality is
+exact, because the k-d tree and the brute force search a superset. LM cost:
+``c2 <= c0 (1 + 1e-12)``, as in the cost check V2 (unit round-off 1.1e-16
+times fewer than 1e4 operations).
 """
 
 from __future__ import annotations
@@ -52,10 +60,11 @@ from lpcstudy.systems import SYSTEMS, make_flow_step, simulate_trajectory
 
 
 def test_t1_window_loss_hand_computed() -> None:
-    """T1: the mean over steps of the squared blend, hand-computed.
+    """Make sure that the window loss is the mean squared blend over steps.
 
-    Shape (2, 2, 4), window 2 then 4. Weights are 0, 1 and 0.5; errors are
-    dyadic, so every product and sum is exact.
+    The reference is computed by hand. Shape (2, 2, 4), window 2 then 4. The
+    weights are 0, 1 and 0.5. The errors are dyadic, so each product and sum
+    is exact.
     """
     cp = np.array([[[1.0, 2.0, 3.0, 4.0], [0.5, 0.5, 0.5, 0.5]]] * 2)
     plp = np.array([[[3.0, 2.0, 1.0, 0.0], [1.5, 1.5, 1.5, 1.5]]] * 2)
@@ -71,7 +80,10 @@ def test_t1_window_loss_hand_computed() -> None:
 
 
 def test_t1_relative_gain_and_refusals() -> None:
-    """Gain is (L0 - L) / L0; a bad baseline raises with the counts."""
+    """Make sure that the gain is (L0 - L) / L0 and a bad baseline raises.
+
+    The error gives the counts.
+    """
     base = np.array([[4.0, 8.0]])
     assert np.array_equal(relative_gain(base, np.array([[3.0, 8.0]])), [[0.25, 0.0]])
     with pytest.raises(ValueError, match="1 baseline"):
@@ -81,9 +93,10 @@ def test_t1_relative_gain_and_refusals() -> None:
 
 
 def test_t2_failed_origins_matches_loop() -> None:
-    """T2: first passage of |blend - noise| above theta within the window.
+    """Make sure that an origin fails when |blend - noise| first exceeds theta.
 
-    Reference: an explicit loop over origins and steps.
+    The first passage must be in the window. Reference: an explicit loop
+    over origins and steps.
     """
     rng = np.random.default_rng(41)
     cp = rng.integers(-8, 9, (5, 3, 12)) / 16
@@ -108,7 +121,7 @@ def test_t2_failed_origins_matches_loop() -> None:
 
 
 def _fake_world(n_states: int, n_draws: int):
-    """Return a setup with stub estimator, a library, noisy inputs and times."""
+    """Return a stub estimator, a library, noisy inputs and times."""
     rng = np.random.default_rng(777)
     horizons = np.arange(1, 7)
     n_time, n_lib = 300, 200
@@ -135,7 +148,9 @@ def _fake_world(n_states: int, n_draws: int):
     path[:, horizons - 1] = np.repeat(truth, n_draws, axis=0) + plp_shift
 
     class Stub:
+        """Hold a stub estimator with fixed estimates."""
         def estimate_counted(self, flat):
+            """Return fixed estimates and empty LM diagnostics."""
             states = np.full((len(flat), 2), 0.1) + 0.01 * np.arange(len(flat))[:, None]
             zeros = np.zeros(len(flat), dtype=bool)
             lm = LMDiagnostics(
@@ -156,7 +171,10 @@ def _fake_world(n_states: int, n_draws: int):
 
 
 def test_regression_t3_forecast_halves_equal_forecast_draws() -> None:
-    """T3 (regression guard): errors, distances and seeds equal forecast_draws."""
+    """Make sure that errors, distances and seeds equal those of forecast_draws.
+
+    This is a regression guard, not correctness evidence.
+    """
     n_states, n_draws = 4, 3
     setup, est, library, noisy, unit, times, horizons = _fake_world(n_states, n_draws)
     batch = forecast_draws(
@@ -213,10 +231,11 @@ def library_context() -> SystemContext:
 
 
 def test_t4_nesting_prefix_and_distance(library_context: SystemContext) -> None:
-    """T4: small indices are a prefix of the big; distances are nested.
+    """Make sure that small-library indices are a prefix and distances nest.
 
-    Reference: brute-force minimum Euclidean distance over the admissible
-    delay vectors of each library.
+    The indices of the small library are a prefix of those of the big one.
+    Reference: the brute-force minimum Euclidean distance over the
+    admissible delay vectors of each library.
     """
     ctx, horizons = library_context, np.arange(1, 7)
     small = AnalogLibrary.build(ctx, 0.05, 200, 6)
@@ -261,18 +280,22 @@ def _lorenz_world():
 
 
 def test_t5_more_iterations_never_raise_cost_and_fn_not_shared() -> None:
-    """T5: V2 cost monotonicity and a fresh compiled function.
+    """Make sure that more LM iterations never raise the cost.
 
-    Reference: LM accepts only decreases, so a 30-iteration run from the same
-    start has final cost at most that of 15 iterations (first 15 are shared).
+    This is the cost check V2. The test also checks that the estimator gets
+    a new compiled function, not a shared one. Reference: LM accepts only
+    decreases. Thus a 30-iteration run from the same start has a final cost
+    at most that of 15 iterations, because the first 15 are the same.
     """
     step, ctx, truth, observed, rng = _lorenz_world()
 
     class Network:
+        """Hold a stub network with one fixed start."""
         width = 0
         u0 = truth + 0.3 * rng.standard_normal(truth.shape)
 
         def predict(self, inputs):
+            """Return the fixed start."""
             return jnp.asarray(self.u0)
 
     base = StateEstimator(ctx=ctx, network=Network(), model_step=step, refine_steps=15)
@@ -287,10 +310,11 @@ def test_t5_more_iterations_never_raise_cost_and_fn_not_shared() -> None:
 
 
 def test_t6_no_leakage_from_unused_truth() -> None:
-    """T6: forecasts are unchanged when truth states and futures are NaN.
+    """Make sure that forecasts stay the same when the truth data are NaN.
 
-    Reference: invariance; the forecast halves take only the noisy inputs, the
-    library and the estimator.
+    The truth data are the true states and futures. Reference: invariance.
+    The forecast halves take only the noisy inputs, the library and the
+    estimator.
     """
     setup, est, library, noisy, _, times, horizons = _fake_world(4, 3)
     cp0, dist0, _ = cp_forecast(library, noisy, horizons, 1)
@@ -305,9 +329,10 @@ def test_t6_no_leakage_from_unused_truth() -> None:
 
 
 def test_t8_categories_and_stability_truth_table() -> None:
-    """T8: categories, band edges at 0.04, 0.05, 0.06 and window flips.
+    """Make sure that categories, band edges and window flips are correct.
 
-    Reference: the owner's table and the interval [0.04, 0.06) written out.
+    The band edges are 0.04, 0.05 and 0.06. Reference: the table of the
+    owner and the interval [0.04, 0.06), written out.
     """
     g = np.array([0.0, 0.05, 0.0, 0.2, 0.2])
     p = np.array([0.0, 0.0, 0.05, 0.2, 0.0])
@@ -331,14 +356,16 @@ def test_t8_categories_and_stability_truth_table() -> None:
 
 
 def test_g_multistart_equals_bruteforce_over_single_starts() -> None:
-    """AM-41b: the kept start is the lowest-cost start, found one by one.
+    """Make sure that the multi-start LM keeps the start with the lowest cost.
 
-    Reference: independent brute force. Each start (the network's and three
-    others, one of them the truth) is run alone through the existing
-    single-start ``StateEstimator``; the lowest final cost wins, ties to the
-    first. Tolerance: relative 1e-9, because the batched and the single run
-    execute the same LM loop and differ only by reduction order (a few
-    thousand float64 operations, about 1e-12 relative, with margin).
+    The PLP intervention is a multi-start LM fit. See amendment AM-41b
+    (multi-start PLP intervention) in docs/agent/notes/rq5/plan-master.md.
+    Reference: independent brute force. Each start (the network start and
+    three others, one of them the truth) runs alone through the
+    single-start ``StateEstimator``. The lowest final cost wins, and a tie
+    goes to the first. Tolerance: 1e-9 relative. The batched and the single
+    run do the same LM loop and differ only in reduction order: a few
+    thousand float64 operations, about 1e-12 relative, with margin.
     """
     step, ctx, truth, observed, rng = _lorenz_world()
     n = observed.shape[0]
@@ -354,12 +381,15 @@ def test_g_multistart_equals_bruteforce_over_single_starts() -> None:
     all_starts = np.concatenate([net_start[:, None, :], extra], axis=1)
 
     class Network:
+        """Hold a stub network with a given start."""
         width = 0
 
         def __init__(self, start):
+            """Keep the start."""
             self.start = start
 
         def predict(self, inputs):
+            """Return the start."""
             return jnp.asarray(self.start)
 
     solo = []
@@ -390,13 +420,13 @@ def test_g_multistart_equals_bruteforce_over_single_starts() -> None:
 
 
 def test_g_start_builders() -> None:
-    """AM-41b: neighbour starts and Gaussian starts against hand references.
+    """Make sure that the neighbor and Gaussian starts match hand references.
 
-    Neighbour reference: ``(states[i - history] - mean) @ whiten.T`` written
+    Neighbor reference: ``(states[i - history] - mean) @ whiten.T``, written
     out for two rows. Gaussian reference: the sample mean and standard
-    deviation of 40 000 draws lie within 5 standard errors of 0 and ``scale``
-    (the sample mean has standard error scale/sqrt(N) = 0.005 scale; the
-    sample standard deviation scale/sqrt(2N) = 0.0035 scale).
+    deviation of 40 000 draws are within 5 standard errors of 0 and
+    ``scale``. The sample mean has standard error scale/sqrt(N) = 0.005
+    scale, and the sample standard deviation scale/sqrt(2N) = 0.0035 scale.
     """
     rng = np.random.default_rng(31)
     ctx = SimpleNamespace(

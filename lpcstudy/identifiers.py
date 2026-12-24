@@ -1,32 +1,31 @@
-"""The identifier table: names, roles and pass rules of the study's hypotheses.
+"""Hold the identifier table: names, roles and pass rules of the hypotheses.
 
-The study tests claims about when to blend the analog forecaster (CP) and the
-physics-based forecaster (PLP), such as H2a ("the best blend weight does not
-depend on horizon once the error seeds are fixed"). Each of the 14 rows of
-the table is one claim or reported quantity. It has an identifier, a role
-(primary, secondary, estimate or reported), and a criterion: the statistic
-computed and the rule for passing. The study's verdict is "supported" only if
-all three systems pass.
+The study design is docs/study/proposal_and_methods_v3.md (v3). The study
+tests claims about when to blend the analog forecaster (CP) and the
+physics-based forecaster (PLP). An example is H2a, "separation: once the
+seeds are fixed, w* does not depend on horizon or instability" (v3 section
+2). Each of the 14 rows of the table is one claim or reported quantity.
+A row has an identifier, a role (primary, secondary, estimate or
+reported), and a criterion: the statistic and the pass rule. The verdict
+of the study is "supported" only if all three systems pass.
 
-This module holds that one table, so no other module spells an identifier of
-its own. ``analysis`` and ``experiments`` use it for the keys of their
-results, and ``report`` uses it for the verdicts, the Markdown table and the
-figure keys. ``budget`` uses it for the declarations of each quantity of
-interest. ``check_keys`` makes a leftover old-style identifier a loud error.
+This module holds the one table, so that no other module spells an
+identifier of its own. ``analysis`` and ``experiments`` use it for the keys
+of their results. ``report`` uses it for the verdicts, the Markdown table
+and the figure keys. ``budget`` uses it for the declaration of each
+quantity of interest. ``check_keys`` makes a remaining old identifier a
+loud error.
 
 The rows are the 14 rows of the identifier map in
-``docs/study/decision_log_lpc.md`` ("v3 ID | v2 ID | Role"). The ``criterion``
-text is the statistic and the pass rule of the hypothesis tables of
-``docs/study/proposal_and_methods_v3.md`` section 2, verbatim with the
-Markdown escapes removed (for the gain bound, the sentence after the RQ3
-table).
+``docs/study/decision_log_lpc.md`` ("v3 ID | v2 ID | Role"). The
+``criterion`` text is the statistic and the pass rule of the hypothesis
+tables in v3 section 2, word for word, without the Markdown escapes. For
+the gain bound, it is the sentence after the RQ3 table.
 
-This module defines no statistic, band, level or verdict rule: it only names
-things. The v2 ids and the v1 keys that appear below are historical data of
-the map, not live identifiers of the code.
-
-WU-0002.2. WU-0002.9 consumes ``role`` (verdict rows) and ``pending`` (the
-gain bound only).
+This module defines no statistic, band, level or verdict rule. It only
+names things. The v2 identifiers and the v1 keys below are historical data
+of the map, not live identifiers of the code. The verdict code reads
+``role``. The report reads ``pending``, which only the gain bound has.
 """
 
 from dataclasses import dataclass
@@ -35,37 +34,39 @@ GAIN_BOUND_PENDING = (
     "the gain-bound screen row (amendments note section 11; "
     "ROADMAP row not yet opened)"
 )
-"""What the gain-bound row waits for.
+"""The work that the gain-bound row waits for.
 
-It is concordance D-21(b), (c): screen on the raw covariance at every
-horizon, report the subset and the per-screen counts, no bar. It has no WU
-number yet (DEC-0016 O2)."""
+The work is a screen on the raw covariance ``E[e_C e_P] >= 0`` at every
+horizon. It reports the subset and the counts of each screen, with no pass
+or fail bar. ``ROADMAP.md`` now has a row for this work (gain-bound
+screen). The end of that work removes this constant.
+See DEC-0016 O2 (gain-bound row) in docs/agent/records/decisions.md."""
 
 
 @dataclass(frozen=True)
 class Hypothesis:
-    """One row of the identifier table.
+    """Hold one row of the identifier table.
 
     Attributes
     ----------
     v3_id : str
-        The identifier in the v3 proposal (``(reported)`` for the gain bound,
-        as in the decision log).
+        Identifier in v3. It is ``(reported)`` for the gain bound, as in the
+        decision log.
     v2_id : str
-        The identifier in Methods v2 for the same hypothesis.
+        Identifier of the same hypothesis in Methods v2.
     key : str
-        The key of the result in ``results["systems"][system]`` and of the
+        Key of the result in ``results["systems"][system]`` and of the
         entry in ``verdicts``.
     role : str
         ``primary``, ``secondary``, ``estimate`` or ``reported``.
     criterion : str
-        ``"<statistic>; pass if <rule>"`` from v3 section 2 (the sentence
-        itself for ``reported``).
+        ``"<statistic>; pass if <rule>"`` from v3 section 2. For
+        ``reported``, the sentence itself.
     pending : tuple[str, ...]
-        ROADMAP sub-tasks (or the named gap, if its row is not yet opened)
-        whose row names this id and may change the statistic computed under
-        ``key``. While non-empty, the report marks the row as computed with
-        the v1 statistic.
+        Planned work that can change the statistic under ``key``: the
+        ``ROADMAP.md`` rows, or the named gap if there is no row. If it is
+        not empty, the report marks the row as computed with the v1
+        statistic.
     """
 
     v3_id: str
@@ -76,6 +77,7 @@ class Hypothesis:
     pending: tuple[str, ...] = ()
 
 
+# The 14 rows of the identifier map in the decision log.
 HYPOTHESIS_TABLE: tuple[Hypothesis, ...] = (
     Hypothesis(
         "H1a",
@@ -222,23 +224,23 @@ HYPOTHESIS_TABLE: tuple[Hypothesis, ...] = (
 
 
 def check_keys(result: dict) -> None:
-    """Raise if a result key looks like an old hypothesis id.
+    """Make sure that no result key is an old hypothesis identifier.
 
-    A key looks like a hypothesis id when it is ``Q-N``, ``T1`` or ``H``
-    followed by a digit and a letter ``a`` to ``f``. If such a key is not a
-    key of the table, it is a leftover v1 or v2 id (``H1f``, ``H3d``,
-    ``T1``). This makes it a loud error where results are assembled, not a
-    silent extra key.
+    A key looks like an identifier if it is ``Q-N`` or ``T1``, or ``H``
+    followed by a digit and a letter from ``a`` to ``f``. Such a key that is
+    not a key of the table is a remaining v1 or v2 identifier (``H1f``,
+    ``H3d``, ``T1``). The check gives a loud error where the code assembles
+    the results, not a silent extra key.
 
     Parameters
     ----------
     result : dict
-        A dict of results keyed by identifiers.
+        Results, with identifiers as keys.
 
     Raises
     ------
     ValueError
-        Naming the offending keys.
+        If a key is an old identifier. The message names the keys.
     """
     keys = {row.key for row in HYPOTHESIS_TABLE}
     bad = sorted(
@@ -263,9 +265,9 @@ def check_keys(result: dict) -> None:
         )
 
 
-# The correction table of the decision log (the v1 key in the pilot code ->
-# the v3 key), for reading ``docs/study/pilot_results_v1.json`` (WU-0002.12).
-# ``None`` marks a dropped result.
+# The correction table of the decision log: the v1 key in the pilot code
+# maps to the v3 key. It is for reading ``docs/study/pilot_results_v1.json``.
+# None marks a result that v3 removed.
 V1_KEY_MAP: dict[str, str | None] = {
     "H1a": "V7",
     "H1b": "H1a",
@@ -286,12 +288,13 @@ V1_KEY_MAP: dict[str, str | None] = {
 }
 
 
-# WU-0008.4: the declaration of each quantity of interest (QoI; NVVUQ.3,
-# NVVUQ.22), keyed by the table key. The text is from v3 sections 2, 5, 7 and 8
-# and Methods v2 section M12. It names the statistic, the error that would
-# change a decision and the decision informed, and defines no band or level.
-# The report prints it (``budget.qoi_declaration_lines``); the criterion
-# column is ``row.criterion``.
+# The declaration of each quantity of interest (QoI), by table key. A QoI is
+# a computed number that a reported result or decision rests on. The text is
+# from v3 sections 2, 5, 7 and 8 and from Methods v2 section M12. It names
+# the statistic, the error that can change a decision, and the decision that
+# it informs. It defines no band or level. The report prints it
+# (``budget.qoi_declaration_lines``). The criterion column is
+# ``row.criterion``.
 QOI_FIELDS: tuple[str, ...] = (
     "definition",
     "units",
@@ -301,17 +304,20 @@ QOI_FIELDS: tuple[str, ...] = (
 )
 """The five fields of each declaration.
 
-``criterion`` is the table's own text."""
+The criterion is not a field: it is the text of the table."""
 
+# Status text of a secondary hypothesis.
 _SECONDARY = (
     "secondary, pre-registered in v3 section 2; 95% interval, no multiplicity "
     "adjustment (v3 section 7); exploratory on development seeds"
 )
+# Status text of a primary hypothesis.
 _PRIMARY = (
     "primary, confirmatory by design; level 1 − 0.05/3 (v3 section 7); "
     "exploratory on "
     "development seeds, confirmatory only in the confirmatory run"
 )
+# Decision error for a criterion with a band edge or a bound.
 _EDGE = (
     "an interval half-width (sampling, numerical or proxy) comparable to the "
     "distance of the "

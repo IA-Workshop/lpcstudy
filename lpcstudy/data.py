@@ -1,39 +1,45 @@
-"""Data generation: trajectories, units, and the splits every experiment uses.
+"""Make the trajectories, the units and the data splits of each experiment.
 
-The study needs long, clean time series from three chaotic systems. This
-module makes them once per system and packages them in a ``SystemContext``
-that the rest of the code (``pipeline``, ``ensemble``, ``oracle``,
-``estimation``, ``validation``, ``experiments``, ``analysis``) reads.
+The study needs long, noise-free time series of three chaotic systems. This
+module makes them one time for each system. It puts them in a
+``SystemContext``, which ``pipeline``, ``ensemble``, ``oracle``,
+``estimation``, ``validation``, ``experiments`` and ``analysis`` read. The
+design is docs/study/proposal_and_methods_v3.md (v3), with the data
+procedures of docs/study/methods_experimental_procedures_v2.md (Methods v2).
 
-Three steps happen here:
+The module does three steps:
 
-1. **Units.** A "statistics orbit" (a long trajectory from the registry start
-   state) is used to measure the study's units: the mean and standard
-   deviation ``sigma_x`` of the observable, the covariance ``C`` of the state
-   (used to "whiten" states, i.e. rescale them so that every direction has
-   unit spread), the delay ``tau_d``, the autocorrelation time, and the
-   Lyapunov exponent (which sets the time unit, 1 Lyapunov time = 30 steps).
-2. **Trajectories.** A main trajectory, and a separate one for training the
-   state estimator, start from seed-drawn points of the statistics orbit
-   (:func:`draw_starts`) and discard the same burn-in (start-up transient).
-   The statistics orbit itself starts at the registry state for every seed,
-   so the units do not depend on the seed.
-3. **Splits.** The main trajectory (after burn-in) is cut into segments::
+1. **Units.** A *statistics orbit* is a long trajectory from the start state
+   of the system registry. It gives the units of the study:
+
+   * the mean and the standard deviation ``sigma_x`` of the observation;
+   * the covariance ``C`` of the state. *Whitened* states are states scaled
+     by ``C^{-1/2}``, so that each direction has unit variance;
+   * the delay ``tau_d`` and the autocorrelation time (steps);
+   * the Lyapunov exponent, which sets the time unit
+     (1 Lyapunov time = 30 steps).
+2. **Trajectories.** The main trajectory and a separate trajectory for the
+   training of the state estimator start from points of the statistics
+   orbit that the seed selects (:func:`draw_starts`). Each discards the same
+   *burn-in* (the start-up transient). The statistics orbit starts at the
+   registry state for each seed, so the units do not depend on the seed.
+3. **Splits.** The main trajectory, after the burn-in, has these segments::
 
        [library segment][gap][construction][gap][calibration][gap][test]
 
-   The library holds the stored past examples of the analog forecaster (CP).
-   The construction, calibration and test sets are used to fit rules, tune
-   them, and judge them. Each evaluation set holds states thinned by
-   ``spacing`` steps and carries a lead of ``(D-1) tau_d`` steps (delay
-   history) and a tail of ``H_max`` steps (forecast verification). Gaps
-   between segments exceed ``theiler + (D-1) tau_d + H_max``, so no delay
-   window or verification window of one set overlaps another set or the
-   library (leakage rule L1).
+   The library holds the stored past examples of the analog forecaster
+   (CP). The construction set fits the rules, the calibration set tunes
+   them, and the test set scores them. Each of these three *evaluation
+   sets* holds states ``spacing`` steps apart. Each state has a lead of
+   ``(D-1) tau_d`` steps (its delay history) and a tail of ``H_max`` steps
+   (its forecast check). Each gap is longer than
+   ``theiler + (D-1) tau_d + H_max`` steps. Thus no window of one set
+   overlaps another set or the library (Methods v2, section M8, leakage
+   rules).
 
-Also here: :func:`make_rng`, the only source of randomness in the package
-(every random stream is keyed by the master seed and a text label), and
-:func:`sklearn_seed`, which makes seeds acceptable to scikit-learn.
+The module also has :func:`make_rng`, the only source of random numbers in
+the package, and :func:`sklearn_seed`, which makes seeds that scikit-learn
+accepts.
 """
 
 from __future__ import annotations
@@ -68,18 +74,19 @@ SPLITS: tuple[str, ...] = ("construction", "calibration", "test")
 
 
 def make_rng(seed: int, *keys: object) -> np.random.Generator:
-    """Make a reproducible random generator for one purpose.
+    """Make a repeatable random generator for one purpose.
 
-    The same ``seed`` and labels always give the same stream, and different
-    labels give independent streams, so adding a new random step in one place
-    cannot change the numbers drawn in another.
+    The same ``seed`` and labels always give the same stream. Different
+    labels give independent streams. Thus a new random step in one place
+    cannot change the numbers of a different place.
 
     Parameters
     ----------
     seed : int
         The master seed.
     *keys : object
-        Labels (system, split, purpose, ...) mixed into the seed.
+        Labels (system, split, purpose, ...). The function joins them with
+        "|" and adds their CRC-32 checksum to the seed.
 
     Returns
     -------
@@ -91,24 +98,27 @@ def make_rng(seed: int, *keys: object) -> np.random.Generator:
 
 
 START_PERTURBATION: float = 1e-6
-"""``eta``: whitened size of the perturbation of a start state (WU-0002.14, M1).
+"""Size ``eta`` of the perturbation of a start state (whitened units).
 
-Fixed by the mathematics check. The perturbation takes about ln(1/eta) = 14
-Lyapunov times to saturate, which leaves at least 70 of the 100-LT burn-in.
-The basin margin around the attractor (Rossler about 0.015 to 0.02 whitened,
-Chua about 0.15 to 0.2) is more than 10^4 eta. Needs owner review before
-freeze."""
+A mathematics check set this value. The perturbation grows to the size of
+the attractor in about ln(1/eta) = 14 Lyapunov times. This leaves at least
+70 of the 100 Lyapunov times of the burn-in. The margin from the attractor
+to the edge of its basin is more than 10^4 eta: about 0.015 to 0.02 for
+Rossler, and 0.15 to 0.2 for Chua (whitened units)."""
 
 
 class Starts(NamedTuple):
-    """The seed-drawn start states of the two data trajectories (WU-0002.14).
+    """Hold the start states of the two data trajectories.
+
+    The seed selects these start states.
 
     Attributes
     ----------
     main_index, estimator_index : int
-        The index ``k`` into the post-burn-in statistics orbit.
+        The index ``k`` into the statistics orbit after its burn-in.
     main_state, estimator_state : np.ndarray
-        The start state ``stats[k] + eta C^{1/2} u``, shape ``(m,)``, float64.
+        The start state ``stats[k] + eta C^{1/2} u``, shape ``(m,)`` for a
+        state of dimension ``m``, float64. ``u`` is a standard normal vector.
     """
 
     main_index: int
@@ -124,31 +134,32 @@ def draw_starts(
     unwhiten: np.ndarray,
     eta: float = START_PERTURBATION,
 ) -> Starts:
-    """Draw the start states of the main and estimator trajectories.
+    """Draw the start states of the main and the estimator trajectories.
 
-    One generator ``make_rng(seed, "start", system)`` is consumed in a fixed
-    order: ``k_main`` (``integers(0, n)``, an index into the post-burn-in
-    statistics orbit), ``u_main`` (``standard_normal(m)``), ``k_est`` and
-    ``u_est``. A start is ``stats[k] + eta * (unwhiten @ u)``: a point of the
-    sampled invariant measure (the long-run distribution of states), shifted
-    by ``eta`` in whitened units in a random direction. The label has no
-    embedding dimension, so the robustness contexts of one system share the
-    start (common random numbers across ``D``). Needs owner review before
-    freeze: it decides which attractor points the study's data come from.
+    The draws come from one generator ``make_rng(seed, "start", system)``,
+    in this order: ``k_main`` (``integers(0, n)``), ``u_main``
+    (``standard_normal(m)``), ``k_est`` and ``u_est``. A start is
+    ``stats[k] + eta * (unwhiten @ u)``. This is a point of the sampled
+    *invariant measure* (the long-run distribution of the states), moved by
+    ``eta`` (whitened units) in a random direction. The label has no
+    embedding dimension. Thus the robustness variants of one system, which
+    change ``D``, have the same start (common random numbers). This choice
+    decides from which points of the attractor the data of the study come.
 
     Parameters
     ----------
     seed : int
-        The master seed (``config.seed``); any non-negative integer,
-        including a 62-bit one.
+        The master seed (``config.seed``). It can be any non-negative
+        integer, also a 62-bit integer.
     system : str
-        The system name (a label of the generator).
+        The system name, which is a label of the generator.
     stats : np.ndarray
-        The post-burn-in statistics orbit, shape ``(n, m)``.
+        The statistics orbit after its burn-in, shape ``(n, m)`` for ``n``
+        states of dimension ``m``.
     unwhiten : np.ndarray
         ``C^{1/2}``, shape ``(m, m)``.
     eta : float, optional
-        The whitened perturbation size.
+        The size of the perturbation (whitened units).
 
     Returns
     -------
@@ -170,25 +181,28 @@ def draw_starts(
 
 
 SKLEARN_SEED_LIMIT: int = 2**32
-"""scikit-learn accepts ``random_state`` only in ``[0, 2**32 - 1]``."""
+"""Upper limit (not included) of a scikit-learn ``random_state``.
+
+scikit-learn accepts ``random_state`` only in ``[0, 2**32 - 1]``."""
 
 
 def sklearn_seed(seed: int, label: str) -> int:
-    """Make a seed that scikit-learn accepts for ``random_state=`` (DEC-0008 B).
+    """Make a seed that scikit-learn accepts for ``random_state=``.
 
-    scikit-learn's ``check_random_state`` raises ``ValueError`` for a seed of
-    ``2**32`` or more, and every registered seed DEV-1 to DEV-4 and any
-    62-bit confirmatory seed is above that bound (DEF-0010). The raw seed is
-    returned when it is in range, so streams of seeds below ``2**32`` (DEV-0)
-    are unchanged. Otherwise a 32-bit value is derived from ``make_rng(seed,
-    "sklearn", label)``.
+    The scikit-learn function ``check_random_state`` raises ``ValueError``
+    for a seed of ``2**32`` or more. The registered seeds DEV-1 to DEV-4 and
+    each 62-bit confirmatory seed are above this limit. The function returns
+    a seed in the range without change, so the streams of seeds below
+    ``2**32`` (DEV-0) do not change. For other seeds, it makes a 32-bit value
+    from ``make_rng(seed, "sklearn", label)``. See DEC-0008 B (scikit-learn
+    seeds) in docs/agent/records/decisions.md.
 
     Parameters
     ----------
     seed : int
         The master seed (``config.seed``).
     label : str
-        The purpose of the estimator; use one distinct label per
+        The purpose of the estimator. Use a different label at each
         ``random_state=`` site.
 
     Returns
@@ -217,19 +231,22 @@ def sklearn_seed(seed: int, label: str) -> int:
 
 @dataclass
 class SystemContext:
-    """All data about one system that is independent of noise and library size.
+    """Hold the data of one system that do not depend on noise or library size.
 
-    Built once per system by :func:`build_context`. Arrays are float64.
+    :func:`build_context` makes one context for each system. The arrays are
+    float64. ``L`` is the library length, ``T`` the length of the evaluation
+    trajectory, and ``m`` the state dimension.
 
     Attributes
     ----------
     spec : SystemSpec
         The system description (equations, parameters, start state).
     lambda_max : float
-        The largest Lyapunov exponent (per natural time unit): the rate at
-        which tiny errors grow.
+        The largest Lyapunov exponent (per natural time unit of the
+        equations). It is the growth rate of very small errors.
     interval : float
-        The observation interval ``Delta``.
+        The observation interval ``Delta`` (natural time units). One step is
+        one interval.
     delay : int
         The delay ``tau_d`` in steps.
     embed_dim : int
@@ -238,53 +255,57 @@ class SystemContext:
         The autocorrelation time of ``x`` in steps (envelope definition, see
         :func:`lpcstudy.embedding.autocorrelation_time`).
     spacing : int
-        The thinning interval between sampled states, in steps.
+        The distance between sampled states (steps).
     obs_mean, obs_scale : float
-        The mean and the standard deviation ``sigma_x`` of the observable.
+        The mean and the standard deviation ``sigma_x`` of the observation
+        (observation units).
     state_mean : np.ndarray
-        The mean of the invariant measure.
+        The mean of the invariant measure, shape ``(m,)``.
     whiten, unwhiten : np.ndarray
-        ``C^{-1/2}`` and ``C^{1/2}``, the matrices that turn states into
-        whitened states and back.
+        ``C^{-1/2}`` and ``C^{1/2}``, shape ``(m, m)``. They change states
+        to whitened states and back.
     state_cov : np.ndarray
-        The covariance ``C = np.cov(stats.T)`` of the invariant measure that
-        was rooted to give ``whiten`` and ``unwhiten`` (kept for the platform
-        record, WU-0001.6).
+        The covariance ``C = np.cov(stats.T)`` of the invariant measure,
+        from which ``whiten`` and ``unwhiten`` come. The context keeps it
+        for the platform record.
     library_states : np.ndarray
         The latent (hidden) library states, shape ``(L, m)``.
     library_clean : np.ndarray
         The normalized noise-free library observations, shape ``(L,)``.
     library_unit_noise : np.ndarray
-        Standard-normal library noise, shape ``(L,)`` (scaled by ``rho``
-        later).
+        Standard normal library noise, shape ``(L,)``. A later step
+        multiplies it by the noise level ``rho`` (fraction of sigma_x).
     eval_states : np.ndarray
         The latent states of the evaluation trajectory, shape ``(T, m)``.
     eval_clean : np.ndarray
-        The normalized noise-free observations of the evaluation trajectory.
+        The normalized noise-free observations of the evaluation
+        trajectory, shape ``(T,)``.
     split_indices : dict[str, np.ndarray]
-        The time indices (into the evaluation trajectory) of each split.
+        The time indices of each split, into the evaluation trajectory.
     estimator_inputs : np.ndarray
-        Noise-free delay vectors for training the state estimator ``psi``.
+        Noise-free delay vectors for the training of the state estimator
+        ``psi``.
     estimator_targets : np.ndarray
         The whitened latent states at the *start* of each delay window
-        (``s_{t-(D-1) tau}``), paired with ``estimator_inputs``. The learned
-        estimate initializes a Gauss-Newton refinement in that
-        parametrization.
+        (``s_{t-(D-1) tau}``), in the order of ``estimator_inputs``. The
+        learned estimate is the initial value of a Gauss-Newton refinement
+        in these coordinates.
     meta : dict
-        Diagnostic information: sizes, timings, and the following.
+        Diagnostic data: sizes, timings, and these items.
 
-        * The orbit-guard maxima of DEF-0015: ``lyapunov_orbit_max_abs`` and
-          ``trajectory_max_abs`` with the keys ``statistics``, ``main`` and
-          ``estimator``, each ``max |x|`` of that orbit, burn-in included.
-        * The start states of WU-0002.14: ``start_index`` and ``start_state``
-          with the keys ``main`` and ``estimator``, the raw start before the
+        * Orbit maxima of the *orbit guard* (the check that refuses a
+          diverging orbit). ``lyapunov_orbit_max_abs`` is the maximum of the
+          Lyapunov orbit. ``trajectory_max_abs`` has the keys
+          ``statistics``, ``main`` and ``estimator``. Each value is
+          ``max |x|`` of that orbit, with the burn-in.
+        * The start states: ``start_index`` and ``start_state``, with the
+          keys ``main`` and ``estimator``. Each is the raw start, before the
           burn-in.
-        * Since WU-0003.7a, ``main_digest`` and ``estimator_digest``: the
-          SHA-256 of the post-burn-in main and estimator trajectories,
-          float64, C order, see ``provenance.array_digest``. They decide
-          whether two runs followed the same trajectory (the tier of a
-          cross-device comparison) and are results leaves through
-          ``context_record``.
+        * ``main_digest`` and ``estimator_digest``: the SHA-256 digests of
+          the main and estimator trajectories after the burn-in (float64,
+          C order, see ``provenance.array_digest``). They show if two runs
+          used the same trajectory, which sets the tier of a comparison
+          between devices. ``context_record`` writes them to the results.
     """
 
     spec: SystemSpec
@@ -316,18 +337,19 @@ class SystemContext:
         return (self.embed_dim - 1) * self.delay
 
     def library_admissible(self, size: int, horizon_max: int) -> np.ndarray:
-        """List the library indices that may serve as analogs.
+        """Return the library indices that can be analogs.
 
-        An analog needs a full delay window behind it and ``horizon_max``
-        future values ahead of it, so only some library times qualify.
+        An *analog* is a past library state that CP uses. It needs a full
+        delay window before it and ``horizon_max`` future values after it.
+        Thus only some library times can be analogs.
 
         Parameters
         ----------
         size : int
             The library size ``n_lib``.
         horizon_max : int
-            The largest forecast horizon; analogs need that many future
-            values.
+            The largest forecast horizon (steps). Each analog needs this
+            number of future values.
 
         Returns
         -------
@@ -337,7 +359,8 @@ class SystemContext:
         Raises
         ------
         ValueError
-            If the stored library is too short.
+            If the stored library is too short for ``size`` and
+            ``horizon_max``.
         """
         indices = np.arange(self.history, self.history + size)
         if indices[-1] + horizon_max >= len(self.library_clean):
@@ -345,15 +368,18 @@ class SystemContext:
         return indices
 
     def whiten_states(self, states: np.ndarray) -> np.ndarray:
-        """Map latent states to whitened coordinates ``C^{-1/2} (s - mean)``."""
+        """Return the latent states in whitened coordinates.
+
+        The whitened state is ``C^{-1/2} (s - mean)`` (dimensionless).
+        """
         return (states - self.state_mean) @ self.whiten.T
 
 
 def _symmetric_root(cov: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Return ``(C^{-1/2}, C^{1/2})`` of a symmetric positive-definite matrix.
 
-    Uses the eigendecomposition ``C = V diag(w) V^T``, so the roots are
-    ``V diag(w^{-1/2}) V^T`` and ``V diag(w^{1/2}) V^T``.
+    The function uses the eigendecomposition ``C = V diag(w) V^T``. Thus the
+    roots are ``V diag(w^{-1/2}) V^T`` and ``V diag(w^{1/2}) V^T``.
     """
     eigval, eigvec = np.linalg.eigh(cov)
     root = eigvec @ np.diag(np.sqrt(eigval)) @ eigvec.T
@@ -362,41 +388,42 @@ def _symmetric_root(cov: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def lyapunov_record(spec: SystemSpec, cache: Path) -> tuple[float, float]:
-    """Get the largest Lyapunov exponent and the orbit maximum (disk-cached).
+    """Return the largest Lyapunov exponent and the orbit maximum, with a cache.
 
-    The exponent fixes the study's time unit and takes a long trajectory to
-    compute, so it is computed once and cached. The cache holds
-    ``{name: {"lambda_max": ..., "orbit_max_abs": ...}}``. An entry in that
-    form is read without recomputation. A legacy entry (a bare float, written
-    before the orbit guard of DEF-0015) is recomputed once under the guard:
-    its IEEE bytes must equal the cached value (the regression check of
-    DEC-0017 Q1), and the entry is then rewritten in the new form. Needs
-    owner review before freeze: it sets the study's time unit.
+    The exponent sets the time unit of the study. It needs a long trajectory,
+    so the function computes it one time and keeps it in a cache file. The
+    cache holds ``{name: {"lambda_max": ..., "orbit_max_abs": ...}}``. The
+    function reads an entry in this form and does not compute it again. An
+    *old-form entry* is a bare number, from before the orbit guard. The
+    function computes it again one time, with the guard. The IEEE bytes of
+    the new value must be equal to the cached value. Then the function
+    writes the entry in the new form. See DEC-0017 Q1 (diverging orbit
+    refuses the run) in docs/agent/records/decisions.md.
 
     Parameters
     ----------
     spec : SystemSpec
-        The system description (``orbit_bound`` is required).
+        The system description. It must have ``orbit_bound``.
     cache : Path
-        The JSON file holding previously computed exponents.
+        The JSON file of the exponents from earlier computations.
 
     Returns
     -------
     tuple[float, float]
-        The exponent per natural time unit and ``max |x|`` over the orbit that
-        produced it.
+        The exponent (per natural time unit), and ``max |x|`` over the orbit
+        that gave it.
 
     Raises
     ------
     OrbitDivergence
-        If the orbit fails the guard (when computed), or a cached
-        ``orbit_max_abs`` exceeds the bound or is not finite.
+        If a computed orbit fails the guard, or a cached ``orbit_max_abs``
+        is above the bound or is not finite.
     RuntimeError
-        If the recomputation of a legacy entry differs from it in a single
-        bit.
+        If the new value of an old-form entry is different in one bit or
+        more.
     ValueError
-        If the bound is unusable, or the entry is neither a float nor a
-        complete new-form entry.
+        If the bound is not usable, or the entry is not a number and not a
+        complete entry in the new form.
     """
     bound = checked_bound(spec)
     store = json.loads(cache.read_text()) if cache.exists() else {}
@@ -450,11 +477,12 @@ def build_context(
     cache_dir: Path,
     embed_dim: int | None = None,
 ) -> SystemContext:
-    """Generate all trajectories, units and splits for one system.
+    """Make all trajectories, units and splits of one system.
 
-    Follows the three steps in the module docstring: measure the units on the
-    statistics orbit, simulate the seed-drawn main and estimator
-    trajectories, and cut the main one into library and evaluation segments.
+    The function does the three steps of the module docstring. It measures
+    the units on the statistics orbit, and it simulates the main trajectory
+    and the estimator trajectory from the seed-selected starts. Then it cuts
+    the main trajectory into the library and the evaluation segments.
 
     Parameters
     ----------
@@ -465,12 +493,18 @@ def build_context(
     cache_dir : Path
         The directory for the cached Lyapunov exponents.
     embed_dim : int, optional
-        Overrides ``config.embedding_dim`` (robustness sweep).
+        A different embedding dimension than ``config.embedding_dim``, for
+        the robustness variants.
 
     Returns
     -------
     SystemContext
-        The fully populated context.
+        The context, with all fields set.
+
+    Raises
+    ------
+    OrbitDivergence, RuntimeError, ValueError
+        As ``lyapunov_record`` and ``systems.guard_orbit`` raise them.
     """
     spec = SYSTEMS[system]
     dim = embed_dim or config.embedding_dim
@@ -480,10 +514,11 @@ def build_context(
     burn = int(config.burn_in_lyapunov * config.steps_per_lyapunov)
     lt_steps = config.steps_per_lyapunov
 
-    # Statistics trajectory: sigma_x, invariant covariance, delay, ACF time. It
-    # starts at the registry state for every seed: it defines the units
-    # (sigma_x, C, tau_d, spacing, lambda), which are system constants
-    # (WU-0002.14, M2); the data trajectories below are seed-drawn.
+    # The statistics trajectory gives sigma_x, the invariant covariance, the
+    # delay and the autocorrelation time. It starts at the registry state
+    # for each seed, because it defines the units (sigma_x, C, tau_d,
+    # spacing, lambda), and these are constants of the system. The seed
+    # selects the starts of the data trajectories below.
     stats_full = simulate_trajectory(
         step_fn,
         jnp.asarray(spec.initial_state),
@@ -493,7 +528,7 @@ def build_context(
         spec,
         "statistics",
         stats_full,
-    )  # burn-in included (DEF-0015)
+    )  # the guard checks the burn-in too
     stats = stats_full[burn:]
     obs_raw = stats[:, spec.observed_index]
     obs_mean, obs_scale = float(obs_raw.mean()), float(obs_raw.std())
@@ -501,14 +536,16 @@ def build_context(
     state_cov = np.cov(stats.T)
     whiten, unwhiten = _symmetric_root(state_cov)
     obs_norm = (obs_raw - obs_mean) / obs_scale
-    # tau_d: first AMI minimum, capped so that the delay window (D-1) tau_d
-    # spans at most one Lyapunov time (keeps the window inverse problem well
-    # conditioned).
+    # The delay tau_d is the first minimum of the average mutual information
+    # (AMI). A cap keeps the delay window (D-1) tau_d at one Lyapunov time
+    # or less, so that the inverse problem of the window stays well
+    # conditioned.
     ami_delay = select_delay(obs_norm, max_lag=3 * lt_steps)
     delay = max(1, int(round(min(ami_delay, lt_steps // (dim - 1)))))
     acf_time = autocorrelation_time(obs_norm, max_lag=50 * lt_steps)
-    # Phase-coherent systems (Rossler) have a non-decaying ACF envelope; the
-    # autocorrelation time is capped at one Lyapunov time (see Methods M4).
+    # The autocorrelation function (ACF) envelope of a phase-coherent system
+    # (Rossler) does not decay. Thus the autocorrelation time has a cap of
+    # one Lyapunov time (Methods v2, section M3).
     effective_acf = min(acf_time, lt_steps)
     theiler = config.theiler_window
     spacing = max(
@@ -532,24 +569,24 @@ def build_context(
         offsets[split] = start + spacing * np.arange(split_sizes[split])
         cursor = int(offsets[split][-1]) + horizon_max + gap
     total = cursor
-    # Seed-drawn starts on the statistics orbit (WU-0002.14, DEF-0017); each
-    # data trajectory discards the same burn-in as the statistics orbit, so its
-    # first state is a fresh point of the attractor (the perturbation saturates
-    # within about 14 LT, M1).
+    # The seed selects the starts on the statistics orbit. Each data
+    # trajectory discards the same burn-in as the statistics orbit. The
+    # perturbation grows to the size of the attractor in about 14 Lyapunov
+    # times, so the first kept state is a new point of the attractor.
     starts = draw_starts(config.seed, system, stats, unwhiten)
     main_full = simulate_trajectory(
         step_fn,
         jnp.asarray(starts.main_state),
         burn + total,
     )
-    main_max = guard_orbit(spec, "main", main_full)  # burn-in included
+    main_max = guard_orbit(spec, "main", main_full)  # with the burn-in
     main = main_full[burn:]
     library_states = main[:library_len]
     observe = (
         lambda states: (states[:, spec.observed_index] - obs_mean) / obs_scale
     )
 
-    # Separate trajectory for the state estimator (its own seed-drawn start).
+    # A separate trajectory, with its own start, trains the state estimator.
     stride = 5
     est_len = history + stride * config.estimator_pairs + 1
     est_full = simulate_trajectory(

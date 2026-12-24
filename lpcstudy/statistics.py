@@ -1,23 +1,22 @@
-"""Statistical tools: survival curves, bootstrap intervals and verdicts.
+"""Compute survival curves, bootstrap intervals and verdicts, with no dynamics.
 
-The study asks how long each forecaster stays accurate (its "horizon") and
-whether four predictability conditions hold well enough to decide how to blend
-the analog forecaster (CP) and the physics-based forecaster (PLP). This module
-holds the generic statistics behind those answers, with no dynamics in it.
+The study design is docs/study/proposal_and_methods_v3.md (v3). A *state*
+is a start point of a forecast on the trajectory. The *horizon* of a
+forecast is the number of steps until its error first exceeds the tolerance.
 
-* A *survival curve* (Kaplan-Meier) summarizes horizons, including runs that
-  were still accurate when we stopped watching (these are "censored").
+* A *survival curve* (Kaplan-Meier) summarizes horizons. It includes
+  *censored* runs: runs that were still accurate at the cutoff.
 * The *log-rank test* and the Holm adjustment compare groups of horizons.
-* The *moving-block bootstrap* makes a confidence interval for any statistic of
-  the states. Resampling blocks of consecutive states, not single states,
-  keeps the serial dependence between neighboring states.
-* *Verdicts* turn an interval and a target band into "pass", "fail" or
-  "inconclusive", and turn the three systems' verdicts into one overall verdict.
+* The *moving-block bootstrap* gives a confidence interval for a statistic
+  of the states. It resamples blocks of consecutive states, which keeps the
+  serial dependence of neighboring states.
+* A *verdict* compares an interval with a target band. It is "pass", "fail"
+  or "inconclusive". The verdicts of the three systems combine into one.
 
-``analysis`` (the four conditions), ``allocation``, ``validation``,
-``clip_sensitivity``, ``budget`` and ``report`` call this module; ``pipeline``
-calls ``kaplan_meier``. Read the bootstrap functions first: every failure of a
-resample is counted and reported, never dropped without a trace (PRIME.4).
+Each bootstrap function except ``block_bootstrap`` returns the count of
+failed resamples (NaN only, for ``block_bootstrap_dropped``). The callers
+are ``analysis``, ``allocation``, ``validation``, ``clip_sensitivity``,
+``budget``, ``report``, and ``pipeline`` (only ``kaplan_meier``).
 """
 
 from __future__ import annotations
@@ -30,46 +29,51 @@ import numpy as np
 from scipy import stats as sps
 
 MIN_STATES: int = 50
-"""Fewest states a bootstrap statistic may use (DEC-0008 A3: 10 blocks of 5)."""
+"""Fewest states that a bootstrap statistic can use: 10 blocks of 5 states.
 
+With fewer states, a verdict is inconclusive. See DEC-0008 A3 (verdict
+guards) in docs/agent/records/decisions.md.
+"""
+
+# The three verdict words of one criterion.
 Verdict = Literal["pass", "fail", "inconclusive"]
 
+# The same words, for the check of a verdict label at run time.
 _VERDICTS: tuple[str, ...] = ("pass", "fail", "inconclusive")
 
 V3_SYSTEMS: tuple[str, ...] = ("lorenz63", "rossler", "chua")
-"""The three systems of v3 section 7; the overall verdict covers exactly these
-(DEC-0016 O1)."""
+"""The three systems of v3, section 7. The overall verdict covers these."""
 
 
 @dataclass
 class SurvivalCurve:
-    """A Kaplan-Meier survival curve on the integer horizons ``1..H_max``.
+    """Hold a Kaplan-Meier survival curve on the integer horizons 1 to H_max.
 
     Attributes
     ----------
     times : np.ndarray
-        The horizons ``1..H_max``.
+        The horizons ``1..H_max`` (steps).
     survival : np.ndarray
-        ``S(H) = Pr(T > H)``: the fraction of runs still accurate after ``H``
-        steps.
+        ``S(H) = Pr(T > H)``, with ``T`` the horizon of a run: the fraction
+        of runs still accurate after ``H`` steps (dimensionless).
     """
 
     times: np.ndarray
     survival: np.ndarray
 
     def median(self) -> float:
-        """Return the smallest horizon with ``S(H) <= 0.5``.
+        """Return the median horizon: the smallest ``H`` with ``S(H) <= 0.5``.
 
-        Returns ``nan`` if the curve never falls that low.
+        The result is in steps. It is NaN if the curve stays above 0.5.
         """
         hit = np.nonzero(self.survival <= 0.5)[0]
         return float(self.times[hit[0]]) if hit.size else float("nan")
 
     def restricted_mean(self) -> float:
-        """Return the mean survival time, cut off at ``H_max``.
+        """Return the restricted mean horizon, cut off at ``H_max`` (steps).
 
-        This is ``1 + sum_{H < H_max} S(H)``. It is finite even when more than
-        half of the runs are still accurate at ``H_max``.
+        The value is ``1 + sum_{H < H_max} S(H)``. It is finite also when
+        more than half of the runs are still accurate at ``H_max``.
         """
         return float(1.0 + np.sum(self.survival[:-1]))
 
@@ -79,42 +83,29 @@ def kaplan_meier(
 ) -> SurvivalCurve:
     """Estimate a survival curve for discrete first-passage times.
 
-    Each run has a duration: the step at which its error first exceeded the
-    tolerance (an "event"), or the cutoff ``horizon_max`` if it never did (a
-    "censored" run). At each horizon the estimator takes the fraction of the
-    runs still "at risk" that have an event there (the hazard) and multiplies
-    the complements ``1 - hazard`` together.
+    Each run has a duration. For a run with an *event*, it is the step at
+    which the error first exceeded the tolerance. A *censored* run never
+    exceeded it, and its duration is the cutoff ``horizon_max``. At each
+    horizon, the *hazard* is the fraction of the runs still at risk that
+    have an event there. The estimate is the product of ``1 - hazard``.
 
-    The hazard is set to 0 where nobody is at risk (the ``np.where`` below;
-    DEF-0001, the Kaplan-Meier row of the WU-0002.11 inventory). That branch
-    never changes a value of the formula, for two reasons.
-
-    * Deaths never outnumber the runs at risk, so ``at_risk = 0`` already
-      gives ``deaths = 0``. The ``np.where`` only states the convention
-      "hazard 0 when nobody is at risk, so S is carried forward"; it replaces
-      no value.
-    * With ``n >= 1`` and censoring only at ``H_max`` (every caller using
-      ``realized_horizon`` or ``characteristic_horizon``), ``at_risk = 0``
-      before ``H_max`` means that everyone had an event. At the last event time
-      ``t_L`` the risk set is exactly the ``d(t_L)`` runs that fail, so the
-      hazard is ``d / d = 1`` in IEEE arithmetic and ``S(t_L) = 0`` exactly.
-      The convention therefore fires only where S is already 0.
-
-    Two special cases. (i) ``check_kaplan_meier`` (V5) censors at random times,
-    so there the branch is the standard carry-forward convention and not "S is
-    already 0"; it does not fire at its n = 20000. (ii) ``n = 0`` (an empty set;
-    no caller passes one) gives ``S = 1`` at every horizon, a NaN median and a
-    restricted mean of ``H_max``; ``durations`` must then have an integer dtype
-    (``np.bincount`` rejects floats).
+    Where no run is at risk, the hazard is 0, so S carries forward. For
+    the callers, this convention changes no value (see the comment in the
+    code). ``validation.check_kaplan_meier`` censors at random times, so
+    there the convention is the usual carry-forward. It does not occur at
+    the n = 20000 of that check. An empty set (n = 0, which no caller
+    passes) gives S = 1 at every horizon, a NaN median and a restricted
+    mean of ``H_max``. Then ``durations`` must have an integer dtype,
+    because ``np.bincount`` rejects floats.
 
     Parameters
     ----------
     durations : np.ndarray
         Observed horizons (event or censoring time), integers in ``1..H_max``.
     events : np.ndarray
-        ``True`` if the tolerance was exceeded at ``durations``.
+        True if the tolerance was exceeded at ``durations``.
     horizon_max : int
-        Censoring horizon.
+        Censoring horizon (steps).
 
     Returns
     -------
@@ -127,6 +118,13 @@ def kaplan_meier(
     deaths = np.bincount(durations[events], minlength=horizon_max + 1)[1:]
     exits = np.bincount(durations, minlength=horizon_max + 1)[1:]
     at_risk = len(durations) - np.concatenate([[0], np.cumsum(exits)[:-1]])
+    # Hazard 0 where no run is at risk. This replaces no value. Deaths never
+    # outnumber the runs at risk, so at_risk = 0 already gives deaths = 0.
+    # Also, the callers that use realized_horizon or characteristic_horizon
+    # censor only at H_max. With n >= 1, at_risk = 0 before H_max then means
+    # that every run had an event. At the last event time t_L, the risk set
+    # is exactly the d(t_L) runs that fail. The hazard is d / d = 1 in IEEE
+    # arithmetic, and S(t_L) = 0 exactly. So the case occurs only where S = 0.
     hazard = np.where(at_risk > 0, deaths / np.maximum(at_risk, 1), 0.0)
     return SurvivalCurve(times=times, survival=np.cumprod(1.0 - hazard))
 
@@ -134,17 +132,19 @@ def kaplan_meier(
 def logrank_parts(
     dur_a: np.ndarray, ev_a: np.ndarray, dur_b: np.ndarray, ev_b: np.ndarray
 ) -> tuple[float, float]:
-    """Return the two numbers that the log-rank test is built from.
+    """Return the two sums of the log-rank test.
 
-    At each event time, group A has an observed number of events and an
-    expected number if both groups had the same hazard. The first returned
-    value is the sum over event times of ``d_A - d n_A / n`` (observed minus
-    expected). The second is the variance of that sum, the sum of the
-    tie-corrected hypergeometric variances
-    ``d (n_A/n)(1 - n_A/n)(n - d)/(n - 1)`` (terms with ``n = 1`` skipped). A
-    variance of 0 is the case that ``logrank_test`` maps to ``p = 1.0``; a
-    caller that must tell "no information" from "no evidence" (H3a, DEC-0011)
-    reads it here.
+    At each event time, ``n`` runs are at risk, ``n_A`` of them in group A,
+    and ``d`` runs have an event, ``d_A`` of them in group A. The first sum
+    is ``O - E = sum (d_A - d n_A / n)``, observed minus expected events of
+    A if both groups have the same hazard. The second is its variance ``V``,
+    the sum of the tie-corrected hypergeometric variances
+    ``d (n_A/n)(1 - n_A/n)(n - d)/(n - 1)``, without the terms with n = 1.
+    ``logrank_test`` gives ``p = 1.0`` for ``V = 0``. A caller that must
+    tell "no information" from "no evidence" reads ``V`` here. An example
+    is hypothesis H3a, "regimes separate forecast horizons" (v3 section 2).
+    See DEC-0011 O1 (degenerate log-rank pairs) in
+    docs/agent/records/decisions.md.
 
     Parameters
     ----------
@@ -185,8 +185,8 @@ def logrank_test(
 ) -> float:
     """Return the p-value of the two-sample log-rank test.
 
-    The test asks whether two groups of horizons have the same hazard. A small
-    p-value says they probably do not.
+    The test asks if two groups of horizons have the same hazard. A small
+    p-value is evidence that the hazards are different.
 
     Parameters
     ----------
@@ -203,11 +203,11 @@ def logrank_test(
 
     Notes
     -----
-    ``p = 1.0`` at ``V <= 0`` is a convention, not a measurement (DEF-0001,
-    row T2). ``V`` is a sum of non-negative terms, so ``V < 0`` is impossible
-    and ``V = 0`` is exact. The only caller (``analysis.h3a_logrank``) reads
-    ``logrank_parts`` first, does not call this function for such a pair,
-    records the reason, and counts the pair in ``H3a.n_degenerate_pairs``.
+    ``p = 1.0`` at ``V <= 0`` is a convention, not a measurement. ``V`` is
+    a sum of non-negative terms, so ``V < 0`` cannot occur and ``V = 0`` is
+    exact. The only caller, ``analysis.h3a_logrank``, reads ``logrank_parts``
+    first. For a pair with ``V = 0`` it does not call this function. It
+    records the reason and counts the pair in ``H3a.n_degenerate_pairs``.
     """
     observed_minus_expected, variance = logrank_parts(dur_a, ev_a, dur_b, ev_b)
     if variance <= 0:
@@ -216,11 +216,12 @@ def logrank_test(
 
 
 def holm_adjust(p_values: list[float]) -> list[float]:
-    """Adjust p-values for testing several hypotheses at once (Holm).
+    """Adjust p-values for a family of tests with the Holm method.
 
-    Testing many hypotheses makes a false alarm more likely. The Holm step-down
-    method sorts the p-values, multiplies the smallest by the number of tests,
-    the next by one fewer, and so on, then keeps the running maximum.
+    More tests make a false alarm more probable. The Holm step-down method
+    sorts the p-values. It multiplies the smallest by the number of tests,
+    the next by one fewer, and so on. Then it keeps the running maximum,
+    with a cap at 1.
 
     Parameters
     ----------
@@ -250,16 +251,18 @@ def block_resample_indices(
 ) -> Iterator[np.ndarray]:
     """Yield moving-block bootstrap index arrays, one per resample.
 
-    A bootstrap resample re-draws the data with replacement to see how much a
-    statistic would change from sample to sample. States that follow each other
-    in time are not independent, so this draws whole blocks of ``block``
-    consecutive items. Each block starts at a uniform random position; the
-    blocks are joined and cut to ``n_items``. Every start is at most
-    ``n_items - block`` (or 0), so no index leaves ``0..n_items - 1``.
+    A bootstrap resample draws the data again with replacement. The spread
+    of a statistic over the resamples estimates its sampling variation.
+    Consecutive states are not independent, so the function draws blocks
+    of ``block`` consecutive items. Each block starts at a uniform random
+    position. The blocks are joined and cut to ``n_items``. Each start is
+    at most ``n_items - block``, or 0, so each index is in
+    ``0..n_items - 1``.
 
-    Parts of one criterion that must share resamples take the same integer
-    seed (or a fresh generator per part built from the same labels), or use one
-    vector statistic; a shared ``Generator`` advances between calls.
+    The parts of one criterion can need the same resamples. Then give them
+    the same integer seed, or a new generator for each part from the same
+    labels, or use one vector statistic. A shared ``Generator`` advances
+    between calls, so it gives different resamples.
 
     Parameters
     ----------
@@ -300,8 +303,8 @@ def _draw_indices(
 ) -> Iterator[np.ndarray]:
     """Draw the index arrays of ``block_resample_indices`` from ``rng``.
 
-    This is a separate generator function so that the argument check in
-    ``block_resample_indices`` runs when it is called, not at the first draw.
+    This generator function is separate, so the argument check in
+    ``block_resample_indices`` runs at the call, not at the first draw.
     """
     n_blocks = int(np.ceil(n_items / block))
     starts_max = max(1, n_items - block + 1)
@@ -322,9 +325,10 @@ def bootstrap_values(
     Parameters
     ----------
     statistic : Callable[[np.ndarray], float | np.ndarray]
-        Function of an index array returning a scalar, or a 1-D array of fixed
-        length ``q`` (several quantities that share the same resamples). It
-        signals "cannot compute" by returning NaN; exceptions are not caught.
+        Function of an index array. It returns a scalar, or a 1-D array of
+        fixed length ``q`` for quantities that share the resamples. It
+        returns NaN if it cannot compute. This function does not catch
+        exceptions.
     n_items, n_resamples, block, seed
         As in ``block_resample_indices``.
 
@@ -334,14 +338,14 @@ def bootstrap_values(
         ``statistic(np.arange(n_items))``, evaluated after the resamples.
     values : np.ndarray
         Resampled values, shape ``(n_resamples,)`` for a scalar statistic and
-        ``(n_resamples, q)`` for a vector statistic. Non-finite values are
-        kept.
+        ``(n_resamples, q)`` for a vector statistic. Values that are not
+        finite stay in the array.
 
     Raises
     ------
     ValueError
-        If the output of the statistic is not a scalar or 1-D array, or its
-        shape changes.
+        If the statistic does not return a scalar or a 1-D array, or if
+        its shape changes.
     """
     draws = [
         np.asarray(statistic(idx), dtype=float)
@@ -359,7 +363,13 @@ def bootstrap_values(
 
 
 def _check_values(values: np.ndarray, level: float) -> np.ndarray:
-    """Return ``values`` as a float array after checking the interval inputs."""
+    """Check the inputs of an interval and return ``values`` as floats.
+
+    Raises
+    ------
+    ValueError
+        If ``values`` is not 1-D and non-empty, or ``level`` is not in (0, 1).
+    """
     resampled = np.asarray(values, dtype=float)
     if resampled.ndim != 1 or resampled.size == 0:
         raise ValueError(
@@ -371,10 +381,11 @@ def _check_values(values: np.ndarray, level: float) -> np.ndarray:
 
 
 def _failures_reach(n_failed: int, n_resamples: int, quantile: float) -> bool:
-    """Say whether ``n_failed`` failures reach the ``quantile`` order statistic.
+    """Return True if ``n_failed`` failures reach the ``quantile`` statistic.
 
-    The linear-interpolation quantile at ``quantile`` gives weight to a failed
-    value iff ``n_failed >= floor((B - 1) * quantile) + 1``.
+    With ``B`` resamples, the linear-interpolation quantile at ``quantile``
+    gives weight to a failed value if and only if
+    ``n_failed >= floor((B - 1) * quantile) + 1``.
     """
     return n_failed >= int(np.floor((n_resamples - 1) * quantile)) + 1
 
@@ -382,10 +393,11 @@ def _failures_reach(n_failed: int, n_resamples: int, quantile: float) -> bool:
 def _fill_failed(
     resampled: np.ndarray, failed: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Replace failed values by the finite minimum and by the finite maximum.
+    """Replace the failed values by the finite minimum and the finite maximum.
 
-    Returns the array for the lower bound (failures set to the smallest finite
-    value) and the one for the upper bound (failures set to the largest).
+    The first array is for the lower bound, with each failure set to the
+    smallest finite value. The second is for the upper bound, with each
+    failure set to the largest finite value.
     """
     finite = resampled[~failed]
     return (
@@ -397,40 +409,28 @@ def _fill_failed(
 def percentile_interval(
     values: np.ndarray, level: float
 ) -> tuple[float, float, int]:
-    """Return the percentile interval of bootstrap values (DEC-0008 A3).
+    """Return the percentile interval of bootstrap values.
 
-    The interval runs from the ``a`` quantile to the ``1 - a`` quantile of the
-    resampled values, with ``a = (1 - level) / 2``.
+    The interval runs from the ``a`` quantile to the ``1 - a`` quantile of
+    the resampled values, with ``a = (1 - level) / 2``. A resample *fails*
+    if its value is not finite. The *failure rule* puts each failure at the
+    unfavorable tail: ``-inf`` for the lower bound, ``+inf`` for the upper
+    bound. A wider interval is unfavorable for both pass and fail. See
+    DEC-0008 A3 (verdict guards) in docs/agent/records/decisions.md.
 
-    A resample is failed if its value is not finite. Failed values count as
-    ``-inf`` for the lower bound and ``+inf`` for the upper bound (widening is
-    the unfavorable tail for both pass and fail). With ``B`` resamples, a bound
-    is infinite iff the linear-interpolation quantile gives weight to a failed
-    order statistic, i.e. iff the number of failures
-    ``F >= floor((B - 1) a) + 1``; then both bounds are infinite. Otherwise
-    each failed value is replaced by the smallest (lower bound) or largest
-    (upper bound) finite value, which leaves the quantile unchanged and avoids
-    infinite arithmetic. With ``F = 0`` the result is ``np.quantile``.
-
-    Float convention: the threshold is evaluated in float64 with
-    ``a = (1 - level)/2`` as computed. When ``(B - 1) a`` is an exact integer
-    but the float ``a`` rounds below it, the float floor is one lower than
-    exact arithmetic, so the threshold is one failure lower: for ``B = 21`` at
-    level 0.8, ``(B - 1) a = 1.9999999999999996`` gives ``F* = 2``, and
-    ``F = 2`` returns ``(-inf, inf)`` where exact arithmetic gives a finite
-    lower bound (the third order statistic). This is conservative (more
-    inconclusive, never fewer), and it matches ``np.quantile`` only for the
-    lower bound, whose float index puts weight 4e-16 on a failure; making both
-    bounds infinite together is a convention. It occurs only for some B at
-    levels 0.8 and 0.9 (748 pairs with B <= 5000, none at 0.95 or
-    ``1 - 0.05/3`` or at B in {50, 500, 2000}), so no study verdict changes.
-    The tests pin the ``B = 21`` case.
+    With ``B`` resamples and ``F`` failures, a bound is infinite if and only
+    if the linear-interpolation quantile gives weight to a failed order
+    statistic, that is if ``F >= floor((B - 1) a) + 1``. Then both bounds
+    are infinite. Otherwise the function replaces each failed value by the
+    smallest (lower bound) or largest (upper bound) finite value. This keeps
+    the quantile and avoids arithmetic with infinities. With ``F = 0`` the
+    result is that of ``np.quantile``.
 
     Parameters
     ----------
     values : np.ndarray
-        1-D resampled values (for a vector statistic call this once per
-        column).
+        1-D resampled values. For a vector statistic, call this function
+        once for each column.
     level : float
         Confidence level in (0, 1).
 
@@ -442,7 +442,24 @@ def percentile_interval(
     Raises
     ------
     ValueError
-        If ``values`` is not 1-D and non-empty or ``level`` is outside (0, 1).
+        If ``values`` is not 1-D and non-empty, or ``level`` is not in (0, 1).
+
+    Notes
+    -----
+    The threshold uses float64, with ``a = (1 - level)/2`` as computed. If
+    ``(B - 1) a`` is an exact integer but the float ``a`` rounds below it,
+    the float floor is one lower than in exact arithmetic. Then the
+    threshold is one failure lower. For ``B = 21`` at level 0.8,
+    ``(B - 1) a = 1.9999999999999996`` gives ``F* = 2``. With ``F = 2`` the
+    function returns ``(-inf, inf)``, but exact arithmetic gives a finite
+    lower bound (the third order statistic). This is conservative: it gives
+    more inconclusive verdicts, never fewer. It agrees with ``np.quantile``
+    only for the lower bound, whose float index puts weight 4e-16 on a
+    failure. The infinite upper bound at the same time is a convention.
+    The case occurs only for some B at levels 0.8 and 0.9: 748 pairs with
+    B <= 5000. It does not occur at level 0.95 or ``1 - 0.05/3``, or at B
+    in {50, 500, 2000}, so no study verdict changes. The tests pin the case
+    ``B = 21``.
     """
     resampled = _check_values(values, level)
     alpha = (1.0 - level) / 2.0
@@ -460,20 +477,20 @@ def percentile_interval(
 
 @dataclass(frozen=True)
 class BootstrapInterval:
-    """A point estimate with its percentile interval and failure count.
+    """Hold a point estimate with its percentile interval and failure count.
 
     Attributes
     ----------
     estimate : float
         Statistic on all items.
     lower, upper : float
-        Interval bounds; either may be infinite (see ``percentile_interval``).
+        Interval bounds. Each can be infinite (see ``percentile_interval``).
     n_failed : int
-        Resamples whose value was not finite.
+        Number of resamples with a value that is not finite.
     n_resamples : int
         Number of resamples.
     level : float
-        Confidence level.
+        Confidence level (dimensionless).
     """
 
     estimate: float
@@ -492,17 +509,17 @@ def block_bootstrap_counted(
     seed: int | np.random.Generator,
     level: float = 0.95,
 ) -> BootstrapInterval:
-    """Return a block-bootstrap interval that counts failed resamples.
+    """Return a block-bootstrap interval that applies the failure rule.
 
-    This is the interval rule of DEC-0008 A3. It uses the same resamples as
-    ``block_bootstrap``; with no failed resample the estimate and both bounds
-    equal its output bitwise (integer seed).
+    The resamples are those of ``block_bootstrap``. With an integer seed and
+    no failed resample, the estimate and both bounds are equal to the
+    output of ``block_bootstrap`` bit for bit.
 
     Parameters
     ----------
     statistic : Callable[[np.ndarray], float]
-        Function of an index array returning a scalar (NaN if it cannot
-        compute).
+        Function of an index array that returns a scalar, or NaN if it
+        cannot compute.
     n_items, n_resamples, block, seed
         As in ``block_resample_indices``.
     level : float, optional
@@ -543,43 +560,41 @@ def endpoint_mc_error(
 ) -> tuple[float | None, float | None]:
     """Return the Monte Carlo error of the two ends of a percentile interval.
 
-    **Needs owner review before freeze** (statistics code; WU-0008.2a).
+    With ``B`` resamples, not infinitely many, each endpoint has some noise
+    for fixed data. This is not sampling error, and it decreases as ``B``
+    increases. The rank of the ``q`` quantile among ``B`` resamples is
+    Binomial(B, q). So the empirical CDF there has the standard deviation
+    ``d = sqrt(q (1 - q) / B)``. Let ``Q`` be the empirical quantile
+    (``np.quantile``, linear). Then ``(Q(q + d) - Q(q - d)) / 2`` is the
+    half-length of the one-standard-error order-statistic interval. It
+    estimates ``d / f(F^-1(q))``, the asymptotic standard deviation of the
+    endpoint (Bahadur), with ``F`` the bootstrap CDF and ``f`` its density.
+    Here ``q`` is ``a = (1 - level) / 2`` or ``1 - a``, with the same ``d``.
+    The quantiles use the array of ``percentile_interval``: a failed value
+    becomes the finite minimum (lower end) or maximum (upper end). The
+    failure count is the ``n_failed`` of the interval. No value is dropped.
 
-    Using ``B`` resamples instead of infinitely many makes each interval
-    endpoint a little noisy, even for fixed data. This is not sampling error;
-    it shrinks as ``B`` grows. The rank of the ``q``-quantile of the bootstrap
-    distribution among ``B`` resamples is Binomial(B, q), so the empirical CDF
-    has standard deviation ``d = sqrt(q (1 - q) / B)`` there. Then
-    ``(Q(q + d) - Q(q - d)) / 2``, with ``Q`` the empirical quantile
-    (``np.quantile``, linear), is the half-length of the one-standard-error
-    order-statistic interval. It estimates ``d / f(F^-1(q))``, the asymptotic
-    standard deviation of the endpoint (Bahadur). ``q`` is
-    ``a = (1 - level) / 2`` and ``1 - a``; ``d`` is the same at both. The
-    quantiles are taken on the same array as ``percentile_interval`` uses: a
-    failed resample is replaced by the finite minimum for the lower endpoint
-    and by the finite maximum for the upper (the failure count is the
-    ``n_failed`` of the interval; nothing is dropped).
+    Both values are None, never a number, if one of these conditions is true:
 
-    Both values are ``None`` (never a number) when any of these holds:
+    1. The bound is infinite by the failure rule (``percentile_interval``
+       returns an infinite pair).
+    2. The failed resamples reach the binomial window: their count is at
+       least ``floor((B - 1) (a - d)) + 1``. Then ``Q(q - d)`` (lower) or
+       ``Q(q + d)`` (upper) gives weight to a failed value, and the bound can
+       become infinite with a different seed. At ``B = 2000`` the counts are
+       43 at level 0.95 and 13 at ``1 - 0.05/3``. The bound thresholds are
+       50 and 17.
+    3. The window is not inside (0, 1): ``q - d <= 0`` or ``q + d >= 1``.
+       An example is ``B = 50`` at level ``1 - 0.05/3``.
 
-    1. the bound is infinite by the A3 rule (``percentile_interval`` returns an
-       infinite pair);
-    2. failed resamples reach the binomial window: their count is at least
-       ``floor((B - 1) (a - d)) + 1``, so ``Q(q - d)`` (lower) or ``Q(q + d)``
-       (upper) would weigh a failed value and the bound could become infinite
-       under another seed (at ``B = 2000`` the counts are 43 at level 0.95 and
-       13 at ``1 - 0.05/3``, against bound thresholds 50 and 17);
-    3. the window leaves ``(0, 1)``: ``q - d <= 0`` or ``q + d >= 1``
-       (``B = 50`` at ``1 - 0.05/3``).
-
-    A value of exactly 0 means a tie: the endpoint sits on an atom of the
+    A value of exactly 0 is a tie: the endpoint is on an atom of the
     bootstrap distribution.
 
     Parameters
     ----------
     values : np.ndarray
-        All ``B`` resampled values of a scalar statistic, failed ones included,
-        1-D.
+        All ``B`` resampled values of a scalar statistic, 1-D, with the
+        failed values.
     level : float
         Confidence level in (0, 1).
 
@@ -600,15 +615,16 @@ def endpoint_mc_error(
     spread = float(np.sqrt(alpha * (1.0 - alpha) / n_resamples))
     failed = ~np.isfinite(resampled)
     n_failed = int(failed.sum())
-    if _failures_reach(n_failed, n_resamples, alpha):  # rule 1
+    if _failures_reach(n_failed, n_resamples, alpha):  # condition 1
         return None, None
-    if alpha - spread <= 0.0 or (1.0 - alpha) + spread >= 1.0:  # rule 3
+    if alpha - spread <= 0.0 or (1.0 - alpha) + spread >= 1.0:  # condition 3
         return None, None
-    if _failures_reach(n_failed, n_resamples, alpha - spread):  # rule 2
+    if _failures_reach(n_failed, n_resamples, alpha - spread):  # condition 2
         return None, None
     lower_values, upper_values = _fill_failed(resampled, failed)
 
     def half_range(array: np.ndarray, q: float) -> float:
+        """Return ``(Q(q + d) - Q(q - d)) / 2`` of ``array``."""
         upper = np.quantile(array, q + spread)
         return float((upper - np.quantile(array, q - spread)) / 2.0)
 
@@ -624,18 +640,20 @@ def interval_verdict(
     band: tuple[float, float],
     closed: tuple[bool, bool] = (True, True),
 ) -> Verdict:
-    """Compare an interval with a target band (DEC-0008 A1; v3 section 2).
+    """Compare an interval with a target band, for the bands of v3 section 2.
 
-    Pass iff the interval lies inside the band; fail iff it misses the band
-    entirely; otherwise inconclusive. ``band = (a, b)``; ``a = -inf`` or
-    ``b = +inf`` gives a one-sided band, whose infinite edge is always
-    satisfied. ``closed`` says whether each finite edge belongs to the band.
-    Unrounded float64 values are compared.
+    The verdict is "pass" if the interval is inside the band, and "fail" if
+    it is fully outside the band. Otherwise it is "inconclusive". A band
+    ``(a, b)`` with ``a = -inf`` or ``b = +inf`` is one-sided, and its
+    infinite edge is always satisfied. ``closed`` tells if each finite edge
+    is in the band. The comparison uses the unrounded float64 values. See
+    DEC-0008 A1 (boundary rule) in docs/agent/records/decisions.md.
 
     Parameters
     ----------
     lower, upper : float
-        Interval bounds, ``lower <= upper``. A NaN bound gives "inconclusive".
+        Interval bounds, ``lower <= upper``. A NaN bound gives
+        "inconclusive".
     band : tuple[float, float]
         Band edges ``a < b``.
     closed : tuple[bool, bool], optional
@@ -649,7 +667,7 @@ def interval_verdict(
     Raises
     ------
     ValueError
-        If the band is not ``a < b`` or ``lower > upper``.
+        If the band does not have ``a < b``, or if ``lower > upper``.
     """
     edge_a, edge_b = band
     if not edge_a < edge_b:
@@ -679,14 +697,20 @@ def interval_verdict(
 
 
 def _check_labels(labels: Iterable[object]) -> None:
-    """Raise ``ValueError`` if a label is not one of the three verdicts."""
+    """Make sure that each label is one of the three verdict words.
+
+    Raises
+    ------
+    ValueError
+        If a label is not "pass", "fail" or "inconclusive".
+    """
     unknown = [label for label in labels if label not in _VERDICTS]
     if unknown:
         raise ValueError(f"unknown verdict(s) {unknown}")
 
 
 def combine_verdicts(parts: Iterable[Verdict]) -> Verdict:
-    """Combine the verdicts of the parts of one criterion (v3 section 7).
+    """Combine the verdicts of the parts of one criterion (v3, section 7).
 
     Parameters
     ----------
@@ -696,13 +720,13 @@ def combine_verdicts(parts: Iterable[Verdict]) -> Verdict:
     Returns
     -------
     Verdict
-        "fail" if any part fails; else "pass" if all parts pass; else
-        "inconclusive".
+        "fail" if a part fails. Otherwise "pass" if all parts pass.
+        Otherwise "inconclusive".
 
     Raises
     ------
     ValueError
-        If ``parts`` is empty or holds a string that is not a verdict.
+        If ``parts`` is empty or has a string that is not a verdict.
     """
     listed = list(parts)
     if not listed:
@@ -716,24 +740,26 @@ def combine_verdicts(parts: Iterable[Verdict]) -> Verdict:
 def overall_verdict(
     by_system: dict[str, Verdict], required: tuple[str, ...] = V3_SYSTEMS
 ) -> tuple[str, list[str]]:
-    """Combine the systems' verdicts into one (v3 section 7; DEC-0016 O1).
+    """Combine the verdicts of the systems into one (v3, section 7).
 
-    The result is "supported" if every system in ``required`` is present and
-    passes; "not supported" if any system present fails (whatever is missing);
-    "inconclusive" otherwise. A missing system has no pass, so a run of fewer
-    than the three v3 systems (smoke, development) can never read "supported".
-    ``required`` is the constant ``V3_SYSTEMS``, never the run's configured
-    systems. The rule is total on the three verdicts and absence; only the
-    all-absent input and bad labels raise. The intersection-union argument of
-    v3 section 7 controls the error of "supported" only; "not supported" is a
-    union over systems (DEC-0016, error-rate note).
+    The result is "supported" if each system in ``required`` is present and
+    passes. It is "not supported" if a present system fails, whatever is
+    missing. Otherwise it is "inconclusive". A missing system has no pass.
+    So a smoke or development run with fewer than the three v3 systems can
+    never read "supported". ``required`` is the constant ``V3_SYSTEMS``,
+    never the systems of the run configuration. The rule gives a result for
+    each mix of the three verdicts and missing systems. Only an empty input
+    and bad labels raise an error (see Raises). The intersection-union argument
+    of v3 section 7 controls the error rate of "supported" only. "Not
+    supported" is a union over the systems. See DEC-0016 (overall verdict
+    and its error rate) in docs/agent/records/decisions.md.
 
     Parameters
     ----------
     by_system : dict[str, Verdict]
         Verdict of each system that was run.
     required : tuple[str, ...], optional
-        Systems that must all pass; defaults to the three v3 systems.
+        Systems that must all pass. The default is the three v3 systems.
 
     Returns
     -------
@@ -744,9 +770,9 @@ def overall_verdict(
     Raises
     ------
     ValueError
-        If ``by_system`` is empty, has a system outside ``required`` (a non-v3
-        label must not decide "not supported"), or has a value that is not
-        "pass", "fail" or "inconclusive".
+        If ``by_system`` is empty, or has a system that is not in
+        ``required`` (a system outside v3 must not decide "not supported"),
+        or has a value that is not "pass", "fail" or "inconclusive".
     """
     if not by_system:
         raise ValueError(
@@ -776,16 +802,16 @@ def criterion_verdict(
     *,
     n_states: int,
 ) -> tuple[Verdict, str | None]:
-    """Give the verdict of one criterion, with the A3 guards in order.
+    """Return the verdict of one criterion and its reason.
 
-    The guards (DEC-0008 A3) are applied in this order.
+    The verdict guards apply in this order (see ``MIN_STATES``):
 
-    1. ``n_states < MIN_STATES``: inconclusive, reason "n_states < 50".
-    2. A non-finite estimate (or a NaN bound): inconclusive, reason
-       "not computable".
-    3. Otherwise ``interval_verdict``. The reason is None for pass and fail;
-       for inconclusive it is "failed resamples >= threshold" if a bound is
-       infinite, else "interval meets band edge".
+    1. If ``n_states < MIN_STATES``: inconclusive, reason "n_states < 50".
+    2. If the estimate is not finite, or a bound is NaN: inconclusive,
+       reason "not computable".
+    3. Otherwise ``interval_verdict``. The reason is None for pass and
+       fail. For inconclusive, it is "failed resamples >= threshold" if a
+       bound is infinite, and "interval meets band edge" if not.
 
     Parameters
     ----------
@@ -796,7 +822,8 @@ def criterion_verdict(
     band, closed
         As in ``interval_verdict``.
     n_states : int
-        Full-sample number of states, after exclusion of non-finite states.
+        Number of states in the full sample, after the removal of the states
+        with a value that is not finite.
 
     Returns
     -------
@@ -823,17 +850,18 @@ def block_bootstrap_dropped(
     seed: int | np.random.Generator,
     level: float = 0.95,
 ) -> tuple[float, float, float, int]:
-    """Bootstrap a statistic of item indices, dropping and counting NaNs.
+    """Bootstrap a statistic of item indices, and drop and count NaN values.
 
-    Items are states in temporal order; blocks of consecutive states are
-    resampled with replacement to respect residual serial dependence. NaN
-    resamples are dropped here (``np.nanquantile``), as ``block_bootstrap``
-    always did, and **counted** (DEF-0001, row T3). Use
-    ``block_bootstrap_counted`` for the DEC-0008 A3 rule, which places failed
-    resamples at the unfavorable tail instead. A resample of +-inf is not
-    dropped by ``np.nanquantile``: it stays in the quantiles and is not counted
-    here. If every resample is NaN (``n_dropped == n_resamples``) both bounds
-    are NaN and NumPy warns ``All-NaN slice``.
+    The items are states in time order. The function resamples blocks of
+    consecutive states with replacement, which keeps the remaining serial
+    dependence. It drops the NaN resamples (``np.nanquantile``), as
+    ``block_bootstrap`` does, and counts them. For the failure rule, which
+    puts failed resamples at the unfavorable tail, use
+    ``block_bootstrap_counted``. ``np.nanquantile`` does not drop a resample
+    of +inf or -inf. That resample stays in the quantiles, and this function
+    does not count it. If every resample is NaN
+    (``n_dropped == n_resamples``), both bounds are NaN and NumPy gives the
+    warning ``All-NaN slice``.
 
     Parameters
     ----------
@@ -878,13 +906,13 @@ def block_bootstrap(
     seed: int | np.random.Generator,
     level: float = 0.95,
 ) -> tuple[float, float, float]:
-    """Bootstrap a statistic of item indices, dropping NaNs silently.
+    """Bootstrap a statistic of item indices, and drop NaN values silently.
 
-    This is the first three items of ``block_bootstrap_dropped``. Non-finite
-    resamples are dropped without a count (``np.nanquantile``); use
-    ``block_bootstrap_dropped`` to count them and
-    ``block_bootstrap_counted`` for the DEC-0008 A3 rule. The tests keep it as
-    an independent reference for the counted version.
+    The result is the first three items of ``block_bootstrap_dropped``. The
+    function drops the NaN resamples without a count (``np.nanquantile``).
+    To count them, use ``block_bootstrap_dropped``. For the failure rule,
+    use ``block_bootstrap_counted``. The tests keep this function as an
+    independent reference for the counted version.
 
     Parameters
     ----------
@@ -912,7 +940,7 @@ def block_bootstrap(
 
 
 def ols_slope(x_values: np.ndarray, y_values: np.ndarray) -> float:
-    """Return the least-squares slope of ``y`` on ``x`` (with intercept)."""
+    """Return the least-squares slope of ``y`` on ``x``, with an intercept."""
     x_c = x_values - x_values.mean()
     return float(np.sum(x_c * (y_values - y_values.mean())) / np.sum(x_c**2))
 
@@ -922,8 +950,8 @@ def partial_correlation(
 ) -> float:
     """Correlate ``target`` and ``variable`` after removing ``controls``.
 
-    Both series are first regressed on the control variables (plus a constant);
-    the correlation of what is left over is the partial correlation.
+    The function regresses each series on the controls and a constant. The
+    partial correlation is the correlation of the two residuals.
 
     Parameters
     ----------

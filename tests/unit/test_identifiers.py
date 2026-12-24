@@ -1,9 +1,11 @@
-"""Tests for ``lpcstudy.identifiers``: the identifier table and the v1 key map
-(WU-0002.2).
+"""Test ``lpcstudy.identifiers``: the identifier table and the v1 key map.
 
-``identifiers`` holds the one table of hypothesis ids, roles and pass rules that
-the rest of the code reads. These tests make sure the table says what the study
-documents say. Every check is an exact comparison of strings, tuples or sets;
+A *hypothesis id* (such as H2a or Q-N) names one hypothesis of the study
+design, docs/study/proposal_and_methods_v3.md (v3). Earlier versions of the
+design (v1, v2) used other ids for some hypotheses. ``identifiers`` holds the
+one table of hypothesis ids, roles and pass rules that the rest of the code
+reads. These tests make sure that the table says what the study documents
+say. Every check is an exact comparison of strings, tuples or sets;
 there is no tolerance. The references are the study documents, parsed here by
 code that shares nothing with the module: ``docs/study/decision_log_lpc.md``
 (the "v3 ID | v2 ID | Role" map and the correction table) and
@@ -32,16 +34,17 @@ DECISION_LOG = ROOT / "docs" / "study" / "decision_log_lpc.md"
 PROPOSAL = ROOT / "docs" / "study" / "proposal_and_methods_v3.md"
 PACKAGE = ROOT / "lpcstudy"
 
-# The v1/v2 ids that left the code, matched as whole tokens (WU-0011.5, DEC-0026
-# item 7): an id inside a longer alphanumeric token (a timestamp such as
-# 20261011T165447Z) is not an id. The two lowercase prefixes keep their
+# The v1 and v2 ids that left the code, matched as whole tokens. An id inside
+# a longer alphanumeric token (a timestamp such as 20261011T165447Z) is not an
+# id. See DEC-0026 item 7 (owner ratification of the stale-id rule) in
+# docs/agent/records/decisions.md. The two lowercase prefixes keep their
 # substring matching. Underscore is a separator, so ``H3d_median`` and
 # ``kaplan_meier_T1`` are flagged.
 STALE_ID = re.compile(
     r"(?<![A-Za-z0-9])(?:H1e|H1f|H2f|H3d|T1)(?![A-Za-z0-9])|h1e_|h1f_"
 )
-# The unanchored regex the test used before WU-0011.5, kept to show that nothing
-# real is lost.
+# The earlier regex without token anchors. The tests keep it to show that the
+# whole-token rule loses no real match.
 OLD_STALE_ID = re.compile(r"H1e|H1f|H2f|H3d|T1|h1e_|h1f_")
 
 
@@ -55,8 +58,7 @@ def unescape(text: str) -> str:
 
 
 def table_rows(path: Path, header: str) -> list[list[str]]:
-    """Return the cells of the Markdown table whose header line starts with
-    ``header``.
+    """Return the cells of the Markdown table that starts with ``header``.
 
     The separator line is skipped.
     """
@@ -71,15 +73,14 @@ def table_rows(path: Path, header: str) -> list[list[str]]:
 
 
 def test_rows_equal_the_decision_log_map() -> None:
-    """The 14 rows ``(v3_id, v2_id, role)`` equal the decision log's map, in
-    order.
+    """The 14 rows ``(v3_id, v2_id, role)`` equal the decision-log map in order.
 
     The map is the "v3 ID | v2 ID | Role" block.
 
     Reference: the table in the decision log, parsed from the file. The log's
     role text for the gain bound is "gain bound, no pass/fail"; the table's role
-    word for it is ``reported`` (the ROADMAP row of WU-0002.2), the one mapping
-    written out below.
+    word for it is ``reported`` (the role list of the identifier table in
+    ROADMAP.md). The test writes this one mapping out below.
     """
     parsed = [
         (v3, v2, "reported" if role.startswith("gain bound") else role)
@@ -94,8 +95,7 @@ def test_rows_equal_the_decision_log_map() -> None:
 
 
 def test_v1_key_map_equals_the_correction_table() -> None:
-    """``V1_KEY_MAP`` equals a hand transcription of the decision log's
-    correction table.
+    """``V1_KEY_MAP`` equals a hand copy of the correction table of the log.
 
     Reference: the "v1 / code | v3" table of the log's 10 October correction
     (lines 78 to 94), transcribed here by hand:
@@ -141,8 +141,9 @@ def test_v1_key_map_equals_the_correction_table() -> None:
 
 
 def test_criterion_text_is_the_v3_section_2_row() -> None:
-    """Each ``criterion`` is ``"<statistic>; pass if <rule>"`` of its v3 section
-    2 row.
+    """Each ``criterion`` is ``"<statistic>; pass if <rule>"`` of its v3 row.
+
+    The rows are in v3, section 2.
 
     Reference: the hypothesis tables of section 2 of the proposal and methods
     v3, parsed from the file (columns ID, Hypothesis, Statistic, Pass if; the
@@ -178,8 +179,9 @@ def test_primaries_and_roles() -> None:
     """The primaries are H2a, H2b and H3c; the roles are the four allowed words.
 
     Reference: v3 section 7 (the three primary endpoints are H2a, H2b and H3c,
-    at level 1 - 0.05/3) and the ROADMAP row of WU-0002.2 (roles primary,
-    secondary, estimate, reported), written out here.
+    at level 1 - 0.05/3) and the role list of the identifier table in
+    ROADMAP.md (roles primary, secondary, estimate, reported), written out
+    here.
     """
     assert {h.v3_id for h in HYPOTHESIS_TABLE if h.role == "primary"} == {
         "H2a",
@@ -198,19 +200,20 @@ def test_primaries_and_roles() -> None:
 
 
 def test_pending_names_the_roadmap_rows() -> None:
-    """``pending`` marks the rows whose statistic is known to be incomplete: the
-    gain bound only.
+    """``pending`` marks only the gain bound as an incomplete statistic.
 
-    Reference: ROADMAP rows WU-0002.4 to .9, read by hand, and DEC-0016 O2.
-    WU-0002.4 to .8 are implemented, and WU-0002.9 decides H2d by its interval
-    (DEC-0011 O4 lifted), so H2d is no longer pending (a plan edit of this test,
-    which expected ``{"H2d": ("WU-0002.9",), "(reported)": ("WU-0002.9",)}``).
+    Reference: the ROADMAP.md rows of the hypothesis statistics, read by hand,
+    and DEC-0016 O2 (the gain-bound row) in docs/agent/records/decisions.md.
+    The code implements those statistics, and it decides H2d by its interval.
+    See DEC-0011 O4 (H2d by its interval) in the same file. Thus H2d is not
+    pending.
 
-    The gain bound is reported with no bar, but concordance D-21(b) and (c) (the
-    covariance screen at every horizon and the P1 subset) have no ROADMAP row.
-    It stays pending on that gap, named in words (amendments note section 11;
-    the owner opens the row), so the report still marks it "computed with the v1
-    statistic". Exactly one row, one marker.
+    The gain bound is reported with no bar. Two items of the concordance,
+    D-21(b) and (c) (the covariance screen at every horizon and the P1
+    subset), have no ROADMAP row. The gain bound stays pending on that gap,
+    named in words (amendments note, section 11). The owner opens the row.
+    Thus the report still marks it "computed with the v1 statistic". The
+    test expects exactly one row with one marker.
     """
     pending = {h.v3_id: h.pending for h in HYPOTHESIS_TABLE if h.pending}
     assert list(pending) == ["(reported)"] and len(pending["(reported)"]) == 1
@@ -219,19 +222,18 @@ def test_pending_names_the_roadmap_rows() -> None:
 
 
 def test_no_stale_identifier_in_the_package() -> None:
-    """No module but ``identifiers`` holds a v1 or v2 id as a name or a string
-    constant.
+    """Only ``identifiers`` holds a v1 or v2 id as a name or a string constant.
 
     Why: an old identifier left in the code would silently label a result with a
     retired hypothesis name.
 
-    Reference: the ROADMAP grep of WU-0002.2 (``H1e|H1f|H2f|H3d|T1``,
-    ``h1e_|h1f_``), done on the syntax tree (names, attributes, function and
-    argument names, string constants including docstrings). Every string
-    constant that is exactly an identifier (``H1a`` ... ``Q-N``, ``T1``) must be
-    a ``key`` of the table. Stale ids match as whole tokens (``STALE_ID``; the
-    cases below pin what it flags), so a timestamp such as ``20261011T165447Z``
-    is not a stale ``T1``.
+    Reference: the ROADMAP.md search pattern of the identifier table
+    (``H1e|H1f|H2f|H3d|T1``, ``h1e_|h1f_``), applied to the syntax tree (names,
+    attributes, function and argument names, string constants including
+    docstrings). Every string constant that is exactly an identifier (``H1a``
+    ... ``Q-N``, ``T1``) must be a ``key`` of the table. Stale ids match as
+    whole tokens (``STALE_ID``; the cases below pin what it flags), so a
+    timestamp such as ``20261011T165447Z`` is not a stale ``T1``.
     """
     keys = {h.key for h in HYPOTHESIS_TABLE}
     stale = STALE_ID
@@ -261,8 +263,7 @@ def test_no_stale_identifier_in_the_package() -> None:
 
 
 def test_check_keys_accepts_table_keys_and_refuses_stale_ids() -> None:
-    """``check_keys`` passes the table keys and ordinary keys, and raises on
-    v1/v2 ids.
+    """``check_keys`` accepts table and ordinary keys, and refuses v1 or v2 ids.
 
     It accepts the 14 table keys, ``V7`` and ordinary keys.
 
@@ -282,14 +283,16 @@ def test_check_keys_accepts_table_keys_and_refuses_stale_ids() -> None:
 
 
 def test_declarations_cover_the_table_keys_with_nonempty_fields() -> None:
-    """``QOI_DECLARATIONS`` has exactly the table keys, each with five non-empty
-    fields (Q1).
+    """``QOI_DECLARATIONS`` has the table keys, each with five non-empty fields.
+
+    A quantity of interest (QOI) declaration states what each result means.
 
     The fields are the ones listed in ``QOI_FIELDS``.
 
-    Reference: ``HYPOTHESIS_TABLE`` (the keys) and NVVUQ.3 (definition, units
-    and conventions, error that would change a decision, decision informed; the
-    criterion is the table's own text) with the status of NVVUQ.22. Tolerance:
+    Reference: ``HYPOTHESIS_TABLE`` (the keys) and the five QOI fields of the
+    VVUQ profile, docs/agent/governance/LVL1-profile-NVVUQ.md: definition,
+    units and conventions, error that would change a decision, decision
+    informed, and status. The criterion is the text of the table. Tolerance:
     none (exact set and string checks).
     """
     assert set(QOI_DECLARATIONS) == {row.key for row in HYPOTHESIS_TABLE}
@@ -341,8 +344,9 @@ STALE_CASES = [
 
 
 def token_reference(text: str) -> bool:
-    """Say whether a text holds a stale id, by a rule that shares no code with
-    ``STALE_ID``.
+    """Return True if a text holds a stale id, by an independent rule.
+
+    The rule shares no code with ``STALE_ID``.
 
     The rule splits the text into alphanumeric tokens and looks for a stale id
     among them, or for one of the two lowercase prefixes.
@@ -356,15 +360,14 @@ def token_reference(text: str) -> bool:
 
 
 def test_stale_id_regex_matches_whole_tokens_only() -> None:
-    """S1: ``STALE_ID`` flags a standalone stale id, not the same letters inside
-    a longer token.
+    """``STALE_ID`` flags a standalone stale id, not one in a longer token.
 
     Reference: the hand-written ``STALE_CASES`` (a timestamp
     ``20261011T165447Z`` is not ``T1``; a standalone ``T1`` is, including
     ``kaplan_meier T1``), and ``token_reference``, a token split on
     non-alphanumerics that shares no code with the regex. Tolerance: none (exact
-    booleans). This corrects a false positive (DEC-0026 item 7); it does not
-    loosen what the test is for.
+    booleans). The whole-token rule removes a false positive. It does not
+    loosen the purpose of the test.
     """
     for text, flagged in STALE_CASES:
         assert bool(STALE_ID.search(text)) is flagged, text
@@ -372,13 +375,12 @@ def test_stale_id_regex_matches_whole_tokens_only() -> None:
 
 
 def test_stale_id_regex_loses_nothing_real() -> None:
-    """S2: every stale id the old regex flagged in a real context is still
-    flagged.
+    """Each real stale id that the earlier regex flagged is still flagged.
 
     Reference: the v1/v2 ids of the decision-log correction (H1e, H1f, H2f, H3d,
     T1) and the two lowercase prefixes, each in the contexts the package can
     hold (a bare string, a docstring phrase, a dict key, a function-name stem, a
-    trailing punctuation mark). The two regexes may differ only on a string
+    trailing punctuation mark). The two regexes can differ only on a string
     whose old match lay inside a longer alphanumeric token: on the case table
     the difference is exactly the strings below. Tolerance: none (exact sets).
     """
@@ -418,8 +420,7 @@ def test_stale_id_regex_loses_nothing_real() -> None:
 
 
 def test_stale_id_regex_mutants_are_caught() -> None:
-    """S3: a weakened or over-tightened ``STALE_ID`` gives a wrong verdict on
-    the case table.
+    """A weaker or stricter ``STALE_ID`` gives a wrong verdict on a case.
 
     Reference: ``STALE_CASES``. Each mutant is built from ``STALE_ID.pattern``
     by one edit: drop the lookbehind, drop the lookahead, drop the ``T1`` or the

@@ -1,27 +1,39 @@
 #!/usr/bin/env python3
-"""Blast-radius test selection (DEVELOPMENT_WORKFLOW.md 4.2, WU-0011).
+"""Select the tests that a change can affect (DEVELOPMENT_WORKFLOW.md 4.2).
 
-The study's test discipline says: after a change, run only the tests that the
-change can affect (the "blast radius"), never the whole suite. This tool finds
-that set. It reads the change set (``git diff --name-only <base>...HEAD`` plus
-the working tree) and the import graph of ``lpcstudy/`` (which module imports
-which), applies the mapping table of section 4.2, prints the selected tests
-with the exact command, and with ``--run`` executes them once per CPU tier.
+After a change, the project runs only the tests that the change can affect,
+never the whole suite. This set is the *blast radius*. The tool reads two
+inputs:
 
-Safety rules built in: it never selects ``slow`` or ``gpu`` tests unless
-``--include-slow`` or ``--include-gpu`` is given (each excluded file is
-printed), it never runs the ``gpu`` tier, and it never builds a command that
-could run the whole suite. The hook ``.claude/hooks/test_gate.py`` cannot see
-this tool's subprocess, so the tool is its own guard (``pytest_commands``
-raises ``ValueError``). The ``/test-impact`` skill calls it; nothing in
+* the *change set*: ``git diff --name-only <base>...HEAD`` plus the working
+  tree;
+* the *import graph* of ``lpcstudy/``: for each module, the modules of the
+  package that it imports.
+
+It applies the mapping table of DEVELOPMENT_WORKFLOW.md, section 4.2. It
+prints the selected tests and the exact command. With ``--run``, it runs
+them one time for each CPU tier.
+
+Safety rules:
+
+* It selects ``slow`` or ``gpu`` tests only with ``--include-slow`` or
+  ``--include-gpu``. It prints each excluded file.
+* It never runs the ``gpu`` tier.
+* It never builds a command that can run the whole suite.
+
+The hook ``.claude/hooks/test_gate.py`` cannot see the subprocess of this
+tool, so the tool is its own guard (``pytest_commands`` raises
+``ValueError``). The ``/test-impact`` skill calls the tool. No module in
 ``lpcstudy/`` imports it. The tests are in
-``tests/unit/test_tools_test_impact.py``.
+``tests/unit/test_tools_test_impact.py``. The tool uses the standard library
+only.
 
-Standard library only.
+Exit codes:
 
-Exit codes: 0 when the selection was printed (or the run passed); pytest's own
-code with ``--run`` on a failure; 2 for a usage or environment error (not a git
-repository, missing base, a module that does not parse).
+* 0: the tool printed the selection, or the run passed.
+* The exit code of pytest: a test failed with ``--run``.
+* 2: a usage or environment error (not a git repository, a missing base,
+  a module that does not parse).
 """
 
 from __future__ import annotations
@@ -37,7 +49,10 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Name and directory of the package under test.
 PACKAGE = "lpcstudy"
+# Modules that most of the package imports. A change to one selects its
+# transitive dependents and the integration tier.
 CORE_MODULES = frozenset(
     {
         "config",
@@ -49,55 +64,64 @@ CORE_MODULES = frozenset(
         "oracle",
     }
 )
+# Modules that run the study end to end. A change to one selects its direct
+# dependents and the integration tier.
 PIPELINE_MODULES = frozenset({"pipeline", "experiments", "report", "__main__"})
+# Test tiers that run on the CPU, in run order.
 CPU_TIERS = ("unit", "integration", "slow")
+# All test tiers. The tool never runs the gpu tier.
 ALL_TIERS = (*CPU_TIERS, "gpu")
+# Files that no test reads.
 NO_TEST_FILES = frozenset(
     {"README.md", "ROADMAP.md", "DEVELOPMENT_WORKFLOW.md", "seeds/README.md"}
 )
+# Directories that no test reads.
 NO_TEST_DIRS = ("docs/", ".claude/")
-# Data files read by a tool (its template and constants): the tool's test file
-# covers them, so an edit to one of them selects that test and nothing else.
+# Data files that a tool reads (its template and constants), mapped to the
+# test file of that tool. A change to one selects that test only.
 TOOL_DATA_TESTS = {
     "tools/findings/": "tests/unit/test_tools_findings_build.py",
 }
+# Paths that run the whole suite. A command never contains one.
 WHOLE_SUITE = frozenset({"", ".", "./", "tests", "tests/"})
+# Quiet pytest output: the summary line and the failures only.
 PYTEST_FLAGS = ("-q", "--tb=short", "-rfE")
+# The two tests that read the development seeds file.
 SEEDS_TESTS = (
     "tests/unit/test_seeds.py",
     "tests/integration/test_cli_seeds.py",
 )
-# A test whose text holds one of these reads the package source or its
-# hand-written import graph (``PACKAGE.glob("*.py")``, ``lpcstudy_graph.json``):
-# any change to a ``lpcstudy/*.py`` file can change what it sees (DEF-0016,
-# scan-the-source rule).
+# Scan-the-source rule: a test whose text holds one of these markers reads
+# the package source or the hand-written import graph fixture. A change to
+# any ``lpcstudy/*.py`` file can change what it reads, so the change selects
+# it.
 SCAN_MARKERS = ('glob("*.py")', "glob('*.py')", "lpcstudy_graph.json")
 
 
 class ToolError(Exception):
-    """A usage or environment error.
+    """Signal a usage or environment error.
 
-    ``main`` reports it and exits with code 2.
+    ``main`` prints the error and exits with code 2.
     """
 
 
 @dataclass
 class Selection:
-    """The result of ``select``: which tests to run, and why.
+    """Hold the result of ``select``: the tests to run, and the reasons.
 
     Attributes
     ----------
     tiers : dict[str, list[str]]
-        Selected paths (files, or a tier directory) per tier, sorted and
-        without duplicates.
+        For each tier, the selected paths (files, or a tier directory),
+        sorted and without duplicates.
     reasons : dict[str, list[str]]
-        Per changed file, one ``rule -> paths`` text for each rule that
-        applied.
+        For each changed file, one ``rule -> paths`` text for each rule
+        that applied.
     warnings : list[str]
         Warnings, without the ``warning:`` prefix.
     excluded : list[tuple[str, str]]
-        ``(tier, path)`` of slow or gpu files that the rules reach but the
-        flags withhold.
+        ``(tier, path)`` of each slow or gpu file that the rules reach and
+        the flags exclude.
     """
 
     tiers: dict[str, list[str]]
@@ -106,18 +130,19 @@ class Selection:
     excluded: list[tuple[str, str]] = field(default_factory=list)
 
 
-# ----------------------------------------------------------------------- graph
+# Import graph
 
 
 def _edge_targets(node: ast.AST, package: Path) -> list[str]:
     """Return the ``lpcstudy`` modules that one import statement names.
 
-    The edge rules are listed in ``build_graph``.
+    The docstring of ``build_graph`` gives the edge rules.
     """
     name = package.name
     targets: list[str] = []
 
     def from_names(names: list[ast.alias]) -> None:
+        """Add each imported name, or ``__init__`` if it is not a module."""
         for alias in names:
             exists = (package / f"{alias.name}.py").is_file()
             targets.append(alias.name if exists else "__init__")
@@ -145,18 +170,18 @@ def _edge_targets(node: ast.AST, package: Path) -> list[str]:
 def build_graph(package_dir: str | Path) -> dict[str, list[str]]:
     """Build the import graph of a package from its source text.
 
-    The graph says, for each module, which other modules of the package it
-    imports. Every ``<package_dir>/*.py`` is parsed with ``ast`` (Python's
-    syntax-tree module) and the whole tree is walked, so imports inside
-    functions, classes, ``if`` and ``try`` blocks count too. Edge rules:
-    ``from .x import y`` and ``from .x.y import z`` give ``x``;
-    ``from . import x`` gives ``x`` when ``x.py`` exists and ``__init__``
-    otherwise; ``import lpcstudy.x``, ``from lpcstudy.x import y`` and
-    ``from lpcstudy import x`` give ``x``. Two-dot, third-party and
-    standard-library imports and self-edges give none. A subpackage such as
-    ``lpcstudy/rq5`` is not a node of the graph and gives no edge; its modules
-    are mapped by their own rule in the selection. The implicit import of
-    ``__init__`` by every submodule is not an edge.
+    The function parses each ``<package_dir>/*.py`` with ``ast`` and walks
+    the whole syntax tree. Thus imports in functions, classes, ``if`` and
+    ``try`` blocks also count. The edge rules:
+
+    * ``from .x import y``, ``from .x.y import z``, ``import lpcstudy.x``,
+      ``from lpcstudy.x import y`` and ``from lpcstudy import x`` give ``x``.
+    * ``from . import x`` gives ``x`` if ``x.py`` exists, else ``__init__``.
+    * Two-dot, third-party and standard-library imports give no edge.
+      A module gives no edge to itself.
+    * A subpackage such as ``lpcstudy/rq5`` is not a node. Its modules have
+      their own rule in ``_map_file``.
+    * The implicit import of ``__init__`` by each submodule is not an edge.
 
     Parameters
     ----------
@@ -166,13 +191,14 @@ def build_graph(package_dir: str | Path) -> dict[str, list[str]]:
     Returns
     -------
     dict[str, list[str]]
-        Module stem to the sorted, deduplicated stems it imports directly.
+        Each module stem, mapped to the sorted stems, without duplicates,
+        that it imports directly.
 
     Raises
     ------
     ToolError
-        If the directory is missing or a module has a syntax error (named,
-        never skipped).
+        If the directory is missing, or a module has a syntax error. The
+        error names the module. The module is never skipped.
     """
     package = Path(package_dir)
     if not package.is_dir():
@@ -190,13 +216,13 @@ def build_graph(package_dir: str | Path) -> dict[str, list[str]]:
     return graph
 
 
-# ------------------------------------------------------------------------- git
+# Change set
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Run git in ``root`` and return the completed process.
 
-    A bad exit code does not raise; the caller checks ``returncode``.
+    A nonzero exit code does not raise. The caller checks ``returncode``.
     """
     return subprocess.run(
         ["git", "-C", str(root), *args],
@@ -209,30 +235,30 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def changed_files(root: str | Path, base: str) -> list[str]:
     """Return the change set of the current branch.
 
-    The set holds the commits on the branch, staged files, unstaged files and
-    untracked files. It is the union of
+    The set holds the files of the commits on the branch, and the staged,
+    unstaged and untracked files. It is the union of
     ``git diff --name-only --no-renames <base>...HEAD``
     and ``git status --porcelain=v1 -z --untracked-files=all --no-renames``.
-    A rename gives both paths and a deletion is kept.
+    A rename gives both paths. A deleted file stays in the set.
 
     Parameters
     ----------
     root : str or Path
         The repository top-level directory.
     base : str
-        The base revision (``main``). It must exist; there is no fallback,
-        because a guessed base could select too few tests.
+        The base revision (``main``). It must exist. There is no fallback,
+        because a guessed base can select too few tests.
 
     Returns
     -------
     list[str]
-        Sorted, deduplicated POSIX paths relative to ``root``.
+        POSIX paths relative to ``root``, sorted, without duplicates.
 
     Raises
     ------
     ToolError
-        If ``root`` is not a git top-level, the base does not exist, or git
-        fails.
+        If ``root`` is not the top-level directory of a git repository,
+        the base does not exist, or git fails.
     """
     root = Path(root).resolve()
     top = _git(root, "rev-parse", "--show-toplevel")
@@ -270,7 +296,7 @@ def changed_files(root: str | Path, base: str) -> list[str]:
     return sorted(paths)
 
 
-# ---------------------------------------------------------------------- select
+# Selection
 
 
 def _dependents(
@@ -278,7 +304,8 @@ def _dependents(
 ) -> list[str]:
     """Return the modules that import ``module``, directly or transitively.
 
-    The search is breadth-first and safe on import cycles.
+    The search is breadth-first. An import cycle does not stop it.
+    With ``transitive`` False, only the direct importers are returned.
     """
     seen, found, queue = {module}, [], deque([module])
     while queue:
@@ -297,9 +324,9 @@ def _exists(root: Path, relative: str) -> list[str]:
 
 
 def _convention(root: Path, tier: str, module: str) -> list[str]:
-    """Return the tier's ``test_<m>.py`` and ``test_<m>_*.py`` files.
+    """Return the ``test_<m>.py`` and ``test_<m>_*.py`` files of a tier.
 
-    Only files that exist are returned, as ``tests/<tier>/...`` paths.
+    The result holds only files that exist, as ``tests/<tier>/...`` paths.
     """
     folder = root / "tests" / tier
     names = {p.name for p in folder.glob(f"test_{module}.py")}
@@ -310,7 +337,7 @@ def _convention(root: Path, tier: str, module: str) -> list[str]:
 def _test_files(root: Path) -> list[str]:
     """Return every ``tests/<tier>/**/test_*.py`` file, sorted.
 
-    Paths are POSIX style and relative to ``root``.
+    The paths are POSIX paths relative to ``root``.
     """
     found = []
     for tier in ALL_TIERS:
@@ -324,38 +351,33 @@ def _test_files(root: Path) -> list[str]:
 def scan_tests(
     root: Path, warnings: list[str]
 ) -> tuple[dict[str, set[str]], list[str]]:
-    """Read every test file once for the two extra rules (DEF-0016).
+    """Read each test file one time for the two extra rules.
 
-    The rules are "direct import" (a test that imports a changed module is
-    selected whatever its name) and "scan the source" (a test that reads the
-    package text is selected for any package change).
+    * Direct-import rule: a test that imports a changed module is selected,
+      whatever its name.
+    * Scan-the-source rule: a test that reads the package text is selected
+      for any change to the package.
 
-    Direct imports are the absolute ``lpcstudy`` edges of ``_edge_targets``,
-    found by walking the syntax tree of the test file at any nesting level
-    (``import lpcstudy.m``, ``from lpcstudy.m import x``,
-    ``from lpcstudy import m``). Strings, comments and ``importlib`` calls are
-    not imports. A test file that does not parse is named in a warning and
-    gets no imports (never skipped silently); relative imports in a test file
-    do not name the package.
+    The direct imports are the absolute ``lpcstudy`` edges of
+    ``_edge_targets``, at any depth of the syntax tree. Strings, comments,
+    ``importlib`` calls and relative imports do not count. A test file that
+    does not parse gets a warning and no imports. It is never skipped
+    silently.
 
-    Known gaps (the two rules are text based and import based, and the owner
-    ratified them as such): a test that reads the source of one package file
-    by path without importing it. There is a real case in the tree:
+    The owner accepted these rules as they are. They do not find a test
+    that reads one package file by path, or that uses
+    ``importlib.import_module`` or ``inspect.getsource``. Example:
     ``tests/unit/test_budget.py`` reads ``lpcstudy/experiments.py`` with
-    ``read_text`` and asserts that ``(200, m_draws)`` is in it, so a change to
-    ``experiments.py`` alone selects it under neither rule. Another gap is a
-    test that loads a module with ``importlib.import_module`` or reads its
-    text with ``inspect.getsource``. For these, planners add the test by hand:
-    ``test_budget.py`` when ``experiments.py`` changes (DEF-0016 status line
-    2026-10-12). No third marker is added here, because it would widen the
-    rules beyond what the owner ratified.
+    ``read_text`` and looks for ``(200, m_draws)``. Add such a test by hand.
+    A third marker would make the rules wider than the accepted rules.
+    See DEF-0016 (missed direct importers) in docs/agent/records/defects.md.
 
     Returns
     -------
     tuple
-        ``(imports, scanners)``: the set of package modules each test file
-        imports directly, and the test files whose text holds a
-        ``SCAN_MARKERS`` entry.
+        ``(imports, scanners)``. ``imports`` maps each test file to the
+        package modules that it imports directly. ``scanners`` lists the
+        test files whose text holds an entry of ``SCAN_MARKERS``.
     """
     package = root / PACKAGE
     imports: dict[str, set[str]] = {}
@@ -405,11 +427,15 @@ def _module_paths(
     core: frozenset[str],
     warnings: list[str],
 ) -> tuple[str, list[str]]:
-    """Return the rule text and test paths for a changed package module.
+    """Return the rule text and the test paths of a changed package module.
 
-    Core modules also select their transitive dependents and the integration
-    tier; pipeline modules select direct dependents and the integration tier;
-    any other module selects its own test and its direct dependents' tests.
+    Each module selects its own unit test. In addition:
+
+    * a core module selects the tests of its transitive dependents and the
+      integration tier;
+    * a pipeline module selects the tests of its direct dependents and the
+      integration tier;
+    * any other module selects the tests of its direct dependents.
     """
     own = _exists(root, f"tests/unit/test_{module}.py")
     if not own:
@@ -452,10 +478,10 @@ def _module_paths(
 def _helper_paths(
     path: str, tier: str, root: Path, warnings: list[str]
 ) -> list[str]:
-    """Return the tier's test files whose text names the stem of a helper.
+    """Return the test files of a tier whose text names a helper stem.
 
-    A helper is a non-test file under ``tests/<tier>/``, such as a shared
-    fixture module.
+    A *helper* is a non-test file under ``tests/<tier>/``, such as a shared
+    fixture module. The function adds a warning in both cases.
     """
     stem = Path(path).stem
     found = []
@@ -478,7 +504,11 @@ def _map_file(
     core: frozenset[str],
     warnings: list[str],
 ) -> tuple[str, list[str]]:
-    """Map one changed file to ``(rule text, test paths)`` (section 4.2)."""
+    """Map one changed file to ``(rule text, test paths)``.
+
+    The rules are those of DEVELOPMENT_WORKFLOW.md, section 4.2. A file that
+    no rule covers gets the default rule and a warning.
+    """
     parts = Path(path).parts
     if path in NO_TEST_FILES or path.startswith(NO_TEST_DIRS):
         return "no tests (docs, .claude, readme)", []
@@ -557,14 +587,17 @@ def select(
     include_slow: bool,
     include_gpu: bool,
 ) -> Selection:
-    """Select the tests a change set can affect (DEVELOPMENT_WORKFLOW.md 4.2).
+    """Select the tests that a change set can affect.
 
-    For a changed ``lpcstudy/<m>.py`` two rules add to the table of 4.2
-    (WU-0011.5, DEF-0016): a test file that imports ``<m>`` directly is
-    selected whatever its name (``scan_tests``), and a test that scans the
-    package source or the graph fixture (``SCAN_MARKERS``) is selected for any
-    change to a ``lpcstudy/*.py`` file. Slow and gpu files they reach follow
-    the flags.
+    The base rules are the table of DEVELOPMENT_WORKFLOW.md, section 4.2.
+    For a changed ``lpcstudy/<m>.py``, two more rules apply (``scan_tests``):
+
+    * a test file that imports ``<m>`` directly, whatever its name;
+    * a test that reads the package source or the graph fixture
+      (``SCAN_MARKERS``), for any change to a ``lpcstudy/*.py`` file.
+
+    The flags decide if the slow and gpu files that the rules reach are
+    selected.
 
     Parameters
     ----------
@@ -577,13 +610,14 @@ def select(
     core : frozenset of str
         Core module names.
     include_slow, include_gpu : bool
-        Whether slow or gpu tests that the rules reach are selected, or only
-        listed as excluded.
+        If True, the slow or gpu tests that the rules reach are selected.
+        If False, they are only listed as excluded.
 
     Returns
     -------
     Selection
-        Paths per tier, reasons per changed file, warnings and exclusions.
+        The paths of each tier, the reasons for each changed file, the
+        warnings and the exclusions.
     """
     root = Path(root)
     reverse: dict[str, list[str]] = {}
@@ -605,7 +639,7 @@ def select(
     )
 
     def visible(paths: Iterable[str]) -> str:
-        """Return the paths the flags let through, as the reason text prints."""
+        """Return the paths that the flags keep, as text for the reason."""
         kept = [
             p
             for p in paths
@@ -652,31 +686,37 @@ def select(
             excluded.append((tier, path))
         else:
             tiers[tier].append(path)
+    # A selected tier directory includes the files in it, so it replaces them.
     for (
         tier,
         paths,
-    ) in tiers.items():  # a selected tier directory covers the files inside it
+    ) in tiers.items():
         directories = [p for p in paths if p == f"tests/{tier}"]
         if directories:
             tiers[tier] = directories
     return Selection(tiers, reasons, list(dict.fromkeys(warnings)), excluded)
 
 
-# -------------------------------------------------------------------- commands
+# Commands
 
 
 def run_environment(base: Mapping[str, str] | None = None) -> dict[str, str]:
     """Return the environment of a test run.
 
-    The run is forced onto the CPU, JAX is told not to grab memory in
-    advance, and the thread count is capped.
+    The environment sets the run on the CPU and stops JAX from a memory
+    allocation in advance. It also sets a limit on the thread count.
 
     Parameters
     ----------
     base : mapping, optional
-        Starting environment (default ``os.environ``). ``LPC_THREADS`` is
-        kept or set to 4 and copied to the OMP, MKL and OpenBLAS thread
-        variables.
+        The start environment (default ``os.environ``). An existing
+        ``LPC_THREADS`` stays, else it is set to 4. Its value goes to the
+        OMP, MKL and OpenBLAS thread variables.
+
+    Returns
+    -------
+    dict[str, str]
+        A new environment. ``base`` does not change.
     """
     env = dict(os.environ if base is None else base)
     env["JAX_PLATFORMS"] = "cpu"
@@ -688,17 +728,17 @@ def run_environment(base: Mapping[str, str] | None = None) -> dict[str, str]:
 
 
 def pytest_commands(selection: Selection, root: str | Path) -> list[list[str]]:
-    """Return one argument list per CPU tier that has paths.
+    """Return one argument list for each CPU tier that has paths.
 
     The order is unit, integration, slow. The command is
-    ``tools/run_tests.sh <tier> <paths>`` when the wrapper exists, else
-    ``python -m pytest -q --tb=short -rfE <paths>``. The gpu tier is never run
-    here.
+    ``tools/run_tests.sh <tier> <paths>`` if the wrapper exists, else
+    ``python -m pytest -q --tb=short -rfE <paths>``. This function never
+    builds a command for the gpu tier.
 
     Raises
     ------
     ValueError
-        If no CPU tier has a path, or a path would run the whole suite
+        If no CPU tier has a path, or a path can run the whole suite
         (``tests``, ``.``).
     """
     wrapper = Path(root) / "tools" / "run_tests.sh"
@@ -723,13 +763,20 @@ def pytest_commands(selection: Selection, root: str | Path) -> list[list[str]]:
     return commands
 
 
-# ------------------------------------------------------------------------ main
+# Command line
 
 
 def main(argv: list[str] | None = None) -> int:
     """Print the selection for the current change set.
 
-    With ``--run``, also run it tier by tier and stop at the first failure.
+    With ``--run``, also run the selection tier by tier. Stop at the first
+    failure.
+
+    Returns
+    -------
+    int
+        The exit code: 0, the exit code of a failed tier, or 2 for a
+        ``ToolError``.
     """
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(

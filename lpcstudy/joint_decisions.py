@@ -1,98 +1,149 @@
-"""LPC contribution study, experiment C: one profile, two decisions (WU-0049).
+"""Run experiment C of the LPC contribution study: one profile, two decisions.
 
-DEVELOPMENT, exploratory: every number is an estimate on a development seed,
-read by tables fixed here before any result of C was seen, never passed or
-failed. It reuses the WU-0048 machinery of ``lpcstudy.contribution`` (the
-learner with inner blocked cross-validation, the losses, the realized
-per-draw score, the guards, the shared moving-block index sets) and runs
-offline on the state dump of schema /3.
+The experiment asks if one profile of the four local predictability
+conditions (LPC) informs both decisions of the study: the *allocation* (the
+weight ``w`` on the analog forecaster) and the *horizon* (how far ahead to
+trust the forecast). The plan is section 4 C of
+docs/agent/notes/2026-10-26-phase-j-lpc-contribution-plan.md (the plan).
+The mathematics specification, docs/agent/notes/2026-10-26-phase-j-math-spec.md
+(the specification), replaces its C2 design and governs where they differ.
+
+Every number is a *development estimate*: a number on a DEV seed, labeled
+``contribution.LABEL``. Tables fixed before any result of C was seen read
+the numbers. No number is passed or failed. The module reuses the parts of
+``lpcstudy.contribution``: the learner with inner blocked cross-validation,
+the losses, the realized per-draw score, the guards and the shared
+moving-block index sets. It runs offline on the state dump of schema /3.
+
+Terms (see also ``lpcstudy.contribution``):
+
+* *CP* is the analog forecaster (context parroting). It copies the future of
+  the nearest past delay vector. *PLP* is the physics-based forecaster
+  (latent-state propagation). It estimates the hidden state, then
+  integrates the known equations.
+* ``E_C``, ``E_P``, ``C`` are ``E[e_C^2]``, ``E[e_P^2]`` and
+  ``E[e_C e_P]``, the means over the noise draws of a state (squared error
+  units). The curvature is ``kappa = E[(e_C - e_P)^2]``. The unclipped
+  minimizer is ``u = E[e_P (e_P - e_C)] / kappa`` (dimensionless).
+* ``L_A`` is the excess MSE over ``w* = clip(u, 0, 1)`` (squared error
+  units). ``L_w = mean[(g - u)^2 - (w* - u)^2]`` is the excess in weight
+  units, where each state counts once.
+* The *crossing time* ``T_c`` is the time (steps) at which the RMS error of
+  a hybrid first exceeds ``theta``, by log-linear interpolation.
+* The *Kish effective size* of ``x`` is ``(sum x)^2 / sum x^2``.
+* The *trusted horizon* ``q_0.1`` is the predicted 10 % quantile of the
+  horizon. The *false-trust rate* is ``P(T <= q_0.1)``, with target 10 %.
 
 C1, separate performance (:func:`c1_rows`)
-    A table read from the A/D record of ``tools/lpc_contrib.py`` (no refit).
+    A table read from the records of experiments A and D of
+    ``tools/lpc_contrib.py``, with no refit.
 
-C2, shared information, on the oracle and the deployable profile
-(:func:`analyze_joint`, :func:`c2_profile`), as replaced by the mathematics
-specification
-    *Forward bottleneck*: the horizon quantile models (the WU-0048 target
-    ``Y = ln min(T_c, H_max)`` of the oracle hybrid) fitted on the five
-    allocation outputs ``g`` (clipped weights at the five evaluation
-    horizons, per draw on the deployable profile) instead of the profile;
-    also on each single horizon's output (median only). *Reverse
-    bottleneck*: the allocation model at each horizon (u with weight ``kappa
-    / mean kappa``, M-2) fitted on the three horizon quantile outputs ``h``
-    instead of the profile. The bottleneck inputs of the training states are
-    cross-fitted (five contiguous time blocks, each block predicted by the
-    model fitted, with its own inner cross-validation, on the other four),
-    so no training state sees its own target through them; the test inputs
-    come from the models fitted on every training state.
+C2, shared information, on the oracle and the deployable profiles
+(:func:`analyze_joint`, :func:`c2_profile`)
+    *Forward bottleneck*: the horizon quantile models, fitted on the five
+    allocation outputs ``g`` instead of the profile. Their target is
+    ``Y = ln min(T_c, H_max)`` of the oracle hybrid, as in
+    ``lpcstudy.contribution``. The
+    outputs ``g`` are the clipped weights at the five evaluation horizons,
+    per draw on the deployable profile. A median model is also fitted on
+    the output of each single horizon. *Reverse bottleneck*: the
+    allocation model at each horizon (``u`` with sample weight
+    ``kappa / mean kappa``), fitted on the three horizon quantile outputs
+    ``h`` instead of the profile.
 
-    Scoring: oracle allocation rows in moment form; deployable rows by the
-    realized per-draw score (M-8), guarded by addendum R2 (``Kish`` of the
-    full model's substituted excess). ``L_w`` companions (M-2 rule 2): the
-    reverse rows refitted with unit weights and scored by ``L_w``; the
-    forward rows fed with the ``L_w`` allocation outputs ``g_w``.
+    The bottleneck inputs of the training states are cross-fitted. Each of
+    five contiguous time blocks is predicted by the model fitted on the
+    other four, with its own inner cross-validation. Thus no training state
+    sees its own target through them. The test inputs come from the models
+    fitted on all training states.
 
-    Skill retained: ``[L(constant) - L(bottleneck)] / [L(constant) - L(F)]``
-    (pinball at 0.5 for the horizon, the MSE for ``L_A`` rows, ``L_w`` for
-    its companions), with the paired 95% interval of the shared index sets.
-    Reading (fixed in advance): "keeps most" if the interval lies above 0.5,
-    "loses most" if below; "not determined" if it spans 0.5, if the full
-    model's skill ``L(constant) - L(F)`` has a 95% lower bound ``<= 0``
-    ("full-profile skill not established"), if a failed-resample count makes
-    a bound infinite, or (``L_A`` rows) if ``min(Kish(kappa), Kish(excess of
-    F)) < 50``. The MSE ratio ``MSE(bottleneck) / MSE(F)`` is also read by
-    the 1.05 table. Oracle against deployable (:func:`retention_comparison`):
-    the difference of the retained shares with its paired interval.
+    Scoring: oracle allocation rows use the moment form. Deployable rows
+    use the realized per-draw score. Their guard is the Kish effective size
+    of the substituted excess of the full model (addendum R2 of the
+    specification). The ``L_w`` companions are the reverse rows refitted
+    with unit weights and scored by ``L_w``, and the forward rows fed with
+    the outputs ``g_w`` of the ``L_w`` fits.
 
-    The rank correlation of the Shapley shares of the two decisions (oracle
-    profile; allocation ``L_A`` per horizon against the horizon pinball) is
-    descriptive: four items, no interval, no test (:func:`shapley_rank_rows`).
+    The *retained skill* is ``[L(constant) - L(bottleneck)] / [L(constant)
+    - L(F)]``, with its paired 95 % interval from the shared index sets.
+    ``L`` is the pinball loss at 0.5 for the horizon, the MSE for the
+    ``L_A`` rows, and ``L_w`` for their companions. The reading, fixed in
+    advance, is:
+
+    * "keeps most" if the interval is above 0.5.
+    * "loses most" if the interval is below 0.5.
+    * "not determined" if the interval spans 0.5, or the 95 % lower bound
+      of the full-model skill ``L(constant) - L(F)`` is ``<= 0``
+      ("full-profile skill not established"), or failed resamples make a
+      bound infinite. For ``L_A`` rows, also if
+      ``min(Kish(kappa), Kish(excess of F)) < 50``.
+
+    The 1.05 table also reads the MSE ratio ``MSE(bottleneck) / MSE(F)``.
+    :func:`retention_comparison` gives the difference of the retained
+    shares, deployable minus oracle, with its paired interval.
+
+    :func:`shapley_rank_rows` gives the rank correlation of the Shapley
+    shares of the two decisions on the oracle profile: the allocation
+    ``L_A`` at each horizon against the horizon pinball loss. It is
+    descriptive: four items, no interval, no test.
 
 C3, the deployable chain (:func:`analyze_joint`)
-    Policies, each a weight per (state, draw) on ``1..H_max`` and a trusted
-    horizon ``q_0.1`` per (state, draw):
+    Each policy has a weight per (state, draw) on ``1..H_max`` and a
+    trusted horizon ``q_0.1`` per (state, draw):
 
-    * ``A2 + constant``: the stored A2 weight (the pooled minimizer on the
-      construction moments, rebuilt on ``1..H_max`` and checked bitwise
-      against the dumped A2 at the five horizons) and the training 10%
-      quantile of its characteristic crossing time;
-    * ``A2 + h(F-hat)``: the same weight; quantile models on the deployable
-      profile predict its crossing time (C3 step 1);
-    * ``A4 + KM leaf``: the stored A4 weight; ``q_0.1`` per A5 leaf
-      (``core/a5_leaf``), the Kaplan-Meier 10% quantile (the smallest ``H``
-      with ``S(H) <= 0.9``) of the A4 hybrid's characteristic horizon over the
-      calibration (state, draw) pairs of the leaf (``a5_leaf_calibration``).
-      The run's A5 uses realized horizons there; the dump has no per-draw
-      calibration errors on the full grid, so the characteristic horizon
-      stands in (stated in every table). A test leaf with no calibration pair
-      takes the pooled quantile (counted);
+    * ``A2 + constant``: the stored weight of rule A2 (one global weight per
+      horizon), the pooled minimizer on the construction moments. It is
+      rebuilt on ``1..H_max`` and checked bit for bit against the dumped A2
+      at the five horizons. The horizon is the training 10 % quantile of its
+      crossing time.
+    * ``A2 + h(F-hat)``: the same weight. Quantile models on the deployable
+      profile predict its crossing time (C3 step 1).
+    * ``A4 + KM leaf``: the stored weight of rule A4 (the closed form). The
+      horizon ``q_0.1`` is set for each leaf of rule A5 (the regime lookup,
+      ``core/a5_leaf``). It is the Kaplan-Meier 10 % quantile (the smallest
+      ``H`` with ``S(H) <= 0.9``) of the characteristic horizon of the A4
+      hybrid over the calibration (state, draw) pairs of the leaf
+      (``a5_leaf_calibration``). The run uses realized horizons for A5. The
+      dump has no per-draw calibration errors on the full grid, so the
+      characteristic horizon replaces them, and each table says so. A test
+      leaf with no calibration pair takes the pooled quantile, and the
+      module counts it.
     * ``g(F-hat) + h(F-hat)`` (the full system, C3 step 2): the learned
-      deployable allocation (the WU-0048 ``A/ROIN`` model per horizon), its
-      five outputs per draw extended to ``1..H_max`` by linear interpolation
-      in ``ln H`` (constant beyond 8 and 120 steps; :func:`full_grid_weight`);
-      quantile models on the deployable profile, trained on the
-      characteristic crossing time of that hybrid per training (state,
-      draw), with cross-fitted training weights.
+      deployable allocation (the ``A/ROIN`` model of
+      ``lpcstudy.contribution`` at each horizon). Its five outputs per
+      draw are extended to ``1..H_max`` by linear interpolation in
+      ``ln H``, and are constant before 8 and after 120 steps
+      (:func:`full_grid_weight`). Quantile models on the
+      deployable profile predict its horizon. They train on the crossing
+      time of that hybrid per training (state, draw), with cross-fitted
+      training weights.
 
-    Training is construction + calibration, as in WU-0048 (the plan's
-    "trained on construction" is read as the WU-0048 training rows).
+    The training states are construction plus calibration, as in
+    ``lpcstudy.contribution``. The plan says "trained on construction", and
+    this module reads that as the training rows of ``lpcstudy.contribution``.
 
-    Joint metrics on the test states: the realized hybrid MSE per evaluation
-    horizon (``contribution.realized_score``; ratio to A2 read by the 1.05
-    table with the addendum R2 guard); the false-trust rate ``P(T <=
-    q_0.1)`` (target 10%), with ``T`` the realized first passage per draw
-    (``oracle.realized_horizon`` of ``blend - verify_noise``, the run's
-    definition) and, beside it, the characteristic crossing time; the mean
-    trusted horizon ``q_0.1`` (Lyapunov times). The trusted horizon is capped
-    at ``H_max``; a censored path (``T > H_max``) is then never a false
-    trust, so the rate is exact. 95% intervals from the shared index sets.
+    Joint metrics on the test states, with 95 % intervals from the shared
+    index sets:
 
-Randomness: the caller passes the shared index sets of
-``contribution.bootstrap_generator`` and the WU-0048 learner (its
-scikit-learn seed). No new random number is drawn.
+    * the realized hybrid MSE at each evaluation horizon
+      (``contribution.realized_score``). The 1.05 table reads its ratio to
+      A2, with the guard of addendum R2.
+    * the false-trust rate. ``T`` is the realized first passage per draw
+      (``oracle.realized_horizon`` of ``blend - verify_noise``, the
+      definition of the run). The crossing time is given beside it.
+    * the mean trusted horizon ``q_0.1`` (Lyapunov times).
 
-Handled cases are counted: clipped weights, quantile crossings and caps,
-empty leaves, ``T = 1`` and ``e_{T-1} = theta`` in ``T_c``, failed fits.
+    The trusted horizon is capped at ``H_max``. Then a censored path
+    (``T > H_max``) is never a false trust, so the rate is exact.
+
+Randomness: the caller gives the shared index sets of
+``contribution.bootstrap_generator`` and the learner of
+``lpcstudy.contribution``, with its scikit-learn seed. The module draws no
+new random number.
+
+The module counts each handled case: clipped weights, quantile crossings
+and caps, empty leaves, ``T = 1`` and ``e_{T-1} = theta`` in ``T_c``, and
+failed fits.
 """
 
 from __future__ import annotations
@@ -108,21 +159,35 @@ from .oracle import realized_horizon
 from .statistics import kaplan_meier, percentile_interval
 
 RETAIN_LEVEL: float = 0.5
-"""The retained skill share that separates "keeps most" from "loses most"."""
+"""Retained skill between "keeps most" and "loses most" (dimensionless)."""
 TRUST_LEVEL: float = 0.1
-"""The quantile of the trusted horizon (false-trust target)."""
+"""Quantile level of the trusted horizon, and the false-trust target.
+
+The level is dimensionless.
+"""
 FULL_KEY: str = subset_key(cb.FULL)
-"""``"ROIN"``."""
+"""Key of the full profile, ``"ROIN"``."""
 
 
-# ----------------------------------------------------------------- weights
 def pooled_weight(
     e_c: np.ndarray, e_p: np.ndarray, cross: np.ndarray
 ) -> np.ndarray:
-    """A2 on every column: ``clip(sum(E_P - C) / max(sum kappa, 1e-300), 0, 1)``.
+    """Return the A2 weight of each column.
 
-    Inputs ``(n, H)`` (the construction moments); result ``(H,)``. The
-    arithmetic of ``allocation.global_weight``.
+    The weight is ``clip(sum(E_P - C) / max(sum kappa, 1e-300), 0, 1)``, with
+    the sums over the states. The arithmetic is that of
+    ``allocation.global_weight``.
+
+    Parameters
+    ----------
+    e_c, e_p, cross : np.ndarray
+        Construction moments ``E_C``, ``E_P`` and ``C``, shape ``(n, H)`` for
+        ``n`` states and ``H`` horizons (squared error units).
+
+    Returns
+    -------
+    np.ndarray
+        Weight on CP, shape ``(H,)`` (dimensionless).
     """
     num = np.sum(e_p - cross, axis=0)
     den = np.sum(e_c + e_p - 2.0 * cross, axis=0)
@@ -132,11 +197,25 @@ def pooled_weight(
 def full_grid_weight(
     weight: np.ndarray, horizons: np.ndarray, h_max: int
 ) -> np.ndarray:
-    """Extend weights at ``horizons`` (last axis) to ``1..h_max``.
+    """Extend weights at ``horizons`` (the last axis) to ``1..h_max``.
 
-    Linear in ``ln H`` between the given horizons, constant before the first
-    and after the last (``np.interp``'s rule, row by row). At the given
-    horizons the result equals the input exactly.
+    The weight is linear in ``ln H`` between the given horizons, and constant
+    before the first and after the last. This is the rule of ``np.interp``,
+    row by row. At the given horizons the result equals the input exactly.
+
+    Parameters
+    ----------
+    weight : np.ndarray
+        Weight on CP, with the horizons on the last axis (dimensionless).
+    horizons : np.ndarray
+        Increasing horizons of the last axis (steps).
+    h_max : int
+        Last horizon of the grid (steps).
+
+    Returns
+    -------
+    np.ndarray
+        Weight with a last axis of length ``h_max``.
     """
     grid = np.log(np.arange(1, h_max + 1, dtype=float))
     knots = np.log(np.asarray(horizons, dtype=float))
@@ -164,13 +243,28 @@ def policy_crossing(
     noise: float,
     theta: float,
 ) -> cb.Crossing:
-    """Characteristic crossing time of a policy per (state, draw).
+    """Return the characteristic crossing time of a policy per (state, draw).
 
-    ``e_H = sqrt(V_H(w_H) + rho^2)`` with ``V`` the moment form at the
-    policy's own weight; moments ``(n, H)``, weights ``(H,)``, ``(n, H)`` or
-    ``(n, r, H)``. The result has shape ``(n, r)`` (``r = 1`` unless the
-    weights have three axes). ``ceil(T_c)`` is ``characteristic_horizon`` of
-    the same curve.
+    The RMS error curve is ``e_H = sqrt(V_H(w_H) + rho^2)``. Here ``V`` is the
+    moment form of the MSE at the weight of the policy. ``ceil(T_c)`` is
+    ``characteristic_horizon`` of the same curve.
+
+    Parameters
+    ----------
+    e_c, e_p, cross : np.ndarray
+        Moments ``E_C``, ``E_P`` and ``C``, shape ``(n, H)`` for ``n``
+        states and ``H`` horizons (squared error units).
+    weight : np.ndarray
+        Weight on CP, shape ``(H,)``, ``(n, H)`` or ``(n, r, H)`` for ``r``
+        draws (dimensionless).
+    noise, theta : float
+        Noise level ``rho`` and error tolerance, as fractions of sigma_x.
+
+    Returns
+    -------
+    cb.Crossing
+        Crossing times of shape ``(n, r)``. ``r = 1`` unless ``weight`` has
+        three axes.
     """
     w = np.asarray(weight)
     if w.ndim < 3:
@@ -186,12 +280,24 @@ def realized_policy_horizon(
     verify_noise: np.ndarray,
     theta: float,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Realized first passage per (state, draw), the run's definition.
+    """Return the realized first passage per (state, draw), as in the run.
 
-    ``oracle.realized_horizon`` of ``w e_C + (1 - w) e_P - verify_noise``
-    (the blend's error against the noisy truth), as ``pipeline.score_rules``.
-    Arrays ``(n, E, H_max)`` (weights broadcast); returns durations and
-    events ``(n, E)``.
+    The passage is ``oracle.realized_horizon`` of
+    ``w e_C + (1 - w) e_P - verify_noise``, the error of the blend against
+    the noisy truth, as in ``pipeline.score_rules``.
+
+    Parameters
+    ----------
+    weight, cp_err, plp_err, verify_noise : np.ndarray
+        Weight on CP (broadcast), CP and PLP errors, and verification noise.
+        Shape ``(n, E, H_max)`` for ``n`` states and ``E`` draws.
+    theta : float
+        Error tolerance, as a fraction of sigma_x.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        Durations (steps) and event flags, each of shape ``(n, E)``.
     """
     blend = weight * cp_err + (1.0 - weight) * plp_err
     horizons = np.arange(1, cp_err.shape[-1] + 1)
@@ -201,10 +307,24 @@ def realized_policy_horizon(
 def km_quantile(
     durations: np.ndarray, events: np.ndarray, h_max: int, level: float
 ) -> float:
-    """The smallest ``H`` with Kaplan-Meier ``S(H) <= 1 - level``.
+    """Return the smallest ``H`` with Kaplan-Meier ``S(H) <= 1 - level``.
 
-    ``statistics.kaplan_meier``; ``h_max`` if the curve never falls that low
-    (the cap of the trusted horizon).
+    The curve is ``statistics.kaplan_meier``. If the curve never falls that
+    low, the result is ``h_max``, the cap of the trusted horizon.
+
+    Parameters
+    ----------
+    durations, events : np.ndarray
+        Durations (steps) and event flags.
+    h_max : int
+        Last horizon of the curve (steps).
+    level : float
+        Quantile level (dimensionless).
+
+    Returns
+    -------
+    float
+        Quantile (steps).
     """
     curve = kaplan_meier(durations, events, h_max)
     hit = np.nonzero(curve.survival <= 1.0 - level)[0]
@@ -219,16 +339,29 @@ def leaf_quantiles(
     h_max: int,
     level: float = TRUST_LEVEL,
 ) -> tuple[np.ndarray, dict]:
-    """Per-leaf Kaplan-Meier quantile for every test entry (A5-style).
+    """Return the Kaplan-Meier quantile of its leaf for each test entry.
 
-    Calibration pairs ``(n_cal, E)`` give the curve of each leaf; a test leaf
-    without calibration pairs takes the pooled quantile (counted).
+    The method is that of A5. The calibration pairs ``(n_cal, E)`` give the
+    curve of each leaf. A test leaf with no calibration pair takes the
+    pooled quantile, and the function counts it.
+
+    Parameters
+    ----------
+    leaf_cal, durations, events : np.ndarray
+        Leaf, duration (steps) and event flag of each calibration pair.
+    leaf_test : np.ndarray
+        Leaf of each test entry.
+    h_max : int
+        Last horizon (steps).
+    level : float, optional
+        Quantile level (dimensionless).
 
     Returns
     -------
     tuple
-        The quantile (steps) per test entry, shape of ``leaf_test``, and a
-        record (per-leaf quantiles and sizes, fallback counts).
+        The quantile (steps) per test entry, with the shape of
+        ``leaf_test``, and a record of the quantiles and sizes of the leaves
+        and the fallback count.
     """
     pooled = km_quantile(durations.ravel(), events.ravel(), h_max, level)
     table: dict[int, float] = {}
@@ -256,21 +389,48 @@ def leaf_quantiles(
 
 
 def false_trust(y: np.ndarray, event: np.ndarray, q: np.ndarray) -> np.ndarray:
-    """Per-state rate of ``T <= q`` over the draws (log scale, exact).
+    """Return the rate of ``T <= q`` over the draws of each state.
 
-    ``y = ln min(T, H_max)`` and ``q`` (capped at ``ln H_max``) per (state,
-    draw); a censored entry (``event`` false) never counts, because its
-    ``T`` exceeds ``H_max >= q``.
+    The comparison is on the log scale, and it is exact. A censored entry
+    (``event`` False) never counts, because its ``T`` exceeds
+    ``H_max >= q``.
+
+    Parameters
+    ----------
+    y : np.ndarray
+        ``ln min(T, H_max)`` per (state, draw), with ``T`` in steps.
+    event : np.ndarray
+        True where the passage occurs by ``H_max``.
+    q : np.ndarray
+        Trusted horizon per (state, draw), capped at ``ln H_max`` (log
+        steps).
+
+    Returns
+    -------
+    np.ndarray
+        Rate per state (dimensionless).
     """
     return np.mean(event & (y <= q), axis=1)
 
 
-# ------------------------------------------------------------ fit helpers
 def subset_job(job: cb.FitJob, keep: np.ndarray, held: np.ndarray) -> cb.FitJob:
-    """The job trained on states ``keep`` that predicts training states ``held``.
+    """Return the job that trains on ``keep`` and predicts the states ``held``.
 
-    A sample weight is renormalized to mean 1 on ``keep`` (M-2's
-    ``kappa / mean_train(kappa)`` on the reduced training set).
+    A sample weight is normalized again to mean 1 on ``keep``. This is the
+    weight ``kappa / mean_train(kappa)`` of the specification on the smaller
+    training set.
+
+    Parameters
+    ----------
+    job : cb.FitJob
+        Job on all training states.
+    keep, held : np.ndarray
+        Indices of the training states to fit on and to predict.
+
+    Returns
+    -------
+    cb.FitJob
+        The smaller job.
     """
     weight = None
     if job.weight is not None:
@@ -293,7 +453,15 @@ def subset_job(job: cb.FitJob, keep: np.ndarray, held: np.ndarray) -> cb.FitJob:
 def cross_fit_jobs(
     job: cb.FitJob, n_folds: int
 ) -> list[tuple[np.ndarray, cb.FitJob]]:
-    """One job per contiguous time block of the training states."""
+    """Return one job per contiguous time block of the training states.
+
+    Each job predicts its block from the other ``n_folds - 1`` blocks.
+
+    Returns
+    -------
+    list[tuple[np.ndarray, cb.FitJob]]
+        The indices of each block, with its job.
+    """
     everything = np.arange(len(job.y_train))
     out = []
     for fold in cb.time_folds(job.order, n_folds):
@@ -305,7 +473,7 @@ def cross_fit_jobs(
 def assemble(
     folds: list[np.ndarray], preds: list[np.ndarray], n: int
 ) -> np.ndarray:
-    """Out-of-fold predictions ``(n, r)`` from the per-block predictions."""
+    """Return the out-of-fold predictions ``(n, r)`` of all blocks."""
     out = np.full((n, preds[0].shape[1]), np.nan)
     for fold, pred in zip(folds, preds):
         out[fold] = pred
@@ -319,9 +487,29 @@ def _alloc_job(
     x_test: np.ndarray,
     unit: bool = False,
 ) -> cb.FitJob:
-    """The WU-0048 ``A/<set>`` job (u, weight ``kappa / mean kappa``, loss
-    ``kappa_excess``) or, with ``unit``, its ``W/<set>`` companion (u, unit
-    weights, loss ``unit_excess``: the ``L_w`` fit of M-2 rule 2)."""
+    """Return the allocation job ``A/<set>``, or its companion ``W/<set>``.
+
+    The ``A/<set>`` job of ``lpcstudy.contribution`` fits ``u`` with the
+    sample weight ``kappa / mean kappa`` and the loss ``kappa_excess``. With
+    ``unit``, the ``W/<set>`` job fits ``u`` with unit weights and the loss
+    ``unit_excess``. This is the ``L_w`` fit of the specification.
+
+    Parameters
+    ----------
+    data : cb.SystemData
+        Dump of the system.
+    target : cb.Allocation
+        Allocation targets of the training states.
+    x_train, x_test : np.ndarray
+        Inputs of the training and test states.
+    unit : bool, optional
+        True for the unit-weight companion.
+
+    Returns
+    -------
+    cb.FitJob
+        The job.
+    """
     return cb.FitJob(
         "regression",
         x_train,
@@ -342,7 +530,12 @@ def _quantile_job(
     x_train: np.ndarray,
     x_test: np.ndarray,
 ) -> cb.FitJob:
-    """The WU-0048 ``Q<tau>/<set>`` job on target ``y`` (per state or row)."""
+    """Return the quantile job ``Q<tau>/<set>`` on the target ``y``.
+
+    The job is that of ``lpcstudy.contribution``. The target has one value
+    per state or per row, in log steps. The pinball loss scores it, and the
+    cap is ``ln H_max``.
+    """
     return cb.FitJob(
         "quantile",
         x_train,
@@ -361,16 +554,40 @@ def _quantile_job(
 def quantile_triplet(
     preds: list[np.ndarray], cap: float
 ) -> tuple[np.ndarray, int, int]:
-    """Sort the three quantile predictions, cap them; count both."""
+    """Sort the three quantile predictions and cap them, with both counts.
+
+    Returns
+    -------
+    tuple[np.ndarray, int, int]
+        The sorted and capped predictions, the count of crossed
+        predictions, and the count of predictions above ``cap``.
+    """
     ordered, crossed = cb.rearrange(np.stack(preds, axis=-1))
     return np.minimum(ordered, cap), crossed, int(np.sum(ordered > cap))
 
 
-# --------------------------------------------------------------- readings
 def retained_reading(
     row: dict, skill: dict, n_eff: tuple[float, ...] = ()
 ) -> str:
-    """The C2 reading of a retained-skill row (module docstring)."""
+    """Return the C2 reading of a retained-skill row.
+
+    The module docstring gives the reading table. The guards apply in this
+    order: the full-model skill, the effective sizes, failed resamples.
+
+    Parameters
+    ----------
+    row : dict
+        Retained-skill row, with ``ci``.
+    skill : dict
+        Full-model skill row, with ``ci``.
+    n_eff : tuple[float, ...], optional
+        Effective sizes of the guard. Empty means no guard.
+
+    Returns
+    -------
+    str
+        The reading.
+    """
     lower_skill = skill["ci"][0]
     if lower_skill is None or lower_skill <= 0:
         return "not determined (full-profile skill not established)"
@@ -393,12 +610,26 @@ def retained_rows(
     index: np.ndarray,
     n_eff: tuple[float, ...] = (),
 ) -> dict:
-    """Skill retained by a bottleneck, the full model's skill, and the reading.
+    """Return the retained skill of a bottleneck, the full skill and a reading.
 
-    Per-state losses of the constant, the bottleneck and the full model.
-    ``retained = mean(const - bottleneck) / mean(const - full)``; it is 1 for
-    a bottleneck that equals the full model and 0 for one that equals the
-    constant (identities, tested).
+    ``retained = mean(const - bottleneck) / mean(const - full)``. It is 1 for
+    a bottleneck equal to the full model, and 0 for one equal to the
+    constant. Tests check both identities.
+
+    Parameters
+    ----------
+    const, bottleneck, full : np.ndarray
+        Loss of each test state for the constant, the bottleneck and the
+        full model.
+    index : np.ndarray
+        Shared moving-block index sets ``(B, n_test)``.
+    n_eff : tuple[float, ...], optional
+        Effective sizes of the guard.
+
+    Returns
+    -------
+    dict
+        ``retained`` (with its ``reading``) and ``full_skill``.
     """
     row = cb.ratio_row(
         const - bottleneck, const - full, index, cb.SHAPLEY_LEVEL, read=False
@@ -409,10 +640,23 @@ def retained_rows(
 
 
 def shapley_rank_rows(abd_system: dict) -> dict:
-    """C2: Spearman's rho of the two decisions' Shapley shares (descriptive).
+    """Return the Spearman rho of the Shapley shares of the two decisions.
 
-    Oracle profile; for each horizon the allocation ``phi`` (L_A) against the
-    horizon ``phi`` (pinball). Four items: no interval, no test.
+    The profile is the oracle profile. For each horizon, the allocation
+    shares ``phi`` (``L_A``) are compared with the horizon shares ``phi``
+    (pinball loss). The rows are descriptive: four items, no interval, no
+    test.
+
+    Parameters
+    ----------
+    abd_system : dict
+        Record of experiments A, B and D for one system.
+
+    Returns
+    -------
+    dict
+        For each horizon key: ``horizon``, ``spearman``, ``phi_allocation``
+        and ``phi_horizon``.
     """
     horizon = abd_system["horizon"]["oracle"]["shapley_pinball"]["rows"]
     phi_h = np.array([horizon[x]["phi"] for x in CONDITIONS])
@@ -429,6 +673,7 @@ def shapley_rank_rows(abd_system: dict) -> dict:
     return out
 
 
+# Allocation rungs of the C1 table, in table order.
 C1_ALLOCATION: tuple[str, ...] = (
     "none",
     "A2 (stored)",
@@ -441,14 +686,28 @@ C1_ALLOCATION: tuple[str, ...] = (
     "A3 (stored)",
     "X+F",
 )
+# Horizon rungs of the C1 table, in table order.
 C1_HORIZON: tuple[str, ...] = ("none", "lyapunov", "RO", "ROIN", "X", "X+F")
 
 
 def c1_rows(abd_system: dict) -> dict:
-    """C1: the A/D numbers of both decisions side by side (no refit).
+    """Return C1: the numbers of experiments A and D for both decisions.
 
-    Allocation: MSE per rung and the ladder reading of each rung against F;
-    horizon: pinball at 0.5, Harrell's C and the q_0.1 coverage per rung.
+    The function does no refit. A *rung* is one predictor of the ladder of
+    experiment D. For the allocation, the table gives the MSE of each rung
+    and the ladder reading of each rung against ``F``. For the horizon, it
+    gives the pinball loss at 0.5, Harrell's C and the ``q_0.1`` coverage of
+    each rung.
+
+    Parameters
+    ----------
+    abd_system : dict
+        Record of experiments A, B and D for one system.
+
+    Returns
+    -------
+    dict
+        ``allocation`` and ``horizon`` tables.
     """
     alloc = {}
     for hkey, blocks in abd_system["allocation"].items():
@@ -493,11 +752,12 @@ def c1_rows(abd_system: dict) -> dict:
     return {"allocation": alloc, "horizon": horizon}
 
 
-# ------------------------------------------------------------- the system
+# Executor with the signature of ``map``.
 Mapper = Callable[[Callable, Iterable], Iterable]
 
 
 def _run(jobs: dict, learner: cb.Learner, mapper: Mapper) -> dict:
+    """Run each job with ``learner`` through ``mapper``, keyed as ``jobs``."""
     keys = list(jobs)
     return dict(
         zip(keys, mapper(cb.run_job, [(jobs[k], learner) for k in keys]))
@@ -507,6 +767,13 @@ def _run(jobs: dict, learner: cb.Learner, mapper: Mapper) -> dict:
 def _with_cross_fit(
     jobs: dict, name: tuple, job: cb.FitJob, n_folds: int, folds_out: dict
 ) -> None:
+    """Add ``job`` and its cross-fit jobs to ``jobs``, and its blocks to a dict.
+
+    The blocks go to ``folds_out[name]``.
+
+    The full job has the key ``(*name, "full")``, and the job of block ``k``
+    the key ``(*name, k)``. Both dictionaries change in place.
+    """
     jobs[(*name, "full")] = job
     parts = cross_fit_jobs(job, n_folds)
     folds_out[name] = [fold for fold, _ in parts]
@@ -515,6 +782,7 @@ def _with_cross_fit(
 
 
 def _oof(results: dict, name: tuple, folds: dict, n: int) -> np.ndarray:
+    """Return the out-of-fold predictions ``(n, r)`` of the job ``name``."""
     preds = [results[(*name, k)].pred for k in range(len(folds[name]))]
     return assemble(folds[name], preds, n)
 
@@ -527,24 +795,33 @@ def analyze_joint(
     *,
     mapper: Mapper = map,
 ) -> dict:
-    """C2 and C3 for one system of one run (see the module docstring).
+    """Compute C2 and C3 for one system of one run.
+
+    The module docstring gives the design.
 
     Parameters
     ----------
     data : SystemData
-        The system's dump (``contribution.SystemData``).
+        Dump of the system (``contribution.SystemData``).
     arrays : dict[str, np.ndarray]
-        The raw dump (full-grid per-draw errors, verification noise, leaves,
-        the calibration split).
+        Raw dump: the per-draw errors on the full grid, the verification
+        noise, the leaves and the calibration split.
     learner : Learner
-        The WU-0048 learner (``contribution.Learner`` with the run's master
-        seed and ``GRID``), so every fit is the one WU-0048 would make.
+        Learner of ``lpcstudy.contribution`` (``contribution.Learner`` with
+        the master seed of the run and ``GRID``). Thus each fit is the one
+        that ``lpcstudy.contribution`` makes.
     index : np.ndarray
-        The shared moving-block index sets ``(B, n_test)`` of the system
-        (``contribution.resample_indices`` of
-        ``contribution.bootstrap_generator``, as in WU-0048).
+        Shared moving-block index sets ``(B, n_test)`` of the system, for
+        ``B`` resamples (``contribution.resample_indices`` of
+        ``contribution.bootstrap_generator``, as in ``lpcstudy.contribution``).
     mapper : callable, optional
-        ``map``-like executor of ``contribution.run_job``.
+        Executor of ``contribution.run_job``, with the signature of ``map``.
+
+    Raises
+    ------
+    ValueError
+        If A2 rebuilt on ``1..H_max`` differs from ``split/test/a2_weight``,
+        or if the stored A4 weight depends on the horizon.
 
     Returns
     -------
@@ -618,8 +895,9 @@ def analyze_joint(
         data.theta,
     )
 
-    # Stage 1, per profile: g (L_A fit) and g_w (L_w fit) at each horizon,
-    # h (three quantiles), each cross-fitted on the training states; h_A2.
+    # Stage 1, for each profile: g (the L_A fit) and g_w (the L_w fit) at
+    # each horizon, and h (three quantiles). Each is cross-fitted on the
+    # training states. Then h_A2, the horizon models of the A2 policy.
     inputs = {"oracle": (oracle_tr, oracle_te), "deployable": (dep_tr, dep_te)}
     jobs: dict = {}
     folds: dict = {}
@@ -649,6 +927,7 @@ def analyze_joint(
     res1 = _run(jobs, learner, mapper)
 
     def outside(x: np.ndarray) -> int:
+        """Return the count of values outside [0, 1]."""
         return int(np.sum((x < 0.0) | (x > 1.0)))
 
     weights: dict[tuple[str, str, str], np.ndarray] = {}
@@ -695,7 +974,8 @@ def analyze_joint(
         data.theta,
     )
 
-    # Stage 2: the bottlenecks of both profiles and h(F-hat) of the full system.
+    # Stage 2: the bottlenecks of both profiles, and h(F-hat) of the full
+    # system.
     jobs2: dict = {}
     for kind in inputs:
         g_tr, g_te = weights[("g", kind, "train")], weights[("g", kind, "test")]
@@ -729,7 +1009,7 @@ def analyze_joint(
         jobs2[("hg", tau)] = _quantile_job(data, g_train.y, tau, dep_tr, dep_te)
     res2 = _run(jobs2, learner, mapper)
 
-    # ---- C2, both profiles, then oracle against deployable
+    # C2 on both profiles, then the oracle against the deployable profile.
     c2: dict = {"counts": quantile_counts}
     parts: dict[str, dict] = {}
     for kind in inputs:
@@ -753,7 +1033,7 @@ def analyze_joint(
         index,
     )
 
-    # ---- C3
+    # C3, the deployable chain.
     t = data.test
     cp_full, plp_full, vnoise = (
         arrays[f"split/test/{k}"]
@@ -769,10 +1049,12 @@ def analyze_joint(
     )
     a2_const_q = np.minimum(np.quantile(a2_train.y[:, 0], cb.TAUS), cap)
 
-    # A4 + KM leaf: calibration A4 hybrid's characteristic horizon per pair.
+    # A4 + KM leaf: the characteristic horizon of the calibration A4 hybrid
+    # per (state, draw) pair.
     cal = "split/calibration"
     cal_profile = arrays[f"{cal}/profile_deployable"]
-    a4_cal = cb.separation_weight(cal_profile)  # the A4 formula (WU-0048 check)
+    # The A4 formula. lpcstudy.contribution checks it against the stored A4.
+    a4_cal = cb.separation_weight(cal_profile)
     cal_cross = policy_crossing(
         arrays[f"{cal}/E_C"],
         arrays[f"{cal}/E_P"],
@@ -888,7 +1170,7 @@ def analyze_joint(
             )
         }
 
-    # quality of the two horizon models on their own (characteristic) targets
+    # Quality of the two horizon models on their own characteristic targets.
     a2_test = policy_crossing(
         t["E_C"], t["E_P"], t["C"], a2_full, data.noise, data.theta
     )
@@ -936,7 +1218,8 @@ def analyze_joint(
             )[0]
         horizon_models[name] = record
 
-    # Reproduction of WU-0048's A/ROIN predictions: the same job, the same fit.
+    # Check values: the A/ROIN predictions are those of lpcstudy.contribution,
+    # from the same job and the same fit.
     checks = {
         "a2_full_grid_equals_dump": True,
         "a2_full_grid_counts": a2_counts,
@@ -1022,21 +1305,31 @@ def c2_profile(
     index: np.ndarray,
     cap: float,
 ) -> tuple[dict, dict]:
-    """C2 on one profile: forward and reverse bottlenecks, ``L_A`` and ``L_w``.
+    """Compute C2 on one profile: forward and reverse bottlenecks.
 
-    Oracle allocation rows are scored in moment form; deployable ones by the
-    realized per-draw score (M-8), with the guard of addendum R2 (``Kish`` of
-    the full model's substituted excess). ``L_w`` rows (weight units, every
-    state once) use the unit-weight fits and carry no effective-size guard.
-    The forward ``L_w`` companion feeds the horizon model with the ``L_w``
-    allocation outputs ``g_w``.
+    Oracle allocation rows use the moment form. Deployable rows use the
+    realized per-draw score, with the guard of addendum R2 (the Kish size of
+    the substituted excess of the full model). ``L_w`` rows use the
+    unit-weight fits and have no effective-size guard. The forward ``L_w``
+    companion feeds the horizon model with the ``L_w`` outputs ``g_w``.
+
+    Parameters
+    ----------
+    data, kind, targets
+        Dump of the system, profile name, and allocation targets by horizon.
+    tr_cross, te_cross
+        Crossing times of the oracle hybrid on the training and test states.
+    res1, res2
+        Fit results of stages 1 and 2 of :func:`analyze_joint`.
+    h_test, index, cap
+        Test quantile outputs, shared index sets, and ``ln H_max``.
 
     Returns
     -------
     tuple
-        The record, and the per-state losses ``(constant, bottleneck, F)`` of
-        every retained-skill row (for :func:`retention_comparison`), with the
-        row's guard sizes.
+        The record, and for each retained-skill row the losses per state
+        ``(constant, bottleneck, F)`` with the guard sizes of the row, for
+        :func:`retention_comparison`.
     """
     n_te = len(te_cross.y)
     r = 1 if kind == "oracle" else data.n_draws
@@ -1097,6 +1390,7 @@ def c2_profile(
             errors = (t["cp_err"][:, :, c], t["plp_err"][:, :, c])
 
         def score(pred: np.ndarray) -> cb.AllocScore:
+            """Score the allocation ``pred`` at this horizon."""
             return cb.score_allocation(pred, te, moments, errors)
 
         const = score(np.full((n_te, r), cb.kappa_baseline(tr.kappa, tr.u)))
@@ -1159,17 +1453,36 @@ def retention_comparison(
     deployable_record: dict,
     index: np.ndarray,
 ) -> dict:
-    """Retained skill, deployable minus oracle, for every C2 row.
+    """Return the retained skill, deployable minus oracle, for each C2 row.
 
-    The difference of the two ratios of means, with the paired 95% interval
-    of the shared index sets (a resample where either ratio fails is failed,
-    M-7). Reading (fixed in advance): "not determined" if either profile's
-    row reads not determined for its full-profile skill or its effective
-    size; otherwise "deployable retains less" if the interval lies below 0,
-    "deployable retains more" if above, and "no difference detected".
+    The statistic is the difference of the two ratios of means, with the
+    paired 95 % interval from the shared index sets. A resample fails if
+    either ratio fails in it. The reading, fixed in advance, is:
+
+    * "not determined" if the row of either profile reads "not determined"
+      for its full-profile skill or its effective size.
+    * Else "deployable retains less" if the interval is below 0.
+    * Else "deployable retains more" if the interval is above 0.
+    * Else "no difference detected".
+
+    Parameters
+    ----------
+    oracle_parts, deployable_parts : dict
+        Losses of each row, from :func:`c2_profile`.
+    oracle_record, deployable_record : dict
+        C2 records, from :func:`c2_profile`.
+    index : np.ndarray
+        Shared index sets ``(B, n_test)``.
+
+    Returns
+    -------
+    dict
+        For each row: ``oracle``, ``deployable``, ``difference``, ``ci``,
+        ``n_failed_resamples`` and ``reading``.
     """
 
     def values(triple: tuple) -> tuple[float, np.ndarray]:
+        """Return the point and resampled retained skill of a row."""
         const, bott, full = triple
         point = float(
             cb._ratio(
@@ -1183,6 +1496,7 @@ def retention_comparison(
         return point, boot
 
     def reading_of(record: dict, key: str) -> str:
+        """Return the retained-skill reading of row ``key`` in ``record``."""
         if key.startswith("forward"):
             return record["forward"]["retained" + key[len("forward") :]][
                 "reading"
@@ -1232,12 +1546,26 @@ def retention_comparison(
 
 
 def c2_prediction(forward: dict, reverse: dict) -> dict:
-    """The math spec's C2 prediction against the readings (descriptive).
+    """Compare the C2 prediction of the specification with the readings.
 
-    The prediction: both bottlenecks lose most of their skill. "consistent"
-    if the forward reading and every determined reverse reading are "loses
-    most" (at least one determined); "not consistent" if any reads "keeps
-    most"; otherwise "not determined".
+    The result is descriptive. The prediction is that both bottlenecks lose
+    most of their skill. The reading is:
+
+    * "not consistent" if any reading is "keeps most".
+    * Else "consistent" if the forward reading is "loses most", so that at
+      least one reading is determined.
+    * Else "not determined".
+
+    Parameters
+    ----------
+    forward, reverse : dict
+        Forward and reverse records of :func:`c2_profile`.
+
+    Returns
+    -------
+    dict
+        ``reading``, the retained skill of each single-horizon forward model,
+        and the horizon key with the largest one.
     """
     readings = [forward["retained"]["reading"]] + [
         r["retained"]["reading"] for r in reverse.values()
