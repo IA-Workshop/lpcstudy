@@ -1,6 +1,6 @@
 """Slow tests of the pair statistic of experiment B on synthetic targets.
 
-Experiment B of ``lpcstudy.contribution`` asks if a pair of conditions adds
+Experiment B of ``lpcstudy.phase_j`` asks if a pair of conditions adds
 an interaction gain. Its procedure (``pair_jobs``, ``run_job`` with the
 production learner, ``state_loss``, ``pair_rows``) is run on a synthetic
 regression target with four inputs, once additive and once with a planted
@@ -32,7 +32,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from lpcstudy import contribution as cb
+from lpcstudy.phase_j import estimates
+from lpcstudy.phase_j import jobs as phase_j_jobs
+from lpcstudy.phase_j import learner as phase_j_learner
+from lpcstudy.phase_j import pair_tables
 
 pytestmark = pytest.mark.slow
 
@@ -58,7 +61,7 @@ def _pair_experiment(planted: float) -> dict:
         + 0.5 * rng.standard_normal(n_train + n_test)
     )
     train, test = slice(0, n_train), slice(n_train, None)
-    base = cb.FitJob(
+    base = phase_j_learner.FitJob(
         "regression",
         x[train, None, :],
         y[train],
@@ -69,15 +72,19 @@ def _pair_experiment(planted: float) -> dict:
         "squared",
         {"y": y[train]},
     )
-    learner = cb.Learner(seed=11)
-    jobs = cb.pair_jobs(base, full=False)
-    results = {k: cb.run_job((job, learner)) for k, job in jobs.items()}
+    learner = phase_j_learner.Learner(seed=11)
+    jobs = phase_j_jobs.pair_jobs(base, full=False)
+    results = {
+        k: phase_j_learner.run_job((job, learner)) for k, job in jobs.items()
+    }
     losses = {
-        k: cb.state_loss("squared", r.pred, {"y": y[test]})
+        k: phase_j_learner.state_loss("squared", r.pred, {"y": y[test]})
         for k, r in results.items()
     }
-    index = cb.resample_indices(n_test, 500, 5, np.random.default_rng(48006))
-    return cb.pair_rows(losses, index)
+    index = estimates.resample_indices(
+        n_test, 500, 5, np.random.default_rng(48006)
+    )
+    return pair_tables.pair_rows(losses, index)
 
 
 def test_c_additive_target_has_no_detected_pair() -> None:
@@ -94,7 +101,7 @@ def test_c_additive_target_has_no_detected_pair() -> None:
         assert row["p_holm"] > 0.05, (name, row)
         assert not row["detected"], (name, row)
         if row["ci"][1] < 0.0:
-            assert row["reading"] == cb.NO_GAIN, (name, row)
+            assert row["reading"] == pair_tables.NO_GAIN, (name, row)
 
 
 def test_c_planted_r_by_i_term_is_detected_and_no_other_pair() -> None:

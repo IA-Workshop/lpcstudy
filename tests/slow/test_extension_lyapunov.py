@@ -2,15 +2,15 @@
 
 The time unit of the study is one Lyapunov time, ``1 / lambda_max``. The
 exponent ``lambda_max`` (1 per natural time unit) comes from the Benettin
-method (``systems.lyapunov_guarded``, cached by ``data.lyapunov_record``).
-The *Benettin method* follows a tangent matrix along the orbit and
-re-orthonormalizes it by QR at fixed intervals. The log growth gives the
-exponents. The extension systems are S1 ``rossler_hyper``, S2
-``lorenz63_r166``, S3 ``rossler_z``, S4 ``hindmarsh_rose``, S5
-``hyper_jha`` and S6 ``lorenz96_4``. The specification notes are
+method (``lyapunov.lyapunov_guarded``, cached by
+``lyapunov_cache.lyapunov_record``). The *Benettin method* follows a tangent
+matrix along the orbit and re-orthonormalizes it by QR at fixed intervals. The
+log growth gives the exponents. The extension systems are S1 ``rossler_hyper``,
+S2 ``lorenz63_r166``, S3 ``rossler_z``, S4 ``hindmarsh_rose``, S5 ``hyper_jha``
+and S6 ``lorenz96_4``. The specification notes are
 docs/archive/notes/2026-10-20-math-extension-specs.md (S1 to S3) and
-docs/archive/notes/2026-10-20-math-extension-specs-2.md (note 2, S4 to S6).
-For each system, the tests check three things.
+docs/archive/notes/2026-10-20-math-extension-specs-2.md (note 2, S4 to S6). For
+each system, the tests check three things.
 
 1. Regression guard, bound to one host and build. It is not correctness
    evidence. ``lyapunov_record`` on a new cache equals the value of section
@@ -25,7 +25,7 @@ For each system, the tests check three things.
    The observed difference on this host is 0 for S2 and S3 and 8.9e-16 for
    S1. The test name starts with ``test_regression_``.
 2. Agreement with an independent Benettin and QR implementation. The
-   reference in this file imports nothing from ``lpcstudy.systems``. It has
+   reference in this file imports nothing from ``lpc.systems``. It has
    its own fields, Jacobians derived by hand, RK4 integrator and QR step.
    The RK4 runs on the system and the tangent matrix (the variational
    equations). RK4 on them is exactly the derivative of the RK4 flow map, so
@@ -53,11 +53,11 @@ For each system, the tests check three things.
    0.1121 (Ramasubramanian and Sriram, arXiv:chao-dyn/9909029, Table 1,
    standard method, read directly by the researcher). Their second method
    gives 0.1128. The test prints the relative difference and asserts it
-   within 3%, the tolerance of ``report.LYAPUNOV_REFERENCES``. The value of
-   the specification note is +0.4%. The other systems have no confirmed
-   published value, so the test asserts nothing for them. The printed
-   output compares S3 with the cached 0.07193978510879935 of the registry
-   Rossler system.
+   within 3%, the tolerance of ``check_tables.LYAPUNOV_REFERENCES``. The value
+   of the specification note is +0.4%. The other systems have no confirmed
+   published value, so the test asserts nothing for them. The printed output
+   compares S3 with the cached 0.07193978510879935 of the registry Rossler
+   system.
 
 Slow tier (``@pytest.mark.slow``): about 3.5 times ``lyapunov_steps``
 Benettin steps for each system (the cached run, the reference, and the 20
@@ -80,8 +80,9 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from lpcstudy.data import lyapunov_record
-from lpcstudy.systems import SYSTEMS, lyapunov_guarded
+from lpc.systems.catalog import SYSTEMS
+from lpc.systems.lyapunov import lyapunov_guarded
+from lpcstudy.data.lyapunov_cache import lyapunov_record
 
 pytestmark = pytest.mark.slow
 

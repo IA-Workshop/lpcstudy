@@ -1,99 +1,148 @@
 # Code map
 
 <!-- techlint: ste flavored -->
-<!-- techlint: allow RK4 V1 V2 V3 V4 V5 V6 V7 A0 A4o A5 H1a H1d H2a H2e H3a H3c Q-N DEV-0 RQ5 PNG -->
+<!-- techlint: allow RK4 V1 V7 A0 A5 H1a H1d H2a H2e H3a H3c Q-N G1 G6 DEV-0 RQ5 PNG CONF-1 -->
 
-This page tells you what each module of the code does. Read the [method page](method.md) first: it explains the ideas and names the main functions. The [Glossary of terms](#glossary-of-terms) and the [Glossary of symbols](#glossary-of-symbols) are at the end.
+This page tells you where each part of the code is. Read the [method page](method.md) first: it explains the ideas. The [Glossary of terms](#glossary-of-terms) and the [Glossary of symbols](#glossary-of-symbols) are at the end.
 
-At present, one package, `lpcstudy`, holds both the method and the study that tests it. The plan is to split it into two packages, so that the method can be used on other problems ([roadmap](../ROADMAP.md)). The first group below is most of what the method package will contain.
+## Two packages
 
-## Modules
+A *package* is a folder of code that a program can import by name. A *module* is one file in it. The repository has two packages:
 
-### The method
+- `lpc` is the method. It measures how predictable a moment is, makes the two forecasts and mixes them. You can use it on your own system.
+- `lpcstudy` is the study. It tests the method on three chaotic systems and writes the report.
 
-These modules hold the ideas of the [method page](method.md): the systems, the four conditions, the two forecasts and the mix.
+The study uses the method, and the method never uses the study. A test checks this rule, and it also checks that the folders depend on one another in one direction only.
 
-| Module | Contents |
+Each module has one job, and the first line of the file states it. Each folder has a file `__init__.py` that lists its modules and explains the ideas that they share. Thus you can read the tree from the top: folder, module, function.
+
+## The method: `lpc`
+
+The folders follow the steps of the [method page](method.md). The *analog* is the past moment that looks most like the present one.
+
+```text
+lpc/
+├── systems/      the chaotic systems
+│   ├── fields.py            the equations
+│   ├── catalog.py           the list of systems and their parameters
+│   ├── starts.py            names of the starting guesses for the state fit
+│   ├── orbits.py            integration in time
+│   └── lyapunov.py          average growth rate of small errors
+├── signal/       the measured signal
+│   ├── delay_vectors.py     the recent past as a list of values
+│   └── context.py           the record of one system, its units and splits
+├── state/        the hidden state
+│   ├── network.py           first guess by a small neural network
+│   ├── estimator.py         fit of the equations to the recent signal
+│   └── fit_quality.py       how well the fit went
+├── conditions/   the four conditions
+│   ├── instability.py       how fast small errors grow
+│   ├── observability.py     how well the signal shows the state
+│   ├── local_dimension.py   local dimension of the attractor
+│   └── exact.py             reference values from the true state
+├── forecast/     the two forecasts and their errors
+│   ├── analog.py            copy the past; recurrence and noise sensitivity
+│   ├── paths.py             solve the equations
+│   ├── draws.py             both forecasts, for many draws of the noise
+│   ├── clipping.py          limit on very large errors
+│   ├── moments.py           mean errors over the draws
+│   └── evaluation.py        draws that score a mix
+├── blend/        the mix of the two forecasts
+│   ├── weight.py            the best weight, and the cost of another
+│   ├── profile.py           the four conditions from the signal alone
+│   ├── constant.py          one weight for all moments
+│   ├── error_predictor.py   weight from learned error sizes
+│   ├── closed_form.py       weight from a formula
+│   ├── regimes.py           one weight for each group of moments
+│   └── labels.py            names of the rules
+├── horizon/      how long a forecast lasts
+│   ├── crossing.py          first time outside the tolerance
+│   └── survival.py          share of forecasts still good after each time
+├── alignment/    the part of the growth that an error receives
+│   ├── arithmetic.py        integration in single, paired or double precision
+│   ├── kernels.py           gain and alignment
+│   └── shares.py            how much of an error a prediction explains
+├── diagnosis/    a separate method: test the equations on a long window
+│   ├── window_fit.py        fit of the state to each sample
+│   ├── correction.py        correction of the parameters
+│   └── trust.py             how far ahead the corrected equations hold
+├── randomness.py   the only source of random numbers
+├── digests.py      short fingerprints of arrays
+└── threads.py      number of worker threads
+```
+
+The folder `diagnosis/` is the long-window method, which is in development. It is not part of the mix. See [Two ways to find the present state](method.md#two-ways-to-find-the-present-state).
+
+## The study: `lpcstudy`
+
+The command `python -m lpcstudy` starts in `__main__.py`. The stages of a run are in `run/system.py`. For each system, they use the other folders in this order:
+
+| Order | Folder | Job | Read first |
+|---|---|---|---|
+| 1 | `data/` | Make the trajectories, the units and the splits | `build.py` |
+| 2 | `cells/` | Make the forecasts for one noise level and record length, then fit and score the rules | `study.py` |
+| 3 | `validation/` | Check the numerical methods before a result counts (V1 to V7) | `gate.py` |
+| 4 | `hypotheses/` | Test each hypothesis: `h1/` for the errors, `h2/` for the weight, `h3/` for the groups | `identifiers.py` |
+| 5 | `sensitivity/` | Remove one part of the method (`ablation/`), or double the error limit (`error_clip/`) | `ablation/block.py` |
+| 6 | `report/` | Write the verdicts, the tables, the uncertainty budget and the figures | `document.py` |
+
+These parts serve all stages:
+
+| Folder or module | Job |
 |---|---|
-| `systems.py` | Lorenz-63, Rössler, Chua, RK4 flow maps, largest Lyapunov exponent λ_max (Benettin) |
-| `embedding.py` | delay vectors, AMI delay selection, autocorrelation time |
-| `networks.py` | MLP training (learned initial guess of ψ, error-predictor allocator) |
-| `estimation.py` | ψ = learned initial guess + Levenberg–Marquardt refinement with the model |
-| `dynamics.py` | batched forecasts, amplifier g_H, growth exponents, observability ν (forward formula) |
-| `ensemble.py` | CP library, per-draw forecasts, oracle moments, evaluation draws with deployable features |
-| `oracle.py` | oracle state quantities, w*, curvature, characteristic and realized horizons |
-| `allocation.py` | rules A0–A5, A4o, A*, seed proxies, regime trees |
+| `config.py` | Each design constant, and the presets `full`, `pilot` and `smoke` |
+| `seeds.py` | Which master seed a run can use. It guards the sealed seeds |
+| `records.py` | The types that the stages pass to one another |
+| `statistics/` | Intervals, tests and verdicts |
+| `counts/` | The count of each clipped, replaced or failed value |
+| `provenance/` | What made a result: code version, seed, settings and computer |
+| `dump/` | The optional file with one value for each state (`--states-dump`) |
+| `run/` | The order of the stages, the robustness runs and the command-line options |
 
-### The data and settings of a run
+Later studies have their own folders:
 
-| Module | Contents |
+| Folder | Job |
 |---|---|
-| `config.py` | `StudyConfig`, presets `full`, `pilot`, `smoke` |
-| `seeds.py` | seed registry, guard of the confirmatory seed |
-| `data.py` | trajectories, normalization, whitening, library/construction/calibration/test splits |
-| `provenance.py` | what a result came from: commit, platform, seed, versions |
-| `records.py` | record types that the stages pass to one another |
+| `phase_j/` | Phase J: what each condition adds to the weight and to the horizon. `joint/` asks if one profile serves both decisions, and `mechanisms/` asks why some results differ between systems |
+| `screens/` | Fast trials of an idea, used by `tools/screen.py` |
+| `error_law/` | Test of the error law of the draft methods version 4 (G1 to G6), used by `tools/error_law.py` |
+| `rq5/` | The RQ5 "Central Fair" experiments. Its files are part of a frozen experiment, so they stay as they are |
 
-### The run
+## Find a module by its old name
 
-These modules put the steps in order and count each special case.
+Until December 2026, all modules were in one folder. The archive, the tags and older notes use the old names.
 
-| Module | Contents |
+| Old module | New place |
 |---|---|
-| `__main__.py` | the command `python -m lpcstudy` |
-| `experiments.py` | stage orchestration, convergence check V4, robustness |
-| `pipeline.py` | `Study`: caches and forecast cells |
-| `rules.py` | fitting of the allocation rules |
-| `scoring.py` | rule weights, errors and horizons |
-| `handling.py` | counts of clipped, replaced and failed values |
-
-### The hypotheses and their statistics
-
-| Module | Contents |
-|---|---|
-| `identifiers.py` | names, roles and pass rules of the hypotheses |
-| `criteria.py` | levels and result helpers shared by the hypothesis modules |
-| `h1.py`, `h2.py`, `h3.py` | statistics of the hypotheses H1a–H1d, H2a–H2e and H3a–H3c |
-| `qn.py` | secondary question Q-N |
-| `gain_bound.py` | reported gain bound |
-| `ablation.py` | ablation estimates of the follow-on study (no verdicts) |
-| `clip_sensitivity.py` | sensitivity of the verdicts to the error clip |
-| `statistics.py` | Kaplan–Meier, log-rank, Holm, block bootstrap, partial correlation |
-
-### The checks and the report
-
-| Module | Contents |
-|---|---|
-| `validation.py` | validation checks V1–V3, V5 and V6, the gate over V1, V2 and V4–V7 (V3 is reported only) |
-| `v7.py` | estimator check V7 |
-| `summaries.py` | reported summaries of the rule scores |
-| `budget.py` | fixed report texts: interval labels, captions, uncertainty budget |
-| `report.py` | verdicts, `RESULTS.md`, figures |
-| `dump.py` | optional archive of per-state arrays (`--states-dump`) |
-
-### Later studies
-
-These modules build on the modules above. The first four are for phase J and later screens, and `rq5/` is a folder.
-
-| Module | Contents |
-|---|---|
-| `contribution.py` | phase J experiments A, B and D |
-| `joint_decisions.py` | phase J experiment C: one profile, two decisions |
-| `mechanisms.py` | phase J experiment E: mechanisms |
-| `screening.py` | fast exploratory screens (alignment, gain at the horizon), arithmetic modes, used by `tools/screen.py` |
-| `error_budget.py` | split of the PLP error between the start state and the equations (exploratory) |
-| `error_law.py` | test of the error law of the draft methods version 4: predicts the error of both forecasts from the conditions (no fitted coefficient), used by `tools/error_law.py` |
-| `rq5/` | the RQ5 "Central Fair" experiments (development seeds only), report in `docs/agent/notes/rq5/report.md` |
-
-### The long-window method
-
-This is a separate method, in development. See [Two ways to find the present state](method.md#two-ways-to-find-the-present-state).
-
-| Module | Contents |
-|---|---|
-| `window_fit.py` | fit of the state to every sample of a long window, the misfit test of the equations |
-| `correction.py` | correction of the parameters of the equations from the stored record, the diagnosis "adequate", "corrected" or "cannot tell" |
-| `trust.py` | the trust horizon: how far ahead the corrected equations hold, and what ends the forecast |
+| `ablation` | `lpcstudy/sensitivity/ablation/` |
+| `allocation` | `lpc/blend/` |
+| `budget` | `lpcstudy/report/` (`interval_labels`, `captions`, `quantities`, `coverage`, `uncertainty_budget`) |
+| `clip_sensitivity` | `lpcstudy/sensitivity/error_clip/` |
+| `contribution` | `lpcstudy/phase_j/` |
+| `correction`, `trust`, `window_fit` | `lpc/diagnosis/` |
+| `criteria`, `gain_bound`, `identifiers` | `lpcstudy/hypotheses/` |
+| `data` | `lpcstudy/data/`, `lpc/signal/context.py`, `lpc/randomness.py` |
+| `dump` | `lpcstudy/dump/` |
+| `dynamics` | `lpc/conditions/`, `lpc/forecast/paths.py` |
+| `embedding` | `lpc/signal/delay_vectors.py` |
+| `ensemble` | `lpc/forecast/` |
+| `error_budget` | `lpcstudy/screens/error_budget.py` |
+| `error_law` | `lpcstudy/error_law/` |
+| `estimation`, `networks` | `lpc/state/` |
+| `experiments` | `lpcstudy/run/`, `lpcstudy/validation/convergence.py`, `lpcstudy/validation/theorems.py` |
+| `h1`, `h2`, `h3` | `lpcstudy/hypotheses/h1/`, `h2/`, `h3/` |
+| `handling` | `lpcstudy/counts/` |
+| `joint_decisions` | `lpcstudy/phase_j/joint/` |
+| `mechanisms` | `lpcstudy/phase_j/mechanisms/` |
+| `oracle` | `lpc/blend/weight.py`, `lpc/conditions/`, `lpc/horizon/crossing.py` |
+| `pipeline`, `rules`, `scoring`, `summaries` | `lpcstudy/cells/` |
+| `provenance` | `lpcstudy/provenance/`, `lpc/digests.py` |
+| `qn` | `lpcstudy/hypotheses/noise_redundancy.py` |
+| `report` | `lpcstudy/report/` |
+| `screening` | `lpcstudy/screens/`, `lpc/alignment/` |
+| `statistics` | `lpcstudy/statistics/`, `lpc/horizon/survival.py` |
+| `systems` | `lpc/systems/` |
+| `v7`, `validation` | `lpcstudy/validation/` |
 
 ## Run the study
 
@@ -110,7 +159,7 @@ Useful options:
 
 - `--seed-id DEV-1` selects a development seed, which is a public random seed for exploration. Without this option, the seed is DEV-0.
 - `--systems lorenz63 rossler` limits the run to the named core systems.
-- `--skip-robustness` skips the robustness stage (stage (v) in `lpcstudy/experiments.py`).
+- `--skip-robustness` skips the robustness stage (stage (v) in `lpcstudy/run/robustness.py`).
 
 On the computer of the owner, start runs with `tools/run_preset.sh`. The [development workflow](../DEVELOPMENT_WORKFLOW.md) explains this and the tests.
 
@@ -128,33 +177,30 @@ The folder `results/<preset>/` contains:
 - Time is in observation steps. For every system, 30 steps are 1 Lyapunov time, the time in which a small error grows by a factor of e on average.
 - Observations are in units of σ_x, the standard deviation of the measured variable. Latent quantities, which are quantities of the full state, are in whitened coordinates. In these coordinates, each component has variance 1 and no correlation with the others. Thus the starting errors, ν, g_H and the profile of the four conditions are dimensionless.
 - The forecast that copies the past is context parroting (CP). The forecast that solves the equations is latent-state propagation (PLP). The weight w is always the weight on CP.
+- *Oracle* values use the true state, which a forecaster does not know. The code uses them as reference answers only.
 - Errors are measured against the noise-free truth. Realized horizons use the noisy observation at the time of the check.
 - All computations use 64-bit floating-point numbers.
-- All random numbers come from `lpcstudy.data.make_rng`.
+- All random numbers come from `lpc.randomness.make_rng`.
 
 ## Glossary of terms
 
 | Term | Definition | First use |
 |---|---|---|
-| AMI | Average mutual information, a method to select the delay of the delay vector. | [The method](#the-method) |
+| analog | The past moment that looks most like the present one, also called the match. | [The method: `lpc`](#the-method-lpc) |
 | CP | Context parroting, the forecast that copies the past. | [Conventions](#conventions) |
 | CPU | Central processing unit, the main processor of a computer. | [Run the study](#run-the-study) |
-| Lyapunov exponent | The average growth rate of a small error. The code calculates the largest one, λ_max, with the method of Benettin. | [The method](#the-method) |
-| MLP | Multilayer perceptron, a feed-forward neural network. | [The method](#the-method) |
-| oracle | Values that use the true state. They are not available in practice. | [The method](#the-method) |
+| module | One file of Python code. | [Two packages](#two-packages) |
+| oracle | Values that use the true state. They are not available in practice. | [Conventions](#conventions) |
+| package | A folder of modules that a program can import by name. | [Two packages](#two-packages) |
 | PLP | Latent-state propagation, the forecast that solves the equations. | [Conventions](#conventions) |
 | preset | A named set of sample sizes for a run. | [Run the study](#run-the-study) |
 | profile | The four conditions of one moment together. | [Conventions](#conventions) |
-| RK4 | The classical fourth-order Runge–Kutta integrator. | [The method](#the-method) |
 
 ## Glossary of symbols
 
 | Symbol | Meaning | Units | First use |
 |---|---|---|---|
-| g_H | Amplifier: the factor by which the system multiplies a starting error after H steps | 1 | [The method](#the-method) |
+| g_H | Amplifier: the factor by which the system multiplies a starting error after H steps | 1 | [Conventions](#conventions) |
 | w | Weight on CP in the mix of the two forecasts | 1 | [Conventions](#conventions) |
-| w\* | Best weight on CP: it gives the least mean squared error over the draws of the noise | 1 | [The method](#the-method) |
-| λ_max | Largest Lyapunov exponent of a system | 1/(time unit of the equations) | [The method](#the-method) |
-| ν | Observability factor of a state, ν² = tr[(JᵀJ)⁻¹], with J the derivatives of the delay vector with respect to the state | 1 | [The method](#the-method) |
+| ν | Observability factor of a state: the error of the estimated state for each unit of noise | 1 | [Conventions](#conventions) |
 | σ_x | Standard deviation of the measured variable | units of the measured variable | [Conventions](#conventions) |
-| ψ | The estimator of the hidden state from the delay vector | whitened units | [The method](#the-method) |

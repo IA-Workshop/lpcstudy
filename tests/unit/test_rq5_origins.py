@@ -5,7 +5,7 @@ docs/agent/notes/rq5/plan-master.md (task RQ5-01). Synthetic context: a
 hand-made observable series, delay 3 and dimension 4, so the history is 9
 steps. The references are independent of the code under test:
 ``delay_vectors`` plus the evaluation noise formula of
-``ensemble.forecast_draws`` (shared positions), a NumPy generator built
+``draws.forecast_draws`` (shared positions), a NumPy generator built
 directly from ``zlib.crc32`` (fill stream), a plain loop over origins (clean
 window values), and ``AnalogLibrary.build`` (training series).
 
@@ -25,18 +25,18 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from lpc.forecast.analog import AnalogLibrary
+from lpc.signal.context import SystemContext
+from lpc.signal.delay_vectors import delay_vectors
+from lpcstudy.cells.study import Study
 from lpcstudy.config import SMOKE
-from lpcstudy.data import SystemContext
-from lpcstudy.embedding import delay_vectors
-from lpcstudy.ensemble import AnalogLibrary
-from lpcstudy.pipeline import Study
-from lpcstudy.seeds import with_seed
 from lpcstudy.rq5.origins import (
     FILL_LABEL,
     build_origins,
     training_series,
     window_length,
 )
+from lpcstudy.seeds import with_seed
 
 SEED = 123456789
 DELAY, DIM = 3, 4
@@ -86,7 +86,7 @@ def test_o1_shared_positions_equal_evaluation_inputs(setup) -> None:  # noqa: AN
     """``windows[..., W-1-j*tau]`` equals input j of the evaluation draw.
 
     Reference: ``delay_vectors(eval_clean, times, tau, D) + rho * unit`` as in
-    ``ensemble.forecast_draws``, with the unit noise from ``Study.unit_noise``.
+    ``draws.forecast_draws``, with the unit noise from ``Study.unit_noise``.
     The verification noise and the clean future are checked in the same way.
     Bitwise.
     """

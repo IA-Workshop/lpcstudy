@@ -1,4 +1,4 @@
-"""Test ``lpcstudy.estimation`` and the networks that it uses.
+"""Test ``lpc.state`` and the networks that it uses.
 
 The state estimator ``psi`` turns a noisy delay vector into a state estimate.
 The tests check three properties:
@@ -30,15 +30,11 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from lpcstudy.dynamics import delay_map_forward, make_observability
-from lpcstudy.estimation import (
-    GOF_EXCEED,
-    LMDiagnostics,
-    StateEstimator,
-    gof_threshold,
-    lm_summary,
-)
-from lpcstudy.systems import SYSTEMS, make_flow_step, simulate_trajectory
+from lpc.conditions.observability import delay_map_forward, make_observability
+from lpc.state.estimator import StateEstimator
+from lpc.state.fit_quality import GOF_EXCEED, LMDiagnostics, gof_threshold, lm_summary
+from lpc.systems.catalog import SYSTEMS
+from lpc.systems.orbits import make_flow_step, simulate_trajectory
 
 STATE_MEAN = np.array([0.5, -1.0, 8.0])
 
@@ -973,8 +969,8 @@ def test_train_mlp_draws_randomness_from_generator_in_documented_order(
     """
     import zlib
 
-    from lpcstudy import networks
-    from lpcstudy.data import make_rng
+    from lpc.state import network as state_network
+    from lpc.randomness import make_rng
 
     inputs, targets = _tiny_training_set()
     seed, label = 20261005, "lorenz63|7|5|estimator|0.01|32"
@@ -984,14 +980,14 @@ def test_train_mlp_draws_randomness_from_generator_in_documented_order(
         return np.random.default_rng([seed, zlib.crc32(label.encode())])
 
     recorded: list[int] = []
-    real_key = networks.jax.random.PRNGKey
+    real_key = state_network.jax.random.PRNGKey
     monkeypatch.setattr(
-        networks.jax.random,
+        state_network.jax.random,
         "PRNGKey",
         lambda value: (recorded.append(int(value)), real_key(value))[1],
     )
     kwargs = dict(width=4, epochs=2, input_noise=0.1, batch_size=8)
-    first = networks.train_mlp(
+    first = state_network.train_mlp(
         inputs,
         targets,
         rng=make_rng(seed, "lorenz63", 7, 5, "estimator", "0.01", 32),
@@ -1010,13 +1006,13 @@ def test_train_mlp_draws_randomness_from_generator_in_documented_order(
         float(np.mean(np.sum(residual**2, axis=1))), rel=1e-12, abs=0
     )
 
-    second = networks.train_mlp(inputs, targets, rng=hand(), **kwargs)
+    second = state_network.train_mlp(inputs, targets, rng=hand(), **kwargs)
     assert second.val_loss == first.val_loss
     for (w1, b1), (w2, b2) in zip(first.params, second.params):
         assert np.array_equal(np.asarray(w1), np.asarray(w2))
         assert np.array_equal(np.asarray(b1), np.asarray(b2))
 
-    other = networks.train_mlp(
+    other = state_network.train_mlp(
         inputs,
         targets,
         rng=make_rng(seed, "lorenz63", 7, 5, "estimator", "0.01", 64),
@@ -1043,8 +1039,8 @@ def test_train_estimator_gives_each_width_its_own_fresh_stream(
 
     Tolerance: none.
     """
-    from lpcstudy import networks
-    from lpcstudy.data import make_rng
+    from lpc.state import network as state_network
+    from lpc.randomness import make_rng
 
     seen: dict[int, np.random.Generator] = {}
 
@@ -1053,11 +1049,11 @@ def test_train_estimator_gives_each_width_its_own_fresh_stream(
         seen[width] = rng
         return SimpleNamespace(val_loss=1.0, width=width)
 
-    monkeypatch.setattr(networks, "train_mlp", stub)
+    monkeypatch.setattr(state_network, "train_mlp", stub)
     stream = lambda width: make_rng(
         20261005, "rossler", 7, 8, "estimator", "0.02", width
     )
-    net, losses = networks.train_estimator(
+    net, losses = state_network.train_estimator(
         np.zeros((4, 2)), np.zeros((4, 1)), 0.02, (32, 64), 1, stream
     )
     assert set(seen) == {32, 64} and net.width == 32
@@ -1096,7 +1092,7 @@ def test_weights_digest_is_sha256_of_layer_arrays_in_order() -> None:
 
     import jax.numpy as jnp
 
-    from lpcstudy.networks import TrainedNetwork
+    from lpc.state.network import TrainedNetwork
 
     params = [
         (

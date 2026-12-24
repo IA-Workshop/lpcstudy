@@ -32,22 +32,22 @@ statistic is right. The checks:
   the provenance blocks compared here by hand.
 * Summaries: the production summary function applied to each dumped array
   reproduces its leaf in the results. The summaries are the V4 median and
-  mean absolute deviation, the Q-N Delta R^2 (``qn.delta_r2``), the
-  H1b PLP slope (``statistics.ols_slope``), the median weight profile, the
-  H2b median weights, the per-rule MSE at ``H_ref`` and the
-  Levenberg-Marquardt (LM) block of the cell (``handling.lm_block``). The
-  match is bitwise where the function and the order of operations are the
-  same (V4, Q-N, H1b, weight profile, H2b, LM). The per-rule MSE leaf is the
-  mean over all (state, draw) pairs, but the dump holds per-state means. So
-  it is compared to ``2 n E 2**-52`` relative. The reason: the worst-case
-  relative error of a sum of ``n E`` positive terms is ``gamma_{nE}``, about
-  ``n E 2**-53``, and the two orders of summation can differ by twice that.
+  mean absolute deviation, the Q-N Delta R^2 (``noise_redundancy.delta_r2``),
+  the H1b PLP slope (``correlation.ols_slope``), the median weight profile, the
+  H2b median weights, the per-rule MSE at ``H_ref`` and the Levenberg-Marquardt
+  (LM) block of the cell (``cells.lm_block``). The match is bitwise where the
+  function and the order of operations are the same (V4, Q-N, H1b, weight
+  profile, H2b, LM). The per-rule MSE leaf is the mean over all (state, draw)
+  pairs, but the dump holds per-state means. So it is compared to
+  ``2 n E 2**-52`` relative. The reason: the worst-case relative error of a sum
+  of ``n E`` positive terms is ``gamma_{nE}``, about ``n E 2**-53``, and the
+  two orders of summation can differ by twice that.
 * Counts: the clip and replacement counts. The record of the core cell pools
   the three data splits, so the per-split ``handling/<split>/`` arrays are
   summed and compared exactly with
   ``handling/cells/<core>/by_kind/<oracle|eval>/counts`` (the eight
   ``handled`` columns and the three clipped-entry totals).
-* Schema version 2, a dump-fidelity check: ``h1.h1c_ratio_block``
+* Schema version 2, a dump-fidelity check: ``horizon_law.h1c_ratio_block``
   applied to the dumped per-state H1c ratios of the eligible states
   reproduces the PLP and CP leaves (bitwise). The H1a medians
   ``median_seed_by_n_lib``, the reference ``inverse_dim_reference`` and,
@@ -159,9 +159,9 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
     others agree bitwise.
     """
     from lpcstudy.config import SMOKE
-    from lpcstudy.handling import lm_block
-    from lpcstudy.qn import delta_r2
-    from lpcstudy.statistics import ols_slope
+    from lpcstudy.counts.cells import lm_block
+    from lpcstudy.hypotheses.noise_redundancy import delta_r2
+    from lpcstudy.statistics.correlation import ols_slope
 
     a, res = runs["arrays"], runs["results"]["on"]["systems"][SYSTEM]
     ref_index = int(a["core/ref_index"])
@@ -215,9 +215,10 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
     # schema /2: H1c from the dumped per-state ratios, H1a from the dumped seed
     # errors
     # (dump-fidelity check: the reference is the production statistic itself)
-    from lpcstudy.data import make_rng
-    from lpcstudy.h1 import _median_fit_stats, h1c_ratio_block
-    from lpcstudy.statistics import bootstrap_values
+    from lpc.randomness import make_rng
+    from lpcstudy.hypotheses.h1.horizon_law import h1c_ratio_block
+    from lpcstudy.hypotheses.h1.library_scaling import _median_fit_stats
+    from lpcstudy.statistics.bootstrap import bootstrap_values
 
     assert str(a["meta/schema"]) == "lpcstudy.states/3"
     for name in ("PLP", "CP"):
@@ -265,7 +266,7 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
         ), rho
     # The clip and replacement counts. The cell record pools the three
     # splits.
-    from lpcstudy.ensemble import DRAW_COUNTERS, ENTRY_COUNTERS
+    from lpc.forecast.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
 
     cell = runs["results"]["on"]["systems"][SYSTEM]["handling"]["cells"][
         CORE_CELL
@@ -348,7 +349,7 @@ def test_the_key_tree_has_no_key_that_is_also_a_prefix_and_the_qn_inputs_exist(
     The Q-N inputs are under ``qn/<kind>/``.
 
     A key that is also the prefix of another would clash when the arrays are
-    stored as a tree. Reference: the schema in ``lpcstudy/dump.py`` (names typed
+    stored as a tree. Reference: the schema in ``lpcstudy/dump/`` (names typed
     here). The check is exact.
     """
     keys = set(runs["arrays"])
@@ -399,9 +400,9 @@ def test_schema3_construction_moments_and_a3_arrays_are_what_the_fit_used(
 
     Tolerance: exact (the same operations on the same float64 arrays, CPU).
     """
-    from lpcstudy.allocation import ErrorPredictor
+    from lpc.blend.error_predictor import ErrorPredictor
     from lpcstudy.config import SMOKE
-    from lpcstudy.data import make_rng
+    from lpc.randomness import make_rng
 
     a, res = runs["arrays"], runs["results"]["on"]["systems"][SYSTEM]
     grid = a["meta/allocator_grid"]
@@ -600,12 +601,12 @@ def test_schema3_realized_horizons_are_recomputed_from_the_dumped_draws(
     For A0 (weight 1), A1 (weight 0), A2 and A4 the blend
     ``w e_C + (1 - w) e_P`` of ``split/test/cp_err_full`` and
     ``plp_err_full``, minus ``split/test/verify_noise``, is the error against
-    the noisy truth; ``oracle.realized_horizon`` at ``meta/horizon_threshold``
+    the noisy truth; ``crossing.realized_horizon`` at ``meta/horizon_threshold``
     gives the first passage of every (state, draw). The run stores only
     aggregates of these: per rule, the Kaplan-Meier median and restricted mean
     (``scores/<rule>/km_median_lyapunov``, ``rmst_lyapunov``, in Lyapunov
     times) and the survival curve (``km_curves/<rule>``). Those three are
-    recomputed here with the production ``statistics.kaplan_meier`` and must
+    recomputed here with the production ``survival.kaplan_meier`` and must
     be equal exactly. This is a dump-fidelity check, like the summaries
     test: the reference is the production statistic applied to the dumped
     arrays.
@@ -621,8 +622,8 @@ def test_schema3_realized_horizons_are_recomputed_from_the_dumped_draws(
     and the JSON floats round-trip exactly.
     """
     from lpcstudy.config import SMOKE
-    from lpcstudy.oracle import realized_horizon
-    from lpcstudy.statistics import kaplan_meier
+    from lpc.horizon.crossing import realized_horizon
+    from lpc.horizon.survival import kaplan_meier
 
     a = runs["arrays"]
     res = runs["results"]["on"]["systems"][SYSTEM]

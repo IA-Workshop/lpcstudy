@@ -32,7 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-from lpcstudy.contribution import Learner
+from lpcstudy.phase_j.learner import Learner
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.diagnosis import (
     PairedF1,

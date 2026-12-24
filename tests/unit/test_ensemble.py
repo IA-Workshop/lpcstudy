@@ -1,4 +1,4 @@
-"""Tests of ``lpcstudy.ensemble``: forecast draws, counters and moments.
+"""Tests of ``lpc.forecast``: forecast draws, counters and moments.
 
 The module under test makes the forecasts of the two forecasters under many
 noise draws. *CP* is the analog forecaster (context parroting). It copies the
@@ -37,7 +37,7 @@ def test_retrieval_spread() -> None:
     relative standard deviation sqrt(2/n) with n = R D), so 0.02 is 10.6
     standard errors. The bias of -2.5e-5 is negligible.
     """
-    from lpcstudy.ensemble import retrieval_spread
+    from lpc.forecast.analog import retrieval_spread
 
     fixed = np.ones((1, 50, 7))
     assert retrieval_spread(fixed, 0.1)[0] == 0.0
@@ -83,7 +83,7 @@ def test_kdtree_query_matches_brute_force(n_analogs: int) -> None:
     1e-12 leaves a factor of about 800. The measured difference is 0 because
     the summation order is the same. The 10 copies must give exactly 0.0.
     """
-    from lpcstudy.ensemble import AnalogLibrary
+    from lpc.forecast.analog import AnalogLibrary
     from scipy.spatial import cKDTree
 
     rng = np.random.default_rng(50052)
@@ -166,7 +166,7 @@ def test_draw_correlation_matches_corrcoef_and_sets_constant_states_to_zero() ->
     expect_cp[[0, 2, 4], [0, 2, 0]] = True
     expect_plp[[1, 2], [1, 2]] = True
 
-    from lpcstudy.ensemble import draw_correlation
+    from lpc.forecast.moments import draw_correlation
 
     corr, cp_constant, plp_constant = draw_correlation(cp, plp)
     assert (
@@ -206,7 +206,7 @@ def test_draw_correlation_rejects_bad_shapes() -> None:
     with one shape). Only the exception type is checked, so there is no
     tolerance.
     """
-    from lpcstudy.ensemble import draw_correlation
+    from lpc.forecast.moments import draw_correlation
 
     good = np.zeros((2, 5, 3))
     for bad_cp, bad_plp in (
@@ -281,7 +281,7 @@ def test_clip_errors_a2_counts_and_boundary() -> None:
     (``tobytes``) with the old lines (copied above). Everything is exact, so
     there is no tolerance.
     """
-    from lpcstudy.ensemble import clip_errors
+    from lpc.forecast.clipping import clip_errors
 
     cp = np.array([[[20.0, 10.0, -3.0, 0.0, 0.0, 0.0, 0.0]]])
     plp = np.array([[[0.0, 0.0, np.inf, np.nan, -15.0, 10.0, -10.0]]])
@@ -341,7 +341,7 @@ def test_clip_errors_values_bitwise_and_counts_by_loop_on_random_entries() -> (
     """
     import math
 
-    from lpcstudy.ensemble import clip_errors
+    from lpc.forecast.clipping import clip_errors
 
     rng = np.random.default_rng(1101)
     shape = (50, 20, 10)
@@ -395,7 +395,7 @@ def test_clip_errors_minus_inf_goes_to_minus_clip() -> None:
     Reference: the ``nan_to_num`` contract of the old line (``neginf=-clip``),
     on a hand array. The result is exact, so there is no tolerance.
     """
-    from lpcstudy.ensemble import clip_errors
+    from lpc.forecast.clipping import clip_errors
 
     _, plp_err, masks = clip_errors(
         np.zeros((1, 1, 3)),
@@ -416,7 +416,7 @@ def _planned_lm(n_flat: int):
     10 and 11 and ``nonfinite_jacobian`` on rows 5 and 9 (when they exist), so
     the per-state counts can be written out in the tests that use them.
     """
-    from lpcstudy.estimation import LMDiagnostics
+    from lpc.state.fit_quality import LMDiagnostics
 
     rows = np.arange(n_flat)
     return LMDiagnostics(
@@ -448,8 +448,9 @@ def _fake_world(
 
     from scipy.spatial import cKDTree
 
-    from lpcstudy.embedding import delay_vectors
-    from lpcstudy.ensemble import AnalogLibrary, ForecastSetup
+    from lpc.signal.delay_vectors import delay_vectors
+    from lpc.forecast.analog import AnalogLibrary
+    from lpc.forecast.draws import ForecastSetup
 
     rng = np.random.default_rng(777)
     horizons = np.asarray(horizons)
@@ -531,7 +532,8 @@ def test_forecast_draws_handled_columns_per_state() -> None:
     clipped values are checked to 1e-12 (the round-off, about 10 u, is far
     below 1e-12).
     """
-    from lpcstudy.ensemble import DRAW_COUNTERS, forecast_draws
+    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpc.forecast.draws import forecast_draws
 
     n_states, n_draws, horizons = 4, 3, np.array([1, 2, 3])
     diff = np.zeros((12, 3))
@@ -621,7 +623,7 @@ def test_sanitize_gains_a8_evaluation_path() -> None:
     every other entry is unchanged bit for bit (the old line is
     ``np.nan_to_num(gains, nan=1e300, posinf=1e300)``).
     """
-    from lpcstudy.ensemble import sanitize_gains
+    from lpc.forecast.evaluation import sanitize_gains
 
     gains = np.full((6, 5), 2.0)
     gains[0, 3] = np.nan
@@ -674,7 +676,10 @@ def _stubbed_forecasts(
     estimated state of flat row ``r`` (global, state-major) is ``[r, 0]``, so a
     stubbed amplification function can look the planned gains up by row.
     """
-    from lpcstudy import ensemble
+    from lpc.forecast import clipping
+    from lpc.forecast import draws
+    from lpc.forecast import evaluation
+    from lpc.forecast import moments as forecast_moments
 
     n_states = len(handled_table)
     rng = np.random.default_rng(31)
@@ -696,7 +701,7 @@ def _stubbed_forecasts(
     ):
         """Return the planned results of forecast_draws for these rows."""
         residual, accepted, late = planned_lm(n_states, n_draws)
-        return ensemble.DrawBatch(
+        return draws.DrawBatch(
             cp_err=cp[rows],
             plp_err=plp[rows],
             analog_seed_sq=np.ones((len(rows), n_draws)),
@@ -709,14 +714,16 @@ def _stubbed_forecasts(
             handled=handled_table[rows].copy(),
             clip_entries={
                 name: int(entry_table[rows, i].sum())
-                for i, name in enumerate(ensemble.ENTRY_COUNTERS)
+                for i, name in enumerate(clipping.ENTRY_COUNTERS)
             },
             lm_residual=residual[rows],
             lm_accepted=accepted[rows],
             lm_late=late[rows],
         )
 
-    monkeypatch.setattr(ensemble, "forecast_draws", fake)
+    monkeypatch.setattr(forecast_moments, "forecast_draws", fake)
+    monkeypatch.setattr(evaluation, "forecast_draws", fake)
+    monkeypatch.setattr(draws, "forecast_draws", fake)
     return cp, plp
 
 
@@ -737,7 +744,7 @@ def planned_lm(n_states: int, n_draws: int):
 
 def _planned_tables(n_states: int, n_draws: int):
     """Return planned ``handled`` and entry-count tables (random integers)."""
-    from lpcstudy.ensemble import DRAW_COUNTERS
+    from lpc.forecast.clipping import DRAW_COUNTERS
 
     rng = np.random.default_rng(91)
     handled = rng.integers(
@@ -767,7 +774,8 @@ def test_ensemble_moments_accumulates_handled_exactly_for_any_chunking(
     """
     from types import SimpleNamespace
 
-    from lpcstudy.ensemble import ENTRY_COUNTERS, ensemble_moments
+    from lpc.forecast.clipping import ENTRY_COUNTERS
+    from lpc.forecast.moments import ensemble_moments
 
     n_states, n_draws, n_hor, dim = 7, 4, 3, 2
     handled, entries = _planned_tables(n_states, n_draws)
@@ -833,8 +841,9 @@ def test_evaluation_draws_accumulates_handled_and_gain_columns(
     """
     from types import SimpleNamespace
 
-    from lpcstudy.dynamics import growth_exponent
-    from lpcstudy.ensemble import ENTRY_COUNTERS, evaluation_draws
+    from lpc.conditions.instability import growth_exponent
+    from lpc.forecast.clipping import ENTRY_COUNTERS
+    from lpc.forecast.evaluation import evaluation_draws
 
     n_states, n_draws, dim, window = 6, 4, 2, 4
     horizons = np.array([1, 3, 5])
@@ -918,7 +927,7 @@ class _SpyTree:
 
 def _synthetic_library():
     """Return a fixed 3000-vector library in R^5 (seed 50120) and 40 queries."""
-    from lpcstudy.ensemble import AnalogLibrary
+    from lpc.forecast.analog import AnalogLibrary
     from scipy.spatial import cKDTree
 
     rng = np.random.default_rng(50120)
@@ -945,7 +954,7 @@ def test_worker_count_reads_lpc_threads(
     of expected values. The comparison is between exact integers, so there is
     no tolerance.
     """
-    from lpcstudy.ensemble import worker_count
+    from lpc.threads import worker_count
 
     if value is None:
         monkeypatch.delenv("LPC_THREADS", raising=False)
@@ -962,7 +971,7 @@ def test_worker_count_rejects_invalid_values(monkeypatch, value: str) -> None:
     ``tools/run_tests.sh`` (``^[1-9][0-9]?$``). There is no silent fallback
     to 4.
     """
-    from lpcstudy.ensemble import worker_count
+    from lpc.threads import worker_count
 
     monkeypatch.setenv("LPC_THREADS", value)
     with pytest.raises(ValueError, match="LPC_THREADS"):
@@ -1060,7 +1069,7 @@ def test_ensemble_moments_half_out_holds_the_half_draw_moments_and_changes_nothi
     """
     from types import SimpleNamespace
 
-    from lpcstudy.ensemble import ensemble_moments
+    from lpc.forecast.moments import ensemble_moments
 
     n_states, n_hor, dim = 7, 3, 2
     handled, entries = _planned_tables(n_states, n_draws)
@@ -1139,7 +1148,7 @@ def test_ensemble_moments_half_out_needs_two_draws(monkeypatch) -> None:
     """
     from types import SimpleNamespace
 
-    from lpcstudy.ensemble import ensemble_moments
+    from lpc.forecast.moments import ensemble_moments
 
     handled, entries = _planned_tables(3, 1)
     _stubbed_forecasts(monkeypatch, handled, entries, 1, 2, 2)
@@ -1163,7 +1172,7 @@ def test_ensemble_moments_rejects_a_missing_reference_horizon() -> None:
     """
     from types import SimpleNamespace
 
-    from lpcstudy.ensemble import ensemble_moments
+    from lpc.forecast.moments import ensemble_moments
 
     with pytest.raises(ValueError, match="reference_horizon 7 is not in"):
         ensemble_moments(

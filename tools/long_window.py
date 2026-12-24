@@ -36,7 +36,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# The value of lpcstudy.screening.CPU_FLAG, set before the import of jax.
+# The value of lpc.alignment.kernels.CPU_FLAG, set before the import of jax.
 CPU_FLAG = "--xla_cpu_experimental_ynn_fusion_type="
 
 SYSTEMS = ("lorenz63", "rossler", "chua")
@@ -77,8 +77,8 @@ def believed_equations(ctx, case: str, seed: int):
     import jax.numpy as jnp
     import numpy as np
 
-    from lpcstudy.data import make_rng
-    from lpcstudy.systems import make_flow_step
+    from lpc.randomness import make_rng
+    from lpc.systems.orbits import make_flow_step
 
     spec = ctx.spec
     params = dict(spec.params)
@@ -120,16 +120,16 @@ def run_cell(system: str, seed_id: str, states: int, out: Path) -> dict:
     from scipy.spatial import cKDTree
 
     from lpcstudy.config import FULL
-    from lpcstudy.correction import diagnose, library_segments
-    from lpcstudy.data import make_rng
-    from lpcstudy.dynamics import make_observation_paths
-    from lpcstudy.embedding import delay_vectors
-    from lpcstudy.ensemble import ERROR_CLIP
-    from lpcstudy.oracle import realized_horizon
-    from lpcstudy.pipeline import Study
+    from lpc.diagnosis.correction import diagnose, library_segments
+    from lpc.randomness import make_rng
+    from lpc.forecast.paths import make_observation_paths
+    from lpc.signal.delay_vectors import delay_vectors
+    from lpc.forecast.clipping import ERROR_CLIP
+    from lpc.horizon.crossing import realized_horizon
+    from lpcstudy.cells.study import Study
     from lpcstudy.seeds import with_seed
-    from lpcstudy.statistics import kaplan_meier
-    from lpcstudy.window_fit import fit_windows, model_orbit, take_windows
+    from lpc.horizon.survival import kaplan_meier
+    from lpc.diagnosis.window_fit import fit_windows, model_orbit, take_windows
     from tools.screen import development_seed
 
     seed = development_seed(seed_id)
@@ -203,7 +203,7 @@ def run_cell(system: str, seed_id: str, states: int, out: Path) -> dict:
 
     def long_arm(case_ctx, params: dict) -> dict:
         """Fit the test windows over their full length and score them."""
-        from lpcstudy.systems import make_flow_step
+        from lpc.systems.orbits import make_flow_step
 
         orbit = model_orbit(case_ctx, params)
         fit = fit_windows(case_ctx, params, windows, orbit)
@@ -363,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     flags = os.environ.get("XLA_FLAGS", "").split()
     if CPU_FLAG not in flags:
         os.environ["XLA_FLAGS"] = " ".join([*flags, CPU_FLAG])
-    import lpcstudy  # noqa: F401  (switches JAX to float64)
+    import lpc  # noqa: F401  (switches JAX to float64)
     from lpcstudy.seeds import SeedRefusal
     from tools.screen import development_seed
 

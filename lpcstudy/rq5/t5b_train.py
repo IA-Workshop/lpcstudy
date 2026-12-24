@@ -32,8 +32,8 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-from lpcstudy.contribution import GRID, Learner, make_estimator
-from lpcstudy.joint_decisions import realized_policy_horizon
+from lpcstudy.phase_j.joint.policies import realized_policy_horizon
+from lpcstudy.phase_j.learner import GRID, Learner, make_estimator
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.diagnosis import (
     LABEL_KEY,
@@ -49,7 +49,6 @@ from lpcstudy.rq5.diagnosis import (
     unpredicted_classes,
 )
 from lpcstudy.rq5.guard import resolve_seed
-from lpcstudy.rq5.spec import CellSpec, RQ5Spec
 from lpcstudy.rq5.interventions import (
     CATEGORIES,
     STABILITY_WINDOWS,
@@ -59,7 +58,8 @@ from lpcstudy.rq5.interventions import (
     stable_labels,
     window_loss,
 )
-from lpcstudy.statistics import MIN_STATES
+from lpcstudy.rq5.spec import CellSpec, RQ5Spec
+from lpcstudy.statistics.verdicts import MIN_STATES
 
 TRAIN_SEEDS: tuple[str, ...] = tuple(f"DEV-{n}" for n in range(1, 5))
 """The training seeds DEV-1 to DEV-4."""

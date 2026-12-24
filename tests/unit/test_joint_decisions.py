@@ -1,4 +1,4 @@
-"""Tests of ``lpcstudy/joint_decisions.py``, experiment C of phase J.
+"""Tests of ``lpcstudy/phase_j/joint/``, experiment C of phase J.
 
 The experiment asks if one profile of the four local predictability
 conditions informs both the allocation (the weight on the analog forecaster)
@@ -8,7 +8,7 @@ mathematics specification, docs/archive/notes/2026-10-26-phase-j-math-spec.md,
 amends it. The tests check:
 
 * The horizon of a policy: ``T - 1 <= T_c <= T``, and ``ceil(T_c)`` equals
-  ``oracle.characteristic_horizon`` exactly on hand-built curves.
+  ``crossing.characteristic_horizon`` exactly on hand-built curves.
   ``T_c = T - 1`` only where ``e_{T-1} = theta`` exactly (counted). ``T_c``
   equals the analytic crossing of a log-linear curve. The *crossing time*
   ``T_c`` is the time (steps) at which the RMS error of a hybrid first
@@ -34,10 +34,16 @@ import numpy as np
 import pytest
 from unit_helpers import _moments_from_draws
 
-from lpcstudy import contribution as cb
-from lpcstudy import joint_decisions as jd
-from lpcstudy.allocation import global_weight
-from lpcstudy.oracle import characteristic_horizon
+from lpc.blend.constant import global_weight
+from lpc.horizon.crossing import characteristic_horizon
+from lpcstudy.phase_j import allocation_scores
+from lpcstudy.phase_j import estimates
+from lpcstudy.phase_j import horizon_scores
+from lpcstudy.phase_j import learner as phase_j_learner
+from lpcstudy.phase_j.joint import cross_fit
+from lpcstudy.phase_j.joint import policies
+from lpcstudy.phase_j.joint import rankings
+from lpcstudy.phase_j.joint import retention
 
 
 # Policy horizons
@@ -47,7 +53,7 @@ def test_policy_crossing_equals_the_analytic_log_linear_crossing() -> None:
     With ``C = 0`` and ``rho = 0`` the r.m.s. error of the policy is exactly
     ``A e^{lam H}``, ``A = sqrt(w^2 a_C^2 + (1 - w)^2 a_P^2)``, so the
     crossing is ``ln(theta / A) / lam``. Reference: that formula, and
-    ``oracle.characteristic_horizon`` of the same curve for ``T`` (an
+    ``crossing.characteristic_horizon`` of the same curve for ``T`` (an
     independent first-passage code). Tolerance: 1e-9 steps (a few logs and
     one division of numbers of order 1; round-off is near 1e-13).
     """
@@ -61,7 +67,9 @@ def test_policy_crossing_equals_the_analytic_log_linear_crossing() -> None:
     weight = np.array([[0.0, 0.3, 1.0], [0.5, 0.9, 0.1], [0.2, 0.2, 0.7]])
     weight = np.vstack([weight, [[1.0, 0.0, 0.5]]])
     w_full = np.repeat(weight[:, :, None], h_max, axis=2)
-    cross = jd.policy_crossing(e_c, e_p, np.zeros_like(e_c), w_full, 0.0, theta)
+    cross = policies.policy_crossing(
+        e_c, e_p, np.zeros_like(e_c), w_full, 0.0, theta
+    )
     assert cross.T.shape == (4, 3)
     amp = np.sqrt(
         weight**2 * a_c[:, None] ** 2 + (1 - weight) ** 2 * a_p[:, None] ** 2
@@ -92,7 +100,7 @@ def test_crossing_bounds_ceiling_and_exact_theta_on_hand_built_curves() -> None:
     Hand-built r.m.s. curves ``(n, r, H)``: random increasing curves, one with
     ``e_{T-1} = theta`` exactly (``T_c = T - 1``, counted, the only entry where
     the ceiling differs), one crossing at the first step and one censored.
-    Reference: ``oracle.characteristic_horizon`` on ``mse = e^2`` with
+    Reference: ``crossing.characteristic_horizon`` on ``mse = e^2`` with
     ``rho = 0``. Tolerance: exact (integers, and bounds on one interpolation).
     """
     rng = np.random.default_rng(4901)
@@ -111,7 +119,7 @@ def test_crossing_bounds_ceiling_and_exact_theta_on_hand_built_curves() -> None:
     rms[0, 0, :9] = np.minimum(rms[0, 0, :9], 0.19)
     rms[1, 1] = np.full(h_max, 0.5)  # T = 1
     rms[2, 0] = np.full(h_max, 0.1)  # censored
-    cross = cb.rms_crossing(rms, theta)
+    cross = horizon_scores.rms_crossing(rms, theta)
     first, event = characteristic_horizon(
         rms.reshape(-1, h_max) ** 2, horizons, 0.0, theta
     )
@@ -147,9 +155,9 @@ def test_crossing_time_is_unchanged_for_the_oracle_hybrid() -> None:
         0.5, 2.0, (n, 1)
     )
     cross = 0.3 * np.sqrt(e_c * e_p)
-    a = cb.crossing_time(e_c, e_p, cross, 0.01, 0.2)
-    w_star = cb.allocation_targets(e_c, e_p, cross).w_star
-    b = jd.policy_crossing(e_c, e_p, cross, w_star[:, None, :], 0.01, 0.2)
+    a = horizon_scores.crossing_time(e_c, e_p, cross, 0.01, 0.2)
+    w_star = allocation_scores.allocation_targets(e_c, e_p, cross).w_star
+    b = policies.policy_crossing(e_c, e_p, cross, w_star[:, None, :], 0.01, 0.2)
     np.testing.assert_array_equal(a.T, b.T[:, 0])
     np.testing.assert_array_equal(a.event, b.event[:, 0])
     fin = np.isfinite(a.T_c)
@@ -158,7 +166,7 @@ def test_crossing_time_is_unchanged_for_the_oracle_hybrid() -> None:
 
 # Weights
 def test_pooled_weight_equals_the_production_global_weight() -> None:
-    """Rule A2 on ``1..H_max`` equals ``allocation.global_weight`` of the run.
+    """Rule A2 on ``1..H_max`` equals ``constant.global_weight`` of the run.
 
     Rule A2 is one global weight per system.
 
@@ -171,7 +179,7 @@ def test_pooled_weight_equals_the_production_global_weight() -> None:
     plp = 0.4 * cp + rng.standard_normal((50, 40, 7)) * 0.3
     m = _moments_from_draws(cp, plp)
     np.testing.assert_allclose(
-        jd.pooled_weight(m.sq_cp, m.sq_plp, m.cross),
+        policies.pooled_weight(m.sq_cp, m.sq_plp, m.cross),
         global_weight(m),
         rtol=1e-14,
     )
@@ -187,7 +195,7 @@ def test_full_grid_weight_is_linear_in_log_h_and_exact_at_the_knots() -> None:
     rng = np.random.default_rng(4904)
     knots = np.array([8, 15, 30, 60, 120])
     w = rng.uniform(0, 1, (3, 2, 5))
-    out = jd.full_grid_weight(w, knots, 240)
+    out = policies.full_grid_weight(w, knots, 240)
     assert out.shape == (3, 2, 240)
     grid = np.log(np.arange(1, 241))
     for i in range(3):
@@ -230,7 +238,7 @@ def test_km_leaf_quantile_matches_a_direct_count() -> None:
     t[~event] = h_max
     leaf = np.repeat([[3], [7], [9]], [333, 332, 332], axis=0)
     leaf_test = np.array([[3, 7], [9, 11]])  # leaf 11 has no calibration pair
-    q, rec = jd.leaf_quantiles(leaf, t, event, leaf_test, h_max)
+    q, rec = policies.leaf_quantiles(leaf, t, event, leaf_test, h_max)
     for value in (3, 7, 9):
         rows = leaf[:, 0] == value
         ref = _brute_quantile(t[rows, 0], event[rows, 0], h_max, 0.1)
@@ -240,7 +248,7 @@ def test_km_leaf_quantile_matches_a_direct_count() -> None:
     assert q[0, 0] == rec["quantile_by_leaf"]["3"]
     assert rec["n_test_entries_pooled_fallback"] == 1
     assert (
-        jd.km_quantile(np.full(10, h_max), np.zeros(10, bool), h_max, 0.1)
+        policies.km_quantile(np.full(10, h_max), np.zeros(10, bool), h_max, 0.1)
         == h_max
     )
 
@@ -254,7 +262,9 @@ def test_false_trust_never_counts_a_censored_path() -> None:
     event = np.array([[True, True, True, False]])
     q = y.copy()  # ties at 10 and at the cap (an event at H_max) count
     q[0, 1] = np.log(20.0)  # 50 > 20: no false trust
-    assert jd.false_trust(y, event, q).tolist() == [0.5]  # censored: never
+    assert policies.false_trust(y, event, q).tolist() == [
+        0.5
+    ]  # censored: never
 
 
 # Bottleneck identities
@@ -268,32 +278,34 @@ def test_retained_skill_identities_and_readings() -> None:
     """
     rng = np.random.default_rng(4906)
     n = 200
-    index = cb.resample_indices(n, 50, 5, rng)
+    index = estimates.resample_indices(n, 50, 5, rng)
     noise = rng.uniform(0, 0.5, n)
     const, full = 4.0 + noise, 2.0 + noise
-    same = jd.retained_rows(const, full, full, index)
+    same = retention.retained_rows(const, full, full, index)
     assert same["retained"]["ratio"] == 1.0 and same["retained"]["ci"] == [
         1.0,
         1.0,
     ]
     assert same["retained"]["reading"] == "keeps most"
-    none = jd.retained_rows(const, const, full, index)
+    none = retention.retained_rows(const, const, full, index)
     assert none["retained"]["ratio"] == 0.0 and none["retained"]["ci"] == [
         0.0,
         0.0,
     ]
     assert none["retained"]["reading"] == "loses most"
-    part = jd.retained_rows(
+    part = retention.retained_rows(
         np.full(n, 4.0), np.full(n, 3.5), np.full(n, 2.0), index
     )
     assert part["retained"]["ratio"] == 0.25
-    no_skill = jd.retained_rows(const, full, const, index)
+    no_skill = retention.retained_rows(const, full, const, index)
     assert no_skill["retained"]["reading"].startswith(
         "not determined (full-profile"
     )
-    guarded = jd.retained_rows(const, full, full, index, n_eff=(49.0, 300.0))
+    guarded = retention.retained_rows(
+        const, full, full, index, n_eff=(49.0, 300.0)
+    )
     assert guarded["retained"]["reading"] == "not determined (n_eff < 50)"
-    spans = jd.retained_reading({"ci": [0.4, 0.6]}, {"ci": [0.1, 0.2]})
+    spans = retention.retained_reading({"ci": [0.4, 0.6]}, {"ci": [0.1, 0.2]})
     assert spans == "not determined (interval spans 0.5)"
 
 
@@ -311,19 +323,19 @@ def test_c2_prediction_rule() -> None:
         "8": record("loses most"),
         "30": record("not determined (n_eff < 50)"),
     }
-    out = jd.c2_prediction(fwd, rev)
+    out = retention.c2_prediction(fwd, rev)
     assert (
         out["reading"] == "consistent"
         and out["forward_single_largest_at"] == "120"
     )
     rev["30"] = record("keeps most")
-    assert jd.c2_prediction(fwd, rev)["reading"] == "not consistent"
+    assert retention.c2_prediction(fwd, rev)["reading"] == "not consistent"
     fwd2 = {
         **record("not determined (interval spans 0.5)"),
         "single_horizon": {},
     }
     assert (
-        jd.c2_prediction(fwd2, {"8": record("loses most")})["reading"]
+        retention.c2_prediction(fwd2, {"8": record("loses most")})["reading"]
         == "not determined"
     )
 
@@ -350,16 +362,16 @@ def test_shapley_rank_is_the_spearman_of_the_shares() -> None:
             },
         },
     }
-    out = jd.shapley_rank_rows(abd)
+    out = rankings.shapley_rank_rows(abd)
     assert out["8"]["spearman"] == pytest.approx(1.0, abs=1e-15)
     assert out["30"]["spearman"] == pytest.approx(-1.0, abs=1e-15)
 
 
 # Fit helpers
-def _job(n: int, r: int, y: np.ndarray, weight=None) -> cb.FitJob:
+def _job(n: int, r: int, y: np.ndarray, weight=None) -> phase_j_learner.FitJob:
     rng = np.random.default_rng(4907)
     x = rng.standard_normal((n, r, 2))
-    return cb.FitJob(
+    return phase_j_learner.FitJob(
         "quantile" if y.ndim == 2 else "regression",
         x,
         y,
@@ -383,7 +395,7 @@ def test_cross_fit_folds_partition_the_training_states() -> None:
     n = 53
     y = np.arange(n, dtype=float)
     weight = np.linspace(0.5, 2.0, n)
-    parts = jd.cross_fit_jobs(_job(n, 1, y, weight), 5)
+    parts = cross_fit.cross_fit_jobs(_job(n, 1, y, weight), 5)
     held = np.concatenate([fold for fold, _ in parts])
     assert sorted(held.tolist()) == list(range(n))
     for fold, sub in parts:
@@ -397,7 +409,7 @@ def test_cross_fit_folds_partition_the_training_states() -> None:
     for fold, _ in parts:  # contiguous in time order
         times = np.sort(order[fold])
         assert np.all(np.diff(times) == 1)
-    oof = jd.assemble(
+    oof = cross_fit.assemble(
         [f for f, _ in parts],
         [np.full((len(f), 1), k) for k, (f, _) in enumerate(parts)],
         n,
@@ -418,10 +430,10 @@ def test_per_row_targets_are_paired_with_their_rows() -> None:
     n, r = 60, 3
     y = rng.standard_normal((n, r))
     job = _job(n, r, y)
-    setting = cb.GRID[0]
-    learner = cb.Learner(seed=11, grid=(setting,))
-    result = cb.run_job((job, learner))
-    model = cb.make_estimator("quantile", setting, 11, r, 0.5)
+    setting = phase_j_learner.GRID[0]
+    learner = phase_j_learner.Learner(seed=11, grid=(setting,))
+    result = phase_j_learner.run_job((job, learner))
+    model = phase_j_learner.make_estimator("quantile", setting, 11, r, 0.5)
     model.fit(
         job.x_train.reshape(-1, 2),
         y.reshape(-1),
@@ -429,7 +441,7 @@ def test_per_row_targets_are_paired_with_their_rows() -> None:
     )
     ref = model.predict(job.x_test.reshape(-1, 2)).reshape(5, r)
     np.testing.assert_array_equal(result.pred, ref)
-    loss = cb.state_loss("pinball", result.pred, {"y": y[:5]}, 0.5)
+    loss = phase_j_learner.state_loss("pinball", result.pred, {"y": y[:5]}, 0.5)
     diff = y[:5] - result.pred
     hand = np.mean(np.maximum(0.5 * diff, -0.5 * diff), axis=1)
     np.testing.assert_array_equal(loss, hand)
@@ -449,7 +461,7 @@ def test_coverage_accepts_a_target_per_entry() -> None:
     y[~event] = cap
     q = np.minimum(rng.uniform(0, 5.0, (40, 3)), cap)
     q[0, 0] = cap
-    rec = cb.coverage(y, event, q, cap)
+    rec = horizon_scores.coverage(y, event, q, cap)
     below = q < cap
     hits = [
         y[i, j] <= q[i, j] for i in range(40) for j in range(3) if below[i, j]
@@ -477,7 +489,7 @@ def test_retention_comparison_is_the_paired_difference() -> None:
     reason. Reference: the hand values. Tolerance: exact (binary fractions).
     """
     n = 120
-    index = cb.resample_indices(n, 40, 5, np.random.default_rng(4931))
+    index = estimates.resample_indices(n, 40, 5, np.random.default_rng(4931))
     const, full = np.full(n, 4.0), np.full(n, 2.0)
     oracle = {
         "forward": ((const, np.full(n, 3.0), full), ()),
@@ -488,7 +500,7 @@ def test_retention_comparison_is_the_paired_difference() -> None:
         "reverse/8": ((const, np.full(n, 3.0), full), ()),
     }
     rec = _c2_record("keeps most", "loses most")
-    out = jd.retention_comparison(oracle, deploy, rec, rec, index)
+    out = retention.retention_comparison(oracle, deploy, rec, rec, index)
     fwd = out["forward"]
     assert (fwd["oracle"], fwd["deployable"], fwd["difference"]) == (
         0.5,
@@ -500,7 +512,7 @@ def test_retention_comparison_is_the_paired_difference() -> None:
     assert out["reverse/8"]["difference"] == 0.0
     assert out["reverse/8"]["reading"] == "no difference detected"
     blocked = _c2_record("keeps most", "not determined (n_eff < 50)")
-    out = jd.retention_comparison(oracle, deploy, rec, blocked, index)
+    out = retention.retention_comparison(oracle, deploy, rec, blocked, index)
     assert out["reverse/8"]["reading"] == "not determined (n_eff < 50)"
     assert out["forward"]["reading"] == "deployable retains less"
 
@@ -514,11 +526,11 @@ def test_unit_allocation_job_is_the_l_w_fit() -> None:
 
     rng = np.random.default_rng(4932)
     e_c, e_p, cross = _moments_like(rng, 30)
-    target = cb.allocation_targets(e_c, e_p, cross)
+    target = allocation_scores.allocation_targets(e_c, e_p, cross)
     data = SimpleNamespace(train={"state_index": np.arange(30)})
     x = rng.standard_normal((30, 1, 4))
-    job_w = jd._alloc_job(data, target, x, x[:5], unit=True)
-    job_a = jd._alloc_job(data, target, x, x[:5])
+    job_w = cross_fit.alloc_job(data, target, x, x[:5], unit=True)
+    job_a = cross_fit.alloc_job(data, target, x, x[:5])
     assert job_w.weight is None and job_w.loss == "unit_excess"
     assert job_a.loss == "kappa_excess"
     np.testing.assert_array_equal(

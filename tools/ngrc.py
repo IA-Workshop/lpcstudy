@@ -149,7 +149,7 @@ def run_benchmark(args: argparse.Namespace) -> bool:
     import numpy as np
 
     from lpcstudy.config import FULL
-    from lpcstudy.pipeline import Study
+    from lpcstudy.cells.study import Study
     from lpcstudy.rq5 import ngrc_stage, tuning
     from lpcstudy.rq5.ngrc import fit_ridge
     from lpcstudy.rq5.ngrc_rollout import rollout_device

@@ -36,59 +36,64 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from lpc.randomness import make_rng
 from lpcstudy.config import FULL
-from lpcstudy.data import SPLITS, make_rng
-from lpcstudy.h1 import H1D_REPORTED, H1D_TESTED
+from lpcstudy.data.build import SPLITS
+from lpcstudy.hypotheses.h1.estimated_conditions import H1D_REPORTED, H1D_TESTED
 
-PACKAGE = Path(__file__).resolve().parents[2] / "lpcstudy"
+ROOT = Path(__file__).resolve().parents[2]
+PACKAGES = (ROOT / "lpc", ROOT / "lpcstudy")
 
 DEFAULT_RNG_ALLOWLIST = {
-    ("data.py", "make_rng"),
+    ("lpc/randomness.py", "make_rng"),
     (
-        "statistics.py",
+        "lpcstudy/statistics/bootstrap.py",
         "block_resample_indices",
     ),  # the integer path, kept for fixtures
     # The V2 and V5 fixtures: see DEC-0017 Q7 (fixed seeds of the V2 and V5
     # checks) in docs/agent/records/decisions.md.
-    ("validation.py", "check_cramer_rao"),
-    ("validation.py", "check_kaplan_meier"),
+    ("lpcstudy/validation/estimator_efficiency.py", "check_cramer_rao"),
+    ("lpcstudy/validation/numerics.py", "check_kaplan_meier"),
 }
 """The four ``default_rng(`` sites that the plan allows."""
 
 PAIRINGS = {
     ("bootstrap", "H1b"): {
-        ("h1.py", "h1b_seed_amplifier"),  # CP and PLP
-        ("clip_sensitivity.py", "h1b_part"),
+        (
+            "lpcstudy/hypotheses/h1/seed_amplifier.py",
+            "h1b_seed_amplifier",
+        ),  # CP and PLP
+        ("lpcstudy/sensitivity/error_clip/criteria.py", "h1b_part"),
     },  # the clip recomputation
     ("bootstrap", "H2b-noise"): {
-        ("h2.py", "_noise_part"),
-        ("clip_sensitivity.py", "h2b_noise_part"),
+        ("lpcstudy/hypotheses/h2/knob_response.py", "_noise_part"),
+        ("lpcstudy/sensitivity/error_clip/criteria.py", "h2b_noise_part"),
     },
     ("bootstrap", "H2c"): {
-        ("h2.py", "h2c_state_dependence")
+        ("lpcstudy/hypotheses/h2/state_dependence.py", "h2c_state_dependence")
     },  # the three differences
     ("h2a-two-part",): {
-        ("h2.py", "h2a_separation"),
-        ("clip_sensitivity.py", "h2a_parts"),
-        ("experiments.py", "_perturbation_scale_variant"),
+        ("lpcstudy/hypotheses/h2/separation.py", "h2a_separation"),
+        ("lpcstudy/sensitivity/error_clip/criteria.py", "h2a_parts"),
+        ("lpcstudy/run/robustness.py", "_perturbation_scale_variant"),
     },  # H2a(ii), its variants
     ("h2b-library-change", "f'{rho:g}'"): {
-        ("h2.py", "_library_change"),
-        ("clip_sensitivity.py", "h2b_library_part"),
+        ("lpcstudy/hypotheses/h2/knob_response.py", "_library_change"),
+        ("lpcstudy/sensitivity/error_clip/criteria.py", "h2b_library_part"),
     },
     ("bootstrap", "Q-N"): {
-        ("qn.py", "qn_noise_redundancy"),
-        ("ablation.py", "profile_ablation"),
-        ("contribution.py", "qn_cross_check"),
+        ("lpcstudy/hypotheses/noise_redundancy.py", "qn_noise_redundancy"),
+        ("lpcstudy/sensitivity/ablation/conditions.py", "profile_ablation"),
+        ("lpcstudy/phase_j/system_data.py", "qn_cross_check"),
     },  # the profile ablation draws the Q-N resamples (its drop-N row is
     # Q-N), and a dump test recomputes those rows with the same draws
     ("misspec",): {
-        ("pipeline.py", "setup"),
-        ("error_budget.py", "screen_budget"),
+        ("lpcstudy/cells/study.py", "setup"),
+        ("lpcstudy/screens/error_budget.py", "screen_budget"),
     },
     ("screen-noise",): {
-        ("screening.py", "screen_system"),
-        ("error_budget.py", "screen_budget"),
+        ("lpcstudy/screens/conditions.py", "screen_system"),
+        ("lpcstudy/screens/error_budget.py", "screen_budget"),
     },
 }
 """Literal label tuples that two or more ``make_rng`` sites share on purpose.
@@ -170,16 +175,19 @@ callee that receives a seed-named value is a finding."""
 
 PASS_THROUGH = frozenset(
     {
-        ("h2.py", "h2a_initial_segments"),
-        ("h2.py", "h2a_part_ii"),
-        ("qn.py", "qn_profile_block"),
-        ("ablation.py", "profile_ablation_block"),
-        ("contribution.py", "analyze_system"),
+        ("lpcstudy/hypotheses/h2/separation.py", "h2a_initial_segments"),
+        ("lpcstudy/hypotheses/h2/separation.py", "h2a_part_ii"),
+        ("lpcstudy/hypotheses/noise_redundancy.py", "qn_profile_block"),
+        (
+            "lpcstudy/sensitivity/ablation/conditions.py",
+            "profile_ablation_block",
+        ),
+        ("lpcstudy/phase_j/analysis.py", "analyze_system"),
     }
 )
 """Functions whose ``seed``/``boot_seed`` parameter is forwarded.
 
-``contribution.analyze_system`` forwards the master seed to its
+``analysis.analyze_system`` forwards the master seed to its
 ``Learner`` (which only calls ``sklearn_seed``) and to
 ``bootstrap_generator`` (which only calls ``make_rng``).
 
@@ -410,7 +418,7 @@ def scan_bypass(
     for module, source in sources.items():
         tree = ast.parse(source)
         owner = _enclosing(tree)
-        registry = module == "seeds.py"
+        registry = module == "lpcstudy/seeds.py"
         roots = _aliases(tree)
         taints = _taints(tree, owner)
         parent: dict[ast.AST, ast.AST] = {}
@@ -498,7 +506,7 @@ def scan_bypass(
                                 callee == "default_rng"
                                 and here in DEFAULT_RNG_ALLOWLIST
                             )
-                            and module != "statistics.py"
+                            and module != "lpcstudy/statistics/bootstrap.py"
                         ):
                             problems.append(f"{where} seed passed to {callee}")
                     position, keyword = BOOTSTRAP_SEED_ARGUMENT.get(
@@ -526,7 +534,7 @@ def scan_bypass(
                                     and _callee(arg) == "make_rng"
                                 )
                             )
-                            and module != "statistics.py"
+                            and module != "lpcstudy/statistics/bootstrap.py"
                             and here not in PASS_THROUGH
                         ):
                             problems.append(
@@ -597,7 +605,7 @@ def scan_bypass(
 def label_templates(
     sources: dict[str, str],
 ) -> list[tuple[str, str, int, list[ast.expr]]]:
-    """List every ``make_rng`` call and every ``_paired_change`` label tuple.
+    """List every ``make_rng`` call and every ``paired_change`` label tuple.
 
     Each entry is ``(module, function, line, label expressions)``. The label
     expressions after the seed are AST nodes. A ``*labels`` call is skipped
@@ -617,7 +625,7 @@ def label_templates(
                 out.append(
                     (module, owner[node], node.lineno, list(node.args[1:]))
                 )
-            elif callee == "_paired_change":
+            elif callee == "paired_change":
                 tup = next(
                     (a.elts for a in node.args if isinstance(a, ast.Tuple)),
                     None,
@@ -635,7 +643,7 @@ def scan_labels(
 
     The literal labels are the string constants (and the source of f-strings)
     among the arguments after the seed. A call with a ``*labels`` argument is
-    not listed; its callers are. The tuple argument of ``_paired_change`` is
+    not listed; its callers are. The tuple argument of ``paired_change`` is
     read as the labels of that call.
     """
     found = []
@@ -674,7 +682,10 @@ def shared_labels(
 def _package_sources() -> dict[str, str]:
     """Read the source text of every module of the package, by file name."""
     return {
-        path.name: path.read_text() for path in sorted(PACKAGE.glob("*.py"))
+        path.relative_to(ROOT).as_posix(): path.read_text()
+        for package in PACKAGES
+        for path in sorted(package.rglob("*.py"))
+        if "rq5" not in path.parts
     }
 
 
@@ -856,15 +867,15 @@ def test_no_bypass_of_make_rng_in_the_package() -> None:
     sites, problems = scan_bypass(sources)
     assert sites == DEFAULT_RNG_ALLOWLIST, sites ^ DEFAULT_RNG_ALLOWLIST
     assert problems == [], problems
-    assert "PRNGKey(" in sources["networks.py"]
+    assert "PRNGKey(" in sources["lpc/state/network.py"]
 
 
-def test_label_scan_reads_make_rng_and_paired_change_calls() -> None:
+def test_label_scan_reads_make_rng_andpaired_change_calls() -> None:
     """Make sure that the label scanner lists labels and groups shared sites.
 
     Reference: hand-written sources. A shared tuple is reported with both
     sites, and a call with different labels is not. The tuple of
-    ``_paired_change`` is read as a label. A call with a ``*labels``
+    ``paired_change`` is read as a label. A call with a ``*labels``
     argument is not listed, but its callers are.
     """
     source = (
@@ -872,9 +883,9 @@ def test_label_scan_reads_make_rng_and_paired_change_calls() -> None:
         "def a2(s):\n    return make_rng(s, 'sys', 'x', 'y')\n"
         "def c(s):\n    return make_rng(s, 'sys', 'z')\n"
         "def d(s, labels):\n    return make_rng(s, *labels)\n"
-        "def e(s):\n    return _paired_change(1, 2, s, 0.9, ('sys', 'p', "
+        "def e(s):\n    return paired_change(1, 2, s, 0.9, ('sys', 'p', "
         "f'{s:g}'), 'n')\n"
-        "def f(s):\n    return _paired_change(*u, s, 0.9, ('sys', 'p', "
+        "def f(s):\n    return paired_change(*u, s, 0.9, ('sys', 'p', "
         "f'{s:g}'), 'n')\n"
     )
     found = scan_labels({"m.py": source})
@@ -1053,7 +1064,7 @@ def test_crc32_of_every_full_preset_label_is_distinct() -> None:
 
     Reference: ``zlib.crc32`` on the strings (independent of ``make_rng``). The
     strings come from the AST scan of every ``make_rng`` call (and
-    ``_paired_change`` label tuple) of the package, each variable part expanded
+    ``paired_change`` label tuple) of the package, each variable part expanded
     over its domain in the full preset (systems, embedding dimensions {5, 7,
     10}, delays 1 to 30, splits, widths, noise levels, the H1d names), the
     purposes of ``unit_noise`` and the ``sklearn_seed`` labels read from the
@@ -1144,4 +1155,4 @@ def test_the_start_label_belongs_to_draw_starts_alone() -> None:
         for m, f, _, literal in scan_labels(_package_sources())
         if "start" in literal
     ]
-    assert sites == [("data.py", "draw_starts")]
+    assert sites == [("lpcstudy/data/starts.py", "draw_starts")]

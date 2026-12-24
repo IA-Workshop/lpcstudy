@@ -1,4 +1,4 @@
-"""Test ``lpcstudy.trust`` on a system with a closed-form answer.
+"""Test ``lpc.diagnosis.trust`` on a system with a closed-form answer.
 
 The equations are ``x' = a x``, ``y' = -y``, ``z' = -2 z``, and the signal is
 ``x``. A relative error ``d`` of ``a`` changes ``x0 exp(a t)`` by the factor
@@ -15,15 +15,15 @@ import numpy as np
 import pytest
 from scipy import stats
 
-from lpcstudy.systems import SystemSpec
-from lpcstudy.trust import (
+from lpc.diagnosis.trust import (
     Horizons,
     divergence_steps,
     make_paths,
     misfit_allowance,
     predict_horizons,
 )
-from lpcstudy.window_fit import WindowFit
+from lpc.diagnosis.window_fit import WindowFit
+from lpc.systems.catalog import SystemSpec
 
 RATE, INTERVAL, NOISE, TOLERANCE = 0.5, 0.1, 0.01, 0.2
 

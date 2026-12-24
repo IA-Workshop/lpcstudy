@@ -10,7 +10,7 @@ import copy
 
 import pytest
 
-from lpcstudy import screening
+from lpc.alignment import kernels
 from tools import long_window
 
 
@@ -82,5 +82,5 @@ def test_only_development_seeds_run(tmp_path) -> None:
 
 
 def test_cpu_flag_is_the_checked_one() -> None:
-    """The tool sets the flag that ``screening.check_device`` needs."""
-    assert long_window.CPU_FLAG == screening.CPU_FLAG
+    """The tool sets the flag that ``kernels.check_device`` needs."""
+    assert long_window.CPU_FLAG == kernels.CPU_FLAG

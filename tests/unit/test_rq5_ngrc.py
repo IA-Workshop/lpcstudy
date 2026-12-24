@@ -25,7 +25,7 @@ import pytest
 from numpy.polynomial import chebyshev
 from scipy.integrate import solve_ivp
 
-from lpcstudy.data import make_rng
+from lpc.randomness import make_rng
 from lpcstudy.rq5.ngrc import (
     NgrcConfig,
     count_excursions,

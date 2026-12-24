@@ -1,8 +1,8 @@
 """Run a fast screen of the local predictability conditions.
 
 A screen is exploratory. It uses development seeds, it takes minutes, and its
-numbers are never study results. ``lpcstudy/screening.py`` describes what it
-measures and the arithmetic modes.
+numbers are never study results. ``lpcstudy/screens/conditions.py`` describes
+what it measures and the arithmetic modes.
 
 Usage::
 
@@ -12,9 +12,9 @@ Usage::
 The first form scores each system and seed, and writes ``screen.json`` and the
 arrays for each state (``<system>_<seed>.npz``).
 
-``--study budget`` runs the test of ``lpcstudy/error_budget.py`` instead. It
-splits the error of the physics forecaster between its start state and its
-equations, for exact and for wrong equations, in double precision.
+``--study budget`` runs the test of ``lpcstudy/screens/error_budget.py``
+instead. It splits the error of the physics forecaster between its start state
+and its equations, for exact and for wrong equations, in double precision.
 
 The second form is the *repeatability check*. It runs the same screen, and the
 training of one state-estimator network, in N new processes without a
@@ -26,7 +26,7 @@ Flags. XLA tunes GPU kernels by timing them, so two compilations can choose
 kernels that round differently. ``--xla_gpu_autotune_level=0`` stops that, and
 ``--xla_gpu_exclude_nondeterministic_ops=true`` refuses operations without a
 fixed order (https://openxla.org/xla/determinism). jaxlib 0.11.2 accepts both;
-an unknown flag stops XLA. On a CPU the tool sets ``screening.CPU_FLAG``.
+an unknown flag stops XLA. On a CPU the tool sets ``kernels.CPU_FLAG``.
 
 The reference orbits are always computed on the CPU in float64. An orbit is
 sequential, so a GPU has no advantage there. On the GPU the tool takes the GPU
@@ -51,7 +51,7 @@ GPU_FLAGS = (
     "--xla_gpu_exclude_nondeterministic_ops=true",
     "--xla_gpu_autotune_level=0",
 )
-# The value of lpcstudy.screening.CPU_FLAG. The tool must set it before the
+# The value of lpc.alignment.kernels.CPU_FLAG. The tool must set it before the
 # first import of jax, so it cannot read it from there. A test compares them.
 CPU_FLAG = "--xla_cpu_experimental_ynn_fusion_type="
 EXIT_BUSY = 75
@@ -154,9 +154,9 @@ def refuse_unscreened(systems: list[str]) -> None:
     Raises
     ------
     ValueError
-        If a system is in ``systems.UNSCREENED_SYSTEMS``.
+        If a system is in ``catalog.UNSCREENED_SYSTEMS``.
     """
-    from lpcstudy.systems import UNSCREENED_SYSTEMS
+    from lpc.systems.catalog import UNSCREENED_SYSTEMS
 
     kept = [name for name in systems if name in UNSCREENED_SYSTEMS]
     if kept:
@@ -169,10 +169,12 @@ def run_screen(args: argparse.Namespace) -> dict:
     import numpy as np
 
     from lpcstudy.config import FULL
-    from lpcstudy.data import build_context, make_rng
-    from lpcstudy.error_budget import screen_budget
-    from lpcstudy.networks import train_mlp
-    from lpcstudy.screening import ScreenSettings, screen_system
+    from lpc.randomness import make_rng
+    from lpcstudy.data.build import build_context
+    from lpcstudy.screens.error_budget import screen_budget
+    from lpc.state.network import train_mlp
+    from lpc.alignment.arithmetic import ScreenSettings
+    from lpcstudy.screens.conditions import screen_system
     from lpcstudy.seeds import with_seed
 
     refuse_unscreened(args.systems)

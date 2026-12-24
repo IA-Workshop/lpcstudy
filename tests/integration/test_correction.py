@@ -1,4 +1,4 @@
-"""Test ``lpcstudy.correction`` on Lorenz-63 with a known fault.
+"""Test ``lpc.diagnosis.correction`` on Lorenz-63 with a known fault.
 
 The reference is the truth that made the data: the nominal parameters. The
 data come from a separate integrator (``scipy.integrate.solve_ivp``) and a
@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
 
-from lpcstudy.correction import (
+from lpc.diagnosis.correction import (
     ADEQUATE,
     CANNOT_TELL,
     CORRECTED,
@@ -24,9 +24,9 @@ from lpcstudy.correction import (
     diagnose,
     library_segments,
 )
-from lpcstudy.systems import SYSTEMS
-from lpcstudy.trust import assess
-from lpcstudy.window_fit import model_orbit, take_windows
+from lpc.diagnosis.trust import assess
+from lpc.diagnosis.window_fit import model_orbit, take_windows
+from lpc.systems.catalog import SYSTEMS
 
 NOISE = 0.01
 INTERVAL = 0.0368

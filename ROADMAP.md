@@ -24,8 +24,8 @@ The owner adopted this order on 2026-12-24. The theme is geometry-based local pr
 | Step | Work | Done when |
 |---|---|---|
 | 1 | Fast, repeatable screening on the GPU: `tools/screen.py`, then NGRC on JAX | `tools/screen.py --device gpu --repeat 5` reports 0 different values on the owner's PC (done 2026-12-24: 0 of 107,769). `tools/ngrc.py --device gpu --check --repeat 2` passes there |
-| 2 | Screen the conditions: alignment (does the error point where it grows?), gain at the horizon, curvature. Core systems first, then the extension systems | The fixed rules in `lpcstudy/screening.py` are read on each system (done 2026-12-24: 9 systems, DEV-0 to DEV-2, at 1 Lyapunov time; gain at the horizon passes 24 of 27, alignment 22, curvature 8) |
-| 3 | Separate errors of the start state from errors of the model, also when an equation term is missing | The screen names the cause, or answers "cannot tell" (2026-12-24, first answer: `lpcstudy/error_budget.py` predicts both parts for each state when the equations are 1% wrong, but fails its rules at 5%. Pull request 13 has the test that names the cause) |
+| 2 | Screen the conditions: alignment (does the error point where it grows?), gain at the horizon, curvature. Core systems first, then the extension systems | The fixed rules in `lpcstudy/screens/conditions.py` are read on each system (done 2026-12-24: 9 systems, DEV-0 to DEV-2, at 1 Lyapunov time; gain at the horizon passes 24 of 27, alignment 22, curvature 8) |
+| 3 | Separate errors of the start state from errors of the model, also when an equation term is missing | The screen names the cause, or answers "cannot tell" (2026-12-24, first answer: `lpcstudy/screens/error_budget.py` predicts both parts for each state when the equations are 1% wrong, but fails its rules at 5%. Pull request 13 has the test that names the cause) |
 | 4 | New method version, frozen and confirmed on new sealed seeds ([text](docs/study/methods_v4.md), waiting for the freeze) | The owner promotes the result |
 | 5 | Show the method on a chaotic circuit | |
 
@@ -39,9 +39,10 @@ The owner approved this plan on 2026-12-24. The goal is a repository that others
 |---|---|---|
 | 1 | Front door: README, [method page](docs/method.md), [reproduction guide](REPRODUCE.md), first example, installable package | Done |
 | 2 | Remove the finished tools and their tests from `main`. Each one stays in a tag (list in `tools/README.md`) | Done |
-| 3 | Move the method into its own package, `lpc`, which `lpcstudy` then uses | The new method version is frozen (step 4 above) |
-| 4 | Sort the rest of `lpcstudy/` into folders: design, run, hypotheses, checks, report | Step 3 of this table is done |
-| 5 | Use `lpc` on a problem outside the study | Step 3 of this table is done |
+| 3 | Move the method into its own package, `lpc`, which `lpcstudy` then uses | Done, before the freeze of the new method version |
+| 4 | Sort the rest of `lpcstudy/` into folders, one job for each module ([code map](docs/code_map.md)) | Done |
+| 5 | Split long functions and shorten long docstrings, one folder at a time | Steps 3 and 4 are merged |
+| 6 | Use `lpc` on a problem outside the study | Steps 3 and 4 are merged |
 
 ## Open decisions (owner)
 

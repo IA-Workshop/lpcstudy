@@ -1,6 +1,6 @@
 """Tests of the report: verdicts, the RESULTS.md text and the figures.
 
-The report (``lpcstudy/report.py``) turns the study's results dictionary into
+The report (``lpcstudy/report/``) turns the study's results dictionary into
 verdicts, a Markdown file and four figures. These tests feed it small,
 hand-built ("fake") results, so no study is run and every expected string can be
 written out by hand from the rules in the proposal. Most checks are exact string
@@ -31,19 +31,17 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import pytest
 
-from lpcstudy import provenance
 from lpcstudy.config import SMOKE, StudyConfig
-from lpcstudy.identifiers import HYPOTHESIS_TABLE
-from lpcstudy import report
-from lpcstudy.report import (
-    HYPOTHESES,
-    _key_number,
-    header_lines,
-    make_figures,
-    save_json,
-    verdicts,
-    write_markdown,
-)
+from lpcstudy.hypotheses.identifiers import HYPOTHESIS_TABLE
+from lpcstudy.provenance import record
+from lpcstudy.report import check_tables
+from lpcstudy.report import count_tables
+from lpcstudy.report import figures
+from lpcstudy.report import result_tables
+from lpcstudy.report.document import save_json, write_markdown
+from lpcstudy.report.figures import make_figures
+from lpcstudy.report.header import header_lines
+from lpcstudy.report.verdict_table import HYPOTHESES, _key_number, verdicts
 from lpcstudy.seeds import with_seed
 
 SYNTHETIC_SEED = 987654321987654321
@@ -67,12 +65,12 @@ def fake_results(seed_id: str) -> tuple[dict, StudyConfig]:
     """
     seed = SYNTHETIC_SEED if seed_id.startswith("CONF-") else SMOKE.seed
     config = with_seed(SMOKE, seed_id, seed)
-    clock = provenance.RunClock()
-    block = provenance.finish(
-        provenance.collect(config, seed_id, ["--preset", "smoke"], clock), clock
+    clock = record.RunClock()
+    block = record.finish(
+        record.collect(config, seed_id, ["--preset", "smoke"], clock), clock
     )
     results = {
-        "config": provenance.config_record(config),
+        "config": record.config_record(config),
         "systems": {},
         "provenance": block,
         "verdicts": {
@@ -794,7 +792,7 @@ def test_library_figure_axis_reads_n_lib(
     must exist and be labeled "Number of regimes K". Exact string checks.
     """
     real_close = plt.close
-    monkeypatch.setattr(report.plt, "close", lambda fig=None: None)
+    monkeypatch.setattr(figures.plt, "close", lambda fig=None: None)
     results, config = fake_results("DEV-0")
     results["systems"] = {"lorenz63": fake_system(config)}
     try:
@@ -1717,7 +1715,7 @@ def test_lm_lines_exact_rows_note_and_missing_block() -> None:
     is a diagnostic with no gate or verdict role. Exact strings.
     """
     results, config = _lm_results()
-    lines = report._lm_lines(results, ["lorenz63"], config)
+    lines = count_tables.lm_lines(results, ["lorenz63"], config)
     cell = "`base\\|rho=0.01\\|n_lib=10000\\|core`"
     assert lines[0].startswith(
         "| System | Cell | Kind | n | dof (D − m) | median c | p95 c | median "
@@ -1750,8 +1748,8 @@ def test_lm_lines_exact_rows_note_and_missing_block() -> None:
         assert phrase in note, phrase
     old, config = fake_results("DEV-0")
     old["systems"] = {"lorenz63": fake_system(config)}
-    assert len(report._lm_lines(old, ["lorenz63"], config)) == 1
-    assert report._lm_lines(old, ["lorenz63"], config)[0].startswith(
+    assert len(count_tables.lm_lines(old, ["lorenz63"], config)) == 1
+    assert count_tables.lm_lines(old, ["lorenz63"], config)[0].startswith(
         "No Levenberg-Marquardt estimates in these results"
     )
 
@@ -1808,7 +1806,7 @@ def _clip_part(
 ) -> dict:
     """Return a computed entry of the ``clip_sensitivity`` block.
 
-    The keys are those that ``clip_sensitivity.part_entry`` writes.
+    The keys are those that ``entries.part_entry`` writes.
     """
     return {
         "status": "computed",
@@ -2027,7 +2025,7 @@ def test_clip_column_says_not_computed_and_is_absent_without_a_block(
 
 
 # The exposure sentence, typed from the owner's ruling and independent of
-# ``report.H3A_EXPOSURE``.
+# ``result_tables.H3A_EXPOSURE``.
 EXPOSURE_TEXT = (
     "Exposure (DEF-0018; owner ruling B6b: keep as is, report the counts, "
     "state the exposure as a limitation): the H3a log-rank test sets no "
@@ -2158,7 +2156,7 @@ def test_h3a_section_refuses_inconsistent_counts() -> None:
     with pytest.raises(
         ValueError, match="lorenz63: H3a counts are inconsistent"
     ):
-        report.h3a_regime_lines({"systems": {"lorenz63": base}}, ["lorenz63"])
+        result_tables.h3a_regime_lines({"systems": {"lorenz63": base}}, ["lorenz63"])
     short = {
         "H3a": {
             "n_per_regime": [100, 100],
@@ -2167,9 +2165,9 @@ def test_h3a_section_refuses_inconsistent_counts() -> None:
         }
     }
     with pytest.raises(ValueError, match="inconsistent"):
-        report.h3a_regime_lines({"systems": {"lorenz63": short}}, ["lorenz63"])
+        result_tables.h3a_regime_lines({"systems": {"lorenz63": short}}, ["lorenz63"])
     assert (
-        report.h3a_regime_lines({"systems": {}}, []) == []
+        result_tables.h3a_regime_lines({"systems": {}}, []) == []
     )  # no system: no section
 
 
@@ -2192,7 +2190,7 @@ def test_h3a_pair_table_prints_not_computed_and_stored_p_unchanged() -> None:
             "logrank_p_holm": [1.0, 0.0123456],
         }
     }
-    lines = report.h3a_regime_lines(
+    lines = result_tables.h3a_regime_lines(
         {"systems": {"lorenz63": block}}, ["lorenz63"]
     )
     assert "| lorenz63 | 0, 1 | 5/10 | 0/0 | not computed | 1 |" in lines
@@ -2223,7 +2221,7 @@ def test_h3a_section_refuses_a_block_with_only_one_of_the_two_lists() -> None:
         with pytest.raises(
             ValueError, match="lorenz63: H3a block has only one of"
         ):
-            report.h3a_regime_lines(
+            result_tables.h3a_regime_lines(
                 {"systems": {"lorenz63": block}}, ["lorenz63"]
             )
     both = {
@@ -2235,7 +2233,7 @@ def test_h3a_section_refuses_a_block_with_only_one_of_the_two_lists() -> None:
         }
     }
     with pytest.raises(ValueError, match="pairs are inconsistent"):
-        report.h3a_regime_lines({"systems": {"lorenz63": both}}, ["lorenz63"])
+        result_tables.h3a_regime_lines({"systems": {"lorenz63": both}}, ["lorenz63"])
     # A regime index outside 0..K-1 would print the counts of another regime
     # (a negative index counts from the end in Python) or fail late. Hand
     # cases with K = 2 regimes.
@@ -2249,7 +2247,7 @@ def test_h3a_section_refuses_a_block_with_only_one_of_the_two_lists() -> None:
             }
         }
         with pytest.raises(ValueError, match="pairs are inconsistent"):
-            report.h3a_regime_lines(
+            result_tables.h3a_regime_lines(
                 {"systems": {"lorenz63": bad}}, ["lorenz63"]
             )
 
@@ -2343,7 +2341,7 @@ def test_handling_section_labels_the_clip_sensitivity_sentinels_a7(
     assert not any(
         "H1b/PLP/n_floored`" in line and "clip" not in line for line in section
     )
-    assert report.SENTINEL_RESULT_PATHS == {
+    assert count_tables.SENTINEL_RESULT_PATHS == {
         "H1b/PLP/n_floored",
         f"{base}/n_floored",
         f"{base}/n_floored_2L",
@@ -2369,9 +2367,9 @@ def test_verdicts_of_an_extension_run_are_per_system_only() -> None:
     shape they have for v3 runs. A label outside the v3 and extension systems
     still raises, with or without an extension system beside it. Exact checks.
     """
-    from lpcstudy.report import EXTENSION_SYSTEMS, PER_SYSTEM_VERDICT
-    from lpcstudy.systems import SYSTEMS
-    from lpcstudy.statistics import V3_SYSTEMS
+    from lpcstudy.report.extension import EXTENSION_SYSTEMS, PER_SYSTEM_VERDICT
+    from lpc.systems.catalog import SYSTEMS
+    from lpcstudy.statistics.verdicts import V3_SYSTEMS
 
     assert set(EXTENSION_SYSTEMS) == set(SYSTEMS) - set(V3_SYSTEMS)
     assert PER_SYSTEM_VERDICT not in ("supported", "not supported")
@@ -2432,7 +2430,7 @@ def test_extension_note_appears_only_for_per_system_runs() -> None:
     Reference: the definition (hand-built verdict dicts). It keeps the report of
     a run of the three v3 systems byte-for-byte as before. Exact checks.
     """
-    from lpcstudy.report import EXTENSION_NOTE, extension_note_lines
+    from lpcstudy.report.extension import EXTENSION_NOTE, extension_note_lines
 
     v3 = {"verdicts": {"H2a": {"verdict": "supported"}, "Q-N": {"verdict": "x"}}}
     assert extension_note_lines(v3) == []
@@ -2452,7 +2450,7 @@ def test_extension_text_fixes_the_v3_only_wording_and_fails_on_drift() -> None:
     ``ValueError`` (a silent no-op would hide a change of the report text).
     Exact string checks.
     """
-    from lpcstudy.report import EXTENSION_REPLACEMENTS, extension_text
+    from lpcstudy.report.extension import EXTENSION_REPLACEMENTS, extension_text
 
     lines = [
         "the 0.999 quantile of χ²(dof) (18.47 for dof 4) is 0.001",
@@ -2493,15 +2491,13 @@ def test_lyapunov_rows_of_extension_systems_do_not_cite_dec_0010() -> None:
     study. It does not cover the extension systems. Chua keeps its row
     unchanged, as a known limitation. Exact substring checks.
     """
-    from lpcstudy import report
-
     results = {
         "systems": {
             "lorenz63_r166": {"context": {"lambda_max": 0.6217}},
             "chua": {"context": {"lambda_max": 0.33}},
         }
     }
-    lines = report._lyapunov_lines(results, ["lorenz63_r166", "chua"])
+    lines = check_tables.lyapunov_lines(results, ["lorenz63_r166", "chua"])
     ext = [ln for ln in lines if ln.startswith("| lorenz63_r166")]
     assert len(ext) == 1 and "extension system" in ext[0]
     assert "DEC-0010" not in ext[0]

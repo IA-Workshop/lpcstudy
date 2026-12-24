@@ -28,18 +28,16 @@ from pathlib import Path
 
 import numpy as np
 
-from lpcstudy.contribution import GRID, LABEL, Learner, Setting, make_estimator
-from lpcstudy.data import make_rng
+from lpc.randomness import make_rng
+from lpcstudy.phase_j.analysis import LABEL
+from lpcstudy.phase_j.learner import GRID, Learner, Setting, make_estimator
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.interventions import CATEGORIES
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
-from lpcstudy.statistics import (
-    MIN_STATES,
-    block_resample_indices,
-    endpoint_mc_error,
-    percentile_interval,
-)
+from lpcstudy.statistics.bootstrap import block_resample_indices
+from lpcstudy.statistics.intervals import endpoint_mc_error, percentile_interval
+from lpcstudy.statistics.verdicts import MIN_STATES
 
 SPEC = RQ5Spec("t5b", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
 """Name, stages and core systems of this test."""
@@ -358,7 +356,7 @@ def paired_f1_bootstrap(
 ) -> PairedF1:
     """Bootstrap the paired macro-F1 difference of one system.
 
-    In each seed, ``statistics.block_resample_indices`` draws blocks of
+    In each seed, ``bootstrap.block_resample_indices`` draws blocks of
     ``block`` consecutive test states, in time order over all ``n_states``
     test states. Each stable failed origin gets the multiplicity of its
     state. Both models use the same resample. Each seed has its own stream,

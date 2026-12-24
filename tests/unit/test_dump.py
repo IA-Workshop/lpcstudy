@@ -31,12 +31,16 @@ import numpy as np
 import pytest
 from sklearn.tree import DecisionTreeRegressor
 
-from lpcstudy import dump as dump_module
-from lpcstudy.allocation import ProfileProxies, RegimeMap, SeedProxy
+
+import lpcstudy.dump
+from lpc.blend.profile import ProfileProxies, SeedProxy
+from lpc.blend.regimes import RegimeMap
+from lpc.conditions.exact import StateOracles
+from lpc.forecast.clipping import DRAW_COUNTERS
+from lpc.forecast.evaluation import EvaluationDraws
 from lpcstudy.config import SMOKE
-from lpcstudy.dump import SCHEMA, StateDump, clean
-from lpcstudy.ensemble import DRAW_COUNTERS, EvaluationDraws
-from lpcstudy.oracle import StateOracles
+from lpcstudy.dump.arrays import SCHEMA, clean
+from lpcstudy.dump.state_dump import StateDump
 from unit_helpers import moments_from_triples
 
 N, E, M, N_CAL, N_SWEEP = 4, 2, 6, 3, 3
@@ -645,7 +649,7 @@ def test_collect_and_write_round_trip_and_the_schema_is_documented(
         other.startswith(key + "/") for key in arrays for other in arrays
     )
     skip = set(weights) | {"qn", "sweep", "construction", "calibration", "test"}
-    text = dump_module.__doc__
+    text = lpcstudy.dump.__doc__
     for key in arrays:
         for part in key.split("/"):
             if part.startswith("rho=") or part in skip:
@@ -721,11 +725,11 @@ def test_the_a5_leaf_arrays_digest_to_the_fitted_leaf() -> None:
     the leaf ``fitted/a5_leaf_digest``. Reference: ``hashlib.sha256`` of
     the int64 values of the two arrays, packed with ``struct``, calibration
     first, C order. This is the definition of the digest leaf. It is
-    compared with ``experiments.fitted_record`` on the same world.
+    compared with ``system.fitted_record`` on the same world.
 
     Tolerance: exact.
     """
-    from lpcstudy.experiments import fitted_record
+    from lpcstudy.run.system import fitted_record
 
     dump, core, rules, weights, scores, noise_cells, library_cells, _, _ = (
         _world()
@@ -863,7 +867,7 @@ def test_split_group_has_every_array_with_its_shape_dtype_and_source() -> None:
     """Make sure that ``split/<s>/`` holds copies of the documented arrays.
 
     Reference: the arrays put into the world, and the shapes and dtypes of
-    the schema in ``lpcstudy/dump.py``, typed here. Here ``n_s`` is the
+    the schema in ``lpcstudy/dump/``, typed here. Here ``n_s`` is the
     number of states of a split, and ``H_max`` the number of grid steps.
 
     * The moments are the full-grid ``sq_cp``, ``sq_plp`` and ``cross`` of

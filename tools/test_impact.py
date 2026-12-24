@@ -7,8 +7,8 @@ inputs:
 
 * the *change set*: ``git diff --name-only <base>...HEAD`` plus the working
   tree;
-* the *import graph* of ``lpcstudy/``: for each module, the modules of the
-  package that it imports.
+* the *import graph* of ``lpc/`` and ``lpcstudy/``: for each module, the
+  modules of the two packages that it imports.
 
 It applies the mapping table of DEVELOPMENT_WORKFLOW.md, "Tests". It
 prints the selected tests and the exact command. With ``--run``, it runs
@@ -21,7 +21,7 @@ Safety rules:
 * It never runs the ``gpu`` tier.
 * It never builds a command that can run the whole suite.
 
-No module in ``lpcstudy/`` imports the tool. Its tests are in
+No module of the packages imports the tool. Its tests are in
 ``tests/unit/test_tools_test_impact.py``. It uses the standard library only.
 
 Exit codes:
@@ -45,32 +45,33 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Name and directory of the package under test.
-PACKAGE = "lpcstudy"
-# Modules that most of the package imports. A change to one selects its
-# transitive dependents and the integration tier.
+# The packages under test: the method and the study.
+PACKAGES = ("lpc", "lpcstudy")
+# Modules and folders that most of the code imports. A change to one selects
+# its transitive dependents and the integration tier.
 CORE_MODULES = frozenset(
     {
-        "config",
-        "data",
-        "systems",
-        "dynamics",
-        "statistics",
-        "ensemble",
-        "oracle",
+        "lpc.blend.weight",
+        "lpc.conditions",
+        "lpc.forecast",
+        "lpc.randomness",
+        "lpc.signal",
+        "lpc.systems",
+        "lpcstudy.config",
+        "lpcstudy.data",
+        "lpcstudy.statistics",
     }
 )
-# Modules that run the study end to end. A change to one selects its direct
-# dependents and the integration tier.
+# Modules and folders that run the study end to end. A change to one selects
+# its direct dependents and the integration tier.
 PIPELINE_MODULES = frozenset(
     {
-        "pipeline",
-        "handling",
-        "rules",
-        "scoring",
-        "experiments",
-        "report",
-        "__main__",
+        "lpcstudy.__main__",
+        "lpcstudy.cells",
+        "lpcstudy.counts",
+        "lpcstudy.records",
+        "lpcstudy.report",
+        "lpcstudy.run",
     }
 )
 # Test tiers that run on the CPU, in run order.
@@ -100,8 +101,8 @@ SEEDS_TESTS = (
     "tests/integration/test_cli_seeds.py",
 )
 # Scan-the-source rule: a test whose text holds one of these markers reads
-# the package source. A change to any ``lpcstudy/*.py`` file can change what it reads, so the change selects
-# it.
+# the source of the packages. A change to any module can change what it reads,
+# so the change selects it.
 SCAN_MARKERS = ('glob("*.py")', "glob('*.py')")
 
 
@@ -140,86 +141,116 @@ class Selection:
 # Import graph
 
 
-def _edge_targets(node: ast.AST, package: Path) -> list[str]:
-    """Return the ``lpcstudy`` modules that one import statement names.
+def module_name(path: str) -> str | None:
+    """Return the dotted name of a package file, or None for another file.
 
-    The docstring of ``build_graph`` gives the edge rules.
+    The name of ``lpc/forecast/__init__.py`` is ``lpc.forecast``.
     """
-    name = package.name
-    targets: list[str] = []
-
-    def from_names(names: list[ast.alias]) -> None:
-        """Add each imported name, or ``__init__`` if it is not a module."""
-        for alias in names:
-            exists = (package / f"{alias.name}.py").is_file()
-            targets.append(alias.name if exists else "__init__")
-
-    if isinstance(node, ast.ImportFrom):
-        parts = (node.module or "").split(".") if node.module else []
-        if node.level == 1:
-            if parts:
-                targets.append(parts[0])
-            else:
-                from_names(node.names)
-        elif node.level == 0 and parts and parts[0] == name:
-            if len(parts) > 1:
-                targets.append(parts[1])
-            else:
-                from_names(node.names)
-    elif isinstance(node, ast.Import):
-        for alias in node.names:
-            parts = alias.name.split(".")
-            if parts[0] == name and len(parts) > 1:
-                targets.append(parts[1])
-    return [t for t in targets if not (package / t).is_dir()]
+    parts = Path(path).parts
+    if len(parts) < 2 or parts[0] not in PACKAGES or not path.endswith(".py"):
+        return None
+    names = [*parts[:-1], Path(path).stem]
+    return ".".join(names[:-1] if names[-1] == "__init__" else names)
 
 
-def build_graph(package_dir: str | Path) -> dict[str, list[str]]:
-    """Build the import graph of a package from its source text.
+def _import_target(name: str, root: Path) -> str:
+    """Return the module that a dotted name is in.
 
-    The function parses each ``<package_dir>/*.py`` with ``ast`` and walks
-    the whole syntax tree. Thus imports in functions, classes, ``if`` and
-    ``try`` blocks also count. The edge rules:
+    If a part of the name is a module file, the rest names its contents. A
+    name that does not exist stays, so that a deleted module keeps its edges.
+    """
+    parts = name.split(".")
+    for end in range(2, len(parts)):
+        if root.joinpath(*parts[:end]).with_suffix(".py").is_file():
+            return ".".join(parts[:end])
+    return name
 
-    * ``from .x import y``, ``from .x.y import z``, ``import lpcstudy.x``,
-      ``from lpcstudy.x import y`` and ``from lpcstudy import x`` give ``x``.
-    * ``from . import x`` gives ``x`` if ``x.py`` exists, else ``__init__``.
-    * Two-dot, third-party and standard-library imports give no edge.
-      A module gives no edge to itself.
-    * A subpackage such as ``lpcstudy/rq5`` is not a node. Its modules have
-      their own rule in ``_map_file``.
+
+def _is_module(name: str, root: Path) -> bool:
+    """Return True if a dotted name is a module file or a package folder."""
+    path = root.joinpath(*name.split("."))
+    return path.with_suffix(".py").is_file() or (path / "__init__.py").is_file()
+
+
+def _edge_targets(node: ast.AST, folder: str, root: Path) -> list[str]:
+    """Return the package modules that one import statement names.
+
+    ``folder`` is the dotted name of the package that holds the file, or
+    empty for a file outside the packages. The docstring of ``build_graph``
+    gives the edge rules.
+    """
+    if isinstance(node, ast.Import):
+        names = [alias.name for alias in node.names if "." in alias.name]
+    elif isinstance(node, ast.ImportFrom):
+        parents = folder.split(".") if folder else []
+        if node.level > len(parents):
+            return []
+        parents = parents[: len(parents) - node.level + 1] if node.level else []
+        base = ".".join([*parents, *([node.module] if node.module else [])])
+        names = [
+            full if _is_module(full, root) else base
+            for full in (f"{base}.{alias.name}" for alias in node.names)
+        ]
+    else:
+        return []
+    return [
+        _import_target(name, root)
+        for name in names
+        if name.split(".")[0] in PACKAGES
+    ]
+
+
+def build_graph(root: str | Path) -> dict[str, list[str]]:
+    """Build the import graph of the packages from their source text.
+
+    The function parses each module with ``ast`` and walks the whole syntax
+    tree. Thus imports in functions, classes, ``if`` and ``try`` blocks also
+    count. The edge rules:
+
+    * ``from p.x import y``, ``from .x import y`` and ``import p.x`` give the
+      module ``p.x``, at any depth of folders.
+    * ``from p import x`` gives ``p.x`` if it is a module, else ``p``, which
+      is the ``__init__`` file of the folder.
+    * Third-party and standard-library imports, and a bare ``import p``, give
+      no edge. A module gives no edge to itself.
     * The implicit import of ``__init__`` by each submodule is not an edge.
 
     Parameters
     ----------
-    package_dir : str or Path
-        The package directory.
+    root : str or Path
+        The repository root, which holds the folders ``PACKAGES``.
 
     Returns
     -------
     dict[str, list[str]]
-        Each module stem, mapped to the sorted stems, without duplicates,
-        that it imports directly.
+        Each module name (``lpc.forecast.draws``), mapped to the sorted names,
+        without duplicates, that it imports directly.
 
     Raises
     ------
     ToolError
-        If the directory is missing, or a module has a syntax error. The
+        If no package folder exists, or a module has a syntax error. The
         error names the module. The module is never skipped.
     """
-    package = Path(package_dir)
-    if not package.is_dir():
-        raise ToolError(f"package directory not found: {package}")
+    root = Path(root)
+    folders = [root / name for name in PACKAGES if (root / name).is_dir()]
+    if not folders:
+        raise ToolError(f"package directory not found in {root}")
     graph: dict[str, list[str]] = {}
-    for path in sorted(package.glob("*.py")):
+    for path in sorted(p for folder in folders for p in folder.rglob("*.py")):
         try:
             tree = ast.parse(path.read_text(), filename=str(path))
         except SyntaxError as error:
             raise ToolError(f"syntax error in {path}: {error}") from error
+        relative = path.relative_to(root)
+        name = module_name(relative.as_posix())
+        folder = ".".join(relative.parent.parts)
         found = {
-            t for node in ast.walk(tree) for t in _edge_targets(node, package)
+            target
+            for node in ast.walk(tree)
+            for target in _edge_targets(node, folder, root)
         }
-        graph[path.stem] = sorted(found - {path.stem})
+        graph[name] = sorted(found - {name})
     return graph
 
 
@@ -352,14 +383,24 @@ def _exists(root: Path, relative: str) -> list[str]:
     return [relative] if (root / relative).is_file() else []
 
 
-def _convention(root: Path, tier: str, module: str) -> list[str]:
-    """Return the ``test_<m>.py`` and ``test_<m>_*.py`` files of a tier.
+def _belongs(module: str, group: Iterable[str]) -> bool:
+    """Return True if a module is in a group, or in a folder of the group."""
+    return any(module == g or module.startswith(f"{g}.") for g in group)
 
-    The result holds only files that exist, as ``tests/<tier>/...`` paths.
+
+def _convention(root: Path, tier: str, module: str) -> list[str]:
+    """Return the test files of a tier that have the name of a module.
+
+    For ``lpcstudy.rq5.store``, the names are ``test_store*.py`` and
+    ``test_rq5_store*.py``. The result holds only files that exist.
     """
-    folder = root / "tests" / tier
-    names = {p.name for p in folder.glob(f"test_{module}.py")}
-    names |= {p.name for p in folder.glob(f"test_{module}_*.py")}
+    parts = module.split(".")
+    names = set()
+    for stem in (parts[-1], "_".join(parts[-2:])):
+        folder = root / "tests" / tier
+        names |= {p.name for p in folder.glob(f"test_{stem}.py")}
+        if tier != "unit":
+            names |= {p.name for p in folder.glob(f"test_{stem}_*.py")}
     return [f"tests/{tier}/{name}" for name in sorted(names)]
 
 
@@ -387,7 +428,7 @@ def scan_tests(
     * Scan-the-source rule: a test that reads the package text is selected
       for any change to the package.
 
-    The direct imports are the absolute ``lpcstudy`` edges of
+    The direct imports are the absolute package edges of
     ``_edge_targets``, at any depth of the syntax tree. Strings, comments,
     ``importlib`` calls and relative imports do not count. A test file that
     does not parse gets a warning and no imports. It is never skipped
@@ -396,10 +437,11 @@ def scan_tests(
     The owner accepted these rules as they are. They do not find a test
     that reads one package file by path, or that uses
     ``importlib.import_module`` or ``inspect.getsource``. Example:
-    ``tests/unit/test_budget.py`` reads ``lpcstudy/experiments.py`` with
-    ``read_text`` and looks for ``(200, m_draws)``. Add such a test by hand.
-    A third marker would make the rules wider than the accepted rules.
-    See DEF-0016 (missed direct importers) in docs/agent/records/defects.md.
+    ``tests/unit/test_budget.py`` reads
+    ``lpcstudy/validation/convergence.py`` with ``read_text`` and looks for
+    ``(200, m_draws)``. Add such a test by hand. A third marker would make the
+    rules wider than the accepted rules. See DEF-0016 (missed direct importers)
+    in docs/agent/records/defects.md.
 
     Returns
     -------
@@ -408,21 +450,20 @@ def scan_tests(
         package modules that it imports directly. ``scanners`` lists the
         test files whose text holds an entry of ``SCAN_MARKERS``.
     """
-    package = root / PACKAGE
     imports: dict[str, set[str]] = {}
     scanners: list[str] = []
     for path in _test_files(root):
         text = (root / path).read_text(errors="replace")
         if any(marker in text for marker in SCAN_MARKERS):
             scanners.append(path)
-        if PACKAGE not in text:
+        if not any(name in text for name in PACKAGES):
             continue
         try:
             tree = ast.parse(text, filename=path)
         except SyntaxError as error:
             warnings.append(
                 f"syntax error in {path}: "
-                f"its imports of {PACKAGE} cannot be read "
+                "its imports of the packages cannot be read "
                 f"({error.msg}, line {error.lineno})"
             )
             continue
@@ -431,7 +472,7 @@ def scan_tests(
             if isinstance(node, ast.Import) or (
                 isinstance(node, ast.ImportFrom) and node.level == 0
             ):
-                found.update(_edge_targets(node, package))
+                found.update(_edge_targets(node, "", root))
         if found:
             imports[path] = found
     return imports, scanners
@@ -455,10 +496,12 @@ def _module_paths(
     root: Path,
     core: frozenset[str],
     warnings: list[str],
+    imports: Mapping[str, set[str]],
 ) -> tuple[str, list[str]]:
     """Return the rule text and the test paths of a changed package module.
 
-    Each module selects its own unit test. In addition:
+    The tests of a module are the unit tests that have its name or import it.
+    Each module selects its own tests. In addition:
 
     * a core module selects the tests of its transitive dependents and the
       integration tier;
@@ -466,12 +509,21 @@ def _module_paths(
       integration tier;
     * any other module selects the tests of its direct dependents.
     """
-    own = _exists(root, f"tests/unit/test_{module}.py")
-    if not own:
-        warnings.append(f"no test file for {PACKAGE}/{module}.py")
-    if module == "__init__":
+
+    def tests_of(name: str) -> list[str]:
+        """Return the unit tests of one module."""
+        return _convention(root, "unit", name) + [
+            test
+            for test, found in imports.items()
+            if name in found and _tier_of(test) == "unit"
+        ]
+
+    own = tests_of(module)
+    if not own and not any(module in found for found in imports.values()):
+        warnings.append(f"no test file for {module.replace('.', '/')}.py")
+    if (root / module.replace(".", "/") / "__init__.py").is_file():
         warnings.append(
-            "package __init__ changed: "
+            f"package __init__ of {module} changed: "
             "its implicit import by every module is not "
             "in the graph"
         )
@@ -480,13 +532,13 @@ def _module_paths(
         if (root / "tests" / "integration").is_dir()
         else []
     )
-    if module in core:
+    if _belongs(module, core):
         rule, depth, extra = (
             "core module: own + transitive dependents + integration",
             True,
             True,
         )
-    elif module in PIPELINE_MODULES:
+    elif _belongs(module, PIPELINE_MODULES):
         rule, depth, extra = (
             "pipeline module: own + direct dependents + integration",
             False,
@@ -496,7 +548,7 @@ def _module_paths(
         rule, depth, extra = "module: own + direct dependents", False, False
     paths = list(own)
     for dependent in _dependents(reverse, module, depth):
-        paths += _exists(root, f"tests/unit/test_{dependent}.py")
+        paths += tests_of(dependent)
     if extra:
         if not integration:
             warnings.append("tests/integration does not exist")
@@ -532,6 +584,7 @@ def _map_file(
     root: Path,
     core: frozenset[str],
     warnings: list[str],
+    imports: Mapping[str, set[str]],
 ) -> tuple[str, list[str]]:
     """Map one changed file to ``(rule text, test paths)``.
 
@@ -581,26 +634,14 @@ def _map_file(
         return "test helper: tests naming it", _helper_paths(
             path, tier, root, warnings
         )
-    if (
-        len(parts) == 3
-        and parts[:2] == (PACKAGE, "rq5")
-        and path.endswith(".py")
-    ):
-        stem = Path(path).stem
-        test = f"tests/unit/test_rq5_{stem}.py"
-        if not (root / test).is_file():
-            warnings.append(f"{path} has no test ({test})")
-        return "rq5 module: its test file", _exists(root, test)
-    if len(parts) == 2 and parts[0] == PACKAGE and path.endswith(".py"):
+    module = module_name(path)
+    if module is not None:
         return _module_paths(
-            Path(path).stem, graph, reverse, root, core, warnings
+            module, graph, reverse, root, core, warnings, imports
         )
     warnings.append(f"unmapped file {path}: default rule used")
-    stem = Path(path).stem
-    paths = _exists(root, f"tests/unit/test_{stem}.py")
-    for dependent in _dependents(reverse, stem, False):
-        paths += _exists(root, f"tests/unit/test_{dependent}.py")
-    return "default: own test + direct dependents", paths
+    test = f"tests/unit/test_{Path(path).stem}.py"
+    return "default: the test with its name", _exists(root, test)
 
 
 def select(
@@ -614,10 +655,11 @@ def select(
     """Select the tests that a change set can affect.
 
     The base rules are the table of DEVELOPMENT_WORKFLOW.md, "Tests".
-    For a changed ``lpcstudy/<m>.py``, two more rules apply (``scan_tests``):
+    For a changed module of the packages, two more rules apply
+    (``scan_tests``):
 
-    * a test file that imports ``<m>`` directly, whatever its name;
-    * a test that reads the package source (``SCAN_MARKERS``), for any change to a ``lpcstudy/*.py`` file.
+    * a test file that imports the module directly, whatever its name;
+    * a test that reads the source of the packages (``SCAN_MARKERS``).
 
     The flags decide if the slow and gpu files that the rules reach are
     selected.
@@ -631,7 +673,7 @@ def select(
     root : str or Path
         Repository root, where test files are looked up.
     core : frozenset of str
-        Core module names.
+        Names of the core modules and folders.
     include_slow, include_gpu : bool
         If True, the slow or gpu tests that the rules reach are selected.
         If False, they are only listed as excluded.
@@ -651,15 +693,8 @@ def select(
     reasons: dict[str, list[str]] = {}
     wanted: set[str] = set()
     changed = sorted(set(changed))
-    is_module = [
-        len(Path(p).parts) == 2
-        and p.startswith(f"{PACKAGE}/")
-        and p.endswith(".py")
-        for p in changed
-    ]
-    imports, scanners = (
-        scan_tests(root, warnings) if any(is_module) else ({}, [])
-    )
+    modules = [module_name(p) for p in changed]
+    imports, scanners = scan_tests(root, warnings) if any(modules) else ({}, [])
 
     def visible(paths: Iterable[str]) -> str:
         """Return the paths that the flags keep, as text for the reason."""
@@ -672,13 +707,14 @@ def select(
         ]
         return " ".join(sorted(set(kept))) or "nothing"
 
-    for path, module_file in zip(changed, is_module):
-        rule, paths = _map_file(path, graph, reverse, root, core, warnings)
+    for path, module in zip(changed, modules):
+        rule, paths = _map_file(
+            path, graph, reverse, root, core, warnings, imports
+        )
         if not (root / path).exists():
             warnings.append(f"{path} is deleted; mapped by name")
         extra: list[tuple[str, list[str]]] = []
-        if module_file:
-            module = Path(path).stem
+        if module:
             paths = [
                 *paths,
                 *_convention(root, "slow", module),
@@ -822,7 +858,7 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root).resolve()
     try:
         changed = changed_files(root, args.base or default_base(root))
-        graph = build_graph(root / PACKAGE)
+        graph = build_graph(root)
     except ToolError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

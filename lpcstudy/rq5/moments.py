@@ -5,7 +5,7 @@ Here ``e_C`` and ``e_P`` are the errors of the analog forecaster (CP) and
 the physics-based forecaster (PLP) against the noise-free truth. *Oracle*
 values use the true state.
 
-``ensemble.ensemble_moments`` takes the mean over all oracle draws of a
+``moments.ensemble_moments`` takes the mean over all oracle draws of a
 state. This module cuts the draws into equal groups along the draw axis,
 runs ``ensemble_moments`` on each group, and keeps the moments of each
 group. A later step can then form the mean, a leave-one-group-out
@@ -20,12 +20,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from lpcstudy.ensemble import (
-    AnalogLibrary,
-    EnsembleMoments,
-    ForecastSetup,
-    ensemble_moments,
-)
+from lpc.forecast.analog import AnalogLibrary
+from lpc.forecast.draws import ForecastSetup
+from lpc.forecast.moments import EnsembleMoments, ensemble_moments
 
 ADDITIVE = ("mean_cp", "mean_plp", "sq_cp", "sq_plp", "cross")
 """Moments that are plain means over the draws.

@@ -1,8 +1,8 @@
 """Record types that the stages of the study pass to one another.
 
-``pipeline`` creates these records, and the hypothesis modules,
-``ablation``, ``dump`` and ``experiments`` read them. They live here so that
-a reader of the records does not import the pipeline.
+``cells`` creates these records, and the folders ``hypotheses``,
+``sensitivity``, ``dump`` and ``run`` read them. They live here so that
+a reader of the records does not import the code that makes them.
 """
 
 from __future__ import annotations
@@ -11,16 +11,15 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .allocation import (
-    NOISE_SENS_FLOOR,
-    ErrorPredictor,
-    ProfileProxies,
-    RegimeMap,
-)
-from .config import StudyConfig
-from .data import SystemContext
-from .ensemble import EnsembleMoments, EvaluationDraws, ForecastSetup
-from .oracle import StateOracles
+from lpc.blend.error_predictor import ErrorPredictor
+from lpc.blend.profile import NOISE_SENS_FLOOR, ProfileProxies
+from lpc.blend.regimes import RegimeMap
+from lpc.conditions.exact import StateOracles
+from lpc.forecast.draws import ForecastSetup
+from lpc.forecast.evaluation import EvaluationDraws
+from lpc.forecast.moments import EnsembleMoments
+from lpc.signal.context import SystemContext
+from lpcstudy.config import StudyConfig
 
 
 @dataclass

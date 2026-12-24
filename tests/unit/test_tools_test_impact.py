@@ -24,7 +24,6 @@ from __future__ import annotations
 import importlib.util
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -41,7 +40,7 @@ tool = importlib.util.module_from_spec(_SPEC)
 sys.modules["test_impact"] = tool
 _SPEC.loader.exec_module(tool)
 
-CORE = frozenset({"base", "cyc"})
+CORE = frozenset({"lpcstudy.base", "lpcstudy.cyc"})
 FILES = {
     "lpcstudy/__init__.py": "",
     "lpcstudy/base.py": "from .cyc import g\n\n\ndef f():\n    return g()\n",
@@ -52,7 +51,7 @@ FILES = {
         "    return h() + f()\n"
     ),
     "lpcstudy/top.py": "from . import mid as m\nfrom .new import y\n",
-    "lpcstudy/pipeline.py": "from .top import t\n",
+    "lpcstudy/cells.py": "from .top import t\n",
     "tests/conftest.py": "",
     "tests/unit/test_base.py": "def test_a():\n    pass\n",
     "tests/unit/test_leaf.py": "def test_a():\n    pass\n",
@@ -74,14 +73,14 @@ FILES = {
 }
 # Written by hand from FILES, plus the untracked `new.py` that the tests write.
 GRAPH = {
-    "__init__": [],
-    "base": ["cyc"],
-    "cyc": ["base"],
-    "leaf": [],
-    "mid": ["base", "leaf"],
-    "new": [],
-    "pipeline": ["top"],
-    "top": ["mid", "new"],
+    "lpcstudy": [],
+    "lpcstudy.base": ["lpcstudy.cyc"],
+    "lpcstudy.cells": ["lpcstudy.top"],
+    "lpcstudy.cyc": ["lpcstudy.base"],
+    "lpcstudy.leaf": [],
+    "lpcstudy.mid": ["lpcstudy.base", "lpcstudy.leaf"],
+    "lpcstudy.new": [],
+    "lpcstudy.top": ["lpcstudy.mid", "lpcstudy.new"],
 }
 UNIT = "tests/unit/"
 
@@ -166,7 +165,7 @@ def pick(repo: Path, changed: list[str], **kwargs: bool):  # noqa: ANN201
 
     Uses the synthetic core-module set ``CORE``.
     """
-    graph = tool.build_graph(repo / "lpcstudy")
+    graph = tool.build_graph(repo)
     return tool.select(
         changed,
         graph,
@@ -189,7 +188,7 @@ def test_graph_of_synthetic_package_equals_hand_written(repo: Path) -> None:
     tolerance.
     """
     write(repo, "lpcstudy/new.py", "")
-    assert tool.build_graph(repo / "lpcstudy") == GRAPH
+    assert tool.build_graph(repo) == GRAPH
 
 
 def test_graph_edge_forms(tmp_path: Path) -> None:
@@ -200,7 +199,7 @@ def test_graph_edge_forms(tmp_path: Path) -> None:
 
     * one-dot and submodule imports (``.a.sub`` gives a),
     * ``from . import b`` (b.py exists),
-    * ``from . import ghost`` (no ghost.py, so ``__init__``),
+    * ``from . import ghost`` (no ghost.py, so the package),
     * the absolute forms ``import lpcstudy.c``, ``import lpcstudy.d.deep``
       and ``from lpcstudy import e``,
     * imports nested in ``try``, ``if``, ``def`` and ``class`` (here ``f``,
@@ -228,9 +227,34 @@ def test_graph_edge_forms(tmp_path: Path) -> None:
             "class K:\n    def meth(self):\n        from .h import u\n"
         ),
     )
-    graph = tool.build_graph(pkg)
-    assert graph["m"] == ["__init__", "a", "b", "c", "d", "e", "f", "g", "h"]
-    assert all(deps == [] for name, deps in graph.items() if name != "m")
+    graph = tool.build_graph(tmp_path)
+    assert graph["lpcstudy.m"] == ["lpcstudy"] + [
+        f"lpcstudy.{name}" for name in "abcdefgh"
+    ]
+    assert all(
+        deps == [] for name, deps in graph.items() if name != "lpcstudy.m"
+    )
+
+
+def test_graph_reads_nested_folders_and_both_packages(tmp_path: Path) -> None:
+    """Make sure that the graph names modules at any depth, in both packages.
+
+    Reference: the edge rules, applied by hand to the source below. ``lpc.b``
+    is a folder, so ``from lpc.b import deep`` names a module, and ``from
+    lpc.b import VALUE`` names its ``__init__`` file. ``gone`` is a deleted
+    module, and its edge stays. No tolerance.
+    """
+    for path in ("lpc/__init__", "lpc/b/__init__", "lpc/b/deep", "lpc/b/side"):
+        write(tmp_path, f"{path}.py", "")
+    write(tmp_path, "lpc/b/near.py", "from . import side\nfrom .deep import f\n")
+    write(
+        tmp_path,
+        "lpcstudy/run/stage.py",
+        "from lpc.b import VALUE, deep\nfrom lpc.b.gone import g\n",
+    )
+    graph = tool.build_graph(tmp_path)
+    assert graph["lpc.b.near"] == ["lpc.b.deep", "lpc.b.side"]
+    assert graph["lpcstudy.run.stage"] == ["lpc.b", "lpc.b.deep", "lpc.b.gone"]
 
 
 def test_graph_syntax_error_is_named_not_skipped(tmp_path: Path) -> None:
@@ -242,7 +266,7 @@ def test_graph_syntax_error_is_named_not_skipped(tmp_path: Path) -> None:
     """
     write(tmp_path, "lpcstudy/broken.py", "def (\n")
     with pytest.raises(tool.ToolError, match="broken.py"):
-        tool.build_graph(tmp_path / "lpcstudy")
+        tool.build_graph(tmp_path)
 
 
 # Tests of the mapping rules for each kind of changed file.
@@ -272,7 +296,7 @@ def test_b_core_change_selects_transitive_dependents_and_integration(
     The core module ``base`` selects its own tests, mid and top (transitive,
     through ``from . import mid``), and the integration tier. Reference:
     "Tests", row 2, on GRAPH. The dependents of base are {cyc, mid, top,
-    pipeline}, and the cycle base <-> cyc stops. Only base, mid and top have
+    cells}, and the cycle base <-> cyc stops. Only base, mid and top have
     unit files. The slow file is excluded by default, and ``include_slow``
     adds it. Exact set equality.
     """
@@ -297,14 +321,14 @@ def test_pipeline_module_selects_own_dependents_and_integration(
 
     It selects its own file, the files of its direct dependents and the
     integration tier. This is "Tests", row 3. Reference: GRAPH has no
-    dependent of ``pipeline``, and there is no ``test_pipeline.py``. Thus
+    dependent of ``cells``, and there is no ``test_cells.py``. Thus
     the selection is only the integration tier, with the "no test file"
     warning. Exact equality.
     """
-    sel = pick(repo, ["lpcstudy/pipeline.py"])
+    sel = pick(repo, ["lpcstudy/cells.py"])
     assert sel.tiers["unit"] == []
     assert sel.tiers["integration"] == ["tests/integration"]
-    assert "no test file for lpcstudy/pipeline.py" in sel.warnings
+    assert "no test file for lpcstudy/cells.py" in sel.warnings
 
 
 def test_c_docs_and_agent_changes_select_nothing(
@@ -380,7 +404,7 @@ def test_f_new_module_selects_dependents_and_warns(repo: Path) -> None:
     the real git change set (``new.py`` is untracked).
     """
     write(repo, "lpcstudy/new.py", "")
-    graph = tool.build_graph(repo / "lpcstudy")
+    graph = tool.build_graph(repo)
     changed = tool.changed_files(repo, "main")
     assert changed == ["lpcstudy/new.py"]
     sel = tool.select(changed, graph, repo, CORE, False, False)
@@ -455,11 +479,11 @@ def test_h_run_issues_one_flagged_command_per_cpu_tier(
     ``JAX_PLATFORMS=cpu``, threads 4). Gpu files do not run. Exact equality
     on the arguments and the environment. ``main`` uses the real core list.
     Thus the synthetic ``base`` is a plain module (own file and that of
-    ``mid``), and ``pipeline`` is a pipeline module (integration).
+    ``mid``), and ``cells`` is a pipeline module (integration).
     """
     write(repo, "lpcstudy/base.py", FILES["lpcstudy/base.py"] + "# edit\n")
     write(
-        repo, "lpcstudy/pipeline.py", FILES["lpcstudy/pipeline.py"] + "# edit\n"
+        repo, "lpcstudy/cells.py", FILES["lpcstudy/cells.py"] + "# edit\n"
     )
     recorder = Recorder(monkeypatch)
     assert (
@@ -791,75 +815,48 @@ def test_syntax_error_in_package_exits_two(
 # Tests on the real package.
 
 
-def reference_graph() -> dict[str, list[str]]:
-    """Read the import graph of ``lpcstudy/`` with regular expressions.
+def reference_graph() -> dict[str, set[str]]:
+    """Read the import graph of the packages with regular expressions.
 
     This is independent of the tool, which walks the syntax tree. It reads
-    the import lines in the two forms that the package uses, ``from .x
-    import y`` and ``from . import x, y``, at any indentation.
+    the one form that the packages use, ``from a.b import x, y``, at any
+    indentation.
     """
-    package = ROOT / "lpcstudy"
-    stems = {path.stem for path in package.glob("*.py")}
+    files = {
+        re.sub(
+            r"/__init__$", "", path.relative_to(ROOT).as_posix()[:-3]
+        ).replace("/", "."): path
+        for package in ("lpc", "lpcstudy")
+        for path in (ROOT / package).rglob("*.py")
+    }
+    form = r"^\s*from ((?:lpc|lpcstudy)\b[\w.]*) import (\([^)]*\)|[^\n]*)"
     graph = {}
-    for stem in stems:
-        text = (package / f"{stem}.py").read_text()
-        found = set(re.findall(r"^\s*from \.(\w+)[\w.]* import ", text, re.M))
-        for names in re.findall(
-            r"^\s*from \. import (\([^)]*\)|[^\n]*)", text, re.M
-        ):
+    for name, path in files.items():
+        found = set()
+        for base, names in re.findall(form, path.read_text(), re.M):
             names = re.sub(r"#.*| as \w+", "", names)
-            found |= set(re.findall(r"\w+", names))
-        graph[stem] = sorted((found & stems) - {stem})
+            for word in re.findall(r"\w+", names):
+                full = f"{base}.{word}"
+                found.add(full if full in files else base)
+        graph[name] = found - {name}
     return graph
 
 
-def test_graph_of_the_real_package_equals_a_regex_reading() -> None:
-    """The syntax-tree graph of ``lpcstudy/`` equals ``reference_graph``."""
-    graph = tool.build_graph(ROOT / "lpcstudy")
-    assert graph == reference_graph()
+def test_graph_of_the_real_packages_equals_a_regex_reading() -> None:
+    """The syntax-tree graph of the packages equals ``reference_graph``."""
+    graph = tool.build_graph(ROOT)
+    assert {k: set(v) for k, v in graph.items()} == reference_graph()
     assert any(graph.values())
 
 
-def test_function_level_import_is_an_edge(tmp_path: Path) -> None:
-    """Make sure that a nested import adds exactly one edge.
+def test_core_and_pipeline_names_exist() -> None:
+    """Each name of the two lists is a module or a folder of the packages.
 
-    This shows that the comparison is sensitive. Reference: the fixture. The
-    test appends ``def _probe(): from .config import StudyConfig`` to
-    ``embedding.py`` in a copy of the package. Then the graph must differ
-    from the fixture by exactly ``embedding -> config``. Exact equality.
+    A name that does not exist would silently switch its rule off.
     """
-    pkg = tmp_path / "lpcstudy"
-    shutil.copytree(
-        ROOT / "lpcstudy", pkg, ignore=shutil.ignore_patterns("__pycache__")
-    )
-    with (pkg / "embedding.py").open("a") as handle:
-        handle.write(
-            "\n\ndef _probe():\n    from .config import StudyConfig\n    "
-            "return StudyConfig\n"
-        )
-    expected = reference_graph()
-    expected["embedding"] = ["config"]
-    assert tool.build_graph(pkg) == expected
-
-
-def test_subpackage_import_is_not_an_edge(tmp_path: Path) -> None:
-    """Make sure that an import of a subpackage module gives no edge.
-
-    Reference: the fixture, whose values are only module stems (schema
-    test). The test appends ``def _probe(): from .rq5 import guard`` to
-    ``embedding.py`` in a copy of the package. The graph must still equal
-    the fixture. Exact equality.
-    """
-    pkg = tmp_path / "lpcstudy"
-    shutil.copytree(
-        ROOT / "lpcstudy", pkg, ignore=shutil.ignore_patterns("__pycache__")
-    )
-    with (pkg / "embedding.py").open("a") as handle:
-        handle.write(
-            "\n\ndef _probe():\n    from .rq5 import guard\n    return guard\n"
-        )
-    expected = reference_graph()
-    assert tool.build_graph(pkg) == expected
+    names = reference_graph()
+    assert tool.CORE_MODULES | tool.PIPELINE_MODULES <= set(names)
+    assert not tool.CORE_MODULES & tool.PIPELINE_MODULES
 
 
 def test_command_line_text_is_shell_quoted(
@@ -898,7 +895,7 @@ def test_deleted_and_renamed_test_files_are_not_selected(repo: Path) -> None:
     setup uses ``git mv`` and ``git rm`` on the synthetic repository. Exact
     equality.
     """
-    graph = tool.build_graph(repo / "lpcstudy")
+    graph = tool.build_graph(repo)
     git(repo, "mv", "tests/unit/test_top.py", "tests/unit/test_top2.py")
     changed = tool.changed_files(repo, "main")
     assert changed == ["tests/unit/test_top.py", "tests/unit/test_top2.py"]
@@ -954,39 +951,6 @@ def test_gpu_files_are_listed_but_never_run(
     assert "no CPU tests to run" in capsys.readouterr().out
 
 
-def test_core_and_pipeline_constants_equal_the_workflow_lists() -> None:
-    """Make sure that the core and pipeline lists equal those of "Tests".
-
-    The lists are ``CORE_MODULES`` and ``PIPELINE_MODULES``. Reference:
-    "Tests", mapping rules. Core modules: ``config``, ``data``,
-    ``systems``, ``dynamics``, ``statistics``, ``ensemble``, ``oracle``. The
-    pipeline row: ``pipeline``, ``experiments``, ``report``, ``__main__``.
-    The lists are copied by hand from the text. Exact equality.
-    """
-    assert tool.CORE_MODULES == frozenset(
-        {
-            "config",
-            "data",
-            "systems",
-            "dynamics",
-            "statistics",
-            "ensemble",
-            "oracle",
-        }
-    )
-    assert tool.PIPELINE_MODULES == frozenset(
-        {
-            "pipeline",
-            "handling",
-            "rules",
-            "scoring",
-            "experiments",
-            "report",
-            "__main__",
-        }
-    )
-
-
 # Tests of the direct-import rule and the source-scan rule. See DEF-0016
 # (missed direct importers) in docs/agent/records/defects.md.
 
@@ -1003,17 +967,21 @@ TEXT_ONLY = (
 def test_direct_import_selects_a_test_whatever_its_name(repo: Path) -> None:
     """Make sure that a test that imports a changed module directly is selected.
 
-    A test that does not import it is not selected. Reference:
+    A test that imports a direct dependent of the module is also selected.
+    The rule goes one step and no further. Reference:
     ``test_wide.py`` (WIDE above), read by hand. It imports ``leaf``
     (``from lpcstudy.leaf import``), ``cyc`` (``from lpcstudy import cyc``)
     and, in a function, ``mid`` (``import lpcstudy.mid as m``). There is no
     module ``wide``. The expected sets come literally from the rules: the
     name rules (own file, files of direct dependents) plus the direct
-    importers. ``cyc`` and ``mid`` import ``base``, but the test does not.
-    Thus a change to ``base`` must not select it, because the rule is not
-    transitive. Exact equality.
+    importers. ``cyc`` and ``mid`` import ``base``, so a change to ``base``
+    selects the test. ``test_far.py`` imports only ``cells``. The chain is
+    ``new``, ``top``, ``cells``, so a change to ``new`` is two steps away and
+    must not select it. Exact equality.
     """
     write(repo, "tests/unit/test_wide.py", WIDE)
+    write(repo, "tests/unit/test_far.py", "from lpcstudy.cells import t\n")
+    write(repo, "lpcstudy/new.py", "y = 1\n")
     assert pick(repo, ["lpcstudy/leaf.py"]).tiers["unit"] == [
         UNIT + "test_leaf.py",
         UNIT + "test_mid.py",
@@ -1025,9 +993,12 @@ def test_direct_import_selects_a_test_whatever_its_name(repo: Path) -> None:
     cyc = pick(repo, ["lpcstudy/cyc.py"])
     assert UNIT + "test_wide.py" in cyc.tiers["unit"]
     assert "test_wide.py" in " ".join(cyc.reasons["lpcstudy/cyc.py"])
+    base = pick(repo, ["lpcstudy/base.py"]).tiers["unit"]
+    assert UNIT + "test_wide.py" in base
+    assert UNIT + "test_far.py" in pick(repo, ["lpcstudy/top.py"]).tiers["unit"]
     assert (
-        UNIT + "test_wide.py"
-        not in pick(repo, ["lpcstudy/base.py"]).tiers["unit"]
+        UNIT + "test_far.py"
+        not in pick(repo, ["lpcstudy/new.py"]).tiers["unit"]
     )
 
 
@@ -1108,81 +1079,59 @@ def test_scan_rule_selects_source_scanning_tests_for_any_package_change(
         assert not set(scanning) & set(pick(repo, [other]).tiers["unit"]), other
 
 
+def select_real(path: str):  # noqa: ANN201
+    """Return the selection for one changed file of this repository."""
+    graph = tool.build_graph(ROOT)
+    return tool.select([path], graph, ROOT, tool.CORE_MODULES, False, False)
+
+
 def test_real_tree_selects_the_def_0016_cases() -> None:
     """Make sure that the real tree selects the two missed test cases.
 
     Reference: DEF-0016 (missed direct importers), entry and status line.
-    ``test_identifiers.py`` scans the source text of each
-    ``lpcstudy/*.py``, so it must follow each package change. A docstring
-    change in ``statistics.py`` once broke develop. ``test_validation.py``
-    imports ``lpcstudy.analysis`` (its line 22), and the tool missed it on a
-    change to ``analysis``. The graph is not the graph of the tool. These are
-    membership checks on the real tree. The next test bounds the rest.
+    ``test_identifiers.py`` scans the source text of each module, so it must
+    follow each package change. ``test_validation.py`` imports the check of
+    the state fit, and a name rule alone would miss it.
     """
-    graph = reference_graph()
-    stats = tool.select(
-        ["lpcstudy/statistics.py"], graph, ROOT, tool.CORE_MODULES, False, False
-    )
-    assert UNIT + "test_identifiers.py" in stats.tiers["unit"]
-    efficiency = tool.select(
-        ["lpcstudy/v7.py"], graph, ROOT, tool.CORE_MODULES, False, False
-    )
+    verdicts = select_real("lpcstudy/statistics/verdicts.py")
+    assert UNIT + "test_identifiers.py" in verdicts.tiers["unit"]
+    efficiency = select_real("lpcstudy/validation/estimator_efficiency.py")
     assert {
         UNIT + "test_validation.py",
         UNIT + "test_identifiers.py",
     } <= set(efficiency.tiers["unit"])
 
 
-def test_selection_is_no_larger_than_the_rules_a_change_to_embedding() -> None:
-    """Make sure that each file selected for ``embedding.py`` has a reason.
+def test_selection_of_a_plain_module_has_a_reason_for_each_file() -> None:
+    """Make sure that no test is selected without a reason.
 
-    This applies to each selected unit or integration test file. Reference:
-    an independent method. The allowed reasons are:
-
-    * the name rules, read from the reference graph: the own file
-      ``test_embedding``, and the files of modules that import
-      ``embedding`` directly (``data``, ``ensemble``). ``embedding`` is not
-      a core module. Thus there is no transitive step, and no integration
-      directory for a plain module.
-    * a regular-expression match of ``lpcstudy.embedding`` or
-      ``from lpcstudy import ... embedding`` in the test file (not the
-      ``ast`` of the tool).
-    * the scan marker ``glob("*.py")`` in the text.
-
-    A selected file with none of these fails. Exact membership, no tolerance.
+    Reference: an independent method, a search of the test text. For a module
+    that is not core, a selected file must name the module, name a module that
+    imports it, or read the source of the packages.
     """
-    import re
-
-    graph = reference_graph()
-    sel = tool.select(
-        ["lpcstudy/embedding.py"], graph, ROOT, tool.CORE_MODULES, False, False
-    )
-    by_name = {
-        f"tests/unit/test_{m}.py"
-        for m in [
-            "embedding",
-            *[k for k, deps in graph.items() if "embedding" in deps],
-        ]
-    }
-    pattern = re.compile(
-        r"lpcstudy\.embedding\b|from lpcstudy import[^\n]*\bembedding\b"
-    )
-    for tier in ("unit", "integration"):
-        for path in sel.tiers[tier]:
-            text = (ROOT / path).read_text()
-            explained = (
-                path in by_name
-                or pattern.search(text)
-                or 'glob("*.py")' in text
+    module = "lpc.diagnosis.window_fit"
+    names = [
+        module,
+        *[k for k, found in reference_graph().items() if module in found],
+    ]
+    selection = select_real("lpc/diagnosis/window_fit.py")
+    assert UNIT + "test_window_fit.py" in selection.tiers["unit"]
+    for path in selection.tiers["unit"] + selection.tiers["integration"]:
+        text = (ROOT / path).read_text()
+        reason = 'glob("*.py")' in text or any(
+            re.search(
+                rf"from {re.escape(name)} import"
+                rf"|from {re.escape(name.rpartition('.')[0])} import"
+                rf"[^\n]*\b{name.rpartition('.')[2]}\b",
+                text,
             )
-            assert explained, f"{path} selected with no rule that explains it"
-    assert sel.tiers["integration"] == [] or all(
-        pattern.search((ROOT / p).read_text()) for p in sel.tiers["integration"]
-    )
+            for name in names
+        )
+        assert reason, f"{path} selected with no rule that explains it"
 
 
 def test_rq5_module_selects_only_its_own_test(repo: Path) -> None:
-    """Make sure that ``lpcstudy/rq5/<m>.py`` selects its own test only.
+    """Make sure that ``lpcstudy/rq5/<m>.py`` selects its own test.
 
     Its test is ``tests/unit/test_rq5_<m>.py``. Reference: the mapping in
     the row for the shared RQ5 code (RQ5-01) of
@@ -1193,4 +1142,4 @@ def test_rq5_module_selects_only_its_own_test(repo: Path) -> None:
     write(repo, "tests/unit/test_rq5_store.py", "def test_a():\n    pass\n")
     sel = pick(repo, ["lpcstudy/rq5/store.py", "lpcstudy/rq5/nothing.py"])
     assert sel.tiers["unit"] == [UNIT + "test_rq5_store.py"]
-    assert any("rq5/nothing.py has no test" in w for w in sel.warnings)
+    assert any("no test file for lpcstudy/rq5/nothing.py" in w for w in sel.warnings)

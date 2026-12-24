@@ -37,9 +37,10 @@ import sys
 sys.path[:0] = [{tools!r}, {root!r}]
 import error_law
 from pathlib import Path
-from lpcstudy import provenance, seeds
+from lpcstudy import seeds
+from lpcstudy.provenance import git, record
 seeds.LEDGER_PATH = Path({ledger!r})
-provenance.git_state = lambda root: ("a" * 40, {dirty}, None)
+git.git_state = record.git_state = lambda root: ("a" * 40, {dirty}, None)
 error_law.SEALED_SYSTEMS = ("rossler",)
 error_law.PLANNED_SIZE = {{"states": 60, "draws": 4, "pairs": 2000}}
 sys.exit(error_law.main(["--sealed", "CONF-10", "--out", {out!r}]))
@@ -130,7 +131,7 @@ def test_sealed_run_refuses_and_writes_nothing(tmp_path, change) -> None:
 
 def test_sealed_plan_is_fixed(tool) -> None:
     """The plan has eleven systems at full size, and no option changes it."""
-    from lpcstudy.systems import UNSCREENED_SYSTEMS
+    from lpc.systems.catalog import UNSCREENED_SYSTEMS
 
     args = tool.parse_arguments(["--sealed", "CONF-14", "--out", "x"])
     assert args.systems == SYSTEMS

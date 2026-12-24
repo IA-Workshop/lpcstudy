@@ -6,7 +6,7 @@ Usage::
     python3 tools/error_law.py --device gpu --repeat 2 --out runs/dev/repeat
     python3 tools/error_law.py --states 200 --draws 20 --pairs 5000 --out DIR
 
-``lpcstudy/error_law.py`` describes the law and the hypotheses G1 to G6. The
+``lpcstudy/error_law/`` describes the law and the hypotheses G1 to G6. The
 defaults are the size of the planned study. The tool uses the forecasters of
 the study in float64, and writes ``law.json`` and the arrays for each state
 (``<system>_<seed>.npz``).
@@ -50,7 +50,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 DEVELOPMENT_SYSTEMS = ("lorenz63", "rossler", "chua")
 # The first three systems decide the hypotheses. The others are reported one by
-# one. The last two are ``systems.UNSCREENED_SYSTEMS``. A test compares them.
+# one. The last two are ``catalog.UNSCREENED_SYSTEMS``. A test compares them.
 SEALED_SYSTEMS = (
     *DEVELOPMENT_SYSTEMS,
     "rossler_hyper",
@@ -116,8 +116,10 @@ def choose_seeds(args: argparse.Namespace) -> tuple[dict[str, int], str | None]:
     SeedRefusal
         If a check fails, or if the output folder of a sealed run exists.
     """
-    from lpcstudy import provenance, seeds
-    from lpcstudy.__main__ import check_tree_unchanged, choose_clean_tree
+    from lpcstudy.provenance import git
+    from lpcstudy.provenance import record
+    from lpcstudy import seeds
+    from lpcstudy.run.options import check_tree_unchanged, choose_clean_tree
 
     if not args.sealed:
         refuse_unscreened(args.systems)
@@ -126,7 +128,7 @@ def choose_seeds(args: argparse.Namespace) -> tuple[dict[str, int], str | None]:
         raise seeds.SeedRefusal(f"{args.out} exists; it is never overwritten")
     commit = choose_clean_tree(argparse.Namespace(confirmatory=True))
     seed = seeds.confirmatory_seed(os.environ, seeds.LEDGER_PATH, args.sealed)
-    check_tree_unchanged(commit, *provenance.git_state(provenance.ROOT)[:2])
+    check_tree_unchanged(commit, *git.git_state(record.ROOT)[:2])
     return {args.sealed: seed}, commit
 
 
@@ -135,8 +137,8 @@ def run_seeds(args: argparse.Namespace) -> dict:
     import jax
 
     from lpcstudy.config import FULL
-    from lpcstudy.error_law import run_law
-    from lpcstudy.pipeline import Study
+    from lpcstudy.error_law.run import run_law
+    from lpcstudy.cells.study import Study
     from lpcstudy.seeds import with_seed
 
     seeds, commit = choose_seeds(args)
@@ -190,7 +192,7 @@ def run_seeds(args: argparse.Namespace) -> dict:
 
 def combine_results(results: list[dict], systems: list[str], window: int):
     """Return the verdict of each system and hypothesis over the seeds."""
-    from lpcstudy.error_law import CRITERIA, combine_seeds
+    from lpcstudy.error_law.judge import CRITERIA, combine_seeds
 
     return {
         system: {

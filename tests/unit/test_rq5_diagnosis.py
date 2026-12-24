@@ -5,7 +5,7 @@ docs/agent/notes/rq5/plan-t5bde.md. The F1 score is the harmonic mean of
 precision and recall of a class.
 
 References: ``sklearn.metrics.f1_score`` for the F1 values, an explicit
-resample built from ``statistics.block_resample_indices`` and scored by
+resample built from ``bootstrap.block_resample_indices`` and scored by
 sklearn for the paired bootstrap, hand-computed constant arrays for the
 reading, and a synthetic generator with one informative and one pure-noise
 feature set for the selection. Tolerance: 1e-12 for F1 (both sides sum the
@@ -20,11 +20,11 @@ import numpy as np
 import pytest
 from sklearn.metrics import f1_score
 
-from lpcstudy.contribution import Learner, Setting
-from lpcstudy.data import make_rng
+from lpc.randomness import make_rng
+from lpcstudy.phase_j.learner import Learner, Setting
 from lpcstudy.rq5 import diagnosis, guard, store, t5b_train
 from lpcstudy.rq5.guard import RQ5Refusal
-from lpcstudy.statistics import block_resample_indices
+from lpcstudy.statistics.bootstrap import block_resample_indices
 
 LABELS = diagnosis.CATEGORIES
 FAST = Learner(

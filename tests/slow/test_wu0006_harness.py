@@ -58,10 +58,11 @@ import warnings
 
 import numpy as np
 import pytest
-from lpcstudy.h2 import quadratic_controls
+from lpc.randomness import make_rng
 from lpcstudy.config import FULL
-from lpcstudy.data import make_rng
-from lpcstudy.statistics import criterion_verdict, partial_correlation, spearman
+from lpcstudy.hypotheses.h2.separation import quadratic_controls
+from lpcstudy.statistics.correlation import partial_correlation, spearman
+from lpcstudy.statistics.verdicts import criterion_verdict
 
 import test_analysis_coverage as study_analysis
 import test_analysis_logrank_size as study_logrank

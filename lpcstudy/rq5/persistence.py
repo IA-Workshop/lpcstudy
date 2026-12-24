@@ -27,11 +27,11 @@ from pathlib import Path
 
 import numpy as np
 
-from lpcstudy.contribution import LABEL
+from lpcstudy.phase_j.analysis import LABEL
 from lpcstudy.rq5 import diagnosis, policy, shift, sweep, t5a, variation
 from lpcstudy.rq5.guard import resolve_seed
 from lpcstudy.rq5.spec import RQ5Spec
-from lpcstudy.statistics import percentile_interval
+from lpcstudy.statistics.intervals import percentile_interval
 
 BASE_NAME = "base"
 """Directory name of the base run."""

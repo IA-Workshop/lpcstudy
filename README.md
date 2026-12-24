@@ -79,7 +79,8 @@ The folders of the repository are:
 
 | Folder | Contents |
 |---|---|
-| `lpcstudy/` | The code of the method and of the study |
+| `lpc/` | The method: the four conditions, the two forecasts and the mix |
+| `lpcstudy/` | The study that tests the method |
 | `examples/` | Short programs to start with |
 | `docs/` | The explanations, the design documents and the archive |
 | `promoted/` | The official results. These files never change |

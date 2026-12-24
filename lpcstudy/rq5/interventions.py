@@ -29,14 +29,16 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from lpcstudy.ensemble import AnalogLibrary, clip_errors
-from lpcstudy.estimation import LMDiagnostics, StateEstimator
-from lpcstudy.joint_decisions import realized_policy_horizon
-from lpcstudy.systems import F2_STARTS
+from lpc.forecast.analog import AnalogLibrary
+from lpc.forecast.clipping import clip_errors
+from lpc.state.estimator import StateEstimator
+from lpc.state.fit_quality import LMDiagnostics
+from lpc.systems.starts import F2_STARTS
+from lpcstudy.phase_j.joint.policies import realized_policy_horizon
 
 if TYPE_CHECKING:
-    from lpcstudy.data import SystemContext
-    from lpcstudy.ensemble import ForecastSetup
+    from lpc.signal.context import SystemContext
+    from lpc.forecast.draws import ForecastSetup
 
 WINDOW = 30
 """Window of the loss and the failure test: 30 steps = 1 Lyapunov time."""
@@ -52,7 +54,7 @@ PLP_CANDIDATES = (("F2-30", F2_STARTS, 30), ("F2-60", F2_STARTS, 60))
 """The first PLP candidates: name, starts and LM iterations of each.
 
 LM is the Levenberg-Marquardt fit of the window. Both candidates use the
-three starts of ``systems.F2_STARTS``.
+three starts of ``starts.F2_STARTS``.
 """
 MULTISTART = {"G1": 30, "G2": 30, "G3": 60}
 """The multi-start PLP candidates: name to LM iterations for each start.
@@ -171,7 +173,7 @@ def cp_forecast(
     horizons: np.ndarray,
     n_analogs: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return the CP part of ``ensemble.forecast_draws``.
+    """Return the CP part of ``draws.forecast_draws``.
 
     The forecast is the mean of the noisy futures of the ``n_analogs``
     nearest library vectors.
@@ -210,7 +212,7 @@ def plp_forecast(
     noisy: np.ndarray,
     horizons: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, LMDiagnostics, int]:
-    """Return the PLP part of ``ensemble.forecast_draws``.
+    """Return the PLP part of ``draws.forecast_draws``.
 
     Parameters
     ----------
@@ -262,7 +264,7 @@ def condition_errors(
     Returns
     -------
     cp_err, plp_err : np.ndarray
-        Errors after ``ensemble.clip_errors``.
+        Errors after ``clipping.clip_errors``.
     counts : dict
         Clip counts, from ``ClipMasks.counts``.
     """

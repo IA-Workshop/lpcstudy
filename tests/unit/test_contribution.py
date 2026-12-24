@@ -1,4 +1,4 @@
-"""Tests of ``lpcstudy/contribution.py``, the LPC contribution library.
+"""Tests of ``lpcstudy/phase_j/``, the LPC contribution library.
 
 The library measures how much each local predictability condition (LPC)
 contributes to the allocation of the blend weight and to the horizon.
@@ -38,9 +38,15 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from lpcstudy import contribution as cb
-from lpcstudy.ablation import CONDITIONS, SUBSETS
-from lpcstudy.oracle import characteristic_horizon
+from lpc.horizon.crossing import characteristic_horizon
+from lpcstudy.phase_j import allocation_scores
+from lpcstudy.phase_j import dependence
+from lpcstudy.phase_j import estimates
+from lpcstudy.phase_j import horizon_scores
+from lpcstudy.phase_j import jobs
+from lpcstudy.phase_j import learner as phase_j_learner
+from lpcstudy.phase_j import pair_tables
+from lpcstudy.sensitivity.ablation.conditions import CONDITIONS, SUBSETS
 
 
 # Kappa-form excess, item (a)
@@ -70,12 +76,12 @@ def test_a_kappa_form_excess_equals_the_exact_quadratic_difference() -> None:
     """
     rng = np.random.default_rng(48001)
     e_c, e_p, cross = _moments(rng, 300)
-    target = cb.allocation_targets(e_c, e_p, cross)
+    target = allocation_scores.allocation_targets(e_c, e_p, cross)
     assert np.all(np.abs(target.u) <= 2.0)
     assert np.any(target.u < 0) and np.any(target.u > 1)
     w = rng.uniform(0.0, 1.0, 300)
     far = np.abs(w - target.w_star) >= 0.05
-    got = cb.excess_kappa(w, target.kappa, target.u, target.w_star)
+    got = allocation_scores.excess_kappa(w, target.kappa, target.u, target.w_star)
     checked = 0
     for i in np.flatnonzero(far):
         ec, ep, cc, wi = (Fraction(float(v[i])) for v in (e_c, e_p, cross, w))
@@ -93,7 +99,7 @@ def test_a_kappa_form_excess_equals_the_exact_quadratic_difference() -> None:
     assert checked > 200
     assert np.all(got >= 0.0)
     assert np.all(
-        cb.excess_kappa(target.w_star, target.kappa, target.u, target.w_star)
+        allocation_scores.excess_kappa(target.w_star, target.kappa, target.u, target.w_star)
         == 0.0
     )
 
@@ -108,16 +114,16 @@ def test_a_oracle_scores_use_the_kappa_form_and_deployable_the_draws() -> None:
     rng = np.random.default_rng(48002)
     n, draws = 50, 4
     e_c, e_p, cross = _moments(rng, n)
-    target = cb.allocation_targets(e_c, e_p, cross)
+    target = allocation_scores.allocation_targets(e_c, e_p, cross)
     pred = rng.uniform(-0.2, 1.2, (n, 1))
-    oracle = cb.score_allocation(pred, target, (e_c, e_p, cross), None)
+    oracle = allocation_scores.score_allocation(pred, target, (e_c, e_p, cross), None)
     g = np.clip(pred[:, 0], 0, 1)
     v = g**2 * e_c + (1 - g) ** 2 * e_p + 2 * g * (1 - g) * cross
     np.testing.assert_allclose(oracle.mse, v, rtol=1e-12, atol=0)
     assert oracle.n_clipped == int(np.sum((pred < 0) | (pred > 1)))
     errors = (rng.standard_normal((n, draws)), rng.standard_normal((n, draws)))
     pred_d = rng.uniform(0, 1, (n, draws))
-    dep = cb.score_allocation(pred_d, target, (e_c, e_p, cross), errors)
+    dep = allocation_scores.score_allocation(pred_d, target, (e_c, e_p, cross), errors)
     loop = np.array(
         [
             sum(
@@ -156,7 +162,7 @@ def test_a_prime_weighted_learner_starts_at_the_kappa_weighted_mean(
     kappa = rng.lognormal(-4.0, 2.0, n)
     u = rng.normal(0.3, 0.5, n)
     x = rng.standard_normal((n, rows, 4))
-    job = cb.FitJob(
+    job = phase_j_learner.FitJob(
         "regression",
         x,
         u,
@@ -167,21 +173,21 @@ def test_a_prime_weighted_learner_starts_at_the_kappa_weighted_mean(
         "kappa_excess",
         {"kappa": kappa, "u": u, "w_star": np.clip(u, 0, 1)},
     )
-    model = cb._fit(job, cb.GRID[0], cb.Learner(seed=7), np.arange(n))
+    model = phase_j_learner._fit(job, phase_j_learner.GRID[0], phase_j_learner.Learner(seed=7), np.arange(n))
     reference = math.fsum(kappa * u) / math.fsum(kappa)
     assert float(np.ravel(model._baseline_prediction)[0]) == pytest.approx(
         reference, rel=1e-12, abs=0.0
     )
-    assert cb.kappa_baseline(kappa, u) == pytest.approx(
+    assert allocation_scores.kappa_baseline(kappa, u) == pytest.approx(
         reference, rel=1e-12, abs=0.0
     )
 
 
 def test_deployable_leaf_size_counts_states() -> None:
     """``min_samples_leaf`` counts states: ``E`` rows per state multiply it."""
-    for setting in cb.GRID:
-        one = cb.make_estimator("regression", setting, 7, 1)
-        four = cb.make_estimator("quantile", setting, 7, 4, tau=0.5)
+    for setting in phase_j_learner.GRID:
+        one = phase_j_learner.make_estimator("regression", setting, 7, 1)
+        four = phase_j_learner.make_estimator("quantile", setting, 7, 4, tau=0.5)
         assert one.min_samples_leaf == setting.min_leaf_states
         assert four.min_samples_leaf == 4 * setting.min_leaf_states
         assert one.l2_regularization == setting.l2
@@ -199,7 +205,7 @@ def test_b_shapley_shares_sum_to_the_total_and_match_all_orderings() -> None:
     rng = np.random.default_rng(48004)
     for _ in range(5):
         loss = {s: float(rng.uniform(0.5, 2.0)) for s in SUBSETS}
-        phi = cb.shapley_values(loss)
+        phi = estimates.shapley_values(loss)
         assert abs(phi.sum() - (loss[()] - loss[SUBSETS[-1]])) <= 1e-12
         for j in range(4):
             total = 0.0
@@ -208,7 +214,7 @@ def test_b_shapley_shares_sum_to_the_total_and_match_all_orderings() -> None:
                 total += loss[before] - loss[tuple(sorted((*before, j)))]
             assert abs(phi[j] - total / 24) <= 1e-12
     vectors = {s: rng.uniform(0.5, 2.0, 7) for s in SUBSETS}
-    phi = cb.shapley_values(vectors)
+    phi = estimates.shapley_values(vectors)
     np.testing.assert_allclose(
         phi.sum(0), vectors[()] - vectors[SUBSETS[-1]], rtol=0, atol=1e-12
     )
@@ -243,10 +249,10 @@ def test_d_true_quantiles_cover_at_their_level_with_fixed_censoring() -> None:
     y = np.minimum(log_t, np.log(h_max))
     cap = float(np.log(h_max))
     qs = {}
-    for tau in cb.TAUS:
+    for tau in jobs.TAUS:
         q = mu + sd * norm.ppf(tau)
         qs[tau] = np.minimum(q, cap)[:, None]
-        record = cb.coverage(y, event, qs[tau], cap)
+        record = horizon_scores.coverage(y, event, qs[tau], cap)
         below = q < cap
         assert record["n_below_cap"] == int(below.sum())
         assert record["n_at_cap"] == int((~below).sum())
@@ -259,8 +265,8 @@ def test_d_true_quantiles_cover_at_their_level_with_fixed_censoring() -> None:
         assert record["bracket"][1] == pytest.approx(
             (known | unknown).mean(), abs=1e-15
         )
-    assert cb.coverage(y, event, qs[0.9], cap)["n_unknown"] > 0
-    inner = cb.interval_coverage(y, event, qs[0.1], qs[0.9], cap)
+    assert horizon_scores.coverage(y, event, qs[0.9], cap)["n_unknown"] > 0
+    inner = horizon_scores.interval_coverage(y, event, qs[0.1], qs[0.9], cap)
     below = qs[0.9][:, 0] < cap
     tol = 4 * np.sqrt(0.8 * 0.2 / below.sum())
     assert abs(inner["coverage_below_cap"] - 0.8) <= tol, inner
@@ -273,11 +279,11 @@ def test_quantile_rearrangement_and_pinball_are_counted_and_exact() -> None:
     cases).
     """
     q = np.array([[[0.0, 1.0, 2.0]], [[1.0, 0.5, 2.0]], [[3.0, 2.0, 1.0]]])
-    ordered, crossed = cb.rearrange(q)
+    ordered, crossed = horizon_scores.rearrange(q)
     assert crossed == 2
     assert np.all(np.diff(ordered, axis=-1) >= 0)
     y = np.array([0.5, 2.0, -1.0])
-    loss = cb.pinball(y, np.array([[1.0], [1.0], [1.0]]), 0.1)
+    loss = horizon_scores.pinball(y, np.array([[1.0], [1.0], [1.0]]), 0.1)
     np.testing.assert_allclose(
         loss, [0.9 * 0.5, 0.1 * 1.0, 0.9 * 2.0], rtol=1e-15
     )
@@ -318,18 +324,18 @@ def test_e_harrell_c_equals_the_brute_force_count_with_ties() -> None:
     time[~event] = h_max
     time[:5], event[:5] = h_max, True  # events at H_max
     score = rng.integers(0, 6, 80).astype(float)  # many ties
-    c, n_comp, n_tied = cb.harrell_c(time, event, score)
+    c, n_comp, n_tied = horizon_scores.harrell_c(time, event, score)
     assert abs(c - _harrell_brute(time, event, score)) <= 1e-12
     assert n_comp > 0 and n_tied > 0
     two = np.column_stack([score, score[::-1]])
-    c2, _, _ = cb.harrell_c(time, event, two)
+    c2, _, _ = horizon_scores.harrell_c(time, event, two)
     reference = 0.5 * (
         _harrell_brute(time, event, score)
         + _harrell_brute(time, event, score[::-1])
     )
     assert abs(c2 - reference) <= 1e-12
     score_inf = np.where(score > 3, np.inf, score)
-    c3, _, _ = cb.harrell_c(time, event, score_inf)
+    c3, _, _ = horizon_scores.harrell_c(time, event, score_inf)
     assert abs(c3 - _harrell_brute(time, event, score_inf)) <= 1e-12
 
 
@@ -339,7 +345,7 @@ def test_crossing_time_is_exact_on_a_log_linear_error_curve() -> None:
 
     The moments are built so that ``V(w*) + rho^2 = e_H^2`` (``C = 0``,
     ``E_C = E_P = 2 V``, so ``u = 1/2``). Reference: the analytic crossing,
-    and ``oracle.characteristic_horizon`` for ``T`` (``ceil(T_c) = T``).
+    and ``crossing.characteristic_horizon`` for ``T`` (``ceil(T_c) = T``).
     Tolerance: 1e-9 absolute in steps (logs of numbers of order 1).
     """
     rho, theta, h_max = 0.01, 0.2, 240
@@ -349,7 +355,7 @@ def test_crossing_time_is_exact_on_a_log_linear_error_curve() -> None:
     rms = a[:, None] * np.exp(lam[:, None] * horizons[None, :])
     v = rms**2 - rho**2
     zero = np.zeros_like(v)
-    cross = cb.crossing_time(2 * v, 2 * v, zero, rho, theta)
+    cross = horizon_scores.crossing_time(2 * v, 2 * v, zero, rho, theta)
     first, event = characteristic_horizon(v, horizons, rho, theta)
     np.testing.assert_array_equal(cross.T, first)
     np.testing.assert_array_equal(cross.event, event)
@@ -369,7 +375,7 @@ def test_crossing_time_is_exact_on_a_log_linear_error_curve() -> None:
 def test_lyapunov_form_is_undefined_where_the_rate_is_not_positive() -> None:
     """``T0`` from the hand formula, inf where ``I <= 0`` (math spec M-5)."""
     profile = np.array([[0.5, 1.0, 2.0, 0.0], [0.5, 1.0, -0.1, 0.0]])
-    t0, ok = cb.lyapunov_horizon(profile, 0.01, 0.2, 30)
+    t0, ok = horizon_scores.lyapunov_horizon(profile, 0.01, 0.2, 30)
     seed = -0.5 * np.log(np.exp(-1.0) + np.exp(-2.0))
     expected = 30 / 2.0 * (np.log(0.2 * np.sqrt(3) / 0.01) - seed)
     assert ok.tolist() == [True, False]
@@ -393,11 +399,11 @@ def test_inner_cv_reads_training_states_only() -> None:
     y = 0.2 * x[:, 0, 0] + rng.standard_normal(n)
     x_leak = rng.standard_normal((n_leak, 1, 4))
     y_leak = 2 * np.sin(3 * x_leak[:, 0, 0]) * np.cos(3 * x_leak[:, 0, 1])
-    learner = cb.Learner(seed=13)
+    learner = phase_j_learner.Learner(seed=13)
 
-    def job(xs, ys, x_test) -> cb.FitJob:
+    def job(xs, ys, x_test) -> phase_j_learner.FitJob:
         """Return a regression fit job on the given training and test inputs."""
-        return cb.FitJob(
+        return phase_j_learner.FitJob(
             "regression",
             xs,
             ys,
@@ -409,22 +415,22 @@ def test_inner_cv_reads_training_states_only() -> None:
             {"y": ys},
         )
 
-    plain, scores, _ = cb.select_setting(job(x, y, x_leak), learner)
-    other, _, _ = cb.select_setting(job(x, y, -x_leak[:7] * 5), learner)
+    plain, scores, _ = phase_j_learner.select_setting(job(x, y, x_leak), learner)
+    other, _, _ = phase_j_learner.select_setting(job(x, y, -x_leak[:7] * 5), learner)
     assert plain == other
-    leaked, _, _ = cb.select_setting(
+    leaked, _, _ = phase_j_learner.select_setting(
         job(np.concatenate([x, x_leak]), np.concatenate([y, y_leak]), x),
         learner,
     )
     assert leaked != plain, (plain, leaked, scores)
-    assert set(scores) == {s.name for s in cb.GRID}
+    assert set(scores) == {s.name for s in phase_j_learner.GRID}
 
 
 def test_folds_are_contiguous_blocks_in_time_order() -> None:
     """Each fold is a run of consecutive times, and the folds cover once."""
     rng = np.random.default_rng(48010)
     order = rng.permutation(103) * 3 + 7
-    folds = cb.time_folds(order, 5)
+    folds = phase_j_learner.time_folds(order, 5)
     assert len(folds) == 5
     assert sorted(np.concatenate(folds).tolist()) == list(range(103))
     ranks = np.argsort(np.argsort(order))
@@ -443,16 +449,16 @@ def test_ratio_rows_guard_effective_size_and_count_failures() -> None:
     n = 200
     den = rng.uniform(1, 2, n)
     num = 1.2 * den
-    index = cb.resample_indices(n, 100, 5, np.random.default_rng(48012))
-    row = cb.ratio_row(num, den, index, 0.95, n_eff=(49.0, 500.0))
+    index = estimates.resample_indices(n, 100, 5, np.random.default_rng(48012))
+    row = estimates.ratio_row(num, den, index, 0.95, n_eff=(49.0, 500.0))
     assert row["reading"] == "undetermined" and row["reason"] == "n_eff < 50"
-    row = cb.ratio_row(num, den, index, 0.95, n_eff=(60.0,))
+    row = estimates.ratio_row(num, den, index, 0.95, n_eff=(60.0,))
     assert row["reading"] == "substantial"
     signed = np.where(np.arange(n) < 100, 1.0, -1.0) * den
-    row = cb.ratio_row(num, signed, index, 0.95)
+    row = estimates.ratio_row(num, signed, index, 0.95)
     assert row["n_failed_resamples"] > 0
-    assert cb.kish_size(np.ones(10)) == pytest.approx(10.0)
-    assert cb.kish_size(np.array([1.0] + [0.0] * 9)) == pytest.approx(1.0)
+    assert allocation_scores.kish_size(np.ones(10)) == pytest.approx(10.0)
+    assert allocation_scores.kish_size(np.array([1.0] + [0.0] * 9)) == pytest.approx(1.0)
 
 
 def test_pair_constraints_cover_every_pair_once() -> None:
@@ -461,7 +467,7 @@ def test_pair_constraints_cover_every_pair_once() -> None:
     The additive model has singletons. Each pair model has one group of two
     and the other two singletons. The full model has none.
     """
-    cst = cb.pair_constraints()
+    cst = jobs.pair_constraints()
     assert cst["add"] == [[0], [1], [2], [3]]
     assert cst["full"] is None
     for j, k in itertools.combinations(range(4), 2):
@@ -489,7 +495,7 @@ def test_r3_dependence_terms_sum_to_the_paired_difference() -> None:
     e_p = rng.standard_normal((n, draws)) * 0.5
     w = rng.uniform(0, 1, (n, draws))
     w[0] = 0.4
-    terms = cb.dependence_terms(w, e_c, e_p, (e_c_m, e_p_m, cross))
+    terms = dependence.dependence_terms(w, e_c, e_p, (e_c_m, e_p_m, cross))
     for i in range(n):
         s = (
             sum(
@@ -533,8 +539,8 @@ def test_r3_constant_weight_rule_has_no_dependence_part() -> None:
     mom = _moments(rng, n)
     errors = (rng.standard_normal((n, draws)), rng.standard_normal((n, draws)))
     weight = np.full((n, draws), 0.3)
-    index = cb.resample_indices(n, 50, 5, np.random.default_rng(48015))
-    out = cb.dependence_bias(weight, errors, mom, (mom, mom), (10, 10), index)
+    index = estimates.resample_indices(n, 50, 5, np.random.default_rng(48015))
+    out = dependence.dependence_bias(weight, errors, mom, (mom, mom), (10, 10), index)
     assert out["dependence"]["estimate"] == 0.0
     assert out["dependence"]["ci"] == [0.0, 0.0]
     assert out["reading"] in (
@@ -554,11 +560,11 @@ def test_r2_guard_uses_the_moment_form_excess_not_the_realized_one() -> None:
     n = 400
     kappa = np.ones(n)
     substituted = np.full(n, 0.01)
-    sizes = cb.guard_sizes(kappa, substituted)
+    sizes = estimates.guard_sizes(kappa, substituted)
     assert sizes == (pytest.approx(n), pytest.approx(n))
     rng = np.random.default_rng(48016)
     realized = substituted + rng.standard_normal(n)
-    assert cb.kish_size(realized) < 5 < min(sizes)
+    assert allocation_scores.kish_size(realized) < 5 < min(sizes)
 
 
 def test_r1_pair_that_fits_worse_reads_no_gain() -> None:
@@ -575,14 +581,14 @@ def test_r1_pair_that_fits_worse_reads_no_gain() -> None:
     n = 300
     add = rng.uniform(1.0, 2.0, n)
     losses = {"add": add}
-    for j, k in cb.PAIRS:
+    for j, k in phase_j_learner.PAIRS:
         name = CONDITIONS[j] + CONDITIONS[k]
         losses[name] = add * (1.0 + 0.02 * rng.standard_normal(n))
     losses["RO"] = 1.3 * add
     losses["RI"] = 0.5 * add
-    index = cb.resample_indices(n, 200, 5, np.random.default_rng(48018))
-    rows = cb.pair_rows(losses, index)["pairs"]
-    assert rows["RO"]["reading"] == cb.NO_GAIN
-    assert rows["RO"]["loss_ratio"]["reading"] == cb.NO_GAIN
+    index = estimates.resample_indices(n, 200, 5, np.random.default_rng(48018))
+    rows = pair_tables.pair_rows(losses, index)["pairs"]
+    assert rows["RO"]["reading"] == pair_tables.NO_GAIN
+    assert rows["RO"]["loss_ratio"]["reading"] == pair_tables.NO_GAIN
     assert rows["RI"]["reading"] == "interaction gain detected"
-    assert rows["ON"]["reading"] in ("no interaction gain detected", cb.NO_GAIN)
+    assert rows["ON"]["reading"] in ("no interaction gain detected", pair_tables.NO_GAIN)

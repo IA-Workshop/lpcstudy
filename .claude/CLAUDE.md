@@ -32,8 +32,9 @@ python3 tools/ledger.py verify
 
 ## Code conventions
 
+- **Two packages.** `lpc` is the method and never imports `lpcstudy`, the study. Each module has one job, which its first line states. `docs/code_map.md` shows the tree, and `tests/unit/test_import_layers.py` checks the direction of the imports.
 - **Python 3.13, NumPy-style docstrings, type annotations,** descriptive names of at most three words.
-- **float64 throughout.** Randomness only via `lpcstudy.data.make_rng(seed, *labels)`.
+- **float64 throughout.** Randomness only via `lpc.randomness.make_rng(seed, *labels)`.
 - **Units and conventions.** Time is in steps (1 Lyapunov time = 30 steps). Noise ρ is a fraction of σ_x. Latent states are whitened. Errors are measured against the noise-free truth.
 - **Tests** name an independent reference and justify their tolerance (skill `numerical-test`).
 - **Refactors** keep the numbers: compare a smoke run before and after with `tools/leafdiff.py`.

@@ -42,8 +42,8 @@ import shutil
 import numpy as np
 import pytest
 
-from lpcstudy.contribution import Learner, Setting
-from lpcstudy.data import make_rng
+from lpc.randomness import make_rng
+from lpcstudy.phase_j.learner import Learner, Setting
 from lpcstudy.rq5 import diagnosis, explain, guard, policy, store, t5b_train
 from lpcstudy.rq5.spec import RQ5Spec
 

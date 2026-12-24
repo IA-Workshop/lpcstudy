@@ -1,4 +1,4 @@
-"""Test ``lpcstudy.embedding``: delay vectors, AMI delay and ACF time.
+"""Test ``lpc.signal.delay_vectors``: delay vectors, AMI delay and ACF time.
 
 The embedding module turns one measured signal into delay vectors. It also
 picks the delay from the first minimum of the average mutual information
@@ -15,8 +15,13 @@ from __future__ import annotations
 import jax.numpy as jnp
 import numpy as np
 
-from lpcstudy.embedding import autocorrelation_time, delay_vectors, select_delay
-from lpcstudy.systems import SYSTEMS, make_flow_step, simulate_trajectory
+from lpc.signal.delay_vectors import (
+    autocorrelation_time,
+    delay_vectors,
+    select_delay,
+)
+from lpc.systems.catalog import SYSTEMS
+from lpc.systems.orbits import make_flow_step, simulate_trajectory
 
 
 def test_delay_vectors_order() -> None:

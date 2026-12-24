@@ -2,7 +2,7 @@
 
 The study design is docs/study/proposal_and_methods_v3.md (v3). The study
 blends an analog forecaster (CP) and a physics-based forecaster (PLP). The
-*allocator* is allocation rule A5 of ``lpcstudy.allocation``: a regression
+*allocator* is allocation rule A5 of ``lpc.blend``: a regression
 tree sorts each deployable *LPC profile* into a regime, and each regime has
 one CP weight for each horizon. The four profile features are, in order,
 recurrence (R), observability (O), instability (I) and noise sensitivity
@@ -42,11 +42,10 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.stats import rankdata
 
-from lpcstudy.ablation import SUBSETS, shapley_weight
-from lpcstudy.allocation import RegimeMap
-from lpcstudy.contribution import Learner, Setting, make_estimator
-from lpcstudy.data import make_rng
-from lpcstudy.mechanisms import spearman, terciles
+from lpc.blend.regimes import RegimeMap
+from lpc.randomness import make_rng
+from lpcstudy.phase_j.learner import Learner, Setting, make_estimator
+from lpcstudy.phase_j.mechanisms.descriptions import spearman, terciles
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.diagnosis import HELD_OUT_SEEDS, distinct_states, label_text
 from lpcstudy.rq5.guard import resolve_seed
@@ -60,11 +59,10 @@ from lpcstudy.rq5.interventions import (
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
 from lpcstudy.rq5.sweep import PLP_INTERVENTION
 from lpcstudy.rq5.t5b_train import NOISE, SIZE, THETA, TRAIN_SEEDS, VARIANT, build_table
-from lpcstudy.statistics import (
-    MIN_STATES,
-    block_resample_indices,
-    percentile_interval,
-)
+from lpcstudy.sensitivity.ablation.conditions import SUBSETS, shapley_weight
+from lpcstudy.statistics.bootstrap import block_resample_indices
+from lpcstudy.statistics.intervals import percentile_interval
+from lpcstudy.statistics.verdicts import MIN_STATES
 
 SPEC = RQ5Spec("t5d", ("train", "heldout"), ("lorenz63", "rossler", "chua"))
 """Stages and systems of this test."""
@@ -153,7 +151,7 @@ def exact_shapley(
 
     The value of a subset S of the 4 features is the mean of ``f`` over the
     background profiles, with the features in S set to those of ``x``. The
-    sum uses all 16 subsets and the weights of ``ablation.shapley_weight``.
+    sum uses all 16 subsets and the weights of ``conditions.shapley_weight``.
 
     Parameters
     ----------

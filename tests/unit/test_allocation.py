@@ -1,4 +1,4 @@
-"""Test ``lpcstudy.allocation``: the weights that blend CP and PLP.
+"""Test ``lpc.blend``: the weights that blend CP and PLP.
 
 *CP* is the analog forecaster (context parroting). It copies the future of
 the nearest past delay vector. *PLP* is the physics-based forecaster
@@ -20,16 +20,13 @@ import pytest
 
 from sklearn.tree import DecisionTreeRegressor
 
-from lpcstudy import allocation
-from lpcstudy.allocation import (
-    RULE_LABELS,
-    RegimeMap,
-    SeedProxy,
-    closed_form_weight,
-    regime_regret,
-    regime_weight,
-)
-from lpcstudy.oracle import curvature, oracle_weight
+
+from lpc.blend import closed_form
+from lpc.blend.closed_form import closed_form_weight
+from lpc.blend.labels import RULE_LABELS
+from lpc.blend.profile import SeedProxy
+from lpc.blend.regimes import RegimeMap, regime_regret, regime_weight
+from lpc.blend.weight import curvature, oracle_weight
 from unit_helpers import (
     _moments_from_draws,
     moments_from_triples,
@@ -49,7 +46,7 @@ def test_closed_form_matches_uncorrelated_isotropic_case() -> None:
     test (not taken from ``closed_form_weight``). The quantity tested is
     ``oracle_weight`` applied to plain sample moments of 200 000 independent
     draws (the moments come from a test helper, not from
-    ``lpcstudy.ensemble``).
+    ``lpc.forecast``).
 
     Tolerance ``abs=5e-3``: this is Monte Carlo (random sampling) error, kept
     unchanged. The delta-method standard error of the sample weight
@@ -135,7 +132,7 @@ def test_rule_set_is_the_v3_rule_set() -> None:
         "A4o",
         "A*",
     }
-    assert not hasattr(allocation, "full_form_weight")
+    assert not hasattr(closed_form, "full_form_weight")
 
 
 def test_regime_regret_is_mean_exact_excess() -> None:
@@ -359,11 +356,8 @@ def test_floor_counters_a5_count_and_leave_outputs_unchanged() -> None:
     and it also confirms that sharing a helper between ``global_weight`` and
     ``regime_weight`` changed nothing.
     """
-    from lpcstudy.allocation import (
-        closed_form_floor_count,
-        global_weight,
-        pooled_floor_count,
-    )
+    from lpc.blend.closed_form import closed_form_floor_count
+    from lpc.blend.constant import global_weight, pooled_floor_count
 
     eps_sq = np.array([0.16, 0.0, 0.5, np.nan])
     delta_sq = np.array([0.81, 0.0, 0.0, 0.3])
@@ -416,11 +410,8 @@ def test_nu_cap_and_constant_target_counters_a9() -> None:
     target with spread 1e-6 (above the 1e-12 guard) is not counted. All
     results are exact integers, so there is no tolerance.
     """
-    from lpcstudy.allocation import (
-        ProfileProxies,
-        constant_target_count,
-        nu_cap_clip_count,
-    )
+    from lpc.blend.error_predictor import constant_target_count
+    from lpc.blend.profile import ProfileProxies, nu_cap_clip_count
 
     nu = np.array([1.0, 2.0, 10.0, 11.0, 12.0, 13.0, 5.0, 10.0])
     assert nu_cap_clip_count(nu, 10.0) == 3
@@ -456,8 +447,8 @@ def test_calibrate_regimes_counts_an_empty_regime_a6() -> None:
     is NaN there and finite elsewhere, and ``pooled_curvature_floor == 0``
     (because c = 2 > 0).
     """
-    from lpcstudy.allocation import calibrate_regimes
-    from lpcstudy.ensemble import EvaluationDraws
+    from lpc.blend.regimes import calibrate_regimes
+    from lpc.forecast.evaluation import EvaluationDraws
 
     x_fit = np.concatenate([-np.ones(10), np.ones(10)])
     tree = DecisionTreeRegressor(max_leaf_nodes=2, random_state=0)

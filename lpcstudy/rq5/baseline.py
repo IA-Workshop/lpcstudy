@@ -15,10 +15,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from lpcstudy.pipeline import Study
+from lpcstudy.cells.rules import fit_rules
+from lpcstudy.cells.scoring import rule_weights
+from lpcstudy.cells.study import Study
 from lpcstudy.records import Cell, FittedRules
-from lpcstudy.rules import fit_rules
-from lpcstudy.scoring import rule_weights
 
 
 @dataclass

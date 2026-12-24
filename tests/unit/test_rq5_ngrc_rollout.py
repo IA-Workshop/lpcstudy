@@ -12,7 +12,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from lpcstudy.data import make_rng
+from lpc.randomness import make_rng
 from lpcstudy.rq5.ngrc import NgrcConfig, NgrcModel, fit_ridge, rollout
 from lpcstudy.rq5.ngrc_rollout import (
     ROWS,

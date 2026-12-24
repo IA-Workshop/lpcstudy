@@ -14,7 +14,7 @@ four local predictability conditions (LPC) and from the noisy delay vector
 (empirical). See test T5c in docs/agent/notes/rq5/plan-t5cf.md, section 3.
 
 Every number is a development estimate with a *reading*: fixed words for
-its interval, not a pass or fail verdict. Its label is ``contribution.LABEL``
+its interval, not a pass or fail verdict. Its label is ``analysis.LABEL``
 plus "provisional thresholds". Oracle data come only from
 ``store.read_oracle``, so they cannot enter a predictor.
 """
@@ -28,14 +28,16 @@ from pathlib import Path
 
 import numpy as np
 
-from lpcstudy import contribution as ctb
-from lpcstudy.ablation import ratio_reading_reason
-from lpcstudy.data import make_rng
-from lpcstudy.ensemble import DRAW_COUNTERS, ENTRY_COUNTERS
+from lpc.forecast.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
+from lpc.randomness import make_rng
+from lpcstudy.phase_j import analysis
+from lpcstudy.phase_j import learner as phase_j_learner
 from lpcstudy.rq5 import store
 from lpcstudy.rq5.spec import CellSpec, RQ5Spec
 from lpcstudy.rq5.sweep import labeled_subset
-from lpcstudy.statistics import block_resample_indices, percentile_interval
+from lpcstudy.sensitivity.ablation.readings import ratio_reading_reason
+from lpcstudy.statistics.bootstrap import block_resample_indices
+from lpcstudy.statistics.intervals import percentile_interval
 
 # Smallest |dw*| that counts as a meaningful shift, in weight units
 # (dimensionless).
@@ -152,7 +154,7 @@ class ShiftTargets:
 def curvature_of(moments: PairMoments) -> np.ndarray:
     """Return the curvature ``kappa = E[(e_C - e_P)^2]`` (squared error units).
 
-    The operations are those of ``oracle.curvature``, so the result is the
+    The operations are those of ``weight.curvature``, so the result is the
     same bit for bit.
     """
     return moments.sq_cp + moments.sq_plp - 2.0 * moments.cross
@@ -162,7 +164,7 @@ def unclipped_weight(moments: PairMoments) -> tuple[np.ndarray, np.ndarray]:
     """Return the curvature and the unclipped minimizer ``u`` of one condition.
 
     Theorem P1 gives ``u = E[e_P (e_P - e_C)] / E[(e_C - e_P)^2]``. The
-    arithmetic is that of ``oracle.oracle_weight`` with ``clip=False``. The
+    arithmetic is that of ``weight.oracle_weight`` with ``clip=False``. The
     division uses the curvature floored at ``KAPPA_FLOOR``.
     """
     curv = curvature_of(moments)
@@ -567,7 +569,7 @@ def transfer_data(
     )
 
 
-def shift_jobs(data: ShiftData, name: str) -> dict[str, ctb.FitJob]:
+def shift_jobs(data: ShiftData, name: str) -> dict[str, phase_j_learner.FitJob]:
     """Return the shift fit job and the baseline-weight fit job of one input.
 
     The shift job minimizes the squared loss on ``delta_w``. The baseline
@@ -582,11 +584,11 @@ def shift_jobs(data: ShiftData, name: str) -> dict[str, ctb.FitJob]:
     every = np.ones(int(train.sum()), dtype=bool)
     order = data.order[train]
     kappa = target.kappa_base[train]
-    shift = ctb.FitJob(
+    shift = phase_j_learner.FitJob(
         "regression", x_train, target.delta_w[train], None, every, order,
         x_test, "squared", {"y": target.delta_w[train]},
     )
-    base = ctb.FitJob(
+    base = phase_j_learner.FitJob(
         "regression", x_train, target.u_base[train], kappa / kappa.mean(),
         every, order, x_test, "kappa_excess",
         {"kappa": kappa, "u": target.u_base[train], "w_star": target.w_base[train]},
@@ -594,7 +596,7 @@ def shift_jobs(data: ShiftData, name: str) -> dict[str, ctb.FitJob]:
     return {"shift": shift, "base": base}
 
 
-def assert_matched(first: ctb.FitJob, second: ctb.FitJob) -> None:
+def assert_matched(first: phase_j_learner.FitJob, second: phase_j_learner.FitJob) -> None:
     """Make sure that two fit jobs differ only in their inputs.
 
     Matched jobs have the same task, loss, training states, time order,
@@ -625,7 +627,7 @@ def assert_matched(first: ctb.FitJob, second: ctb.FitJob) -> None:
 
 
 def _fit_rows(
-    data: ShiftData, learner: ctb.Learner
+    data: ShiftData, learner: phase_j_learner.Learner
 ) -> tuple[dict[str, dict[str, np.ndarray]], dict[str, object]]:
     """Fit every input set and return the predictions and the learner record.
 
@@ -641,7 +643,7 @@ def _fit_rows(
     for name, pair in jobs.items():
         predictions[name] = {}
         for kind, job in pair.items():
-            result = ctb.run_job((job, learner))
+            result = phase_j_learner.run_job((job, learner))
             predictions[name][kind] = result.pred
             record["settings"][f"{name}/{kind}"] = result.setting
             record["folds_failed"] += result.n_fold_failed
@@ -785,7 +787,7 @@ def _subset_rows(data: ShiftData) -> dict[str, np.ndarray]:
 
 def analyze_shift(
     data: ShiftData,
-    learner: ctb.Learner,
+    learner: phase_j_learner.Learner,
     rng_factory: Callable[[], np.random.Generator],
     delta: float = DELTA,
     resamples: int = RESAMPLES,
@@ -843,7 +845,7 @@ def analyze_shift(
     n_switches = int(switches.sum())
     thin = meaningful < MIN_MEANINGFUL
     result: dict[str, object] = {
-        "label": ctb.LABEL.format(seed_id=data.seed_id) + "; " + THRESHOLDS_NOTE,
+        "label": analysis.LABEL.format(seed_id=data.seed_id) + "; " + THRESHOLDS_NOTE,
         "n_test": n_test,
         "meaningful": meaningful,
         "switches": n_switches,
@@ -1056,7 +1058,7 @@ def run(
     stage: str,
     out_dir: Path,
     resamples: int = RESAMPLES,
-    grid: tuple[ctb.Setting, ...] = ctb.GRID,
+    grid: tuple[phase_j_learner.Setting, ...] = phase_j_learner.GRID,
 ) -> dict[str, object]:
     """Analyze the stored shift-test cells of one seed and write the readings.
 
@@ -1116,9 +1118,9 @@ def run(
     target = out_dir / seed_id / "t5c_analysis.json"
     if target.exists():
         raise FileExistsError(f"{target} already written")
-    learner = ctb.Learner(seed, grid)
+    learner = phase_j_learner.Learner(seed, grid)
     record: dict[str, object] = {
-        "label": ctb.LABEL.format(seed_id=seed_id) + "; " + THRESHOLDS_NOTE,
+        "label": analysis.LABEL.format(seed_id=seed_id) + "; " + THRESHOLDS_NOTE,
         "systems": {},
     }
     for system in spec.systems:

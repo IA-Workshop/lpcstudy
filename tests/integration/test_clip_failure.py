@@ -9,11 +9,11 @@ the plan in docs/archive/records/work/WU-0002.11e-clip-sensitivity.md.
 The test compares two smoke runs (the small version of the study) on the
 development seed DEV-0, each in a fresh Python process. One is the normal run
 that several tests share (``conftest.py``). In the other,
-``lpcstudy.clip_sensitivity._compute`` is replaced by a function that raises
-an error. The second run must exit 0 and leave every leaf outside the
-``clip_sensitivity`` subtree and its mirrors bitwise equal to the first run, so
-every verdict is intact. (A "leaf" is one value at the end of the nested results
-dictionary.) It must also show the failure in four places:
+``lpcstudy.sensitivity.error_clip.block._compute`` is replaced by a function
+that raises an error. The second run must exit 0 and leave every leaf outside
+the ``clip_sensitivity`` subtree and its mirrors bitwise equal to the first
+run, so every verdict is intact. (A "leaf" is one value at the end of the
+nested results dictionary.) It must also show the failure in four places:
 
 * ``status = not_computed`` with the error text in the block;
 * the RESULTS.md table and note;
@@ -41,7 +41,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 TIMEOUT_SECONDS = 1800
 DRIVER = (
     "import sys\n"
-    "import lpcstudy.clip_sensitivity as c\n"
+    "import lpcstudy.sensitivity.error_clip.block as c\n"
     "def boom(*args, **kwargs):\n"
     "    raise RuntimeError('injected')\n"
     "c._compute = boom\n"

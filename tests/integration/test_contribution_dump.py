@@ -8,14 +8,14 @@ preset with ``--states-dump`` runs on the development seed DEV-0 on the CPU,
 in a fresh process (as in ``test_states_dump.py``). The test names carry the
 check codes f1 and g of the plan. The tests then check:
 
-* Stored scores (f1): ``contribution.check_stored_scores`` recomputes
+* Stored scores (f1): ``system_data.check_stored_scores`` recomputes
   ``core/state_mse/<rule>`` from the dumped per-draw errors and weights (A0
   to A4 at each evaluation horizon, A5 at ``H_ref``). Reference: the scores
   of the run (``scoring.score_rules``, an independent code path). The bound
   is 1e-12 relative: a blend, a square and a mean of ``E`` terms give a few
   units in the last place (ulps) of round-off.
 * Reproduction check (g, output key ``g_wu0039b``):
-  ``contribution.qn_cross_check`` rebuilds the leave-one-out rows (b1) and
+  ``system_data.qn_cross_check`` rebuilds the leave-one-out rows (b1) and
   the Shapley rows (b2) of the Q-N profile ablation from the split arrays of
   the dump (oracle profile, ``w*(H_ref)`` from the full-grid moments,
   ``ln T`` from ``split/T``). They equal the
@@ -25,7 +25,7 @@ check codes f1 and g of the plan. The tests then check:
 * For experiments C and E: the realized horizon of a blend reproduces the
   stored Kaplan-Meier aggregates exactly for the A0, A1, A2 and A4 weights.
   The crossing time of a policy obeys ``T - 1 <= T_c <= T``, and
-  ``ceil(T_c)`` equals ``oracle.characteristic_horizon`` except where
+  ``ceil(T_c)`` equals ``crossing.characteristic_horizon`` except where
   ``e_{T-1} = theta`` (counted).
 
 The tools that ran these experiments, and their tests, are in tag ``freeze-j``.
@@ -38,7 +38,7 @@ import json
 import numpy as np
 import pytest
 
-from lpcstudy import contribution as cb
+from lpcstudy.phase_j import system_data
 
 SYSTEM = "lorenz63"
 
@@ -57,8 +57,8 @@ def test_f1_stored_scores_are_recomputed_from_the_per_draw_errors(
     smoke,
 ) -> None:
     """Each stored per-state MSE agrees with its recomputation to 1e-12."""
-    data = cb.SystemData.from_arrays(smoke["arrays"])
-    record = cb.check_stored_scores(data)
+    data = system_data.SystemData.from_arrays(smoke["arrays"])
+    record = system_data.check_stored_scores(data)
     assert record["within_1e-12"], record
     assert set(record["max_rel_diff"]) == {"A0", "A1", "A2", "A3", "A4", "A5"}
 
@@ -68,8 +68,8 @@ def test_g_wu0039b_profile_rows_are_reproduced_bitwise_from_the_dump(
 ) -> None:
     """The drop-one (b1) and Shapley (b2) rows equal the leaves of the run."""
     cfg = smoke["results"]["config"]
-    data = cb.SystemData.from_arrays(smoke["arrays"])
-    mine = cb.qn_cross_check(
+    data = system_data.SystemData.from_arrays(smoke["arrays"])
+    mine = system_data.qn_cross_check(
         data,
         int(cfg["seed"]),
         int(cfg["bootstrap_resamples"]),
@@ -98,11 +98,11 @@ def _policy_weights(a: dict) -> dict[str, np.ndarray]:
 
     A2 is built again on the horizons 1..H_max.
     """
-    from lpcstudy import joint_decisions as jd
+    from lpcstudy.phase_j.joint import policies
 
     e_c = a["split/test/cp_err_full"]
     con = "split/construction"
-    a2 = jd.pooled_weight(a[f"{con}/E_C"], a[f"{con}/E_P"], a[f"{con}/C"])
+    a2 = policies.pooled_weight(a[f"{con}/E_C"], a[f"{con}/E_P"], a[f"{con}/C"])
     a4 = a["split/test/a4_weight"]
     assert np.all(a4 == a4[:, :, :1])
     return {
@@ -127,8 +127,8 @@ def test_realized_policy_horizon_reproduces_the_stored_km_aggregates(
     evaluation horizons. Tolerance: exact (the same float64 operations on
     the same arrays, and the JSON floats read back exactly).
     """
-    from lpcstudy import joint_decisions as jd
-    from lpcstudy.statistics import kaplan_meier
+    from lpcstudy.phase_j.joint import policies
+    from lpc.horizon.survival import kaplan_meier
 
     a = smoke["arrays"]
     res = smoke["results"]["systems"][SYSTEM]
@@ -140,7 +140,7 @@ def test_realized_policy_horizon_reproduces_the_stored_km_aggregates(
     a2 = weights["A2"][:, :, cols]
     assert np.array_equal(a2, a["split/test/a2_weight"])
     for rule, w in weights.items():
-        durations, events = jd.realized_policy_horizon(
+        durations, events = policies.realized_policy_horizon(
             w,
             a["split/test/cp_err_full"],
             a["split/test/plp_err_full"],
@@ -158,14 +158,15 @@ def test_policy_crossing_on_the_dumped_curves(smoke) -> None:
     """``T - 1 <= T_c <= T``; ``ceil(T_c)`` is ``characteristic_horizon``.
 
     Policies A0, A1, A2 and A4 on the test moments ``(n, H_max)``.
-    Reference: ``oracle.characteristic_horizon`` of ``oracle.hybrid_mse``
+    Reference: ``crossing.characteristic_horizon`` of ``weight.hybrid_mse``
     with the same weights (the production code). ``T_c = T - 1`` occurs only
     where ``e_{T-1} = theta`` exactly, which is counted and is the only
     place where the ceiling can differ. Tolerance: exact.
     """
-    from lpcstudy import joint_decisions as jd
-    from lpcstudy.ensemble import EnsembleMoments
-    from lpcstudy.oracle import characteristic_horizon, hybrid_mse
+    from lpcstudy.phase_j.joint import policies
+    from lpc.forecast.moments import EnsembleMoments
+    from lpc.blend.weight import hybrid_mse
+    from lpc.horizon.crossing import characteristic_horizon
 
     a = smoke["arrays"]
     noise = float(a["meta/core_noise"])
@@ -184,7 +185,7 @@ def test_policy_crossing_on_the_dumped_curves(smoke) -> None:
         noise_sens=np.ones(len(e_c)),
     )
     for rule, w in _policy_weights(a).items():
-        cross = jd.policy_crossing(e_c, e_p, c, w, noise, theta)
+        cross = policies.policy_crossing(e_c, e_p, c, w, noise, theta)
         for j in range(w.shape[1]):
             first, event = characteristic_horizon(
                 hybrid_mse(moments, w[:, j, :]), horizons, noise, theta

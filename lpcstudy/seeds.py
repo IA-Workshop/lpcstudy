@@ -24,7 +24,7 @@ docs/agent/governance/project-constitution.md.
 Every refusal is a ``SeedRefusal``. Its message names LPC.PC.7, and it never
 contains a seed value or a salt value. ``__main__`` calls this module before
 it runs anything else. Then ``with_seed`` writes the chosen seed into a
-``StudyConfig`` from ``config``, and ``data.make_rng`` makes the random
+``StudyConfig`` from ``config``, and ``randomness.make_rng`` makes the random
 streams from it.
 """
 
@@ -37,7 +37,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from .config import StudyConfig
+from lpcstudy.config import StudyConfig
 
 # Schema name that the registry file must have.
 REGISTRY_SCHEMA = "lpcstudy.seed-registry/1"

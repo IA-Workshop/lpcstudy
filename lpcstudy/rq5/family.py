@@ -22,8 +22,8 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from lpcstudy.contribution import LABEL
-from lpcstudy.statistics import holm_adjust
+from lpcstudy.phase_j.analysis import LABEL
+from lpcstudy.statistics.multiple_tests import holm_adjust
 
 # Family-wise level of the Holm step (dimensionless).
 ALPHA = 0.05
@@ -52,7 +52,7 @@ class FamilyResult:
     h5b_inconclusive : bool
         True if ``p_b`` was set to 1.
     label : str
-        The development label: ``contribution.LABEL`` plus "provisional
+        The development label: ``analysis.LABEL`` plus "provisional
         thresholds".
     """
 
@@ -88,7 +88,7 @@ def holm_levels(
     The one-sided level of rank ``r`` of ``m`` hypotheses is
     ``1 - alpha / (m - r + 1)``. With two hypotheses, the smaller p-value is
     tested at ``alpha / 2`` and the larger at ``alpha``. On a tie, H5a goes
-    first, as in the stable sort of ``statistics.holm_adjust``. Give the
+    first, as in the stable sort of ``multiple_tests.holm_adjust``. Give the
     p-values after the inconclusive rule: ``p_b`` = 1 if H5b is
     inconclusive.
 
@@ -123,7 +123,7 @@ def holm_family(
     alpha: float = ALPHA,
     practical: float = PRACTICAL_MARGIN,
 ) -> FamilyResult:
-    """Apply ``statistics.holm_adjust`` to ``[p_a, p_b]``.
+    """Apply ``multiple_tests.holm_adjust`` to ``[p_a, p_b]``.
 
     H5b is inconclusive if fewer than ``MIN_SYSTEMS`` systems are
     estimable, or if ``delta_avg`` is not finite. Then ``p_b`` is set to 1

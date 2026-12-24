@@ -86,32 +86,22 @@ from scipy.signal import lfilter
 from scipy.special import expit
 from scipy.stats import chi2, norm
 
-from lpcstudy.criteria import PRIMARY_LEVEL
-from lpcstudy.h1 import H1D_BAND, h1d_correlations
-from lpcstudy.h2 import (
-    H2A_PARTIAL_BAND,
-    H2C_BAND,
-    H2C_CLOSED,
-    H2D_BAND,
-    _paired_change,
-    h2a_part_ii,
-    h2c_state_dependence,
-    h2d_empirical_comparison,
-    quadratic_controls,
-)
-from lpcstudy.h3 import H3C_BOUND, h3a_logrank, h3c_ratio
-from lpcstudy.qn import qn_profile_block, qn_regressor
+from lpc.horizon.survival import kaplan_meier
+from lpc.randomness import make_rng
 from lpcstudy.config import FULL
-from lpcstudy.data import make_rng
-from lpcstudy.statistics import (
-    block_bootstrap_counted,
-    bootstrap_values,
-    criterion_verdict,
-    kaplan_meier,
-    partial_correlation,
-    percentile_interval,
-    spearman,
-)
+from lpcstudy.hypotheses.criteria import PRIMARY_LEVEL
+from lpcstudy.hypotheses.h1.estimated_conditions import H1D_BAND, h1d_correlations
+from lpcstudy.hypotheses.h2.learned_comparison import H2D_BAND, h2d_empirical_comparison
+from lpcstudy.hypotheses.h2.paired_changes import paired_change as _paired_change
+from lpcstudy.hypotheses.h2.separation import H2A_PARTIAL_BAND, h2a_part_ii, quadratic_controls
+from lpcstudy.hypotheses.h2.state_dependence import H2C_BAND, H2C_CLOSED, h2c_state_dependence
+from lpcstudy.hypotheses.h3.regime_cost import H3C_BOUND, h3c_ratio
+from lpcstudy.hypotheses.h3.regime_horizons import h3a_logrank
+from lpcstudy.hypotheses.noise_redundancy import qn_profile_block, qn_regressor
+from lpcstudy.statistics.bootstrap import block_bootstrap_counted, bootstrap_values
+from lpcstudy.statistics.correlation import partial_correlation, spearman
+from lpcstudy.statistics.intervals import percentile_interval
+from lpcstudy.statistics.verdicts import criterion_verdict
 from wu0006_reference import (
     A3_LEVEL,
     A3_REFERENCE,
@@ -429,7 +419,7 @@ def expected_verdict(case: str, lower: float, upper: float) -> str:
     """Return the verdict that the band rule gives for an interval.
 
     The rule is written from the wording of the criterion, independently of
-    ``statistics.interval_verdict``. The one-sided bands use one-sided
+    ``verdicts.interval_verdict``. The one-sided bands use one-sided
     misses, and the two-sided band of C7 uses both edges. The verdict is
     pass if and only if the interval is fully on the predicted side of the
     edge. It is fail if and only if the interval is fully on the other side.

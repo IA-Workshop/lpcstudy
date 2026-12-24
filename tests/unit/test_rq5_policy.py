@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 from scipy.optimize import linprog
 
-from lpcstudy.data import make_rng
+from lpc.randomness import make_rng
 from lpcstudy.rq5 import policy
 
 
