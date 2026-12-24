@@ -237,6 +237,28 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def default_base(root: str | Path) -> str:
+    """Return the base revision for a run without ``--base``.
+
+    Pull requests merge on GitHub, so the local ``main`` is often behind
+    ``origin/main``. A stale base selects tests for changes that are already
+    merged. If ``origin/main`` contains the local ``main``, it is the base.
+    Otherwise the local ``main`` is.
+
+    Parameters
+    ----------
+    root : str or Path
+        The repository top-level directory.
+
+    Returns
+    -------
+    str
+        ``origin/main`` or ``main``.
+    """
+    contained = _git(root, "merge-base", "--is-ancestor", "main", "origin/main")
+    return "origin/main" if contained.returncode == 0 else "main"
+
+
 def changed_files(root: str | Path, base: str) -> list[str]:
     """Return the change set of the current branch.
 
@@ -782,7 +804,9 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        "--base", default="main", help="base revision (default main)"
+        "--base",
+        help="base revision (default: origin/main if it contains main, "
+        "else main)",
     )
     parser.add_argument(
         "--explain", action="store_true", help="print the rule for each file"
@@ -798,7 +822,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     try:
-        changed = changed_files(root, args.base)
+        changed = changed_files(root, args.base or default_base(root))
         graph = build_graph(root / PACKAGE)
     except ToolError as error:
         print(f"error: {error}", file=sys.stderr)
