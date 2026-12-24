@@ -146,7 +146,7 @@ python3 tools/compare_runs.py RUN_A/full/results.json RUN_B/full/results.json
 
 - The official run used a CPU with 8 threads and took 4.3 hours. A second run of the same code on the same computer gave equal values for all 20,766 stored numbers.
 - A run on a GPU agreed statistically on all 18 parts of the primary hypotheses. The largest difference was 2.21 standard errors, and the limit was 3.4. Because the orbits differ, 11 stored verdict words differed. The words of the CPU run are the official ones. The [CONF-1 report](promoted/CONF-1/report.md) lists the differences in section 8.
-- Each number in the findings document has a trace to one stored value in `results.json`. The document is `docs/archive/notes/2026-10-20-prelim-findings-conf1.md`, with its `.trace.csv` and `.sources.json`. It keeps its name from before the promotion, and `promoted/CONF-1/report.md` is the promoted copy. The check of the trace is `python3 tools/findings_build.py check docs/archive/notes --stem 2026-10-20-prelim-findings-conf1 --td "$PWD/docs/archive/notes/2026-10-20-prelim-findings-conf1.compare.txt"`. It works only in the folder where the document was made, because the document records absolute paths.
+- Each number in the findings document has a trace to one stored value in `results.json`. The document is `docs/archive/notes/2026-10-20-prelim-findings-conf1.md`, with its `.trace.csv` and `.sources.json`. It keeps its name from before the promotion, and `promoted/CONF-1/report.md` is the promoted copy. The check of the trace is `python3 tools/findings_build.py check docs/archive/notes --stem 2026-10-20-prelim-findings-conf1 --td "$PWD/docs/archive/notes/2026-10-20-prelim-findings-conf1.compare.txt"`. The tool is not on `main` anymore, so check out commit `3c0079f` first. The check works only in the folder where the document was made, because the document records absolute paths.
 - Two audits: `docs/archive/notes/2026-10-21-audit-pre-promotion-conf1.md` and `docs/archive/notes/2026-10-22-audit-promotion-conf1.md`.
 
 **Phase J**
@@ -154,7 +154,7 @@ python3 tools/compare_runs.py RUN_A/full/results.json RUN_B/full/results.json
 - The validation checks passed for all three systems on all five official runs, so no row is missing.
 - The owner ran each seed a second time with the same frozen code. The second runs gave the same reading on every seed for all 48 rows of the claims (section 3 of `promoted/phase-J/report.md`).
 - One audit found no blocker: `docs/archive/records/audits/2026-10-28-phase-j-confirmatory.md`.
-- The figures and the results guide check each plotted or quoted reading again against `promoted/phase-J/confirm/confirm.json`. The command is `python tools/phasej_figures.py promoted/phase-J --out <dir>`.
+- The figures and the results guide check each plotted or quoted reading again against `promoted/phase-J/confirm/confirm.json`. The command is `python tools/phasej_figures.py promoted/phase-J --out <dir>`. The tool is in tag `phase-j-promoted`.
 
 **Limits of these checks.** The same person repeated the runs on the same computer. This shows that the program gives the same answer again. It is not an independent repeat.
 

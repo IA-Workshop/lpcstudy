@@ -1,8 +1,8 @@
 """Test the corrections made to the RQ5 code before the freeze.
 
 The corrections cover the Holm levels, the T5c pairs and their pairing,
-the refits, and the held-out tool ``tools/rq5_heldout.py``. H5a ("LPC-guided
-CP-PLP beats a partly observed NGRC forecaster") and H5b (failure
+and the refits. The held-out tool and its tests are in tag
+``rq5-freeze-2``. H5a ("LPC-guided CP-PLP beats a partly observed NGRC forecaster") and H5b (failure
 diagnosis) form one Holm family. The tests T5a, T5b and T5c are those of
 docs/agent/notes/rq5/plan-t5a.md, plan-t5bde.md and plan-t5cf.md. *CP* is
 the analog forecaster (context parroting), *PLP* the physics-based
@@ -12,16 +12,12 @@ reservoir computer.
 References are written out by hand or built independently of the code
 under test: ``np.quantile`` for bounds, the pair matrix of plan-t5cf.md
 section 5 for the T5c pairs, the construction of synthetic tables for the
-refits, and the stage log format of ``tools/rq5_heldout.py`` for the
-refusal paths. Each test states its tolerance.
+refits. Each test states its tolerance.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
-from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -31,15 +27,7 @@ from lpcstudy.rq5 import (
     diagnosis, explain, family, persistence, policy, store, sweep, t5a, t5b_train,
     variation,
 )
-from lpcstudy.rq5.guard import RQ5Refusal
-from lpcstudy.rq5.spec import CellSpec, RQ5Spec
-
-TOOLS = Path(__file__).resolve().parents[2] / "tools"
-sys.path.insert(0, str(TOOLS))
-HELDOUT_SPEC = importlib.util.spec_from_file_location("rq5_heldout", TOOLS / "rq5_heldout.py")
-heldout = importlib.util.module_from_spec(HELDOUT_SPEC)
-sys.modules["rq5_heldout"] = heldout
-HELDOUT_SPEC.loader.exec_module(heldout)
+from lpcstudy.rq5.spec import RQ5Spec
 
 
 def test_holm_levels_hand_values() -> None:
@@ -96,36 +84,6 @@ def test_h5b_reading_stores_both_levels_and_refit_range() -> None:
     assert "not replicated" in out.by_level["0.975"]["reading"]
     quiet = diagnosis.h5b_reading(deltas, hats, "DEV-10", refit_range=(0.02, 0.1))
     assert not quiet.not_replicated
-
-
-def _q_record(p: float) -> dict:
-    """Return a family input whose H5a p-value is ``p``."""
-    rng = np.random.default_rng(9)
-    a = [1.0 + rng.random(40) for _ in range(5)]
-    b = [1.0 + rng.random(40) for _ in range(5)]
-    record, _ = t5a.q_bootstrap(a, b, 1, "x", "DEV-10", n_resamples=100)
-    out = {s: {"q": asdict(record)} for s in t5a.SPEC.systems}
-    out["p_intersection_union"] = p
-    return out
-
-
-def test_family_record_reads_h5a_at_the_holm_level() -> None:
-    """Make sure that the family record reads H5a at the Holm level.
-
-    With p_a = 0.03 and H5b inconclusive, the level is 0.975, the adjusted p
-    is 0.06, H5a does not hold, and the reading is that of the upper 97.5 %
-    bound.
-
-    Reference: the hand Holm step (0.03 * 2 = 0.06 > 0.05) and the level rule.
-    """
-    h5b = {"p_value": 1.0, "delta_hat": float("nan"), "systems": [],
-           "lower_95": float("nan"), "lower_975": float("nan")}
-    record = heldout.family_record(_q_record(0.03), {"h5b": h5b}, "DEV-10")
-    assert record["holm"]["level_a"] == 0.975 and record["holm"]["level_b"] == 0.95
-    assert abs(record["holm"]["adjusted_a"] - 0.06) < 1e-15
-    assert not record["holm"]["h5a_holds"] and record["holm"]["h5a_unadjusted"]
-    entry = record["h5a_systems"]["lorenz63"]["at_holm_level"]
-    assert entry["level"] == 0.975 and entry["reading"].startswith("U97.5")
 
 
 def test_t5c_plan_matches_the_t5cf_matrix() -> None:
@@ -335,151 +293,3 @@ def test_predict_heldout_raises_without_models(tmp_path: Path) -> None:
     (tmp_path / t5b_train.MODELS_FILE).write_bytes(b"")
     with pytest.raises(FileNotFoundError, match="categories"):
         t5b_train.predict_heldout(spec, tmp_path, tmp_path, ("DEV-10",))
-
-
-def test_t5c_consistency_four_of_five(tmp_path: Path) -> None:
-    """Make sure that a reading on 4 of 5 seeds is consistent, on 3 of 5 not.
-
-    Reference: counting by hand over the written per-seed files.
-    """
-    words = {"DEV-10": "a", "DEV-11": "a", "DEV-12": "a", "DEV-13": "a", "DEV-14": "b"}
-    for seed, word in words.items():
-        other = "c" if seed in ("DEV-13", "DEV-14") else word
-        directory = tmp_path / seed
-        directory.mkdir()
-        record = {"systems": {"s": {
-            "lib": {"30": {"readings": {"mae_empirical_over_lpc": {"wording": word}}}},
-            "noise": {"30": {"readings": {"mae_empirical_over_lpc": {"wording": other}}}},
-        }}}
-        (directory / "t5c_analysis.json").write_text(json.dumps(record))
-    rows = heldout.t5c_consistency(tmp_path)["rows"]
-    assert rows["s|lib"]["consistent"] and rows["s|lib"]["modal"] == "a"
-    assert not rows["s|noise"]["consistent"]
-
-
-# The refusal paths of the held-out tool.
-
-def test_heldout_refuses_bad_seed_arguments() -> None:
-    """Make sure that the held-out tool refuses bad seed arguments.
-
-    The ngrc stage takes only a held-out seed, no other stage takes one, and
-    the sealed path is refused.
-    """
-    with pytest.raises(RQ5Refusal):
-        heldout.execute("ngrc", "DEV-1")
-    with pytest.raises(RQ5Refusal):
-        heldout.execute("t5a", "DEV-10")
-    with pytest.raises(RQ5Refusal):
-        heldout.execute("ngrc", None)
-    assert heldout.main(["t5a", "--" + "confirm" + "atory"]) == 64
-    assert heldout.main(["ngrc", "--seed-id", "DEV-3"]) == 64
-
-
-def test_heldout_stops_when_a_freeze_check_fails(tmp_path: Path) -> None:
-    """A failing check stops the stage before anything is written."""
-    with pytest.raises(RuntimeError, match="freeze checks fail"):
-        heldout.execute("t5a", repo=tmp_path, checker=lambda repo, store: [{"id": "P2"}])
-    assert not (tmp_path / heldout.STORE_RELATIVE).exists()
-
-
-def test_heldout_stage_runs_once(tmp_path: Path) -> None:
-    """Make sure that a held-out stage runs once.
-
-    A finished stage cannot start again. An unfinished one can, only with
-    ``--restart-aborted``, and its outputs move to aborted/.
-    """
-    root = tmp_path / "heldout"
-    heldout.begin_stage(root, "t5a", tmp_path)
-    with pytest.raises(RuntimeError, match="no end record"):
-        heldout.begin_stage(root, "t5a", tmp_path)
-    (root / "t5a").mkdir()
-    (root / "t5a" / "partial.json").write_text("{}")
-    heldout.begin_stage(root, "t5a", tmp_path, restart_aborted=True)
-    assert (root / "aborted" / "t5a-1" / "t5a" / "partial.json").exists()
-    assert not (root / "t5a").exists()
-    heldout._log(root, "t5a", "end", tmp_path)
-    with pytest.raises(RuntimeError, match="finished"):
-        heldout.begin_stage(root, "t5a", tmp_path, restart_aborted=True)
-
-
-def test_heldout_t5f_restart_moves_old_outputs_before_the_cache_check(tmp_path: Path) -> None:
-    """Make sure that a t5f restart moves old outputs before the cache check.
-
-    The restart moves the aborted outputs and their cache, then needs an empty
-    cache.
-
-    Reference: the file system state set up by hand. A refusal before the start
-    record writes no record, so it does not use the single attempt.
-    """
-    root = tmp_path / "heldout"
-    heldout.begin_stage(root, "t5f", tmp_path)
-    heldout._log(root, "t5f", "error", tmp_path)
-    cache = root / heldout.variation.SWEEP_DIR / heldout.variation.CACHE_DIR
-    cache.mkdir(parents=True)
-    (cache / "model.joblib").write_text("x")
-    (root / "t5f").mkdir(exist_ok=True)
-
-    def refuse() -> None:
-        """Refuse the stage start."""
-        raise RuntimeError("refused")
-
-    before = (root / heldout.STAGE_LOG).read_text()
-    with pytest.raises(RuntimeError, match="refused"):
-        heldout.begin_stage(root, "t5f", tmp_path, True, refuse)
-    assert (root / heldout.STAGE_LOG).read_text() == before
-    assert any((root / "aborted" / "t5f-1").rglob("model.joblib"))
-    heldout.begin_stage(root, "t5f", tmp_path, True, lambda: heldout.require_empty_cache(root))
-    assert [r["event"] for r in heldout._records(root)] == ["start", "error", "start"]
-
-
-def test_heldout_models_digest_and_cache_and_overwrite(tmp_path: Path) -> None:
-    """Make sure that changed or missing inputs and outputs are refused.
-
-    The cases are a changed model file, a non-empty cache, a missing or
-    already staged model, and an existing output.
-    """
-    train = tmp_path / "analysis"
-    for test, names in heldout.MODEL_FILES.items():
-        (train / test).mkdir(parents=True)
-        for name in names:
-            (train / test / name).write_bytes(test.encode() + name.encode())
-    frozen = {"heldout": {"model_digests": heldout.model_digests(train)}}
-    heldout.verify_models(frozen, train)
-    (train / "t5e" / "t5e_models.joblib").write_bytes(b"changed")
-    with pytest.raises(RuntimeError, match="differ"):
-        heldout.verify_models(frozen, train)
-    with pytest.raises(RuntimeError, match="no model digests"):
-        heldout.verify_models({}, train)
-    root = tmp_path / "heldout"
-    heldout.stage_models("t5b", root, train)
-    with pytest.raises(FileExistsError):
-        heldout.stage_models("t5b", root, train)
-    (train / "t5d" / "t5d_models.joblib").unlink()
-    with pytest.raises(FileNotFoundError):
-        heldout.stage_models("t5d", root, train)
-    cache = root / "t5f" / "cache"
-    cache.mkdir(parents=True)
-    heldout.require_empty_cache(root)
-    (cache / "m.joblib").write_bytes(b"x")
-    with pytest.raises(RuntimeError, match="cache"):
-        heldout.require_empty_cache(root)
-    target = root / "family" / "family_analysis.json"
-    heldout._write_once(target, {"a": 1})
-    with pytest.raises(FileExistsError):
-        heldout._write_once(target, {"a": 1})
-
-
-def test_heldout_constants_are_in_the_frozen_spec() -> None:
-    """Make sure that the tool constants equal the frozen ``heldout`` section.
-
-    The committed frozen file is the single source.
-    """
-    frozen = json.loads((heldout.REPO / "docs/agent/notes/rq5/rq5-frozen.json").read_text())
-    code = json.loads(json.dumps(heldout.heldout_spec()))
-    # The model files are not in git. Their digests can be checked only on the
-    # machine that holds them.
-    if "missing" in code["model_digests"].values():
-        code["model_digests"] = frozen["heldout"]["model_digests"]
-    assert frozen["heldout"] == code
-    assert frozen["heldout"]["stream_seed_id"] == "DEV-10"
-    assert frozen["heldout"]["holm"]["levels"] == [0.95, 0.975]

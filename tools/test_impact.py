@@ -90,11 +90,6 @@ NO_TEST_FILES = frozenset(
 )
 # Directories that no test reads.
 NO_TEST_DIRS = ("docs/", ".claude/")
-# Data files that a tool reads (its template and constants), mapped to the
-# test file of that tool. A change to one selects that test only.
-TOOL_DATA_TESTS = {
-    "tools/findings/": "tests/unit/test_tools_findings_build.py",
-}
 # Paths that run the whole suite. A command never contains one.
 WHOLE_SUITE = frozenset({"", ".", "./", "tests", "tests/"})
 # Quiet pytest output: the summary line and the failures only.
@@ -575,9 +570,6 @@ def _map_file(
         if not (root / test).is_file():
             warnings.append(f"{path} has no test ({test})")
         return "tool: its test file", _exists(root, test)
-    for prefix, test in TOOL_DATA_TESTS.items():
-        if path.startswith(prefix):
-            return "tool data file: its tool's test file", _exists(root, test)
     tier = _tier_of(path)
     if (
         tier is not None
