@@ -8,9 +8,12 @@ import warnings
 import numpy as np
 from scipy.stats import kurtosis, rankdata, skew
 
-from lpcstudy.phase_j.estimates import SHAPLEY_LEVEL
+from lpcstudy.phase_j.estimates import (
+    SHAPLEY_LEVEL,
+    finite_or_none,
+    interval_record,
+)
 from lpcstudy.sensitivity.ablation.conditions import CONDITIONS
-from lpcstudy.statistics.intervals import endpoint_mc_error, percentile_interval
 
 TOP_SHARE: float = 0.01
 """Tail of E-H3c: the top 1 % of the states (dimensionless)."""
@@ -42,20 +45,11 @@ def spearman(x: np.ndarray, y: np.ndarray) -> float:
 def _interval_record(point: float, values: np.ndarray, level: float) -> dict:
     """Return the record of a point estimate and its percentile interval.
 
-    The interval follows the failure rule of ``percentile_interval``. A
-    value that is not finite in the record becomes None.
+    A value that is not finite in the record becomes None.
     """
-    lower, upper, n_failed = percentile_interval(values, level)
-    return {
-        "estimate": point if np.isfinite(point) else None,
-        "ci": [
-            float(lower) if np.isfinite(lower) else None,
-            float(upper) if np.isfinite(upper) else None,
-        ],
-        "ci_mc_se": list(endpoint_mc_error(values, level)),
-        "n_failed_resamples": n_failed,
-        "level": level,
-    }
+    row = {"estimate": finite_or_none(point), **interval_record(values, level)}
+    row.pop("ci_raw")
+    return row
 
 
 def spearman_row(

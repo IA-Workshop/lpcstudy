@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
+
 import numpy as np
 
 from lpcstudy.phase_j.allocation_scores import Allocation
 from lpcstudy.phase_j.horizon_scores import Crossing
 from lpcstudy.phase_j.learner import FitJob, PAIRS
 from lpcstudy.phase_j.system_data import SystemData
+from lpcstudy.phase_j.targets import HorizonTargets
 from lpcstudy.sensitivity.ablation.conditions import (
     CONDITIONS,
     SUBSETS,
     subset_key,
 )
 
+PROFILES: tuple[str, str] = ("oracle", "deployable")
+"""The two profiles: oracle (moment form) and deployable (realized score)."""
 TAUS: tuple[float, float, float] = (0.1, 0.5, 0.9)
 """Quantile levels of the horizon models (dimensionless)."""
 INDICATOR_SHARE: float = 0.05
@@ -29,9 +34,70 @@ A state with ``u <= 0`` is in the ``w* = 0`` part.
 """
 
 
-# Model inputs and fit jobs.
-PROFILES: tuple[str, str] = ("oracle", "deployable")
-"""The two profiles: oracle (moment form) and deployable (realized score)."""
+def allocation_jobs(
+    data: SystemData, kind: str, train: Allocation
+) -> dict[str, FitJob]:
+    """Return the allocation fits of one horizon and profile, for A and D.
+
+    Each input set has the jobs ``A/<set>`` (loss ``L_A``) and ``W/<set>``
+    (loss ``L_w``). The swap hybrids have ``A/swap-<X>`` only.
+    """
+    jobs = {}
+    for name, inputs in _model_inputs(data, kind).items():
+        jobs[f"A/{name}"] = alloc_job(data, train, inputs)
+        if not name.startswith("swap"):
+            jobs[f"W/{name}"] = alloc_job(data, train, inputs, unit=True)
+    return jobs
+
+
+def horizon_jobs(
+    data: SystemData, kind: str, crossing: Crossing
+) -> dict[str, FitJob]:
+    """Return the quantile fits ``Q<tau>/<set>`` of the horizon.
+
+    Each input set has one fit for each level of ``TAUS``.
+    """
+    return {
+        f"Q{tau:g}/{name}": quantile_job(data, crossing.y, inputs, tau)
+        for name, inputs in _model_inputs(data, kind).items()
+        for tau in TAUS
+    }
+
+
+def _model_inputs(
+    data: SystemData, kind: str
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Return the training and test inputs of each model of A and D.
+
+    The deployable profile adds the four swap hybrids ``swap-<X>`` of D.
+    """
+    train, test = (input_sets(data, kind, s) for s in ("train", "test"))
+    inputs = {name: (x, test[name]) for name, x in train.items()}
+    if kind == "deployable":
+        for j, name in enumerate(CONDITIONS):
+            inputs[f"swap-{name}"] = (
+                swap_inputs(data, j, "train"),
+                swap_inputs(data, j, "test"),
+            )
+    return inputs
+
+
+def input_sets(
+    data: SystemData, kind: str, split: str
+) -> dict[str, np.ndarray]:
+    """Return each learned input set of a profile, keyed by name.
+
+    The sets are the 15 non-empty subsets of conditions (by their letters),
+    ``X`` (the delay vector) and ``X+F`` (the delay vector and the profile).
+    """
+    profile = profile_inputs(data, kind, split)
+    delay = delay_inputs(data, kind, split)
+    sets = {subset_key(s): profile[..., list(s)] for s in SUBSETS[1:]}
+    sets["X"] = delay
+    sets["X+F"] = np.concatenate(
+        [delay, np.broadcast_to(profile, (*delay.shape[:2], 4))], axis=-1
+    )
+    return sets
 
 
 def profile_inputs(data: SystemData, kind: str, split: str) -> np.ndarray:
@@ -62,22 +128,75 @@ def swap_inputs(data: SystemData, column: int, split: str) -> np.ndarray:
     return out
 
 
-def input_sets(
-    data: SystemData, kind: str, split: str
-) -> dict[str, np.ndarray]:
-    """Return each learned input set of a profile, keyed by name.
+def alloc_job(
+    data: SystemData,
+    target: Allocation,
+    inputs: tuple[np.ndarray, np.ndarray],
+    *,
+    unit: bool = False,
+) -> FitJob:
+    """Return the job that fits the minimizer ``u`` for one input set.
 
-    The sets are the 15 non-empty subsets of conditions (by their letters),
-    ``X`` (the delay vector) and ``X+F`` (the delay vector and the profile).
+    The sample weight is ``kappa / mean kappa``, and the loss is ``L_A``
+    (``kappa_excess``). With ``unit``, the weights are 1 and the loss is
+    ``L_w`` (``unit_excess``).
+
+    Parameters
+    ----------
+    data : SystemData
+        Dump of the system.
+    target : Allocation
+        Allocation targets of the training states.
+    inputs : tuple[np.ndarray, np.ndarray]
+        Model inputs of the training and test states.
+    unit : bool, optional
+        True for the unit-weight fit.
     """
-    profile = profile_inputs(data, kind, split)
-    delay = delay_inputs(data, kind, split)
-    sets = {subset_key(s): profile[..., list(s)] for s in SUBSETS[1:]}
-    sets["X"] = delay
-    sets["X+F"] = np.concatenate(
-        [delay, np.broadcast_to(profile, (*delay.shape[:2], 4))], axis=-1
+    return FitJob(
+        "regression",
+        inputs[0],
+        target.u,
+        None if unit else target.kappa / target.kappa.mean(),
+        np.ones(len(target.u), bool),
+        data.train["state_index"],
+        inputs[1],
+        "unit_excess" if unit else "kappa_excess",
+        loss_arrays(target),
     )
-    return sets
+
+
+def quantile_job(
+    data: SystemData,
+    y: np.ndarray,
+    inputs: tuple[np.ndarray, np.ndarray],
+    tau: float,
+) -> FitJob:
+    """Return the job that fits one quantile of a log horizon.
+
+    Parameters
+    ----------
+    data : SystemData
+        Dump of the system.
+    y : np.ndarray
+        Target for each training state, or for each of its rows (log steps).
+    inputs : tuple[np.ndarray, np.ndarray]
+        Model inputs of the training and test states.
+    tau : float
+        Quantile level (dimensionless).
+    """
+    return FitJob(
+        "quantile",
+        inputs[0],
+        y,
+        None,
+        np.ones(len(y), bool),
+        data.train["state_index"],
+        inputs[1],
+        "pinball",
+        {"y": y},
+        tau=tau,
+        cap=data.log_h_max,
+    )
 
 
 def loss_arrays(target: Allocation) -> dict[str, np.ndarray]:
@@ -85,57 +204,19 @@ def loss_arrays(target: Allocation) -> dict[str, np.ndarray]:
     return {"kappa": target.kappa, "u": target.u, "w_star": target.w_star}
 
 
-def allocation_jobs(
-    data: SystemData, column: int, kind: str, train: Allocation
-) -> dict[str, FitJob]:
-    """Return the allocation fits of one horizon and profile, for A and D.
+def pair_jobs(base: FitJob, full: bool = True) -> dict[str, FitJob]:
+    """Return the B variants of a base job: additive, six pairs, and full.
 
-    For each input set, the jobs are ``A/<set>`` and ``W/<set>``. Both fit
-    ``u``. ``A/<set>`` has the weight ``kappa / mean kappa`` and the loss
-    ``kappa_excess``. ``W/<set>`` has unit weights and ``unit_excess``. The
-    deployable profile adds the four swap hybrids ``A/swap-<X>`` for D.
+    The full variant is left out if ``full`` is False. Only the full variant
+    keeps ``h2_sample``.
     """
-    order = data.train["state_index"]
-    weight = train.kappa / train.kappa.mean()
-    everywhere = np.ones(len(train.u), bool)
-    jobs = {}
-    sets = input_sets(data, kind, "train")
-    tests = input_sets(data, kind, "test")
-    if kind == "deployable":
-        for j, name in enumerate(CONDITIONS):
-            sets[f"swap-{name}"] = swap_inputs(data, j, "train")
-            tests[f"swap-{name}"] = swap_inputs(data, j, "test")
-    for name, x in sets.items():
-        jobs[f"A/{name}"] = FitJob(
-            "regression",
-            x,
-            train.u,
-            weight,
-            everywhere,
-            order,
-            tests[name],
-            "kappa_excess",
-            loss_arrays(train),
+    return {
+        name: replace(
+            base, cst=cst, h2_sample=base.h2_sample if name == "full" else None
         )
-        if not name.startswith("swap"):
-            jobs[f"W/{name}"] = FitJob(
-                "regression",
-                x,
-                train.u,
-                None,
-                everywhere,
-                order,
-                tests[name],
-                "unit_excess",
-                loss_arrays(train),
-            )
-    return jobs
-
-
-def logit_where(u: np.ndarray, rows: np.ndarray) -> np.ndarray:
-    """Return ``logit u`` on the rows, and 0 elsewhere (``u = 0.5`` there)."""
-    inner = np.where(rows, u, 0.5)
-    return np.log(inner / (1.0 - inner))
+        for name, cst in pair_constraints().items()
+        if full or name != "full"
+    }
 
 
 def pair_constraints() -> dict[str, list[list[int]] | None]:
@@ -153,172 +234,140 @@ def pair_constraints() -> dict[str, list[list[int]] | None]:
     return out
 
 
-def pair_jobs(base: FitJob, full: bool = True) -> dict[str, FitJob]:
-    """Return the B variants of a base job: additive, six pairs, and full.
+@dataclass(frozen=True)
+class PairPart:
+    """Hold one part of the interaction test of the allocation (B).
 
-    The full variant is left out if ``full`` is False. Only the full variant
-    keeps ``h2_sample``.
+    Attributes
+    ----------
+    job : FitJob
+        Base job of the part. :func:`pair_jobs` gives its variants.
+    aux : dict[str, np.ndarray]
+        Arrays of the loss ``job.loss`` for the test states.
+    scale : str
+        Description of the scale of the target, for the record.
+    mask : np.ndarray or None
+        Test states of the part. None selects each state.
     """
-    out = {}
-    for name, cst in pair_constraints().items():
-        if name == "full" and not full:
-            continue
-        job = FitJob(**{**base.__dict__, "cst": cst})
-        if name != "full":
-            job.h2_sample = None
-        out[name] = job
-    return out
+
+    job: FitJob
+    aux: dict[str, np.ndarray]
+    scale: str
+    mask: np.ndarray | None = None
 
 
 def interaction_parts(
-    data: SystemData,
-    column: int,
-    kind: str,
-    train: Allocation,
-    test: Allocation,
-) -> dict[str, tuple[FitJob, np.ndarray, str]]:
-    """Return the base jobs of B for allocation.
+    data: SystemData, kind: str, targets: HorizonTargets
+) -> dict[str, PairPart]:
+    """Return the parts of B for the allocation at one horizon.
 
-    The result maps each part to (job, test mask, loss):
-
-    * ``logit``: logit ``u`` on interior states, with the squared loss.
-    * ``zero``: ``1{w* = 0}``, with the log loss.
-    * ``one``: ``1{w* = 1}``, only if its test share is above 5%.
-    * ``decision``: kappa-weighted ``u``. On this scale, R x O is expected to
-      interact through the link alone, not through a mechanism.
+    The part ``one`` exists only if its share of the test states is more than
+    ``INDICATOR_SHARE``.
     """
-    order = data.train["state_index"]
-    x = profile_inputs(data, kind, "train")
-    x_test = profile_inputs(data, kind, "test")
-    interior = (train.u > 0.0) & (train.u < INTERIOR_LIMIT)
-    interior_test = (test.u > 0.0) & (test.u < INTERIOR_LIMIT)
-    everywhere = np.ones(len(train.u), bool)
-    sample = x_test[
-        np.linspace(
-            0, len(x_test) - 1, min(INTERACTION_SAMPLE, len(x_test))
-        ).astype(int),
-        0,
-        :,
-    ]
-    y_logit = logit_where(train.u, interior)
+    train, test = targets.train.u, targets.test.u
+    at_one = test >= INTERIOR_LIMIT
     parts = {
-        "logit": (
-            FitJob(
-                "regression",
-                x,
-                y_logit,
-                None,
-                interior,
-                order,
-                x_test,
-                "squared",
-                {"y": y_logit},
-                h2_sample=sample,
-            ),
-            interior_test,
-            "squared",
-        ),
+        "logit": _logit_part(data, kind, targets),
+        "zero": _indicator_part(data, kind, (train <= 0.0, test <= 0.0), "0"),
     }
-    for name, flag, flag_test in (
-        ("zero", train.u <= 0.0, test.u <= 0.0),
-        ("one", train.u >= INTERIOR_LIMIT, test.u >= INTERIOR_LIMIT),
-    ):
-        if name == "one" and flag_test.mean() <= INDICATOR_SHARE:
-            continue
-        y = flag.astype(float)
-        parts[name] = (
-            FitJob(
-                "classifier",
-                x,
-                y,
-                None,
-                everywhere,
-                order,
-                x_test,
-                "log_loss",
-                {"y": y},
-            ),
-            np.ones(len(test.u), bool),
-            "log_loss",
+    if at_one.mean() > INDICATOR_SHARE:
+        parts["one"] = _indicator_part(
+            data, kind, (train >= INTERIOR_LIMIT, at_one), "1"
         )
-    weight = train.kappa / train.kappa.mean()
-    parts["decision"] = (
-        FitJob(
-            "regression",
-            x,
-            train.u,
-            weight,
-            everywhere,
-            order,
-            x_test,
-            "kappa_excess",
-            loss_arrays(train),
-        ),
-        np.ones(len(test.u), bool),
-        "kappa_excess",
-    )
+    parts["decision"] = _decision_part(data, kind, targets)
     return parts
 
 
-def horizon_jobs(
-    data: SystemData, kind: str, crossing: Crossing
-) -> dict[str, FitJob]:
-    """Return the quantile fits ``Q<tau>/<set>`` of the horizon.
+def _logit_part(
+    data: SystemData, kind: str, targets: HorizonTargets
+) -> PairPart:
+    """Return the primary part: logit ``u`` of the states with 0 < u < 1."""
+    interior, interior_test = (
+        (u > 0.0) & (u < INTERIOR_LIMIT)
+        for u in (targets.train.u, targets.test.u)
+    )
+    y = logit_where(targets.train.u, interior)
+    x_test = profile_inputs(data, kind, "test")
+    job = FitJob(
+        "regression",
+        profile_inputs(data, kind, "train"),
+        y,
+        None,
+        interior,
+        data.train["state_index"],
+        x_test,
+        "squared",
+        {"y": y},
+        h2_sample=_spaced_sample(x_test),
+    )
+    return PairPart(
+        job,
+        {"y": logit_where(targets.test.u, interior_test)},
+        "logit u, interior states (primary)",
+        interior_test,
+    )
 
-    Each input set has one fit for each level. The deployable profile adds
-    the four swap hybrids.
+
+def _indicator_part(
+    data: SystemData,
+    kind: str,
+    flags: tuple[np.ndarray, np.ndarray],
+    value: str,
+) -> PairPart:
+    """Return the part that fits ``1{w* = value}``, with the log loss.
+
+    ``flags`` marks the training and test states with that best weight.
     """
-    order = data.train["state_index"]
-    cap = float(np.log(data.h_max))
-    everywhere = np.ones(len(crossing.y), bool)
-    sets = input_sets(data, kind, "train")
-    tests = input_sets(data, kind, "test")
-    if kind == "deployable":
-        for j, name in enumerate(CONDITIONS):
-            sets[f"swap-{name}"] = swap_inputs(data, j, "train")
-            tests[f"swap-{name}"] = swap_inputs(data, j, "test")
-    jobs = {}
-    for name, x in sets.items():
-        for tau in TAUS:
-            jobs[f"Q{tau:g}/{name}"] = FitJob(
-                "quantile",
-                x,
-                crossing.y,
-                None,
-                everywhere,
-                order,
-                tests[name],
-                "pinball",
-                {"y": crossing.y},
-                tau=tau,
-                cap=cap,
-            )
-    return jobs
+    y, y_test = (flag.astype(float) for flag in flags)
+    job = FitJob(
+        "classifier",
+        profile_inputs(data, kind, "train"),
+        y,
+        None,
+        np.ones(len(y), bool),
+        data.train["state_index"],
+        profile_inputs(data, kind, "test"),
+        "log_loss",
+        {"y": y},
+    )
+    return PairPart(job, {"y": y_test}, f"log-odds of 1{{w* = {value}}}")
+
+
+def _decision_part(
+    data: SystemData, kind: str, targets: HorizonTargets
+) -> PairPart:
+    """Return the part on the scale of the decision: kappa-weighted ``u``.
+
+    On this scale, R x O is expected to interact through the link alone, not
+    through a mechanism.
+    """
+    inputs = tuple(profile_inputs(data, kind, s) for s in ("train", "test"))
+    return PairPart(
+        alloc_job(data, targets.train, inputs),
+        loss_arrays(targets.test),
+        "u scale, kappa-weighted (decision loss); R x O is expected "
+        "here through the link, not a mechanism",
+    )
+
+
+def logit_where(u: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    """Return ``logit u`` on the rows, and 0 elsewhere (``u = 0.5`` there)."""
+    inner = np.where(rows, u, 0.5)
+    return np.log(inner / (1.0 - inner))
+
+
+def _spaced_sample(x: np.ndarray) -> np.ndarray:
+    """Return the first row of evenly spaced states, for Friedman's H^2."""
+    count = min(INTERACTION_SAMPLE, len(x))
+    return x[np.linspace(0, len(x) - 1, count).astype(int), 0, :]
 
 
 def horizon_pair_base(
     data: SystemData, kind: str, crossing: Crossing
 ) -> FitJob:
     """Return the base median model of B for the horizon, on the log scale."""
-    x_test = profile_inputs(data, kind, "test")
-    sample = x_test[
-        np.linspace(
-            0, len(x_test) - 1, min(INTERACTION_SAMPLE, len(x_test))
-        ).astype(int),
-        0,
-        :,
-    ]
-    return FitJob(
-        "quantile",
-        profile_inputs(data, kind, "train"),
-        crossing.y,
-        None,
-        np.ones(len(crossing.y), bool),
-        data.train["state_index"],
-        x_test,
-        "pinball",
-        {"y": crossing.y},
-        tau=0.5,
-        cap=float(np.log(data.h_max)),
-        h2_sample=sample,
+    inputs = tuple(profile_inputs(data, kind, s) for s in ("train", "test"))
+    return replace(
+        quantile_job(data, crossing.y, inputs, 0.5),
+        h2_sample=_spaced_sample(inputs[1]),
     )

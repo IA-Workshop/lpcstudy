@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from lpcstudy.phase_j.allocation_scores import quad_mse, realized_score
@@ -26,14 +28,9 @@ def dependence_terms(
     * ``t1 = mean_j 2 d (a + wbar b)``, the ``2 Cov(d, h)`` part.
     * ``t2 = mean_j d^2 b``, the ``Cov(d^2, Delta^2)`` part.
 
-    See the math spec, addendum R3, and its script ``rulings_0045b.py``.
-    Inputs are ``(n, E)``, and the moments are ``(n,)``.
-
-    Returns
-    -------
-    dict
-        ``t0``, ``t1``, ``t2``, and ``total``, the paired difference computed
-        directly. Each is ``(n,)`` (squared error units).
+    See the math spec, addendum R3. Inputs are ``(n, E)``, and the moments are
+    ``(n,)``. The result has the three terms and ``total``, the paired
+    difference computed directly. Each is ``(n,)`` (squared error units).
     """
     e_cc, e_pp, cross = (m[:, None] for m in moments)
     delta = e_c - e_p
@@ -71,68 +68,105 @@ def dependence_bias(
 ) -> dict:
     """Estimate the dependence bias of the V substitution for one rule.
 
-    The bias is reported. It does not gate a result (math spec, section M-8
-    and addendum R3). The estimate is ``mean_i (t1 + t2)`` of
-    :func:`dependence_terms`: the dependence part of the paired difference
-    between the realized score and the score with ``V`` substituted. Its
-    interval is a paired moving-block interval over the test states, at 95%,
-    with the shared index sets. Its sign is not known in advance. Secondary
-    columns give ``D_i = S_i - Q_i`` of the earlier V(w) substitution check,
-    directly and paired with A1, with its half-draw standard error and ``z``.
-    A row with ``|z| > 4`` and a ``t1 + t2`` interval that contains 0 reads
-    "realized-noise outlier, no detectable dependence bias".
+    The bias does not gate a result (math spec, section M-8 and addendum R3).
+    Its sign is not known in advance.
 
     Returns
     -------
     dict
-        ``dependence`` (``estimate``, ``rel`` to the mean V of the rule,
-        ``ci``, ``t0_rel``), ``reading``, and ``direct`` and ``paired``
-        (``mean_d``, ``se``, ``z``, ``rel``).
+        ``dependence`` is the bias with its interval. ``reading`` gives its
+        words. ``direct`` and ``paired`` are the secondary columns, from the
+        earlier V(w) substitution check.
     """
-    e_c, e_p = errors
-    realized = realized_score(weight, e_c, e_p)
-    a1_realized = np.mean(e_p**2, axis=1)
-    m_a, m_b = half_sizes
-    inv = 1.0 / m_a + 1.0 / m_b
-    n_draws = weight.shape[1]
-    zero = np.zeros_like(weight)
+    moments = _DrawMoments(full, halves, half_sizes)
+    terms = dependence_terms(weight, *errors, full)
     scale = float(np.mean(quad_mse(weight, *(m[:, None] for m in full))))
-    out: dict = {}
-    for name, paired in (("direct", False), ("paired", True)):
-
-        def q(mom: tuple) -> np.ndarray:
-            """Return ``V(w)`` of ``mom``, less ``V(0)`` if paired."""
-            e_cc, e_pp, cross = (m[:, None] for m in mom)
-            value = quad_mse(weight, e_cc, e_pp, cross)
-            return (
-                value - quad_mse(zero, e_cc, e_pp, cross) if paired else value
-            )
-
-        q_a, q_b = q(halves[0]), q(halves[1])
-        var = ((q_a - q_b) ** 2 / inv).sum(axis=1) / n_draws**2 + (
-            q_a.mean(axis=1) - q_b.mean(axis=1)
-        ) ** 2 / inv / (m_a + m_b)
-        se = float(np.sqrt(var.sum()) / len(weight))
-        s = realized - a1_realized if paired else realized
-        mean_d = float(np.mean(s - q(full).mean(axis=1)))
-        out[name] = {
-            "mean_d": mean_d,
-            "se": se,
-            "z": mean_d / se if se > 0 else float("nan"),
-            "rel": mean_d / scale if scale > 0 else float("nan"),
-        }
-    terms = dependence_terms(weight, e_c, e_p, full)
+    paired = _substitution_row(weight, errors, moments, paired=True)
+    direct = _substitution_row(weight, errors, moments, paired=False)
+    for row in (direct, paired):
+        row["rel"] = row["mean_d"] / scale if scale > 0 else float("nan")
     part = estimate_row(terms["t1"] + terms["t2"], index)
-    lower, upper = part["ci"]
-    covers = lower is None or upper is None or lower <= 0.0 <= upper
     part["rel"] = part["estimate"] / scale if scale > 0 else float("nan")
     part["t0_rel"] = float(terms["t0"].mean() / scale) if scale > 0 else None
-    out["dependence"] = part
-    z = out["paired"]["z"]
-    if np.isfinite(z) and abs(z) > Z_OUTLIER and covers:
-        out["reading"] = "realized-noise outlier, no detectable dependence bias"
-    elif covers:
-        out["reading"] = "no detectable dependence bias"
-    else:
-        out["reading"] = "dependence bias detectable (interval excludes 0)"
-    return out
+    return {
+        "direct": direct,
+        "paired": paired,
+        "dependence": part,
+        "reading": _bias_reading(paired["z"], part["ci"]),
+    }
+
+
+@dataclass(frozen=True)
+class _DrawMoments:
+    """Hold the moments ``(E_C, E_P, C)`` of all oracle draws and of two halves.
+
+    ``sizes`` is the number of draws in each half.
+    """
+
+    full: tuple[np.ndarray, np.ndarray, np.ndarray]
+    halves: tuple[tuple, tuple]
+    sizes: tuple[int, int]
+
+
+def _substitution_row(
+    weight: np.ndarray,
+    errors: tuple[np.ndarray, np.ndarray],
+    moments: _DrawMoments,
+    *,
+    paired: bool,
+) -> dict:
+    """Return the mean of ``D_i = S_i - Q_i``, its standard error and ``z``.
+
+    ``S`` is the realized score, and ``Q`` the score with ``V`` substituted.
+    With ``paired``, the score of A1 (PLP alone) is subtracted from both.
+    """
+
+    def substituted(mom: tuple) -> np.ndarray:
+        """Return ``V(w)`` of ``mom``, less ``V(0)`` if paired."""
+        columns = [m[:, None] for m in mom]
+        value = quad_mse(weight, *columns)
+        if not paired:
+            return value
+        return value - quad_mse(np.zeros_like(weight), *columns)
+
+    realized = realized_score(weight, *errors)
+    if paired:
+        realized = realized - np.mean(errors[1] ** 2, axis=1)
+    halves = [substituted(half) for half in moments.halves]
+    se = _half_draw_error(*halves, moments.sizes)
+    mean_d = float(np.mean(realized - substituted(moments.full).mean(axis=1)))
+    return {
+        "mean_d": mean_d,
+        "se": se,
+        "z": mean_d / se if se > 0 else float("nan"),
+    }
+
+
+def _half_draw_error(
+    q_a: np.ndarray, q_b: np.ndarray, sizes: tuple[int, int]
+) -> float:
+    """Return the standard error of a mean score from two halves of the draws.
+
+    ``q_a`` and ``q_b`` are the scores ``(n, E)`` with the moments of each half.
+    """
+    n_states, n_draws = q_a.shape
+    inv = 1.0 / sizes[0] + 1.0 / sizes[1]
+    var = ((q_a - q_b) ** 2 / inv).sum(axis=1) / n_draws**2 + (
+        q_a.mean(axis=1) - q_b.mean(axis=1)
+    ) ** 2 / inv / (sizes[0] + sizes[1])
+    return float(np.sqrt(var.sum()) / n_states)
+
+
+def _bias_reading(z: float, interval: list[float | None]) -> str:
+    """Return the words for a dependence bias.
+
+    ``z`` is the paired value of the earlier check, and ``interval`` is the
+    interval of the bias.
+    """
+    lower, upper = interval
+    covers = lower is None or upper is None or lower <= 0.0 <= upper
+    if not covers:
+        return "dependence bias detectable (interval excludes 0)"
+    if np.isfinite(z) and abs(z) > Z_OUTLIER:
+        return "realized-noise outlier, no detectable dependence bias"
+    return "no detectable dependence bias"

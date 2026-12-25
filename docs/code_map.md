@@ -103,7 +103,7 @@ Later studies have their own folders:
 
 | Folder | Job |
 |---|---|
-| `phase_j/` | Phase J: what each condition adds to the weight and to the horizon. `joint/` asks if one profile serves both decisions, and `mechanisms/` asks why some results differ between systems |
+| `phase_j/` | [Phase J](phase_j.md): what each condition adds to the weight and to the horizon. `joint/` asks if one profile serves both decisions, and `mechanisms/` asks why some results differ between systems |
 | `screens/` | Fast trials of an idea, used by `tools/screen.py` |
 | `error_law/` | Test of the error law of the draft methods version 4 (G1 to G6), used by `tools/error_law.py` |
 | `rq5/` | The RQ5 "Central Fair" experiments. Its files are part of a frozen experiment, so they stay as they are |

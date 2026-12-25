@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from itertools import combinations
 
@@ -18,6 +19,8 @@ N_FOLDS: int = 5
 """Number of inner cross-validation folds, contiguous in time order."""
 PAIRS: tuple[tuple[int, int], ...] = tuple(combinations(range(4), 2))
 """The six pairs of condition indices of experiment B."""
+Mapper = Callable[[Callable, Iterable], Iterable]
+"""Type of a ``map``-like executor, such as the ``map`` of a process pool."""
 
 
 # The learner and its cross-validation.
@@ -95,12 +98,8 @@ def make_estimator(
     task : str
         ``"regression"`` (squared loss), ``"quantile"`` (pinball loss at
         ``tau``) or ``"classifier"`` (log loss).
-    setting : Setting
-        Complexity setting.
     seed : int
         Master seed. The scikit-learn seed comes from it.
-    rows_per_state : int
-        Number of rows of each state in the training data.
     tau, cst : optional
         Quantile level (dimensionless) and ``interaction_cst``.
 
@@ -136,51 +135,35 @@ class FitJob:
 
     Arrays are per state. Inputs have the shape ``(n, r, p)``: ``n`` states,
     ``r`` rows for each state and ``p`` input columns. ``r`` is 1 for the
-    oracle profile and ``E`` draws for the deployable profile.
-
-    Attributes
-    ----------
-    task : str
-        ``regression``, ``quantile`` or ``classifier``.
-    x_train, x_test : np.ndarray
-        Inputs ``(n_tr, r, p)`` and ``(n_te, r', p)``.
-    y_train : np.ndarray
-        Target for each training state ``(n_tr,)``, or for each row
-        ``(n_tr, r)`` if the target differs between the draws of a state.
-    weight : np.ndarray or None
-        Normalized sample weight of each training state, or None.
-    domain : np.ndarray
-        Boolean mask ``(n_tr,)`` of the training states in the domain of the
-        target.
-    order : np.ndarray
-        Time index of each training state, for the folds.
-    loss : str
-        Decision loss of :func:`state_loss` for the choice of the setting.
-    aux : dict[str, np.ndarray]
-        Arrays of the loss, one value for each training state.
-    tau : float or None
-        Quantile level (dimensionless).
-    cap : float or None
-        Cap on the predictions of a horizon model. The test rows count the
-        capped predictions.
-    cst : list or None
-        ``interaction_cst`` of the estimator.
-    h2_sample : np.ndarray or None
-        Points ``(m, p)`` for Friedman's H^2 of the final model, or None.
+    oracle profile and ``E`` draws for the deployable profile. The comment
+    before each field gives its meaning.
     """
 
+    # "regression", "quantile" or "classifier".
     task: str
+    # Training inputs (n_tr, r, p).
     x_train: np.ndarray
+    # Target of each training state (n_tr,), or of each row (n_tr, r).
     y_train: np.ndarray
+    # Normalized sample weight of each training state, or None.
     weight: np.ndarray | None
+    # True for the training states in the domain of the target.
     domain: np.ndarray
+    # Time index of each training state, for the folds.
     order: np.ndarray
+    # Test inputs (n_te, r', p).
     x_test: np.ndarray
+    # Decision loss of ``state_loss``, for the choice of the setting.
     loss: str
+    # Arrays of the loss, one value for each training state.
     aux: dict[str, np.ndarray]
+    # Quantile level (dimensionless).
     tau: float | None = None
+    # Cap on the predictions of a horizon model (log steps).
     cap: float | None = None
+    # ``interaction_cst`` of the estimator.
     cst: list[list[int]] | None = None
+    # Points (m, p) for Friedman's H^2 of the final model, or None.
     h2_sample: np.ndarray | None = None
 
 
@@ -242,18 +225,8 @@ def _fit(job: FitJob, setting: Setting, learner: Learner, rows: np.ndarray):
     """Fit the estimator of a job on a subset of the training states.
 
     Each row of a state gets ``1/r`` of the weight of the state. Without a job
-    weight, each state has weight 1.
-
-    Parameters
-    ----------
-    job : FitJob
-        The model to fit.
-    setting : Setting
-        Complexity setting.
-    learner : Learner
-        Seed and grid of the learner.
-    rows : np.ndarray
-        Positions of the training states to use.
+    weight, each state has weight 1. ``rows`` has the positions of the
+    training states to use.
 
     Returns
     -------
@@ -352,13 +325,8 @@ def select_setting(
 ) -> tuple[Setting, dict[str, float], int]:
     """Choose the setting by blocked cross-validation on the training states.
 
-    Only ``job.x_train``, ``job.y_train``, ``job.weight``, ``job.aux`` and
-    ``job.order`` are read, so the test inputs never enter the choice. The
-    fold loss is the decision loss of the job, as a mean over the states of the
-    fold. The score of a setting is the state-weighted mean over its successful
-    folds. A tie goes to the later, more regularized setting. A grid of one
-    setting skips the cross-validation. If every fold fails for every setting,
-    the first setting is chosen.
+    The function never reads the test inputs. A grid of one setting skips the
+    cross-validation.
 
     Returns
     -------
@@ -367,32 +335,52 @@ def select_setting(
     """
     if len(learner.grid) == 1:
         return learner.grid[0], {learner.grid[0].name: float("nan")}, 0
-    states = np.flatnonzero(job.domain)
-    folds = time_folds(job.order[states], learner.n_folds)
     scores: dict[str, float] = {}
     n_failed = 0
     for setting in learner.grid:
-        total, count = 0.0, 0
-        for fold in folds:
-            held = states[fold]
-            kept = np.setdiff1d(states, held)
-            model = _fit(job, setting, learner, kept)
-            if model is None:
-                n_failed += 1
-                continue
-            pred = _capped(
-                job, predict_rows(model, job.task, job.x_train[held])
-            )
-            aux = {k: v[held] for k, v in job.aux.items()}
-            total += float(np.sum(state_loss(job.loss, pred, aux, job.tau)))
-            count += held.size
-        scores[setting.name] = total / count if count else float("nan")
-    finite = [(v, i) for i, v in enumerate(scores.values()) if np.isfinite(v)]
+        scores[setting.name], failed = _cross_validate(job, setting, learner)
+        n_failed += failed
+    return _best_setting(learner.grid, scores), scores, n_failed
+
+
+def _cross_validate(
+    job: FitJob, setting: Setting, learner: Learner
+) -> tuple[float, int]:
+    """Return the score of a setting and its number of failed folds.
+
+    The loss of a fold is the decision loss of the job, as a mean over the
+    states of the fold. The score is the state-weighted mean over the folds
+    that did not fail, or NaN if each fold failed.
+    """
+    states = np.flatnonzero(job.domain)
+    total, count, n_failed = 0.0, 0, 0
+    for fold in time_folds(job.order[states], learner.n_folds):
+        held = states[fold]
+        model = _fit(job, setting, learner, np.setdiff1d(states, held))
+        if model is None:
+            n_failed += 1
+            continue
+        pred = _capped(job, predict_rows(model, job.task, job.x_train[held]))
+        aux = {k: v[held] for k, v in job.aux.items()}
+        total += float(np.sum(state_loss(job.loss, pred, aux, job.tau)))
+        count += held.size
+    return (total / count if count else float("nan")), n_failed
+
+
+def _best_setting(
+    grid: tuple[Setting, ...], scores: dict[str, float]
+) -> Setting:
+    """Return the setting with the smallest score.
+
+    A tie goes to the later, more regularized setting. If each score is NaN,
+    the result is the first setting.
+    """
+    finite = [(scores[s.name], i) for i, s in enumerate(grid)]
+    finite = [(v, i) for v, i in finite if np.isfinite(v)]
     if not finite:
-        return learner.grid[0], scores, n_failed
+        return grid[0]
     best = min(v for v, _ in finite)
-    chosen = max(i for v, i in finite if v == best)
-    return learner.grid[chosen], scores, n_failed
+    return grid[max(i for v, i in finite if v == best)]
 
 
 def friedman_h2(model, task: str, x: np.ndarray) -> dict[str, float]:
@@ -462,3 +450,9 @@ def run_job(item: tuple[FitJob, Learner]) -> FitResult:
         else {}
     )
     return FitResult(pred, setting.name, scores, n_failed, False, h2)
+
+
+def run_jobs(jobs: dict, learner: Learner, mapper: Mapper = map) -> dict:
+    """Run each job with ``learner`` through ``mapper``, keyed as ``jobs``."""
+    items = [(job, learner) for job in jobs.values()]
+    return dict(zip(jobs, mapper(run_job, items)))

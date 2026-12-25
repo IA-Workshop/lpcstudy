@@ -39,6 +39,7 @@ from lpc.horizon.crossing import characteristic_horizon
 from lpcstudy.phase_j import allocation_scores
 from lpcstudy.phase_j import estimates
 from lpcstudy.phase_j import horizon_scores
+from lpcstudy.phase_j import jobs
 from lpcstudy.phase_j import learner as phase_j_learner
 from lpcstudy.phase_j.joint import cross_fit
 from lpcstudy.phase_j.joint import policies
@@ -529,8 +530,8 @@ def test_unit_allocation_job_is_the_l_w_fit() -> None:
     target = allocation_scores.allocation_targets(e_c, e_p, cross)
     data = SimpleNamespace(train={"state_index": np.arange(30)})
     x = rng.standard_normal((30, 1, 4))
-    job_w = cross_fit.alloc_job(data, target, x, x[:5], unit=True)
-    job_a = cross_fit.alloc_job(data, target, x, x[:5])
+    job_w = jobs.alloc_job(data, target, (x, x[:5]), unit=True)
+    job_a = jobs.alloc_job(data, target, (x, x[:5]))
     assert job_w.weight is None and job_w.loss == "unit_excess"
     assert job_a.loss == "kappa_excess"
     np.testing.assert_array_equal(

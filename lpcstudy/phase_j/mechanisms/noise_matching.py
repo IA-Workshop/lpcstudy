@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from lpc.randomness import make_rng
@@ -31,8 +33,6 @@ def h2e_block(
     """
     n_sweep = int(arrays["meta/n_test_sweep"])
     profile = data.test["profile_oracle"][:n_sweep]
-    sizes = [int(v) for v in arrays["h1a/n_lib"]]
-    ends = (int(np.argmin(sizes)), int(np.argmax(sizes)))
     index = resample_indices(
         n_sweep,
         n_resamples,
@@ -42,67 +42,80 @@ def h2e_block(
     strata = {
         name: terciles(profile[:, j]) for j, name in enumerate(CONDITIONS)
     }
-    levels = {}
-    for rho in arrays["h1a/noise_levels"]:
-        key = f"{float(rho):g}"
-        errors = arrays[f"h1a/rho={key}/seed_sq"]
-        levels[key] = _h2e_level(
-            tuple(errors[:, column] for column in ends),
-            tuple(
-                arrays[f"sweep/rho={key}|n_lib={sizes[column]}/err_corr_href"]
-                for column in ends
-            ),
-            strata,
-            index,
-        )
+    sizes = [int(v) for v in arrays["h1a/n_lib"]]
     return {
         "n_sweep_states": n_sweep,
-        "library_ends": [sizes[column] for column in ends],
-        "levels": levels,
+        "library_ends": [min(sizes), max(sizes)],
+        "levels": {
+            f"{float(rho):g}": _h2e_level(
+                _library_change(arrays, f"{float(rho):g}", sizes), strata, index
+            )
+            for rho in arrays["h1a/noise_levels"]
+        },
     }
 
 
+@dataclass(frozen=True)
+class _LibraryChange:
+    """Hold what changes from the smallest to the largest library, per state.
+
+    Attributes
+    ----------
+    delta_r : np.ndarray
+        Change of ``R``. NaN where a squared analog seed error is not valid.
+    delta_c : np.ndarray
+        Change of the error correlation. NaN where one is not finite.
+    corr : tuple[np.ndarray, np.ndarray]
+        Error correlations at the smallest and the largest library.
+    """
+
+    delta_r: np.ndarray
+    delta_c: np.ndarray
+    corr: tuple[np.ndarray, np.ndarray]
+
+    @property
+    def valid(self) -> np.ndarray:
+        """Return the mask of the states with both changes."""
+        return np.isfinite(self.delta_r) & np.isfinite(self.delta_c)
+
+
+def _library_change(
+    arrays: dict[str, np.ndarray], rho: str, sizes: list[int]
+) -> _LibraryChange:
+    """Return the changes at one noise level ``rho`` of the sweep.
+
+    A squared seed error is valid if it is finite and positive.
+    """
+    errors = arrays[f"h1a/rho={rho}/seed_sq"]
+    s_lo, s_hi = (errors[:, sizes.index(n)] for n in (min(sizes), max(sizes)))
+    c_lo, c_hi = (
+        arrays[f"sweep/rho={rho}|n_lib={n}/err_corr_href"]
+        for n in (min(sizes), max(sizes))
+    )
+    seed_ok = np.isfinite(s_lo) & np.isfinite(s_hi) & (s_lo > 0) & (s_hi > 0)
+    corr_ok = np.isfinite(c_lo) & np.isfinite(c_hi)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        delta_r = np.where(seed_ok, 0.5 * (np.log(s_hi) - np.log(s_lo)), np.nan)
+        delta_c = np.where(corr_ok, c_hi - c_lo, np.nan)
+    return _LibraryChange(delta_r, delta_c, (c_lo, c_hi))
+
+
 def _h2e_level(
-    seed_sq: tuple[np.ndarray, np.ndarray],
-    corr: tuple[np.ndarray, np.ndarray],
+    change: _LibraryChange,
     strata: dict[str, tuple[np.ndarray, list]],
     index: np.ndarray,
 ) -> dict:
-    """Return E-H2e at one noise level.
-
-    ``seed_sq`` and ``corr`` hold the squared analog seed errors and the error
-    correlations per state, at the smallest and at the largest library.
-    """
-    (s_lo, s_hi), (c_lo, c_hi) = seed_sq, corr
-    seed_ok = np.isfinite(s_lo) & np.isfinite(s_hi) & (s_lo > 0) & (s_hi > 0)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        delta_r = np.where(seed_ok, 0.5 * (np.log(s_hi) - np.log(s_lo)), np.nan)
-    corr_ok = np.isfinite(c_lo) & np.isfinite(c_hi)
-    delta_c = np.where(corr_ok, c_hi - c_lo, np.nan)
-    valid = seed_ok & corr_ok
+    """Return E-H2e at one noise level."""
+    valid, (c_lo, c_hi) = change.valid, change.corr
+    corr_ok = np.isfinite(change.delta_c)
     defined = valid & (c_lo != 0.0) & (c_hi != 0.0)
-    parts = {}
-    for part, mask in (("all", valid), ("both_defined", defined)):
-        # Outside ``mask``, the inputs are placeholders. They are never read.
-        parts[part] = {
-            "median_delta_corr": median_row(delta_c, index, mask),
-            "spearman_delta_corr_delta_R": spearman_row(
-                np.where(valid, delta_c, 0.0),
-                np.where(valid, delta_r, 0.0),
-                index,
-                mask,
-            ),
-        }
-        parts[part]["reading"] = h2e_part_reading(parts[part])
-    primary = parts["all"]["reading"]
-    final = (
-        primary
-        if primary == parts["both_defined"]["reading"]
-        else "not determined (depends on the zero-variance convention)"
-    )
+    parts = {
+        "all": _h2e_part(change, valid, index),
+        "both_defined": _h2e_part(change, defined, index),
+    }
     return {
         "n_valid": int(valid.sum()),
-        "n_seed_excluded": int((~seed_ok).sum()),
+        "n_seed_excluded": int(np.isnan(change.delta_r).sum()),
         "n_corr_nonfinite": int((~corr_ok).sum()),
         "n_corr_zero_smallest": int(np.sum(corr_ok & (c_lo == 0.0))),
         "n_corr_zero_largest": int(np.sum(corr_ok & (c_hi == 0.0))),
@@ -111,40 +124,58 @@ def _h2e_level(
             "smallest": float(np.median(c_lo[corr_ok])),
             "largest": float(np.median(c_hi[corr_ok])),
         },
-        "median_delta_R": float(np.median(delta_r[valid])),
-        "by_tercile": _h2e_terciles(delta_c, delta_r, valid, strata),
+        "median_delta_R": float(np.median(change.delta_r[valid])),
+        "by_tercile": _h2e_terciles(change, strata),
         "parts": parts,
-        "reading": final,
+        "reading": _h2e_reading(parts),
         "figure": {
-            "delta_R": delta_r[valid].tolist(),
-            "delta_corr": delta_c[valid].tolist(),
+            "delta_R": change.delta_r[valid].tolist(),
+            "delta_corr": change.delta_c[valid].tolist(),
             "zero_at_smallest": (c_lo == 0.0)[valid].tolist(),
         },
     }
 
 
+def _h2e_part(
+    change: _LibraryChange, mask: np.ndarray, index: np.ndarray
+) -> dict:
+    """Return the statistics and the reading of one set of states."""
+    valid = change.valid
+    part = {
+        "median_delta_corr": median_row(change.delta_c, index, mask),
+        # Outside ``mask``, the inputs are placeholders. They are never read.
+        "spearman_delta_corr_delta_R": spearman_row(
+            np.where(valid, change.delta_c, 0.0),
+            np.where(valid, change.delta_r, 0.0),
+            index,
+            mask,
+        ),
+    }
+    return {**part, "reading": h2e_part_reading(part)}
+
+
+def _h2e_reading(parts: dict[str, dict]) -> str:
+    """Return the primary reading, if the sensitivity part agrees with it."""
+    primary = parts["all"]["reading"]
+    if primary == parts["both_defined"]["reading"]:
+        return primary
+    return "not determined (depends on the zero-variance convention)"
+
+
 def _h2e_terciles(
-    delta_c: np.ndarray,
-    delta_r: np.ndarray,
-    valid: np.ndarray,
-    strata: dict[str, tuple[np.ndarray, list]],
+    change: _LibraryChange, strata: dict[str, tuple[np.ndarray, list]]
 ) -> dict[str, dict]:
     """Return the changes by tercile of each condition and of ``delta_R``."""
-    by = {}
-    for name, (groups, cuts) in strata.items():
-        by[name] = {
+    delta_c, delta_r, valid = change.delta_c, change.delta_r, change.valid
+    by = {
+        name: {
             "cuts": cuts,
             "median_delta_corr": group_median(delta_c, valid, groups),
-            "mean_delta_corr": [
-                (
-                    float(delta_c[valid & (groups == g)].mean())
-                    if (valid & (groups == g)).any()
-                    else None
-                )
-                for g in range(3)
-            ],
+            "mean_delta_corr": _group_mean(delta_c, valid, groups),
             "median_delta_R": group_median(delta_r, valid, groups),
         }
+        for name, (groups, cuts) in strata.items()
+    }
     dr_groups = np.full(len(valid), -1)  # invalid states: no group
     dr_groups[valid], dr_cuts = terciles(delta_r[valid])
     by["delta_R"] = {
@@ -155,8 +186,16 @@ def _h2e_terciles(
     return by
 
 
+def _group_mean(
+    values: np.ndarray, mask: np.ndarray, groups: np.ndarray
+) -> list[float | None]:
+    """Return the mean of the masked values of each tercile, or None."""
+    members = [values[mask & (groups == g)] for g in range(3)]
+    return [float(part.mean()) if part.size else None for part in members]
+
+
 def h2e_part_reading(part: dict) -> str:
-    """Return the E-H2e reading of one state set (see the module docstring)."""
+    """Return the E-H2e reading of one state set (``docs/phase_j.md``)."""
     m_lo, m_hi = part["median_delta_corr"]["ci"]
     s_lo, s_hi = part["spearman_delta_corr_delta_R"]["ci"]
     if (s_lo is not None and s_lo > 0) or (m_hi is not None and m_hi < 0):
