@@ -11,7 +11,11 @@ from lpcstudy.counts.counters import (
     KINDS,
     moment_counters,
 )
-from lpcstudy.evaluation.clipping import DRAW_COLUMN, DRAW_COUNTERS, ENTRY_COUNTERS
+from lpcstudy.evaluation.clipping import (
+    DRAW_COLUMN,
+    DRAW_COUNTERS,
+    ENTRY_COUNTERS,
+)
 from lpcstudy.evaluation.draws import LM_FIELDS
 from lpcstudy.evaluation.moments import EnsembleMoments
 from lpcstudy.evaluation.scoring import EvaluationDraws
@@ -48,20 +52,9 @@ def _add_to_kind(
 ) -> None:
     """Add the per-state columns, entry totals and moment counters to a kind.
 
-    The function changes ``kind`` in place.
-
-    Parameters
-    ----------
-    kind : dict
-        Record of one kind (``_new_kind``). The function adds to it.
-    handled : np.ndarray
-        Per-state counts, one column for each name of ``DRAW_COUNTERS``.
-    clip_entries : dict[str, int]
-        Totals of ``ENTRY_COUNTERS``.
-    moment : dict[str, int] or None
-        Output of ``moment_counters``, or None.
-    denominators : dict[str, int]
-        Values to add to the denominators.
+    The function changes ``kind`` in place. ``handled`` has one row for each
+    state and one column for each name of ``DRAW_COUNTERS``. ``moment`` is
+    the output of ``moment_counters``, or None.
     """
     counts = kind["counts"]
     for name in DRAW_COUNTERS:
@@ -101,30 +94,18 @@ def _lm_arrays(
 def lm_block(parts: LMParts, noise: float, dof: int) -> dict:
     """Return the ``lm`` block of a cell record.
 
-    The block gives a summary of the Levenberg-Marquardt fits. Each fit is
-    the iterative search that estimates one start state from noisy data.
+    The block is a summary of the Levenberg-Marquardt fits. Each fit is the
+    iterative search that estimates one start state from noisy data. The
+    block is only reported. No verdict reads it, and it is not in ``totals``.
 
-    Parameters
-    ----------
-    parts : dict
-        Map from a ``KINDS`` name to the list of ``(residual, accepted,
-        late_progress)`` arrays of each computation of that kind. A missing
-        kind has no computations.
-    noise : float
-        Noise level ``rho`` of the cell (dimensionless).
-    dof : int
-        Degrees of freedom ``D - m`` of the goodness-of-fit reference,
-        stored as ``gof_dof``. It is the embedding dimension minus the state
-        dimension, 4 for the main systems.
+    ``parts`` holds the arrays of each kind. A missing kind has no
+    computations. ``noise`` is the noise level ``rho`` (dimensionless).
+    ``dof`` is ``D - m``, the embedding dimension minus the state dimension.
+    It is the number of degrees of freedom of the goodness-of-fit reference.
 
-    Returns
-    -------
-    dict
-        ``lm_summary`` of all estimates of the cell, and ``by_kind``: the
-        summary of each kind of ``KINDS``. A kind without estimates has
-        ``n_estimates`` 0 and None values. ``sum_totals`` reads only
-        ``counts``, so this block is not in ``totals``. The block is only
-        reported. No verdict reads it.
+    The result is ``lm_summary`` of all estimates of the cell, and
+    ``by_kind``, the summary of each kind. A kind without estimates has
+    ``n_estimates`` 0 and None values.
     """
     by_kind = {
         kind: lm_summary(*_lm_arrays(parts.get(kind, [])), noise, dof)
@@ -192,34 +173,12 @@ def cell_handling(
 ) -> dict:
     """Return the handling record of one cell, from the counts it stored.
 
-    The record sums over the splits. The oracle kind comes from the moments:
-    the per-state ``handled``, the entry totals and the moment counters. The
-    eval kind comes from the evaluation draws. The function computes no
-    forecast again and makes no random draw.
+    The record sums over the splits. The function computes no forecast again
+    and makes no random draw. ``n_oracle_draws`` is the number ``M`` of
+    oracle draws for each state. ``reference_horizon`` is in steps. ``noise``
+    and ``dof`` are those of ``lm_block``.
 
-    Parameters
-    ----------
-    splits : dict[str, SplitData]
-        The splits of the cell, from ``Study.run_cell``.
-    n_oracle_draws : int
-        Number ``M`` of oracle draws for each state. The moments do not
-        store it.
-    reference_horizon : int
-        Reference horizon ``H_ref`` (steps).
-    noise : float
-        Noise level ``rho`` of the cell (dimensionless). It scales the
-        goodness-of-fit reading of the ``lm`` block.
-    dof : int
-        ``D - m`` of the cell: the embedding dimension minus the state
-        dimension. It is the number of degrees of freedom of the chi-square
-        reference of ``c / rho^2``.
-
-    Returns
-    -------
-    dict
-        ``{counts, by_kind, denominators, lm}``, with each counter of
-        ``CELL_COUNTERS``, each denominator of ``CELL_DENOMINATORS``, and
-        the ``lm_block`` of the cell.
+    The result is ``{counts, by_kind, denominators, lm}``.
 
     Raises
     ------
@@ -228,55 +187,75 @@ def cell_handling(
         Levenberg-Marquardt arrays (made by hand, or after a subset). Also
         if the arrays do not have the shape of the draws.
     """
-    oracle, evaluation = _new_kind(), _new_kind()
+    kinds = {"oracle": _new_kind(), "eval": _new_kind()}
     lm_parts: LMParts = {"oracle": [], "eval": []}
     for name, data in splits.items():
         moments, evals = data.moments, data.evals
-        if moments.handled is None or moments.clip_entries is None:
-            raise ValueError(
-                f"split {name!r}: moments carry no counts "
-                "(built by hand or a view)"
-            )
-        n, n_hor = len(moments.handled), len(moments.horizons)
-        lm_parts["oracle"].append(
-            _lm_part(moments, f"split {name!r} moments", (n, n_oracle_draws))
-        )
-        _add_to_kind(
-            oracle,
-            moments.handled,
-            moments.clip_entries,
-            moment_counters(moments, reference_horizon),
-            {
-                "states": n,
-                "estimates": n * n_oracle_draws,
-                "error_entries": n * n_oracle_draws * n_hor,
-                "href_draws": n * n_oracle_draws,
-                "moment_entries": n * n_hor,
-            },
+        source = f"split {name!r}"
+        _require_counts(moments, f"{source}: moments")
+        shape = (len(moments.handled), n_oracle_draws)
+        lm_parts["oracle"].append(_lm_part(moments, f"{source} moments", shape))
+        _add_moments(
+            kinds["oracle"], moments, n_oracle_draws, reference_horizon
         )
         if evals is not None:
-            if evals.handled is None or evals.clip_entries is None:
-                raise ValueError(
-                    f"split {name!r}: evaluation draws carry no counts"
-                )
-            draws, n_hor_ev = evals.cp_err.shape[1], evals.cp_err.shape[2]
+            _require_counts(evals, f"{source}: evaluation draws")
+            shape = (len(moments.handled), evals.cp_err.shape[1])
             lm_parts["eval"].append(
-                _lm_part(evals, f"split {name!r} evaluation draws", (n, draws))
+                _lm_part(evals, f"{source} evaluation draws", shape)
             )
-            _add_to_kind(
-                evaluation,
-                evals.handled,
-                evals.clip_entries,
-                None,
-                {
-                    "estimates": n * draws,
-                    "error_entries": n * draws * n_hor_ev,
-                    "href_draws": n * draws,
-                    "eval_draws": n * draws,
-                },
-            )
-    return cell_record(
-        {"oracle": oracle, "eval": evaluation}, lm_block(lm_parts, noise, dof)
+            _add_evals(kinds["eval"], evals)
+    return cell_record(kinds, lm_block(lm_parts, noise, dof))
+
+
+def _require_counts(part: EnsembleMoments | EvaluationDraws, name: str) -> None:
+    """Make sure that the moments or the draws of a split have their counts.
+
+    Raises
+    ------
+    ValueError
+        If a count is missing.
+    """
+    if part.handled is None or part.clip_entries is None:
+        raise ValueError(f"{name} carry no counts (built by hand or a view)")
+
+
+def _add_moments(
+    kind: dict, moments: EnsembleMoments, n_draws: int, reference_horizon: int
+) -> None:
+    """Add the counts of the oracle moments of one split to ``kind``."""
+    n_states, n_horizons = len(moments.handled), len(moments.horizons)
+    estimates = n_states * n_draws
+    _add_to_kind(
+        kind,
+        moments.handled,
+        moments.clip_entries,
+        moment_counters(moments, reference_horizon),
+        {
+            "states": n_states,
+            "estimates": estimates,
+            "error_entries": estimates * n_horizons,
+            "href_draws": estimates,
+            "moment_entries": n_states * n_horizons,
+        },
+    )
+
+
+def _add_evals(kind: dict, evals: EvaluationDraws) -> None:
+    """Add the counts of the evaluation draws of one split to ``kind``."""
+    n_states, n_draws, n_horizons = evals.cp_err.shape
+    estimates = n_states * n_draws
+    _add_to_kind(
+        kind,
+        evals.handled,
+        evals.clip_entries,
+        None,
+        {
+            "estimates": estimates,
+            "error_entries": estimates * n_horizons,
+            "href_draws": estimates,
+            "eval_draws": estimates,
+        },
     )
 
 
@@ -293,29 +272,13 @@ def check_record(
     """Return the handling record of a validation check (V3 or V4).
 
     These checks make their own forecasts, so they are not cells.
+    ``handled`` holds the column sums of ``DrawBatch.handled``, by name.
+    ``clip_entries`` holds the totals of ``ENTRY_COUNTERS``. ``lm`` holds the
+    ``(residual, accepted, late_progress)`` arrays, with one value for each
+    estimate. The record keeps only their summary. ``noise`` and ``dof`` are
+    those of ``lm_block``.
 
-    Parameters
-    ----------
-    handled : dict[str, int]
-        Column sums of ``DrawBatch.handled``, by ``DRAW_COUNTERS`` name.
-    clip_entries : dict[str, int]
-        Totals of ``ENTRY_COUNTERS``.
-    n_states, n_draws, n_horizons : int
-        Size of the check: states, draws for each state, horizons.
-    noise : float
-        Noise level ``rho`` of the check (dimensionless).
-    dof : int
-        ``D - m`` of the system of the check (see ``cell_handling``).
-    lm : tuple of np.ndarray
-        ``(residual, accepted, late_progress)`` of the estimates of the
-        check, ``n_states * n_draws`` values each. The record keeps only
-        their summary.
-
-    Returns
-    -------
-    dict
-        A cell record with only the ``check`` kind filled, and its ``lm``
-        block.
+    The result is a cell record with only the ``check`` kind filled.
 
     Raises
     ------

@@ -15,44 +15,24 @@ from lpcstudy.evaluation.moments import EnsembleMoments
 def moment_counters(
     moments: EnsembleMoments, reference_horizon: int
 ) -> dict[str, int]:
-    """Count the special cases in the stored moment arrays.
+    """Count the special cases in the stored moments of one split.
 
-    The counts come from the stored arrays, so the moment code needs no
-    extra counters. A *sentinel* is a counter that is expected to stay 0.
+    A *sentinel* is a counter that is expected to stay 0.
 
-    * ``zero_variance_corr``: moment entries (state, horizon) where the CP
-      error or the PLP error is constant over the oracle draws. The code
-      sets the correlation of such an entry to 0. ``_cp`` and ``_plp`` are
-      the two parts, so ``zero_variance_corr == _cp + _plp - both``. The
-      count is over all horizons. H2e, "noise matching" (v3, section 2),
-      reports the ``H_ref`` slice.
-    * ``curvature_floor``: entries with ``kappa = E[(e_C - e_P)^2] < 1e-300``,
-      by the expression of ``weight.curvature``. Thus negative values from
-      cancellation also count. Theorem P1(a) gives ``kappa >= rho^2 / k``,
-      with ``k`` the number of analogs that CP averages. Thus this counter
-      is a sentinel.
-    * ``decisive_floor``: states with ``E[e_P^2] < 1e-300`` at ``H_ref``.
-      This is the floor of the decisive ratio in ``score_rules``. It is
-      also a sentinel.
-
-    Parameters
-    ----------
-    moments : EnsembleMoments
-        Oracle moments of a split of a cell, from ``ensemble_moments``,
-        with the constancy masks.
-    reference_horizon : int
-        Reference horizon ``H_ref`` (steps).
-
-    Returns
-    -------
-    dict[str, int]
-        The five counters.
+    * ``zero_variance_corr``: entries (state, horizon) where the CP error or
+      the PLP error is constant over the oracle draws. Their correlation is
+      set to 0. ``_cp`` and ``_plp`` count the two cases.
+    * ``curvature_floor``: entries with ``E[(e_C - e_P)^2] < 1e-300``. This is
+      a sentinel, because Theorem P1(a) gives at least ``rho^2 / k`` for
+      ``k`` analogs.
+    * ``decisive_floor``: states with ``E[e_P^2] < 1e-300`` at ``H_ref``, the
+      floor of the decisive ratio in ``score_rules``. This is a sentinel.
 
     Raises
     ------
     ValueError
-        If the moments have no ``cp_constant`` or no ``plp_constant``, or if
-        ``H_ref`` is not one of the horizons.
+        If the moments have no constancy masks, or if ``reference_horizon``
+        (steps) is not one of their horizons.
     """
     if moments.cp_constant is None or moments.plp_constant is None:
         raise ValueError(
@@ -95,31 +75,17 @@ def fit_counters(
     """Count the special cases of one rule fit.
 
     * ``empty_regime_fallback``: (K, regime) pairs with no calibration
-      (state, draw), summed over all fitted ``K``. The count for each ``K``
-      is in ``empty_regime_fallback_by_K``. The count at the chosen ``K`` is
-      ``empty_regime_fallback_chosen``. Only the chosen ``K`` goes into rule
-      A5 and the H3 hypotheses.
+      (state, draw), summed over all fitted ``K``. ``_by_K`` has the count
+      for each ``K``, and ``_chosen`` the count at the chosen ``K``. Only the
+      chosen ``K`` goes into rule A5 and the H3 hypotheses.
     * ``pooled_curvature_floor``: (pool, horizon) pairs where the summed
       curvature of the pool is below ``1e-300``. The pools are the A2 pool
       and each regime pool of each ``K``.
     * ``regime_target_constant``: constant tree targets, counted once for
       each fit.
 
-    Parameters
-    ----------
-    regimes : dict[int, RegimeMap]
-        Calibrated maps by ``K`` (built by ``calibrate_regimes``).
-    chosen : int
-        The chosen ``K``.
-    a2_floor : int
-        :func:`pooled_floor_count` of the rule A2 pool.
-    target_constant : int
-        :func:`constant_target_count` of the tree targets.
-
-    Returns
-    -------
-    dict[str, object]
-        The counters of ``FIT_COUNTERS`` and ``empty_regime_fallback_by_K``.
+    ``a2_floor`` is the ``pooled_floor_count`` of the A2 pool.
+    ``target_constant`` is the ``constant_target_count`` of the tree targets.
     """
     by_k = {str(k): int(regimes[k].empty.sum()) for k in sorted(regimes)}
     return {

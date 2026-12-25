@@ -25,7 +25,7 @@ from pathlib import Path
 from lpcstudy.config import SMOKE
 from lpcstudy.counts.cells import cell_id
 from lpcstudy.counts.counters import ALL_COUNTERS
-from lpcstudy.run.totals import RESULT_COUNT_KEYS
+from lpcstudy.run.result_counts import RESULT_COUNT_KEYS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 

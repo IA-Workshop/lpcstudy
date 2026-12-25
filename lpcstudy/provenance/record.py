@@ -85,16 +85,6 @@ def header_label(seed_id: str) -> str:
     LPC.PC.13 (regeneration and promotion) in
     docs/agent/governance/project-constitution.md.
 
-    Parameters
-    ----------
-    seed_id : str
-        ``DEV-n`` or ``CONF-n``.
-
-    Returns
-    -------
-    str
-        The label.
-
     Raises
     ------
     ValueError
@@ -142,33 +132,18 @@ def collect(
 ) -> dict:
     """Make the provenance block at the start of a run.
 
-    Parameters
-    ----------
-    config : StudyConfig
-        Configuration of the run. The record has a null seed for a
-        confirmatory run.
-    seed_id : str
-        ``DEV-n`` or ``CONF-n``. The block never records the seed value of
-        ``CONF-n``.
-    argv : list[str]
-        Command-line arguments, so that the run can be made again.
-    clock : RunClock
-        Clock of the run, which supplies ``start_utc``.
+    ``seed_id`` is ``DEV-n`` or ``CONF-n``. The block never records the seed
+    value of ``CONF-n``. ``argv`` holds the command-line arguments, so that
+    the run can be made again. ``clock`` supplies the start time.
 
-    Returns
-    -------
-    dict
-        The block, with ``complete`` False and null end-of-run fields.
+    The block has ``complete`` False and null end-of-run fields.
     """
     commit, dirty, git_error = git_state(ROOT)
-    devices = jax.devices()
-    precision = jax.config.jax_default_matmul_precision
+    sealed = seed_id.startswith("CONF-")
     return {
         "schema": SCHEMA,
         "seed_id": seed_id,
-        "seed_kind": (
-            "confirmatory" if seed_id.startswith("CONF-") else "development"
-        ),
+        "seed_kind": "confirmatory" if sealed else "development",
         "label": header_label(seed_id),
         "promoted": False,
         "commit": commit,
@@ -177,6 +152,21 @@ def collect(
         "preset": config.name,
         "config": config_record(config),
         "argv": list(argv),
+        **_machine_record(),
+        "start_utc": clock.start_utc,
+        "end_utc": None,
+        "wall_seconds": None,
+        "peak_rss_bytes": None,
+        "device_peak_bytes": None,
+        "complete": False,
+    }
+
+
+def _machine_record() -> dict:
+    """Return the packages, the processor, the device and the environment."""
+    devices = jax.devices()
+    precision = jax.config.jax_default_matmul_precision
+    return {
         "python": platform.python_version(),
         "packages": _package_versions(),
         "platform": platform.platform(),
@@ -191,12 +181,6 @@ def collect(
         "jax_x64": bool(jax.config.jax_enable_x64),
         "jax_matmul_precision": None if precision is None else str(precision),
         "env": {name: os.environ.get(name) for name in ENV_NAMES},
-        "start_utc": clock.start_utc,
-        "end_utc": None,
-        "wall_seconds": None,
-        "peak_rss_bytes": None,
-        "device_peak_bytes": None,
-        "complete": False,
     }
 
 

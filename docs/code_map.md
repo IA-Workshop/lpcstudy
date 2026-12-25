@@ -88,7 +88,7 @@ The folder `diagnosis/` is the long-window method, which is in development. It i
 
 ## The study: `lpcstudy`
 
-The command `python -m lpcstudy` starts in `__main__.py`. The stages of a run are in `run/system.py`. For each system, they use the other folders in this order:
+The command `python -m lpcstudy` starts in `__main__.py`. The stages of a run are in `run/system.py`, and `run/sweeps.py` computes the cells at the other noise levels and record lengths. For each system, they use the other folders in this order:
 
 | Order | Folder | Job | Read first |
 |---|---|---|---|
@@ -113,7 +113,7 @@ These parts serve all stages:
 | `statistics/` | Intervals, tests and verdicts |
 | `counts/` | The count of each clipped, replaced or failed value |
 | `provenance/` | What made a result: code version, seed, settings and computer |
-| `dump/` | The optional file with one value for each state (`--states-dump`) |
+| `dump/` | The optional [file with one value for each state](states_file.md) (`--states-dump`) |
 | `run/` | The order of the stages, the robustness runs and the command-line options |
 
 Later studies have their own folders:

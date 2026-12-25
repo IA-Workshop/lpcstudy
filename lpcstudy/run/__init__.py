@@ -1,22 +1,15 @@
 """Run the stages of the study in order, and collect the results.
 
-* ``options``: read the command line of a run, and refuse a setting that is
-  not allowed.
-* ``system``: run every stage of the study for one system.
-* ``robustness``: repeat the main measurements with one setting changed at a
-  time.
+* ``options``: read the command line, and refuse a setting that is not allowed.
+* ``system``: run stages (ii) to (iv) for one system.
+* ``sweeps``: compute the cells of the noise sweep and of the library sweep.
+* ``robustness``: run stage (v), with one setting changed at a time.
+* ``fingerprints``: record what a run fitted, so that two runs can be compared.
+* ``result_counts``: copy the counts that the hypothesis results already hold.
 * ``totals``: sum the counts of a run, and write them to its log.
 
-The validation checks V1 to V7 and the experiments E1 to E6 are those of v3,
-section 6. The stages are:
-
-* Stage (i), generation of the dynamical system: ``Study.context``.
-* Stage (ii), validation of the mechanism: ``run_system``, with V1 to V6, E1
-  and E2. The validation gate is not final before V7 (needs E1).
-* Stage (iii), allocation and horizon tests: ``run_system`` (E3, E4).
-* Stage (iv), state abstraction and benchmarks: ``run_system`` (E5).
-* Stage (v), robustness: ``run_robustness``.
-
-Each count of a clipped, replaced or dropped case goes into the ``handling``
-block of the results and into WARNING lines of the run log.
+The stages, the checks V1 to V7 and the experiments E1 to E6 are those of v3,
+section 6. Stage (i) makes the trajectories (``Study.context``). Stage (ii)
+validates the mechanism (V1 to V6, E1 and E2). Stage (iii) tests the weight
+and the horizons (E3, E4). Stage (iv) tests the regimes (E5).
 """

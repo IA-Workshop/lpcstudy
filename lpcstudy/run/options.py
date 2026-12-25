@@ -54,6 +54,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         allow_abbrev=False,
     )
+    _add_seed_options(parser)
+    _add_run_options(parser)
+    return parser
+
+
+def _add_seed_options(parser: argparse.ArgumentParser) -> None:
+    """Add the options that choose the seed."""
     parser.add_argument(
         "--seed-id",
         default=None,
@@ -74,6 +81,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=argparse.SUPPRESS,
     )
+
+
+def _add_run_options(parser: argparse.ArgumentParser) -> None:
+    """Add the options that choose the size, the systems and the outputs."""
     parser.add_argument("--preset", default="pilot", choices=sorted(PRESETS))
     parser.add_argument("--out", default="results", type=Path)
     parser.add_argument(
@@ -101,11 +112,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Also write the per-state arrays of each core system to "
         "<out>/<preset>/states/<system>.npz (WU-0003.7b; the schema is in "
-        "the docstring of lpcstudy/dump/). Accepted with the confirmatory "
+        "docs/states_file.md). Accepted with the confirmatory "
         "flag (owner ruling O6, DC-3); not accepted with --report-only. "
         "Results are bitwise the same except one provenance leaf.",
     )
-    return parser
 
 
 def choose_states_dump(args: argparse.Namespace) -> bool:

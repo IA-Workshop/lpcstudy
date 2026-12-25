@@ -29,37 +29,10 @@ def git_state(root: Path) -> tuple[str | None, bool | None, str | None]:
 
     A *dirty* tree has code that is not exactly the code of the commit. Then
     the commit name alone does not reproduce the run. ``dirty`` is True if
-    ``git status --porcelain`` gives output (changed, staged or untracked
-    files), or if ``git ls-files -v`` shows a tracked file with the
-    skip-worktree or assume-unchanged bit (tags ``S``, ``s``, ``h``).
+    ``git status`` shows a changed, staged or untracked file, or if a tracked
+    file has the skip-worktree or assume-unchanged bit.
 
-    The function closes these ways to hide a change:
-
-    * the settings ``status.showUntrackedFiles`` and the submodule setting.
-      The status call gives ``--untracked-files=normal
-      --ignore-submodules=none``.
-    * ``core.excludesFile`` from a config file or from the environment. The
-      status call sets it to ``/dev/null``, and the environment of git has
-      no ``GIT_CONFIG*`` variable. This also removes the global ignore
-      file of the user.
-    * the skip-worktree and assume-unchanged bits.
-    * the variables in ``GIT_REDIRECT_VARIABLES``.
-
-    Two ways stay open, as accepted limits. The pre-run checks of a
-    confirmatory run cover them. They are a file in a ``.gitignore`` of
-    the tree (the declared ignore list of the project), and a line in
-    ``.git/info/exclude``. A list of the untracked files with only the
-    ``.gitignore`` files of the tree can close the second way. But a git
-    worktree shares ``info/exclude`` with its main checkout. The worktrees
-    of the project have a ``.venv`` symbolic link that only
-    ``info/exclude`` hides: the pattern ``.venv/`` does not match a link.
-    Thus that list would mark each such worktree dirty. In an ordinary
-    checkout, the closed ways do not change the value of ``dirty``.
-
-    Parameters
-    ----------
-    root : Path
-        The repository directory.
+    The comment above ``_status_text`` lists the ways to hide a change.
 
     Returns
     -------
@@ -67,41 +40,76 @@ def git_state(root: Path) -> tuple[str | None, bool | None, str | None]:
         ``(commit, dirty, error)``. On a failure, ``(None, None, <error
         text>)``. The caller records the error.
     """
-    environment = {
+    try:
+        commit = _run_git(root, "rev-parse", "HEAD").strip()
+        status = _status_text(root)
+        listing = _run_git(root, "ls-files", "-v")
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        return None, None, f"{type(exc).__name__}: {exc}"
+    hidden = any(line[:1] in HIDDEN_TAGS for line in listing.splitlines())
+    return commit, bool(status.strip()) or hidden, None
+
+
+# These ways to hide a change are closed:
+#
+# * The settings ``status.showUntrackedFiles`` and the submodule setting. The
+#   status call gives both options itself.
+# * ``core.excludesFile`` from a config file or from the environment. The
+#   status call sets it to ``/dev/null``, and git gets no ``GIT_CONFIG*``
+#   variable. This also removes the global ignore file of the user.
+# * The skip-worktree and assume-unchanged bits (``git ls-files -v``).
+# * The variables in ``GIT_REDIRECT_VARIABLES``.
+#
+# Two ways stay open, as accepted limits. The pre-run checks of a confirmatory
+# run cover them. They are a file in a ``.gitignore`` of the tree (the declared
+# ignore list of the project), and a line in ``.git/info/exclude``. A list of
+# the untracked files with only the ``.gitignore`` files of the tree can close
+# the second way. But a git worktree shares ``info/exclude`` with its main
+# checkout. The worktrees of the project have a ``.venv`` symbolic link that
+# only ``info/exclude`` hides: the pattern ``.venv/`` does not match a link.
+# Thus that list would mark each such worktree dirty. In an ordinary checkout,
+# the closed ways do not change the value of ``dirty``.
+def _status_text(root: Path) -> str:
+    """Return the changed, staged and untracked files that git reports."""
+    return _run_git(
+        root,
+        "-c",
+        "core.excludesFile=/dev/null",
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    )
+
+
+def _run_git(root: Path, *args: str) -> str:
+    """Run one git command in ``root``, and return its output.
+
+    Raises
+    ------
+    RuntimeError
+        If git exits with an error.
+    """
+    done = subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        timeout=GIT_TIMEOUT_SECONDS,
+        env=_git_environment(),
+    )
+    if done.returncode != 0:
+        raise RuntimeError(
+            f"git {' '.join(args)} exited {done.returncode}: "
+            f"{done.stderr.strip()[:200]}"
+        )
+    return done.stdout
+
+
+def _git_environment() -> dict[str, str]:
+    """Return the environment without the variables that can redirect git."""
+    return {
         name: value
         for name, value in os.environ.items()
         if name not in GIT_REDIRECT_VARIABLES
         and not name.startswith("GIT_CONFIG")
     }
-
-    def run(*args: str) -> str:
-        """Run one git command in ``root``, and return its output."""
-        done = subprocess.run(
-            ["git", "-C", str(root), *args],
-            capture_output=True,
-            text=True,
-            timeout=GIT_TIMEOUT_SECONDS,
-            env=environment,
-        )
-        if done.returncode != 0:
-            raise RuntimeError(
-                f"git {' '.join(args)} exited {done.returncode}: "
-                f"{done.stderr.strip()[:200]}"
-            )
-        return done.stdout
-
-    try:
-        commit = run("rev-parse", "HEAD").strip()
-        status = run(
-            "-c",
-            "core.excludesFile=/dev/null",
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-            "--ignore-submodules=none",
-        )
-        listing = run("ls-files", "-v")
-    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        return None, None, f"{type(exc).__name__}: {exc}"
-    hidden = any(line[:1] in HIDDEN_TAGS for line in listing.splitlines())
-    return commit, bool(status.strip()) or hidden, None

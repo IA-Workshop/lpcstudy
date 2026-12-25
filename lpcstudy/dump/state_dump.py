@@ -27,7 +27,7 @@ These are the groups that schema /2 adds.
 class StateDump:
     """Hold the per-state arrays of one run until the run writes them.
 
-    The module docstring gives the schema. The run gives arrays to the
+    docs/states_file.md gives the schema. The run gives arrays to the
     collector from four places:
 
     * ``Study.run_cell`` calls ``record_halves``.
@@ -57,20 +57,10 @@ class StateDump:
     ) -> None:
         """Store copies of the half-draw moments of the test split of a cell.
 
-        Parameters
-        ----------
-        system : str
-            System name.
-        noise, library_size : float, int
-            The cell: noise level (fraction of sigma_x) and library size
-            (points).
-        core : bool
-            True for the core cell (all horizons, all test states), False
-            for a sweep cell.
-        horizons : np.ndarray
-            Horizons of the columns (steps).
-        halves : dict[str, np.ndarray]
-            The ``half_out`` of ``ensemble_moments``.
+        ``core`` is True for the core cell (all horizons, all test states),
+        and False for a sweep cell. ``horizons`` holds the horizon of each
+        column (steps). ``halves`` is the ``half_out`` of
+        ``ensemble_moments``.
 
         Raises
         ------
@@ -186,28 +176,8 @@ class StateDump:
     ) -> dict[str, np.ndarray]:
         """Build each array of the file of a system and drop its records.
 
-        Parameters
-        ----------
-        system : str
-            System name.
-        core : Cell
-            The core cell (all splits and horizons, with evaluation draws).
-        rules : FittedRules
-            The rules fitted on the core cell.
-        weights : dict[str, np.ndarray]
-            Rule weights of the test split, shape ``(n, E, nH)`` for ``nH``
-            horizons (``system.evaluate_split``, dimensionless).
-        scores : dict
-            The rule scores of the test split.
-        noise_cells, library_cells : dict
-            The sweep cells, with the keys ``rho`` and ``(rho, n_lib)``.
-        cfg : StudyConfig
-            Configuration.
-
-        Returns
-        -------
-        dict[str, np.ndarray]
-            The arrays, keyed as in the module docstring.
+        ``weights`` and ``scores`` belong to the test split of the core cell.
+        docs/states_file.md describes the keys of the result.
 
         Raises
         ------
@@ -215,68 +185,69 @@ class StateDump:
             If the system has no half-draw record, V4 arrays, Q-N arrays
             or extra (``h1a/`` and ``h1c/``) arrays.
         ValueError
-            If the core horizons are not 1..H_max, if the per-state mean
-            squared error (MSE) of a rule at ``H_ref`` differs from the
-            score that the verdicts use, or if ``split_arrays`` raises.
+            If the core horizons are not 1..H_max, or if ``rule_arrays`` or
+            ``split_arrays`` raises.
         TypeError
             If an array is not float64, int, bool or str (``clean``).
         """
-        if not np.array_equal(
-            np.asarray(core.horizons)[np.array(cfg.eval_horizons) - 1],
-            np.array(cfg.eval_horizons),
-        ):
-            raise ValueError(
-                "the core horizons are not 1..H_max, so the evaluation columns "
-                "are not at h - 1"
-            )
-        halves = self._halves[
-            (system, float(core.noise), int(core.library_size), True)
-        ]
+        _check_horizons(core, cfg)
+        size = (float(core.noise), int(core.library_size))
+        halves = self._halves[(system, *size, True)]
+        sweep_cells = (*noise_cells.values(), *library_cells.values())
         groups = [
             meta_arrays(core, rules, cfg),
             core_arrays(core, rules, halves, cfg),
             rule_arrays(core, weights, scores, cfg),
             record_arrays(core),
             split_arrays(core, rules, weights, cfg, halves),
-        ]
-        cells: dict[tuple[float, int], object] = {}
-        for cell in (*noise_cells.values(), *library_cells.values()):
-            cells.setdefault((float(cell.noise), int(cell.library_size)), cell)
-        for key, cell in cells.items():
-            rows = len(cell.splits["test"].moments.sq_cp)
-            half = self._cell_halves(system, *key, rows=rows)
-            groups.append(sweep_arrays(cell, half, cfg.reference_horizon))
-        groups += [
+            *self._sweep_groups(system, sweep_cells, cfg.reference_horizon),
             {f"v4/{k}": v for k, v in self._v4.pop(system).items()},
             {f"qn/{k}": v for k, v in self._qn.pop(system).items()},
             self._extra.pop(system),
         ]
-        out = {
-            name: clean(name, value)
-            for group in groups
-            for name, value in group.items()
-        }
+        out = {k: clean(k, v) for group in groups for k, v in group.items()}
         for key in [k for k in self._halves if k[0] == system]:
             del self._halves[key]
         return out
 
+    def _sweep_groups(
+        self, system: str, sweep_cells: tuple, reference_horizon: int
+    ) -> list[dict[str, object]]:
+        """Return the ``sweep/`` arrays of each distinct cell."""
+        cells: dict[tuple[float, int], object] = {}
+        for cell in sweep_cells:
+            cells.setdefault((float(cell.noise), int(cell.library_size)), cell)
+        groups = []
+        for key, cell in cells.items():
+            rows = len(cell.splits["test"].moments.sq_cp)
+            half = self._cell_halves(system, *key, rows=rows)
+            groups.append(sweep_arrays(cell, half, reference_horizon))
+        return groups
+
     @staticmethod
     def write(path: Path, arrays: dict[str, np.ndarray]) -> int:
-        """Write the archive, uncompressed, and return its size.
+        """Write the archive, uncompressed, and return its size (bytes).
 
-        Parameters
-        ----------
-        path : Path
-            ``<out>/states/<system>.npz``. The method makes the folder if
-            it does not exist.
-        arrays : dict[str, np.ndarray]
-            The output of :meth:`collect`.
-
-        Returns
-        -------
-        int
-            File size in bytes.
+        ``path`` is ``<out>/states/<system>.npz``. The method makes the
+        folder if it does not exist. ``arrays`` is the output of
+        :meth:`collect`.
         """
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez(path, **arrays)
         return path.stat().st_size
+
+
+def _check_horizons(core, cfg: StudyConfig) -> None:
+    """Make sure that column ``h - 1`` of the core cell holds horizon ``h``.
+
+    Raises
+    ------
+    ValueError
+        If it does not, for an evaluation horizon.
+    """
+    wanted = np.array(cfg.eval_horizons)
+    if not np.array_equal(np.asarray(core.horizons)[wanted - 1], wanted):
+        raise ValueError(
+            "the core horizons are not 1..H_max, so the evaluation columns "
+            "are not at h - 1"
+        )
