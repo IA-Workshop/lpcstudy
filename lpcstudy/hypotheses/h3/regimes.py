@@ -23,8 +23,6 @@ def h3_regimes(
 ) -> dict:
     """Test H3a to H3c and give the regime curve.
 
-    The three tests are sufficiency, structure and the cost of regimes.
-
     Parameters
     ----------
     cell : Cell
@@ -35,67 +33,86 @@ def h3_regimes(
         Test scores, for H3a and H3c.
     config : StudyConfig
         Study configuration.
-
-    Returns
-    -------
-    dict
-        Results of H3a (:func:`h3a_logrank`), H3b (:func:`h3b_importances`)
-        and H3c (:func:`h3c_ratio`), and the reported ``regime_curve``: the
-        regret ratio and the realized number of regimes for each requested
-        ``K``.
     """
-    test = cell.splits["test"]
-    m, ev = test.moments, test.evals
-    col = config.reference_horizon - 1
-    lt = config.steps_per_lyapunov
-    profile = deployable_profile(ev, rules.proxies, cell.noise, lt)
-    curve = {
-        k: regime_regret(rmap, profile, m, col)[1]
-        for k, rmap in rules.regimes.items()
-    }
-    realized = {k: rmap.n_regimes for k, rmap in rules.regimes.items()}
-
-    chosen = rules.chosen_regimes
-    rmap = rules.regimes[chosen]
-    regime = rmap.assign(profile)
-    t_state = state_horizon_target(m, cell.noise, config.primary_threshold)
-    a5 = scores["A5"]
-    h3a = h3a_logrank(
-        regime[:, 0],
-        a5.durations[:, 0],
-        a5.events[:, 0],
-        rmap.horizons_km,
-        t_state,
-        lt,
-        chosen,
-    )
-
-    regime_curve = {
-        "regret_ratio_by_K": {str(k): v for k, v in curve.items()},
-        "realized_K": {str(k): v for k, v in realized.items()},
-    }
-
-    con = cell.splits["construction"]
-    con_profile = deployable_profile(con.evals, rules.proxies, cell.noise, lt)
-    h3b = h3b_importances(
-        con_profile,
-        oracle_weight(con.moments)[:, col],
-        curvature(con.moments)[:, col],
-        np.log(
-            state_horizon_target(
-                con.moments, cell.noise, config.primary_threshold
-            )
+    profile = _profile(cell, "test", rules, config)
+    out = {
+        "H3a": _horizon_test(cell, rules, scores["A5"], profile, config),
+        "H3b": _structure_test(cell, rules, config),
+        "H3c": h3c_ratio(
+            scores["A5"].state_mse_ref,
+            scores["A4"].state_mse_ref,
+            config,
+            cell.system,
         ),
-        config,
-        cell.system,
-    )
-
-    h3c = h3c_ratio(
-        scores["A5"].state_mse_ref,
-        scores["A4"].state_mse_ref,
-        config,
-        cell.system,
-    )
-    out = {"H3a": h3a, "H3b": h3b, "H3c": h3c, "regime_curve": regime_curve}
+        "regime_curve": _regime_curve(cell, rules, profile, config),
+    }
     check_keys(out)
     return out
+
+
+def _profile(
+    cell: Cell, split: str, rules: FittedRules, config: StudyConfig
+) -> np.ndarray:
+    """Return the deployable profile of one split."""
+    return deployable_profile(
+        cell.splits[split].evals,
+        rules.proxies,
+        cell.noise,
+        config.steps_per_lyapunov,
+    )
+
+
+def _horizon_test(
+    cell: Cell,
+    rules: FittedRules,
+    a5: RuleScores,
+    profile: np.ndarray,
+    config: StudyConfig,
+) -> dict:
+    """Return H3a for the chosen number of regimes, on the first draw."""
+    chosen = rules.regimes[rules.chosen_regimes]
+    return h3a_logrank(
+        chosen.assign(profile)[:, 0],
+        a5.durations[:, 0],
+        a5.events[:, 0],
+        chosen.horizons_km,
+        state_horizon_target(
+            cell.splits["test"].moments, cell.noise, config.primary_threshold
+        ),
+        config.steps_per_lyapunov,
+        rules.chosen_regimes,
+    )
+
+
+def _structure_test(
+    cell: Cell, rules: FittedRules, config: StudyConfig
+) -> dict:
+    """Return H3b on the construction states."""
+    m = cell.splits["construction"].moments
+    col = config.reference_horizon - 1
+    horizon = state_horizon_target(m, cell.noise, config.primary_threshold)
+    return h3b_importances(
+        _profile(cell, "construction", rules, config),
+        oracle_weight(m)[:, col],
+        curvature(m)[:, col],
+        np.log(horizon),
+        config,
+        cell.system,
+    )
+
+
+def _regime_curve(
+    cell: Cell, rules: FittedRules, profile: np.ndarray, config: StudyConfig
+) -> dict:
+    """Return the regret ratio and the real number of regimes for each ``K``."""
+    m = cell.splits["test"].moments
+    col = config.reference_horizon - 1
+    return {
+        "regret_ratio_by_K": {
+            str(k): regime_regret(regimes, profile, m, col)[1]
+            for k, regimes in rules.regimes.items()
+        },
+        "realized_K": {
+            str(k): regimes.n_regimes for k, regimes in rules.regimes.items()
+        },
+    }

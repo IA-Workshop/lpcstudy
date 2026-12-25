@@ -201,6 +201,8 @@ BOOTSTRAP_SEED_ARGUMENT = {
     "block_bootstrap_dropped": (4, "seed"),
     "block_bootstrap": (4, "seed"),
     "_boot": (3, "rng"),
+    "bootstrap_statistic": (3, "rng"),
+    "counted_interval": (3, "rng"),
     "h2a_part_ii": (None, "seed"),
     "h2a_initial_segments": (None, "seed"),
     "qn_profile_block": (None, "boot_seed"),

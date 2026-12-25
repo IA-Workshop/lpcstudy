@@ -29,29 +29,14 @@ def h3c_ratio(
 
     H3c is "A few regimes cost almost nothing against the closed form" (v3,
     section 2). A5 uses the discrete regimes, and A4 uses the closed-form
-    weights. The statistic, at ``H_ref``, is a ratio of means. The numerator
-    and the denominator use the same block index array, so the ratio is
-    paired on states. The level is ``1 - 0.05/3``, and the generator is
-    ``make_rng(config.seed, system, "h3c-ratio")``. It passes if and only if
-    the upper bound is at most 1.05 (closed). The failure rule applies. The
-    interval takes the fitted A4 and A5 as fixed.
+    weights. One resample of the states serves both means. The upper bound must
+    be at most 1.05 (closed). The interval takes the fitted A4 and A5 as fixed.
 
     Parameters
     ----------
     a5_state_mse, a4_state_mse : np.ndarray
-        Realized squared error of each state at ``H_ref`` for A5 and A4, shape
-        ``(n,)`` (squared error units).
-    config : StudyConfig
-        Study configuration.
-    system : str
-        System name, a label of the bootstrap generator.
-
-    Returns
-    -------
-    dict
-        ``A5_over_A4_mse``, ``ci``, ``ci_mc_se``, ``level``, ``n_states``,
-        ``n_failed_resamples``, ``threshold``, ``verdict``, ``reason`` and
-        ``pass``.
+        Realized squared error of each state at ``H_ref``, shape ``(n,)``
+        (squared error units).
 
     Raises
     ------
