@@ -72,3 +72,7 @@ The two runs with more noise are exploratory. They were made after the results a
 0.16299320691188784, 0.06646265597403819, 0.9336759205259786,
 0.5351170250521209, 0.007826489359341165, 0.01309149227832528
 ```
+
+## Approval of the test (2026-12-25)
+
+The owner approved opening the seven reserved launches one time, at both noise levels: 0.01 rad (the approved rules) and 0.03 rad (added after practice). Both runs use the frozen program of commit 3503c27 and the same limits. Both are reported, whatever they give. The verdict of the approved rules is the one at 0.01 rad. The verdict at 0.03 rad is a second result, and its noise level was chosen with knowledge of the practice results.
