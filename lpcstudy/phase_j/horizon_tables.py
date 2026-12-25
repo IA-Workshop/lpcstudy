@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from lpcstudy.phase_j.context import Context, setting_record
+from lpcstudy.phase_j.context import Context, ProfileFits, setting_record
 from lpcstudy.phase_j.estimates import (
     FULL,
     SHAPLEY_LEVEL,
@@ -40,34 +40,20 @@ from lpcstudy.sensitivity.ablation.conditions import (
 
 
 def horizon_block(
-    ctx: Context,
-    kind: str,
-    results: dict[str, FitResult],
-    train: Crossing,
-    test: Crossing,
-) -> dict:
+    ctx: Context, crossings: dict[str, Crossing], fits: ProfileFits
+) -> tuple[dict, dict[str, np.ndarray]]:
     """Return the A and D results for the horizon decision on one profile.
 
-    ``results`` maps the job keys of :func:`horizon_jobs` to their fits.
-    ``train`` and ``test`` are the crossings of the two splits. The result
-    keeps the pinball losses under ``_pinball`` for
+    ``crossings`` has the crossings of the splits ``train`` and ``test``. The
+    second item holds the pinball loss of each rule, for
     :func:`horizon_gap_block`.
     """
-    data, index = ctx.data, ctx.index
-    cap = float(np.log(data.h_max))
-    preds, counts = _fitted_quantiles(results, cap)
-    r = 1 if kind == "oracle" else data.n_draws
-    preds["none"] = np.broadcast_to(
-        np.quantile(train.y, TAUS), (len(test.y), r, 3)
-    ).copy()
-    counts["none"] = {"n_crossed": 0, "n_capped": 0, "fit": "closed form"}
-    preds["lyapunov"], counts["lyapunov"], t0_test = _lyapunov_quantiles(
-        data, kind, train, cap
-    )
+    data, index, test = ctx.data, ctx.index, crossings["test"]
+    quantiles, counts = _rule_quantiles(data, crossings["train"], fits)
+    pin = {k: pinball(test.y, q[..., 1], 0.5) for k, q in quantiles.items()}
     c_row = _concordance_rows(data, test, index)
-    pin = {k: pinball(test.y, v[..., 1], 0.5) for k, v in preds.items()}
-    return {
-        "profile": kind,
+    record = {
+        "profile": fits.kind,
         "target": "Y = ln min(T_c, H_max), oracle hybrid at theta",
         "n_states": len(test.y),
         "n_censored": int((~test.event).sum()),
@@ -76,34 +62,39 @@ def horizon_block(
             name: {
                 "pinball_0.5": float(pin[name].mean()),
                 "c_index": c_row(q[..., 1]),
-                "coverage": {
-                    f"{tau:g}": coverage(test.y, test.event, q[..., i], cap)
-                    for i, tau in enumerate(TAUS)
-                },
-                "coverage_80": interval_coverage(
-                    test.y, test.event, q[..., 0], q[..., 2], cap
-                ),
+                **_coverage_rows(test, q, data.log_h_max),
                 **counts[name],
             }
-            for name, q in preds.items()
+            for name, q in quantiles.items()
         },
         # Undefined form: T0 = inf, ties count 1/2.
-        "lyapunov_rank": c_row(t0_test),
-        "drop_one": _pinball_rows(
-            pin,
-            {
-                name: subset_key(tuple(c for c in FULL if c != j))
-                for j, name in enumerate(CONDITIONS)
-            },
-            index,
-            1.0 - 0.05 / len(CONDITIONS),
-        ),
+        "lyapunov_rank": c_row(_lyapunov_times(data, fits.kind, "test")[0]),
+        "drop_one": _horizon_drops(pin, index),
         "shapley_pinball": shapley_rows(
             {s: pin[subset_key(s)] for s in SUBSETS}, index
         ),
         "ladder": _horizon_ladder(pin, index),
-        "_pinball": pin,
     }
+    return record, pin
+
+
+def _rule_quantiles(
+    data: SystemData, train: Crossing, fits: ProfileFits
+) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
+    """Return the quantiles ``(n, r, 3)`` of each rule, with counts.
+
+    The rules are the fits, the constant ``none`` and the Lyapunov form.
+    """
+    quantiles, counts = _fitted_quantiles(fits.results, data.log_h_max)
+    shape = (len(data.test["T"]), 1 if fits.kind == "oracle" else data.n_draws)
+    quantiles["none"] = np.broadcast_to(
+        np.quantile(train.y, TAUS), (*shape, len(TAUS))
+    ).copy()
+    counts["none"] = {"n_crossed": 0, "n_capped": 0, "fit": "closed form"}
+    quantiles["lyapunov"], counts["lyapunov"] = _lyapunov_quantiles(
+        data, fits.kind, train.y
+    )
+    return quantiles, counts
 
 
 def _fitted_quantiles(
@@ -129,43 +120,56 @@ def _fitted_quantiles(
 
 
 def _lyapunov_quantiles(
-    data: SystemData, kind: str, train: Crossing, cap: float
-) -> tuple[np.ndarray, dict, np.ndarray]:
-    """Return the Lyapunov-time quantiles (M-5), their counts and ``T0``.
+    data: SystemData, kind: str, y_train: np.ndarray
+) -> tuple[np.ndarray, dict]:
+    """Return the quantiles of the Lyapunov-time rule (M-5), with counts.
 
     The rule has six constants and no fitted function of the profile: the
     residual quantiles where ``T0`` is defined, and the target quantiles where
-    it is not. ``T0`` (steps) is the one of the test states.
+    it is not.
     """
-    (t0_train, ok_train), (t0_test, ok_test) = (
-        lyapunov_horizon(
-            profile_inputs(data, kind, split),
-            data.noise,
-            data.theta,
-            data.steps_per_lt,
-        )
-        for split in ("train", "test")
-    )
-    y_rows = np.broadcast_to(train.y[:, None], ok_train.shape)
-    residual = np.quantile(y_rows[ok_train] - np.log(t0_train[ok_train]), TAUS)
-    undefined = np.quantile(
-        y_rows[~ok_train] if (~ok_train).any() else train.y, TAUS
-    )
+    t0_train, ok_train = _lyapunov_times(data, kind, "train")
+    t0_test, ok_test = _lyapunov_times(data, kind, "test")
+    y = np.broadcast_to(y_train[:, None], ok_train.shape)
+    residual = np.quantile(y[ok_train] - np.log(t0_train[ok_train]), TAUS)
+    undefined = np.quantile(y_train if ok_train.all() else y[~ok_train], TAUS)
+    log_t0 = np.log(np.where(ok_test, t0_test, 1.0))[..., None]
     ordered, crossed = rearrange(
-        np.where(
-            ok_test[..., None],
-            np.log(np.where(ok_test, t0_test, 1.0))[..., None] + residual,
-            undefined,
-        )
+        np.where(ok_test[..., None], log_t0 + residual, undefined)
     )
     counts = {
         "n_crossed": crossed,
-        "n_capped": int(np.sum(ordered > cap)),
+        "n_capped": int(np.sum(ordered > data.log_h_max)),
         "n_undefined_train": int((~ok_train).sum()),
         "n_undefined_test": int((~ok_test).sum()),
         "fit": "6 constants",
     }
-    return np.minimum(ordered, cap), counts, t0_test
+    return np.minimum(ordered, data.log_h_max), counts
+
+
+def _lyapunov_times(
+    data: SystemData, kind: str, split: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``T0`` (steps) of a split, and the mask where it is defined."""
+    return lyapunov_horizon(
+        profile_inputs(data, kind, split),
+        data.noise,
+        data.theta,
+        data.steps_per_lt,
+    )
+
+
+def _coverage_rows(test: Crossing, q: np.ndarray, cap: float) -> dict:
+    """Return the coverage of each quantile and of the 80% interval."""
+    return {
+        "coverage": {
+            f"{tau:g}": coverage(test.y, test.event, q[..., i], cap)
+            for i, tau in enumerate(TAUS)
+        },
+        "coverage_80": interval_coverage(
+            test.y, test.event, q[..., 0], q[..., 2], cap
+        ),
+    }
 
 
 def _concordance_rows(
@@ -178,24 +182,14 @@ def _concordance_rows(
     """
     comparable = comparable_pairs(np.minimum(test.T_c, data.h_max), test.event)
     count_matrix = _count_matrix(index, len(test.y))
-
-    def resampled_total(pairs: np.ndarray) -> np.ndarray:
-        """Return the pair total of each bootstrap resample."""
-        return np.einsum(
-            "bi,ij,bj->b", count_matrix, pairs, count_matrix, optimize=True
-        )
-
-    totals = resampled_total(comparable.astype(float))
+    totals = _resampled_totals(comparable.astype(float), count_matrix)
+    n_pairs = comparable.sum()
 
     def c_row(score: np.ndarray) -> dict:
         """Return Harrell's C of a score, with its bootstrap interval."""
         k = concordance_matrix(score) * comparable
-        point = (
-            float(k.sum() / comparable.sum())
-            if comparable.any()
-            else float("nan")
-        )
-        values = safe_ratio(resampled_total(k), totals)
+        point = float(k.sum() / n_pairs) if n_pairs else float("nan")
+        values = safe_ratio(_resampled_totals(k, count_matrix), totals)
         row = {
             "c_index": finite_or_none(point),
             **interval_record(values, SHAPLEY_LEVEL),
@@ -204,6 +198,34 @@ def _concordance_rows(
         return row
 
     return c_row
+
+
+def _count_matrix(index: np.ndarray, n: int) -> np.ndarray:
+    """Return how often each state occurs in each resample, ``(B, n)``."""
+    out = np.zeros((len(index), n))
+    rows = np.repeat(np.arange(len(index)), index.shape[1])
+    np.add.at(out, (rows, index.ravel()), 1.0)
+    return out
+
+
+def _resampled_totals(
+    pairs: np.ndarray, count_matrix: np.ndarray
+) -> np.ndarray:
+    """Return the total of a pair matrix ``(n, n)`` on each resample."""
+    return np.einsum(
+        "bi,ij,bj->b", count_matrix, pairs, count_matrix, optimize=True
+    )
+
+
+def _horizon_drops(
+    pin: dict[str, np.ndarray], index: np.ndarray
+) -> dict[str, dict]:
+    """Return the loss of dropping each condition from the full model."""
+    rivals = {
+        name: subset_key(tuple(c for c in FULL if c != j))
+        for j, name in enumerate(CONDITIONS)
+    }
+    return _pinball_rows(pin, rivals, index, 1.0 - 0.05 / len(CONDITIONS))
 
 
 def _pinball_rows(
@@ -247,25 +269,20 @@ def _horizon_ladder(pin: dict[str, np.ndarray], index: np.ndarray) -> dict:
     }
 
 
-def _count_matrix(index: np.ndarray, n: int) -> np.ndarray:
-    """Return how often each state occurs in each resample, ``(B, n)``."""
-    out = np.zeros((len(index), n))
-    rows = np.repeat(np.arange(len(index)), index.shape[1])
-    np.add.at(out, (rows, index.ravel()), 1.0)
-    return out
-
-
-def horizon_gap_block(ctx: Context, oracle: dict, deployable: dict) -> dict:
+def horizon_gap_block(
+    oracle: dict[str, np.ndarray],
+    deployable: dict[str, np.ndarray],
+    index: np.ndarray,
+) -> dict:
     """Return the theory and estimation gaps of the horizon (pinball loss)."""
-    index = ctx.index
-    o, d = oracle["_pinball"], deployable["_pinball"]
-    out = {
-        "theory_pinball_upper_bound": estimate_row(o["ROIN"], index),
-        "estimation_gap": estimate_row(d["ROIN"] - o["ROIN"], index),
-        "by_condition": {},
+    full = subset_key(FULL)
+    exact = oracle[full]
+    return {
+        "theory_pinball_upper_bound": estimate_row(exact, index),
+        "estimation_gap": estimate_row(deployable[full] - exact, index),
+        "by_condition": {
+            name: estimate_row(deployable[f"swap-{name}"] - exact, index)
+            for name in CONDITIONS
+            if f"swap-{name}" in deployable
+        },
     }
-    for name in CONDITIONS:
-        key = f"swap-{name}"
-        if key in d:
-            out["by_condition"][name] = estimate_row(d[key] - o["ROIN"], index)
-    return out

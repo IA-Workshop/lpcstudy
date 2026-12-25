@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 
-from lpcstudy.phase_j.allocation_scores import Allocation
-from lpcstudy.phase_j.context import Context
 from lpcstudy.phase_j.estimates import (
     SHAPLEY_LEVEL,
     add_holm,
@@ -13,8 +11,8 @@ from lpcstudy.phase_j.estimates import (
     masked_mean,
     ratio_row,
 )
-from lpcstudy.phase_j.jobs import INTERIOR_LIMIT, logit_where, loss_arrays
-from lpcstudy.phase_j.learner import PAIRS, state_loss
+from lpcstudy.phase_j.jobs import PairPart
+from lpcstudy.phase_j.learner import FitResult, PAIRS, state_loss
 from lpcstudy.sensitivity.ablation.conditions import CONDITIONS
 
 NO_GAIN: str = "no interaction gain; the pair model fits worse"
@@ -25,6 +23,31 @@ PRIMARY_PAIRS: tuple[str, str] = ("RI", "OI")
 """Pairs named primary in advance: R x I and O x I (phase J plan,
 section 3.4).
 """
+
+
+def interaction_record(
+    part: PairPart, fits: dict[str, FitResult], index: np.ndarray
+) -> dict:
+    """Return the B results of one part of the allocation.
+
+    ``fits`` holds the variants of ``jobs.pair_jobs``. A part with a failed
+    fit reads "undetermined", with the reason "single-class training set".
+    """
+    if any(fit.failed for fit in fits.values()):
+        return {
+            "reading": "undetermined",
+            "reason": "single-class training set",
+        }
+    losses = {
+        name: state_loss(part.job.loss, fit.pred, part.aux)
+        for name, fit in fits.items()
+    }
+    record = pair_rows(losses, index, mask=part.mask)
+    record["scale"] = part.scale
+    record["settings"] = {name: fit.setting for name, fit in fits.items()}
+    if "full" in fits:
+        record["friedman_h2_full"] = fits["full"].h2
+    return record
 
 
 def pair_rows(
@@ -40,8 +63,32 @@ def pair_rows(
     ``L(add) / L(pair)`` is read by the 1.05 table at the same level (math
     spec, section M-3). ``ceiling`` is ``L(add) - L(full)``, if ``full`` is
     given.
+    """
+    level = 1.0 - 0.05 / len(PAIRS)
+    additive = losses["add"]
+    rows = {}
+    for name in (CONDITIONS[j] + CONDITIONS[k] for j, k in PAIRS):
+        rows[name] = {
+            **difference_row(additive, losses[name], index, level, mask=mask),
+            "loss_ratio": ratio_row(
+                additive, losses[name], index, level, mask=mask
+            ),
+            "primary": name in PRIMARY_PAIRS,
+        }
+    add_holm(rows)
+    for row in rows.values():
+        _add_pair_reading(row)
+    out = {"pairs": rows, "level": level}
+    if "full" in losses:
+        out["ceiling"] = difference_row(
+            additive, losses["full"], index, SHAPLEY_LEVEL, mask=mask
+        )
+    out["loss_add"] = masked_mean(additive, mask)
+    return out
 
-    The reading of each pair is one of these (addendum R1):
+
+def _add_pair_reading(row: dict) -> None:
+    """Add the reading of one pair to its row, in place (addendum R1).
 
     * "interaction gain detected", if the Holm p-value is at most 0.05.
     * ``NO_GAIN``, if the upper bound of ``Delta`` is below 0. The overfit of
@@ -49,96 +96,12 @@ def pair_rows(
       interaction. A loss-ratio reading "lowers" gets the same words.
     * "no interaction gain detected", in all other cases.
     """
-    level = 1.0 - 0.05 / len(PAIRS)
-    rows = {}
-    for j, k in PAIRS:
-        name = CONDITIONS[j] + CONDITIONS[k]
-        row = difference_row(
-            losses["add"], losses[name], index, level, mask=mask
-        )
-        row["loss_ratio"] = ratio_row(
-            losses["add"], losses[name], index, level, mask=mask
-        )
-        row["primary"] = name in PRIMARY_PAIRS
-        rows[name] = row
-    add_holm(rows)
-    for row in rows.values():
-        upper = row["ci"][1]
-        if row["detected"]:
-            row["reading"] = "interaction gain detected"
-        elif upper is not None and upper < 0.0:
-            row["reading"] = NO_GAIN
-            if row["loss_ratio"].get("reading") == "lowers":
-                row["loss_ratio"]["reading"] = NO_GAIN
-        else:
-            row["reading"] = "no interaction gain detected"
-    out = {"pairs": rows, "level": level}
-    if "full" in losses:
-        out["ceiling"] = difference_row(
-            losses["add"], losses["full"], index, SHAPLEY_LEVEL, mask=mask
-        )
-    out["loss_add"] = masked_mean(losses["add"], mask)
-    return out
-
-
-def interaction_record(
-    ctx: Context,
-    results: dict,
-    column: int,
-    kind: str,
-    parts_meta: dict,
-    test: Allocation,
-) -> dict:
-    """Return the B results for allocation at one horizon and profile, by part.
-
-    A part with a failed fit reads "undetermined", with the reason
-    "single-class training set".
-    """
-    out = {}
-    for (col, k, part), (mask, loss) in parts_meta.items():
-        if col != column or k != kind:
-            continue
-        found = {
-            key[4]: res
-            for key, res in results.items()
-            if key[:4] == ("pair", column, kind, part)
-        }
-        if any(res.failed for res in found.values()):
-            out[part] = {
-                "reading": "undetermined",
-                "reason": "single-class training set",
-            }
-            continue
-        aux = (
-            {"y": logit_where(test.u, mask)}
-            if part == "logit"
-            else (
-                {"y": (test.u <= 0.0).astype(float)}
-                if part == "zero"
-                else (
-                    {"y": (test.u >= INTERIOR_LIMIT).astype(float)}
-                    if part == "one"
-                    else loss_arrays(test)
-                )
-            )
-        )
-        losses = {
-            name: state_loss(loss, res.pred, aux) for name, res in found.items()
-        }
-        record = pair_rows(
-            losses, ctx.index, mask=mask if part == "logit" else None
-        )
-        record["scale"] = {
-            "logit": "logit u, interior states (primary)",
-            "zero": "log-odds of 1{w* = 0}",
-            "one": "log-odds of 1{w* = 1}",
-            "decision": (
-                "u scale, kappa-weighted (decision loss); R x O is expected "
-                "here through the link, not a mechanism"
-            ),
-        }[part]
-        record["settings"] = {n: r.setting for n, r in found.items()}
-        if "full" in found:
-            record["friedman_h2_full"] = found["full"].h2
-        out[part] = record
-    return out
+    upper = row["ci"][1]
+    if row["detected"]:
+        row["reading"] = "interaction gain detected"
+    elif upper is not None and upper < 0.0:
+        row["reading"] = NO_GAIN
+        if row["loss_ratio"].get("reading") == "lowers":
+            row["loss_ratio"]["reading"] = NO_GAIN
+    else:
+        row["reading"] = "no interaction gain detected"

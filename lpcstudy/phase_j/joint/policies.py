@@ -6,8 +6,8 @@ import numpy as np
 
 from lpc.horizon.crossing import realized_horizon
 from lpc.horizon.survival import kaplan_meier
-from lpcstudy.phase_j import allocation_scores
-from lpcstudy.phase_j import horizon_scores
+from lpcstudy.phase_j.allocation_scores import CURVATURE_FLOOR, quad_mse
+from lpcstudy.phase_j.horizon_scores import Crossing, rearrange, rms_crossing
 
 TRUST_LEVEL: float = 0.1
 """Quantile level of the trusted horizon, and the false-trust target.
@@ -38,9 +38,7 @@ def pooled_weight(
     """
     num = np.sum(e_p - cross, axis=0)
     den = np.sum(e_c + e_p - 2.0 * cross, axis=0)
-    return np.clip(
-        num / np.maximum(den, allocation_scores.CURVATURE_FLOOR), 0.0, 1.0
-    )
+    return np.clip(num / np.maximum(den, CURVATURE_FLOOR), 0.0, 1.0)
 
 
 def full_grid_weight(
@@ -91,12 +89,11 @@ def policy_crossing(
     weight: np.ndarray,
     noise: float,
     theta: float,
-) -> horizon_scores.Crossing:
+) -> Crossing:
     """Return the characteristic crossing time of a policy per (state, draw).
 
     The RMS error curve is ``e_H = sqrt(V_H(w_H) + rho^2)``. Here ``V`` is the
-    moment form of the MSE at the weight of the policy. ``ceil(T_c)`` is
-    ``characteristic_horizon`` of the same curve.
+    moment form of the MSE at the weight of the policy.
 
     Parameters
     ----------
@@ -104,24 +101,20 @@ def policy_crossing(
         Moments ``E_C``, ``E_P`` and ``C``, shape ``(n, H)`` for ``n``
         states and ``H`` horizons (squared error units).
     weight : np.ndarray
-        Weight on CP, shape ``(H,)``, ``(n, H)`` or ``(n, r, H)`` for ``r``
-        draws (dimensionless).
+        Weight on CP, ``(H,)``, ``(n, H)`` or ``(n, r, H)`` (dimensionless).
     noise, theta : float
-        Noise level ``rho`` and error tolerance, as fractions of sigma_x.
+        Noise level ``rho`` and error tolerance (fractions of sigma_x).
 
     Returns
     -------
-    cb.Crossing
-        Crossing times of shape ``(n, r)``. ``r = 1`` unless ``weight`` has
-        three axes.
+    Crossing
+        Crossing times ``(n, r)``, with ``r = 1`` for a weight without draws.
     """
     w = np.asarray(weight)
     if w.ndim < 3:
         w = np.broadcast_to(w, e_c.shape)[:, None, :]
-    mse = allocation_scores.quad_mse(
-        w, e_c[:, None, :], e_p[:, None, :], cross[:, None, :]
-    )
-    return horizon_scores.rms_crossing(np.sqrt(mse + noise**2), theta)
+    mse = quad_mse(w, e_c[:, None, :], e_p[:, None, :], cross[:, None, :])
+    return rms_crossing(np.sqrt(mse + noise**2), theta)
 
 
 def realized_policy_horizon(
@@ -192,8 +185,7 @@ def leaf_quantiles(
 ) -> tuple[np.ndarray, dict]:
     """Return the Kaplan-Meier quantile of its leaf for each test entry.
 
-    The method is that of A5. The calibration pairs ``(n_cal, E)`` give the
-    curve of each leaf. A test leaf with no calibration pair takes the
+    The method is that of A5. A test leaf with no calibration pair takes the
     pooled quantile, and the function counts it.
 
     Parameters
@@ -204,38 +196,30 @@ def leaf_quantiles(
         Leaf of each test entry.
     h_max : int
         Last horizon (steps).
-    level : float, optional
-        Quantile level (dimensionless).
 
     Returns
     -------
-    tuple
-        The quantile (steps) per test entry, with the shape of
-        ``leaf_test``, and a record of the quantiles and sizes of the leaves
-        and the fallback count.
+    tuple[np.ndarray, dict]
+        The quantile (steps) of each test entry, and the record of the leaves.
     """
     pooled = km_quantile(durations.ravel(), events.ravel(), h_max, level)
-    table: dict[int, float] = {}
-    sizes: dict[int, int] = {}
-    for leaf in np.unique(leaf_cal):
-        rows = leaf_cal == leaf
-        table[int(leaf)] = km_quantile(
-            durations[rows], events[rows], h_max, level
-        )
-        sizes[int(leaf)] = int(rows.sum())
+    members = {int(leaf): leaf_cal == leaf for leaf in np.unique(leaf_cal)}
+    table = {
+        leaf: km_quantile(durations[rows], events[rows], h_max, level)
+        for leaf, rows in members.items()
+    }
     out = np.full(leaf_test.shape, pooled)
-    missing = 0
-    for leaf in np.unique(leaf_test):
-        rows = leaf_test == leaf
-        if int(leaf) in table:
-            out[rows] = table[int(leaf)]
-        else:
-            missing += int(rows.sum())
+    for leaf, quantile in table.items():
+        out[leaf_test == leaf] = quantile
     return out, {
         "quantile_by_leaf": {str(k): v for k, v in table.items()},
-        "calibration_pairs_by_leaf": {str(k): v for k, v in sizes.items()},
+        "calibration_pairs_by_leaf": {
+            str(leaf): int(rows.sum()) for leaf, rows in members.items()
+        },
         "pooled_quantile": pooled,
-        "n_test_entries_pooled_fallback": missing,
+        "n_test_entries_pooled_fallback": int(
+            np.sum(~np.isin(leaf_test, list(table)))
+        ),
     }
 
 
@@ -243,8 +227,7 @@ def false_trust(y: np.ndarray, event: np.ndarray, q: np.ndarray) -> np.ndarray:
     """Return the rate of ``T <= q`` over the draws of each state.
 
     The comparison is on the log scale, and it is exact. A censored entry
-    (``event`` False) never counts, because its ``T`` exceeds
-    ``H_max >= q``.
+    (``event`` False) never counts, because its ``T`` exceeds ``H_max >= q``.
 
     Parameters
     ----------
@@ -275,5 +258,5 @@ def quantile_triplet(
         The sorted and capped predictions, the count of crossed
         predictions, and the count of predictions above ``cap``.
     """
-    ordered, crossed = horizon_scores.rearrange(np.stack(preds, axis=-1))
+    ordered, crossed = rearrange(np.stack(preds, axis=-1))
     return np.minimum(ordered, cap), crossed, int(np.sum(ordered > cap))

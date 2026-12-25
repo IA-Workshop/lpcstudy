@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 import numpy as np
 
-from lpcstudy.phase_j.allocation_scores import Allocation, allocation_targets
+from lpcstudy.phase_j.allocation_scores import AllocScore
 from lpcstudy.phase_j.allocation_tables import allocation_block, gap_block
-from lpcstudy.phase_j.context import Context
+from lpcstudy.phase_j.context import Context, ProfileFits, select_fits
 from lpcstudy.phase_j.estimates import bootstrap_generator, resample_indices
-from lpcstudy.phase_j.horizon_scores import Crossing, crossing_time, pinball
+from lpcstudy.phase_j.horizon_scores import Crossing, pinball
 from lpcstudy.phase_j.horizon_tables import horizon_block, horizon_gap_block
 from lpcstudy.phase_j.jobs import (
     PROFILES,
+    PairPart,
     allocation_jobs,
     horizon_jobs,
     horizon_pair_base,
@@ -25,19 +26,20 @@ from lpcstudy.phase_j.learner import (
     FitResult,
     GRID,
     Learner,
+    Mapper,
     Setting,
-    run_job,
+    run_jobs,
 )
 from lpcstudy.phase_j.pair_tables import interaction_record, pair_rows
 from lpcstudy.phase_j.system_data import SystemData, check_stored_scores
+from lpcstudy.phase_j.targets import (
+    HorizonTargets,
+    checked_crossing,
+    horizon_targets,
+)
 
 LABEL: str = "DEVELOPMENT ({seed_id}): exploratory, not a hypothesis test"
 """Label of every table and record (phase J plan, section 3.4)."""
-
-
-# Analysis of one system.
-Mapper = Callable[[Callable, Iterable], Iterable]
-"""Type of a ``map``-like executor, such as the ``map`` of a process pool."""
 
 
 def analyze_system(
@@ -54,34 +56,20 @@ def analyze_system(
 
     Parameters
     ----------
-    data : SystemData
-        The dump of the system.
     seed : int
-        The master seed of the run (``config.seed``). It sets the bootstrap
-        stream (:func:`bootstrap_generator`) and the scikit-learn seed.
+        Master seed of the run, for the bootstrap and for scikit-learn.
     n_resamples, block : int
-        Number of bootstrap resamples and block length, from the run.
+        Number of bootstrap resamples and block length (states).
     mapper : callable, optional
-        ``map``-like executor of :func:`run_job`.
-    grid : tuple[Setting, ...], optional
-        Settings of the learner.
-    profiles : tuple[str, ...], optional
-        Profiles to analyze.
-
-    Returns
-    -------
-    dict
-        ``label``, ``checks``, ``allocation``, ``interactions``, ``gaps`` and
-        ``horizon``. ``checks`` has the stored-score check and the ``T_c``
-        counts.
+        ``map``-like executor of the fits.
+    grid, profiles : tuple, optional
+        Settings of the learner, and profiles to analyze.
 
     Raises
     ------
     ValueError
-        If the recomputed horizon differs from ``split/T``, or if
-        ``ceil(T_c)`` differs from ``T``.
+        If the recomputed horizon differs from the dumped one.
     """
-    learner = Learner(seed=seed, grid=grid)
     index = resample_indices(
         len(data.test["T"]),
         n_resamples,
@@ -89,26 +77,9 @@ def analyze_system(
         bootstrap_generator(seed, data.system),
     )
     ctx = Context(data, index)
-    crossings = {
-        part: _checked_crossing(data, part) for part in ("train", "test")
-    }
-    targets = {
-        column: tuple(
-            allocation_targets(
-                *(split[k][:, h - 1] for k in ("E_C", "E_P", "C"))
-            )
-            for split in (data.train, data.test)
-        )
-        for column, h in enumerate(data.horizons)
-    }
-    jobs, parts_meta = _system_jobs(data, profiles, targets, crossings["train"])
-    keys = list(jobs)
-    results = dict(
-        zip(keys, mapper(run_job, [(jobs[k], learner) for k in keys]))
-    )
-    decisions, checks = _decision_records(
-        ctx, profiles, targets, results, parts_meta
-    )
+    problem = _system_problem(data, profiles)
+    results = run_jobs(_system_jobs(data, problem), Learner(seed, grid), mapper)
+    decisions, separation_check = _decision_records(ctx, problem, results)
     return {
         "label": LABEL.format(seed_id=data.seed_id),
         "system": data.system,
@@ -118,160 +89,173 @@ def analyze_system(
         "grid": [s.__dict__ for s in grid],
         "checks": {
             "f1_state_mse": check_stored_scores(data),
-            "crossing_time": {
-                **{
-                    part: {
-                        "n_first_step": cross.n_first_step,
-                        "n_exact_theta": cross.n_exact_theta,
-                    }
-                    for part, cross in crossings.items()
-                },
-                "ceil_T_c_equals_T": True,
-            },
-            **checks,
+            "crossing_time": _crossing_counts(problem.crossings),
+            **separation_check,
         },
         **decisions,
-        **_horizon_records(ctx, profiles, crossings, results),
+        **_horizon_records(ctx, problem, results),
     }
 
 
-def _checked_crossing(data: SystemData, part: str) -> Crossing:
-    """Return the oracle crossing times of one split, checked with the dump.
+@dataclass(frozen=True)
+class _Problem:
+    """Hold what phase J fits and scores for one system.
 
-    Raises
-    ------
-    ValueError
-        If the horizon differs from the dumped one, or ``ceil(T_c)`` from
-        ``T`` where ``theta`` is not met exactly.
+    Attributes
+    ----------
+    profiles : tuple[str, ...]
+        Profiles to analyze.
+    targets : tuple[HorizonTargets, ...]
+        Allocation targets of each evaluation horizon.
+    crossings : dict[str, Crossing]
+        Oracle crossing times of the splits ``train`` and ``test``.
+    parts : dict[tuple[int, str], dict[str, PairPart]]
+        Parts of the interaction test, by horizon column and profile.
     """
-    split = getattr(data, part)
-    cross = crossing_time(
-        split["E_C"], split["E_P"], split["C"], data.noise, data.theta
-    )
-    if not np.array_equal(cross.T, split["T"]) or not (
-        np.array_equal(~cross.event, split["T_censored"])
-    ):
-        raise ValueError(f"{part}: the recomputed horizon differs from split/T")
-    check = np.isfinite(cross.T_c) & ~cross.exact
-    if np.any(np.ceil(cross.T_c[check]) != cross.T[check]):
-        raise ValueError("ceil(T_c) differs from T")
-    return cross
+
+    profiles: tuple[str, ...]
+    targets: tuple[HorizonTargets, ...]
+    crossings: dict[str, Crossing]
+    parts: dict[tuple[int, str], dict[str, PairPart]]
 
 
-def _system_jobs(
-    data: SystemData,
-    profiles: tuple[str, ...],
-    targets: dict[int, tuple[Allocation, Allocation]],
-    train_cross: Crossing,
-) -> tuple[dict[tuple, FitJob], dict[tuple, tuple[np.ndarray, str]]]:
-    """Return every fit of one system, keyed by its place in the record.
+def _system_problem(data: SystemData, profiles: tuple[str, ...]) -> _Problem:
+    """Return the targets of both decisions, and the parts of B."""
+    crossings = {p: checked_crossing(data, p) for p in ("train", "test")}
+    targets = horizon_targets(data)
+    parts = {
+        (cell.column, kind): interaction_parts(data, kind, cell)
+        for cell in targets
+        for kind in profiles
+    }
+    return _Problem(profiles, targets, crossings, parts)
 
-    The second item gives the test mask and the loss of each interaction part.
-    """
+
+def _system_jobs(data: SystemData, problem: _Problem) -> dict[tuple, FitJob]:
+    """Return every fit of one system, keyed by its place in the record."""
     jobs: dict[tuple, FitJob] = {}
-    parts_meta: dict[tuple, tuple[np.ndarray, str]] = {}
-    for column, (tr, te) in targets.items():
-        for kind in profiles:
-            for key, job in allocation_jobs(data, column, kind, tr).items():
-                jobs[("alloc", column, kind, key)] = job
-            for part, (base, mask, loss) in interaction_parts(
-                data, column, kind, tr, te
-            ).items():
-                parts_meta[(column, kind, part)] = (mask, loss)
-                variants = pair_jobs(base, full=part != "decision")
-                for name, job in variants.items():
-                    jobs[("pair", column, kind, part, name)] = job
-    for kind in profiles:
-        for key, job in horizon_jobs(data, kind, train_cross).items():
-            jobs[("horizon", kind, key)] = job
-        for name, job in pair_jobs(
-            horizon_pair_base(data, kind, train_cross)
-        ).items():
-            jobs[("pair", "horizon", kind, "median", name)] = job
-    return jobs, parts_meta
+    for cell in problem.targets:
+        for kind in problem.profiles:
+            fits = allocation_jobs(data, kind, cell.train)
+            jobs |= _prefixed(fits, "alloc", cell.column, kind)
+            for name, part in problem.parts[cell.column, kind].items():
+                variants = pair_jobs(part.job, full=name != "decision")
+                jobs |= _prefixed(variants, "pair", cell.column, kind, name)
+    crossing = problem.crossings["train"]
+    for kind in problem.profiles:
+        fits = horizon_jobs(data, kind, crossing)
+        variants = pair_jobs(horizon_pair_base(data, kind, crossing))
+        jobs |= _prefixed(fits, "horizon", kind)
+        jobs |= _prefixed(variants, "horizon-pair", kind)
+    return jobs
+
+
+def _prefixed(jobs: dict[str, FitJob], *prefix) -> dict[tuple, FitJob]:
+    """Return the jobs with the keys ``(*prefix, name)``."""
+    return {(*prefix, name): job for name, job in jobs.items()}
+
+
+def _crossing_counts(crossings: dict[str, Crossing]) -> dict:
+    """Return the counts of the handled cases of ``T_c``.
+
+    :func:`checked_crossing` raises an error if ``ceil(T_c)`` differs from
+    ``T``, so the last entry is always True.
+    """
+    counts: dict = {
+        part: {
+            "n_first_step": cross.n_first_step,
+            "n_exact_theta": cross.n_exact_theta,
+        }
+        for part, cross in crossings.items()
+    }
+    return {**counts, "ceil_T_c_equals_T": True}
 
 
 def _decision_records(
-    ctx: Context,
-    profiles: tuple[str, ...],
-    targets: dict[int, tuple[Allocation, Allocation]],
-    results: dict[tuple, FitResult],
-    parts_meta: dict[tuple, tuple[np.ndarray, str]],
+    ctx: Context, problem: _Problem, results: dict[tuple, FitResult]
 ) -> tuple[dict[str, dict], dict[str, float]]:
     """Return the allocation, interaction and gap records per horizon.
 
-    The second item holds the largest difference of the separation weight from the
-    stored A4 weight at ``H_ref``, if the deployable profile is analyzed.
+    The second item is the check of :func:`_separation_check`, if the
+    deployable profile is analyzed.
     """
-    data = ctx.data
     out: dict[str, dict] = {"allocation": {}, "interactions": {}, "gaps": {}}
-    checks: dict[str, float] = {}
-    for column, (tr, te) in targets.items():
-        label = str(int(data.horizons[column]))
-        blocks = {}
-        for kind in profiles:
-            mine = {
-                key[3]: res
-                for key, res in results.items()
-                if key[:3] == ("alloc", column, kind)
-            }
-            blocks[kind] = allocation_block(ctx, column, kind, mine, tr, te)
-        out["interactions"][label] = {
-            kind: interaction_record(ctx, results, column, kind, parts_meta, te)
-            for kind in profiles
-        }
-        if set(profiles) == set(PROFILES):
-            out["gaps"][label] = gap_block(
-                ctx, blocks["oracle"], blocks["deployable"]
+    check: dict[str, float] = {}
+    for cell in problem.targets:
+        label = str(int(ctx.data.horizons[cell.column]))
+        blocks, scores = {}, {}
+        for kind in problem.profiles:
+            fits = select_fits(results, "alloc", cell.column, kind)
+            blocks[kind], scores[kind] = allocation_block(
+                ctx, cell, ProfileFits(kind, fits)
             )
-        if column == data.ref_index and "deployable" in blocks:
-            sep = blocks["deployable"]["_scores"]["separation"].weight
-            stored = data.test["a4_weight"][:, :, column]
-            checks["separation_vs_stored_A4_max_abs"] = float(
-                np.max(np.abs(sep - stored))
-            )
-        for kind in profiles:
-            blocks[kind].pop("_scores")
         out["allocation"][label] = blocks
-    return out, checks
+        out["interactions"][label] = {
+            kind: _interaction_records(
+                ctx, problem, results, (cell.column, kind)
+            )
+            for kind in problem.profiles
+        }
+        if set(problem.profiles) == set(PROFILES):
+            out["gaps"][label] = gap_block(
+                scores["oracle"], scores["deployable"], ctx.index
+            )
+        if cell.column == ctx.data.ref_index and "deployable" in scores:
+            check = _separation_check(ctx.data, scores["deployable"])
+    return out, check
+
+
+def _interaction_records(
+    ctx: Context,
+    problem: _Problem,
+    results: dict[tuple, FitResult],
+    place: tuple[int, str],
+) -> dict[str, dict]:
+    """Return the B results at one ``place``: horizon column and profile."""
+    return {
+        name: interaction_record(
+            part, select_fits(results, "pair", *place, name), ctx.index
+        )
+        for name, part in problem.parts[place].items()
+    }
+
+
+def _separation_check(
+    data: SystemData, scores: dict[str, AllocScore]
+) -> dict[str, float]:
+    """Compare the separation weight with the stored A4 weight at ``H_ref``."""
+    stored = data.test["a4_weight"][:, :, data.ref_index]
+    difference = np.abs(scores["separation"].weight - stored)
+    return {"separation_vs_stored_A4_max_abs": float(np.max(difference))}
 
 
 def _horizon_records(
-    ctx: Context,
-    profiles: tuple[str, ...],
-    crossings: dict[str, Crossing],
-    results: dict[tuple, FitResult],
+    ctx: Context, problem: _Problem, results: dict[tuple, FitResult]
 ) -> dict[str, dict]:
     """Return the horizon-decision record per profile, and their gaps."""
-    cap = float(np.log(ctx.data.h_max))
-    blocks = {}
-    for kind in profiles:
-        mine = {
-            key[2]: res
-            for key, res in results.items()
-            if key[:2] == ("horizon", kind)
-        }
-        blocks[kind] = horizon_block(
-            ctx, kind, mine, crossings["train"], crossings["test"]
+    blocks, losses = {}, {}
+    for kind in problem.profiles:
+        fits = ProfileFits(kind, select_fits(results, "horizon", kind))
+        blocks[kind], losses[kind] = horizon_block(ctx, problem.crossings, fits)
+        blocks[kind]["interactions"] = _horizon_pairs(
+            ctx,
+            problem.crossings["test"].y,
+            select_fits(results, "horizon-pair", kind),
         )
-        pairs = {
-            key[4]: res
-            for key, res in results.items()
-            if key[:4] == ("pair", "horizon", kind, "median")
-        }
-        losses = {
-            name: pinball(crossings["test"].y, np.minimum(res.pred, cap), 0.5)
-            for name, res in pairs.items()
-        }
-        blocks[kind]["interactions"] = {
-            **pair_rows(losses, ctx.index),
-            "friedman_h2_full": pairs["full"].h2,
-        }
     out = {"horizon": blocks}
-    if set(profiles) == set(PROFILES):
+    if set(problem.profiles) == set(PROFILES):
         out["horizon_gaps"] = horizon_gap_block(
-            ctx, blocks["oracle"], blocks["deployable"]
+            losses["oracle"], losses["deployable"], ctx.index
         )
-    for block in blocks.values():
-        block.pop("_pinball")
     return out
+
+
+def _horizon_pairs(
+    ctx: Context, y: np.ndarray, fits: dict[str, FitResult]
+) -> dict:
+    """Return the B results of the median horizon ``y`` (log steps)."""
+    losses = {
+        name: pinball(y, np.minimum(fit.pred, ctx.data.log_h_max), 0.5)
+        for name, fit in fits.items()
+    }
+    return {**pair_rows(losses, ctx.index), "friedman_h2_full": fits["full"].h2}

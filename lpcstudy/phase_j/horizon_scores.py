@@ -282,8 +282,6 @@ def lyapunov_horizon(
         Profiles ``(..., 4)``.
     noise, theta : float
         Noise level and tolerance (fraction of sigma_x).
-    steps_per_lt : int
-        Steps in one Lyapunov time.
 
     Returns
     -------

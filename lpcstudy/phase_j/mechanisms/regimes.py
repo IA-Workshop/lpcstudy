@@ -18,6 +18,7 @@ from lpcstudy.phase_j.mechanisms.descriptions import (
     variance_split,
 )
 from lpcstudy.phase_j.system_data import SystemData
+from lpcstudy.phase_j.targets import MOMENTS
 from lpcstudy.sensitivity.ablation.conditions import CONDITIONS
 
 HEAVY_TAIL: float = 0.10
@@ -47,43 +48,17 @@ def h3c_block(
     of the run. ``block`` is the bootstrap block length (states).
     """
     t = data.test
-    ref = data.ref_index
-    h3c = system_results["H3c"]
-    loss5 = t["state_mse/A5"][:, ref]
-    loss4 = t["state_mse/A4"][:, ref]
+    loss5, loss4 = (
+        t[f"state_mse/{rule}"][:, data.ref_index] for rule in ("A5", "A4")
+    )
     diff = loss5 - loss4
-    n = len(diff)
-    k = max(1, math.ceil(TOP_SHARE * n))
-    top = np.argsort(np.abs(diff), kind="stable")[-k:]
-    top5 = np.argsort(loss5, kind="stable")[-k:]
-    oracle = t["profile_oracle"]
-    deploy = t["profile_deployable"].reshape(-1, 4)
-    n_blocks = n // block
-    means = diff[: n_blocks * block].reshape(n_blocks, block).mean(axis=1)
+    count = max(1, math.ceil(TOP_SHARE * len(diff)))
+    top = _largest(np.abs(diff), count)
     leaf_test = arrays["core/a5_leaf"]
-    leaf_cal = arrays["core/a5_leaf_calibration"]
-    h = int(data.horizons[ref]) - 1
-    w_star = allocation_targets(
-        t["E_C"][:, h], t["E_P"][:, h], t["C"][:, h]
-    ).w_star
-    w_pairs = np.repeat(w_star, leaf_test.shape[1])
-
-    sorted_abs = np.sort(np.abs(diff))[::-1]
-    cumulative = np.cumsum(sorted_abs) / sorted_abs.sum()
     return {
-        "H3c": {
-            "ratio": h3c.get("A5_over_A4_mse"),
-            "ci": h3c.get("ci"),
-            "level": h3c.get("level"),
-            "width": (
-                h3c["ci"][1] - h3c["ci"][0]
-                if None not in h3c.get("ci", [None, None])
-                else None
-            ),
-            "n_failed_resamples": h3c.get("n_failed_resamples"),
-        },
-        "n_states": n,
-        "top_count": k,
+        "H3c": _run_interval(system_results["H3c"]),
+        "n_states": len(diff),
+        "top_count": count,
         "mean_loss": {"A5": float(loss5.mean()), "A4": float(loss4.mean())},
         "tail_share": {
             "A5": tail_share(loss5),
@@ -91,31 +66,93 @@ def h3c_block(
             "abs_difference": tail_share(np.abs(diff)),
         },
         "autocorrelation_difference": autocorrelation(diff, MAX_LAG),
-        "block_means": {
-            "block": block,
-            "lag1_autocorrelation": autocorrelation(means, 1)[0],
-            "variance_ratio": (
-                float(np.var(means) * block / np.var(diff))
-                if np.var(diff) > 0
-                else None
-            ),
-        },
+        "block_means": _block_means(diff, block),
         "chosen_K": int(system_results["fitted"]["chosen_K"]),
         "occupancy_test": _leaf_occupancy(leaf_test),
-        "occupancy_calibration": _leaf_occupancy(leaf_cal),
-        "w_star_variance_by_leaf": variance_split(w_pairs, leaf_test.ravel()),
-        "marginals_oracle": marginal_summary(oracle),
-        "marginals_deployable": marginal_summary(deploy),
-        "spearman_oracle": pair_spearman(oracle),
-        "spearman_deployable": pair_spearman(deploy),
+        "occupancy_calibration": _leaf_occupancy(
+            arrays["core/a5_leaf_calibration"]
+        ),
+        "w_star_variance_by_leaf": _weight_variance(data, leaf_test),
+        **_profile_shapes(t),
         "top_abs_difference": _state_location(t, diff, top),
-        "top_A5_loss": _state_location(t, diff, top5),
+        "top_A5_loss": _state_location(t, diff, _largest(loss5, count)),
         "figure": {
-            "cumulative_share": cumulative[: max(10 * k, 100)].tolist(),
-            "n_states": n,
-            "histograms": _profile_histograms(deploy, oracle[top]),
+            "cumulative_share": _cumulative_share(np.abs(diff))[
+                : max(10 * count, 100)
+            ].tolist(),
+            "n_states": len(diff),
+            "histograms": _profile_histograms(
+                _pooled_draws(t), t["profile_oracle"][top]
+            ),
         },
     }
+
+
+def _largest(values: np.ndarray, count: int) -> np.ndarray:
+    """Return the positions of the ``count`` largest values."""
+    return np.argsort(values, kind="stable")[-count:]
+
+
+def _run_interval(h3c: dict) -> dict:
+    """Return the H3c ratio and interval of the run, without its verdict."""
+    ci = h3c.get("ci")
+    lower, upper = h3c.get("ci", [None, None])
+    missing = lower is None or upper is None
+    return {
+        "ratio": h3c.get("A5_over_A4_mse"),
+        "ci": ci,
+        "level": h3c.get("level"),
+        "width": None if missing else upper - lower,
+        "n_failed_resamples": h3c.get("n_failed_resamples"),
+    }
+
+
+def _block_means(diff: np.ndarray, block: int) -> dict:
+    """Describe the means of ``diff`` over blocks of consecutive states."""
+    n_blocks = len(diff) // block
+    means = diff[: n_blocks * block].reshape(n_blocks, block).mean(axis=1)
+    variance = np.var(diff)
+    return {
+        "block": block,
+        "lag1_autocorrelation": autocorrelation(means, 1)[0],
+        "variance_ratio": (
+            float(np.var(means) * block / variance) if variance > 0 else None
+        ),
+    }
+
+
+def _weight_variance(data: SystemData, leaves: np.ndarray) -> dict:
+    """Split the variance of ``w*(H_ref)`` in and between the leaves.
+
+    ``leaves`` has the leaf of each (state, draw) pair.
+    """
+    step = int(data.horizons[data.ref_index]) - 1
+    w_star = allocation_targets(
+        *(data.test[k][:, step] for k in MOMENTS)
+    ).w_star
+    return variance_split(np.repeat(w_star, leaves.shape[1]), leaves.ravel())
+
+
+def _profile_shapes(t: dict[str, np.ndarray]) -> dict:
+    """Describe the marginals and the pairs of the two profiles."""
+    oracle, deployable = t["profile_oracle"], _pooled_draws(t)
+    return {
+        "marginals_oracle": marginal_summary(oracle),
+        "marginals_deployable": marginal_summary(deployable),
+        "spearman_oracle": pair_spearman(oracle),
+        "spearman_deployable": pair_spearman(deployable),
+    }
+
+
+def _pooled_draws(t: dict[str, np.ndarray]) -> np.ndarray:
+    """Return the deployable profile, one row for each (state, draw) pair."""
+    return t["profile_deployable"].reshape(-1, 4)
+
+
+def _cumulative_share(values: np.ndarray) -> np.ndarray:
+    """Return the share of the sum in the largest 1, 2, ... values."""
+    ordered = np.sort(values)[::-1]
+    return np.cumsum(ordered) / ordered.sum()
 
 
 def _leaf_occupancy(leaves: np.ndarray) -> dict:
@@ -184,7 +221,10 @@ def _profile_histograms(
 
 
 def h3c_reading(blocks: dict[str, dict]) -> dict:
-    """Return the E-H3c reading of one seed from the blocks of three systems."""
+    """Return the E-H3c reading of one seed from the blocks of three systems.
+
+    ``docs/phase_j.md`` gives the reading rule.
+    """
     widths = {s: b["H3c"]["width"] for s, b in blocks.items()}
     needed = ("lorenz63", "rossler", "chua")
     if any(widths.get(s) is None for s in needed):
@@ -195,41 +235,55 @@ def h3c_reading(blocks: dict[str, dict]) -> dict:
     reproduced = widths["lorenz63"] == max(widths[s] for s in needed) and (
         widths["rossler"] == min(widths[s] for s in needed)
     )
-    lorenz = blocks["lorenz63"]
-    share = lorenz["tail_share"]["abs_difference"]
-    pct = lorenz["top_abs_difference"]["median_I_percentile"]
-    if share >= HEAVY_TAIL and pct >= 2.0 / 3.0:
-        lorenz_part = "consistent"
-    elif share < LIGHT_TAIL or pct < 0.5:
-        lorenz_part = "not consistent"
-    else:
-        lorenz_part = "not determined"
-    bc = {
+    share = blocks["lorenz63"]["tail_share"]["abs_difference"]
+    percentile = blocks["lorenz63"]["top_abs_difference"]["median_I_percentile"]
+    bimodality = {
         name: v["bimodality_coefficient"]
         for name, v in blocks["rossler"]["marginals_deployable"].items()
     }
-    n_bimodal = sum(v > UNIMODAL_BC for v in bc.values())
-    if all(v < UNIMODAL_BC for v in bc.values()):
-        rossler_part = "consistent"
-    elif n_bimodal >= 2:
-        rossler_part = "not consistent"
-    else:
-        rossler_part = "not determined"
-    if not reproduced:
-        overall = "not determined (pattern not reproduced)"
-    elif "not consistent" in (lorenz_part, rossler_part):
-        overall = "not consistent"
-    elif lorenz_part == rossler_part == "consistent":
-        overall = "consistent"
-    else:
-        overall = "not determined"
+    parts = (_lorenz_part(share, percentile), _rossler_part(bimodality))
     return {
-        "reading": overall,
+        "reading": (
+            _overall_reading(parts)
+            if reproduced
+            else "not determined (pattern not reproduced)"
+        ),
         "pattern_reproduced": bool(reproduced),
         "widths": widths,
-        "lorenz63_part": lorenz_part,
+        "lorenz63_part": parts[0],
         "lorenz63_tail_share": share,
-        "lorenz63_top_median_I_percentile": pct,
-        "rossler_part": rossler_part,
-        "rossler_bimodality": bc,
+        "lorenz63_top_median_I_percentile": percentile,
+        "rossler_part": parts[1],
+        "rossler_bimodality": bimodality,
     }
+
+
+def _lorenz_part(share: float, percentile: float) -> str:
+    """Read if a heavy-tailed loss in the high-I states widens the interval.
+
+    ``share`` is the part of ``sum |A5 - A4|`` in the top 1 % of the states,
+    and ``percentile`` is their median percentile of ``I``.
+    """
+    if share >= HEAVY_TAIL and percentile >= 2.0 / 3.0:
+        return "consistent"
+    if share < LIGHT_TAIL or percentile < 0.5:
+        return "not consistent"
+    return "not determined"
+
+
+def _rossler_part(bimodality: dict[str, float]) -> str:
+    """Read if each coordinate of the deployable profile has one mode."""
+    if all(v < UNIMODAL_BC for v in bimodality.values()):
+        return "consistent"
+    if sum(v > UNIMODAL_BC for v in bimodality.values()) >= 2:
+        return "not consistent"
+    return "not determined"
+
+
+def _overall_reading(parts: tuple[str, str]) -> str:
+    """Combine the readings of the Lorenz-63 part and the Rossler part."""
+    if "not consistent" in parts:
+        return "not consistent"
+    if parts == ("consistent", "consistent"):
+        return "consistent"
+    return "not determined"

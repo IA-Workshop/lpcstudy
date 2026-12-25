@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from lpcstudy.phase_j import estimates
+from lpcstudy.phase_j.estimates import FULL
 from lpcstudy.phase_j.mechanisms.descriptions import spearman
 from lpcstudy.sensitivity.ablation.conditions import CONDITIONS, subset_key
 
-FULL_KEY: str = subset_key(estimates.FULL)
+FULL_KEY: str = subset_key(FULL)
 """Key of the full profile, ``"ROIN"``."""
 
 
@@ -66,60 +66,52 @@ C1_HORIZON: tuple[str, ...] = ("none", "lyapunov", "RO", "ROIN", "X", "X+F")
 def c1_rows(abd_system: dict) -> dict:
     """Return C1: the numbers of experiments A and D for both decisions.
 
-    The function does no refit. A *rung* is one predictor of the ladder of
-    experiment D. For the allocation, the table gives the MSE of each rung
-    and the ladder reading of each rung against ``F``. For the horizon, it
-    gives the pinball loss at 0.5, Harrell's C and the ``q_0.1`` coverage of
-    each rung.
-
-    Parameters
-    ----------
-    abd_system : dict
-        Record of experiments A, B and D for one system.
-
-    Returns
-    -------
-    dict
-        ``allocation`` and ``horizon`` tables.
+    The function does no refit. ``abd_system`` is the record of experiments A,
+    B and D for one system. A *rung* is one predictor of the ladder of
+    experiment D.
     """
-    alloc = {}
-    for hkey, blocks in abd_system["allocation"].items():
-        for kind, b in blocks.items():
-            lad = b["ladder"]
-            alloc.setdefault(hkey, {})[kind] = {
-                "horizon": b["horizon"],
-                "mse": {
-                    k: lad["mse"][k] for k in C1_ALLOCATION if k in lad["mse"]
-                },
-                "reading_vs_F": {
-                    k: lad["vs_full"][k]["mse_ratio"].get("reading")
-                    for k in C1_ALLOCATION
-                    if k in lad["vs_full"]
-                },
-                "ratio_vs_F": {
-                    k: lad["vs_full"][k]["mse_ratio"].get("ratio")
-                    for k in C1_ALLOCATION
-                    if k in lad["vs_full"]
-                },
-                "G_F": b["subsets"][FULL_KEY]["G"]["ratio"],
-            }
-    horizon = {}
-    for kind, b in abd_system["horizon"].items():
-        horizon[kind] = {
-            k: {
-                "pinball": b["rows"][k]["pinball_0.5"],
-                "c_index": b["rows"][k]["c_index"]["c_index"],
-                "coverage_0.1": b["rows"][k]["coverage"]["0.1"][
-                    "coverage_below_cap"
-                ],
-                "reading_vs_F": (
-                    b["ladder"]["vs_full"][k]["pinball_ratio"].get("reading")
-                    if k in b["ladder"]["vs_full"]
-                    else None
-                ),
-            }
-            for k in C1_HORIZON
-            if k in b["rows"]
+    allocation = {
+        horizon: {kind: _allocation_table(b) for kind, b in blocks.items()}
+        for horizon, blocks in abd_system["allocation"].items()
+    }
+    horizon = {
+        kind: _horizon_table(b) for kind, b in abd_system["horizon"].items()
+    }
+    return {"allocation": allocation, "horizon": horizon}
+
+
+def _allocation_table(block: dict) -> dict:
+    """Return the MSE of each rung, and its ladder reading against ``F``."""
+    mse = block["ladder"]["mse"]
+    ratios = {
+        rung: row["mse_ratio"]
+        for rung, row in block["ladder"]["vs_full"].items()
+    }
+    rivals = [k for k in C1_ALLOCATION if k in ratios]
+    return {
+        "horizon": block["horizon"],
+        "mse": {k: mse[k] for k in C1_ALLOCATION if k in mse},
+        "reading_vs_F": {k: ratios[k].get("reading") for k in rivals},
+        "ratio_vs_F": {k: ratios[k].get("ratio") for k in rivals},
+        "G_F": block["subsets"][FULL_KEY]["G"]["ratio"],
+    }
+
+
+def _horizon_table(block: dict) -> dict:
+    """Return the pinball loss, Harrell's C and coverage of each rung."""
+    rows, rivals = block["rows"], block["ladder"]["vs_full"]
+    table = {
+        k: {
+            "pinball": rows[k]["pinball_0.5"],
+            "c_index": rows[k]["c_index"]["c_index"],
+            "coverage_0.1": rows[k]["coverage"]["0.1"]["coverage_below_cap"],
+            "reading_vs_F": (
+                rivals[k]["pinball_ratio"].get("reading")
+                if k in rivals
+                else None
+            ),
         }
-        horizon[kind]["lyapunov_rank_c"] = b["lyapunov_rank"]["c_index"]
-    return {"allocation": alloc, "horizon": horizon}
+        for k in C1_HORIZON
+        if k in rows
+    }
+    return {**table, "lyapunov_rank_c": block["lyapunov_rank"]["c_index"]}
