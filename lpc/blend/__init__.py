@@ -4,17 +4,10 @@ A blend is ``w * CP + (1 - w) * PLP``. An *allocation rule* gives the weight
 ``w`` on CP for each state and each horizon. The weights have the shape
 ``(n, E, nH)``, with ``n`` states, ``E`` evaluation draws and ``nH`` horizons.
 
-* ``weight``: compute the best weight between two forecasts, and the cost of
-  another.
-* ``profile``: estimate the four conditions from the signal alone, as one
-  profile.
-* ``closed_form``: compute the weight from the four conditions with a formula.
-* ``constant``: compute one weight for all states (the simplest rule to beat).
-* ``error_predictor``: learn the size of each forecast error, and weight the
-  forecasts by it.
-* ``regimes``: group states into a few regimes with a decision tree, one
-  weight for each.
-* ``labels``: name the rules that choose a weight.
+* ``weight``: the best weight of a state, and the cost of another weight.
+* ``profile``: the four conditions, estimated from the signal alone.
+* ``constant``, ``error_predictor``, ``closed_form``, ``regimes``: the rules.
+* ``labels``: the names of the rules.
 
 The rules are A0 (CP alone), A1 (PLP alone), A2 (``constant``), A3
 (``error_predictor``), A4 (``closed_form``) and A5 (``regimes``). *Oracle*

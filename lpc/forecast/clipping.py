@@ -26,15 +26,15 @@ DRAW_COUNTERS: tuple[str, ...] = (
 )
 """Names of the columns of the ``handled`` array, one row for each state.
 
-Each column counts (state, draw) pairs. A column does not change when a
-caller keeps only some states or only some horizons. The first four columns
-do not depend on the horizon: they count events of an estimate or of its
-gains. The next two are taken at the reference horizon ``H_ref``, which
-every horizon set contains. Only ``evaluation_draws`` fills the ``gain_*``
-columns. The last two do not depend on the horizon. They count the
-estimates where the Levenberg-Marquardt refinement of the state estimate
-met a non-finite cost, or set a non-finite Jacobian entry to zero, at least
-one time.
+Each column counts (state, draw) pairs. A column does not change when a caller
+keeps only some states or only some horizons.
+
+* ``*_replacements`` and ``gain_floor`` count events of an estimate or of its
+  gains. Only ``evaluation_draws`` fills the ``gain_*`` columns.
+* ``*_href`` are taken at the reference horizon ``H_ref``, which every horizon
+  set contains.
+* ``lm_*`` count the estimates where the Levenberg-Marquardt refinement met a
+  non-finite cost, or set a non-finite Jacobian entry to zero, at least once.
 """
 
 ENTRY_COUNTERS: tuple[str, ...] = (
@@ -84,6 +84,11 @@ class ClipMasks:
         return out
 
 
+def sum_entries(parts: list[dict[str, int]]) -> dict[str, int]:
+    """Add the ``ENTRY_COUNTERS`` totals of the chunks."""
+    return {name: sum(p[name] for p in parts) for name in ENTRY_COUNTERS}
+
+
 def clip_errors(
     cp: np.ndarray,
     plp: np.ndarray,
@@ -92,29 +97,20 @@ def clip_errors(
 ) -> tuple[np.ndarray, np.ndarray, ClipMasks]:
     """Return the errors against the noise-free truth, clipped and counted.
 
-    The CP error is ``np.clip`` of ``cp - truth``. For the PLP error,
-    ``nan_to_num`` first sets NaN and +inf to ``+clip`` and -inf to
-    ``-clip``, then ``np.clip`` applies. ``np.clip`` keeps a NaN CP error,
-    so it is not counted and stays visible downstream. The clip is part of
-    the estimand (v3, section 4), so the counts are reported only.
+    For the PLP error, NaN and +inf become ``+clip`` and -inf becomes
+    ``-clip``. ``np.clip`` keeps a NaN CP error, so it is not counted and
+    stays visible downstream. The clip is part of the estimand (v3, section
+    4), so the counts are reported only.
 
-    Parameters
-    ----------
-    cp, plp : np.ndarray
-        Forecasts, shape ``(n, M, nH)``: ``n`` states, ``M`` draws and
-        ``nH`` horizons (units of sigma_x).
-    truth : np.ndarray
-        Noise-free truth, with a shape that broadcasts to the forecasts,
-        such as ``(n, 1, nH)`` (units of sigma_x).
-    clip : float, optional
-        Clip level (units of sigma_x).
+    ``cp`` and ``plp`` have the shape ``(n, M, nH)``: ``n`` states, ``M``
+    draws and ``nH`` horizons. ``truth`` broadcasts to it. All values and
+    ``clip`` are in units of sigma_x.
 
     Returns
     -------
-    cp_err, plp_err : np.ndarray
-        Clipped errors (units of sigma_x).
-    masks : ClipMasks
-        The clipped entries, found from the errors before the clip.
+    tuple[np.ndarray, np.ndarray, ClipMasks]
+        The CP errors, the PLP errors, and the clipped entries, found from
+        the errors before the clip.
     """
     cp_raw = cp - truth
     plp_raw = plp - truth
