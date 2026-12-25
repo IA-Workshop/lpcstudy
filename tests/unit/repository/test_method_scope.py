@@ -63,6 +63,7 @@ ALLOWED_NUMBERS = {
     "SKLEARN_SEED_LIMIT",  # a limit of scikit-learn
     "THREADS_DEFAULT",  # default of the variable LPC_THREADS
     "NOISE_SENS_FLOOR",  # named default of an argument
+    "CANNOT_TELL",  # the name of an answer, not a tuning number
 }
 
 

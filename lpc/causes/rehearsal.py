@@ -22,11 +22,6 @@ from scipy.spatial import cKDTree
 
 from lpc.threads import worker_count
 
-KEPT_SHARE: float = 0.5
-"""Share of the shrunk neighbors that each repetition keeps.
-
-A random subset in each repetition makes the new record different each time."""
-
 
 @dataclass(frozen=True)
 class Neighborhood:
@@ -85,6 +80,7 @@ def rehearse_search(
     dimension: float = 2.0,
     draws: int = 128,
     batch: int = 25,
+    kept_share: float = 0.5,
 ) -> np.ndarray:
     """Return the predicted error of the analog forecast, ``(n,)``.
 
@@ -105,6 +101,9 @@ def rehearse_search(
     batch : int, optional
         Number of moments in one call. It changes only the memory use and the
         order of the random numbers.
+    kept_share : float, optional
+        Share of the shrunk neighbors that each repetition keeps. The random
+        subset makes the new record different each time.
 
     Raises
     ------
@@ -116,7 +115,7 @@ def rehearse_search(
     # The new part of the record is ``growth - 1`` times the old part. Each
     # repetition keeps a share of the shrunk neighbors, so they must be closer.
     extra = growth > 1.0
-    factor = ((growth - 1.0) / KEPT_SHARE) ** (-1.0 / dimension) if extra else 1
+    factor = ((growth - 1.0) / kept_share) ** (-1.0 / dimension) if extra else 1
     found = []
     for first in range(0, len(near.errors), batch):
         part = slice(first, first + batch)
@@ -125,7 +124,7 @@ def rehearse_search(
         query = rng.standard_normal((shape[0], draws, 1, shape[3]))
         groups = [(vectors, rng.standard_normal(shape), errors, None)]
         if extra:
-            kept = rng.random(shape[:3]) < KEPT_SHARE
+            kept = rng.random(shape[:3]) < kept_share
             groups.append(
                 (
                     factor * vectors,
