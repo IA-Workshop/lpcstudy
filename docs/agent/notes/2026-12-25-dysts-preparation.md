@@ -118,3 +118,18 @@ Each launch has about 18,000 frames. The equations of a double pendulum with fri
 - *Friction.* The friction constants change with the energy, so friction proportional to speed is only approximate. The misfit test should find this.
 
 The script and its output are in the project files, folder `dysts-real-data-plan/pendulum`.
+
+## Part 6: do the circuit's equations fit one open board? (2026-12-25)
+
+The question is if the circuit can carry the same test as the pendulum. This check uses only open runs of board 1: runs 81, 101, 110 and 161 (6.00, 7.00, 7.45 and 10.00 V). The limits below were written before any equation was fitted. Known at that time: the file header of run 101, and the noise, range and main frequency of runs 41, 101 and 161.
+
+Fit on the first half of run 101. Judge on its second half and on the other three runs, with the supply voltage changed to the header value and no other change.
+
+| Limit | Passes if |
+|---|---|
+| L1 Length | At least 100 LT in a run |
+| L2 Noise | Independent noise of each sample at most 5% of the standard deviation, in all four state variables |
+| L3 Equations | Each of the four balances explains at least 99% of the variance of the measured change over 32 ns (10 samples) |
+| L4 Reach | From a state fitted to the last 1 LT, the median forecast of `u1` stays within 0.3 standard deviations for at least 1 LT |
+
+The published equations are tried first, with the nominal and then with fitted values. Additions are allowed if they have a physical reason: a time lag and an offset of a measured channel, a resistance in a branch, a capacitance of the transistor. Each one is listed with its effect. All four limits must pass for "suitable".
