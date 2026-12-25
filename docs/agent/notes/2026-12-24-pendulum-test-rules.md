@@ -76,3 +76,32 @@ The two runs with more noise are exploratory. They were made after the results a
 ## Approval of the test (2026-12-25)
 
 The owner approved opening the seven reserved launches one time, at both noise levels: 0.01 rad (the approved rules) and 0.03 rad (added after practice). Both runs use the frozen program of commit 3503c27 and the same limits. Both are reported, whatever they give. The verdict of the approved rules is the one at 0.01 rad. The verdict at 0.03 rad is a second result, and its noise level was chosen with knowledge of the practice results.
+
+## Result on the reserved launches (2026-12-25)
+
+The seven reserved launches (0, 5, 8, 11, 13, 16, 19) were opened one time, after the approval above was committed. The program had not changed since commit 3503c27, and the fitted constants equal the frozen ones exactly. 280 states, 11,200 fits per noise level. Brackets give 95% intervals.
+
+| | 0.01 rad (approved rules) | 0.03 rad (added after practice) |
+|---|---|---|
+| Misfit | 1.328 | 1.052 |
+| Median E / prediction | 2.15 | 1.234 |
+| P1 Warning | pass (warning) | pass (no warning) |
+| P2 Law: S | 0.55 [0.47, 0.65], cannot tell | 0.75 [0.69, 0.84], pass |
+| P3 Proportion: slope | 0.84 [0.77, 0.93], cannot tell | 0.86 [0.804, 0.92], pass |
+| P4 Gain: S(gain) − S(growth) | 0.20 [0.13, 0.26], cannot tell | 0.25 [0.17, 0.32], pass |
+| The law holds | not decided | yes |
+| Alignment (no verdict) | −0.09 [−0.13, −0.03] | 0.03 [−0.02, 0.09] |
+| Physics error, median (rad) | 0.087 | 0.143 |
+| Error of the copied motion, median (rad) | 0.84 | 0.87 |
+| Physics better than copied motion | 92% of states | 90% of states |
+| Speed error, upper and lower arm, median (rad/s) | 0.050, 0.117 | 0.086, 0.204 |
+| Fits that did not finish | 145 | 112 |
+
+A separate script recomputed the medians, the explained shares and the slopes from the stored states, with its own bootstrap. All agree, and the intervals differ by at most 0.02 from the program's.
+
+**Reading.**
+
+- At the approved noise, the warning works on a real system: the misfit is above 1.10, and the errors are twice the prediction. The law gets no verdict there.
+- At 0.03 rad the law holds by the approved limits, narrowly on two of them. The lower end of the slope interval is 0.804 against a limit of 0.80. The median ratio is 1.234 against 1.25. The errors are still 23% larger than the prediction, and the misfit does not warn of that.
+- The result at 0.03 rad is weaker evidence than one at the approved noise, because that noise level was chosen after the practice results. The launches themselves were unseen.
+- It is one pendulum. The test says nothing about blending.
