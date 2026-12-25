@@ -125,8 +125,13 @@ def parameter_values(ctx: SystemContext, params: dict[str, float]):
     return jnp.asarray([params[name] for name in ctx.spec.params])
 
 
-def make_trace(ctx: SystemContext, length: int) -> Callable:
+def make_trace(
+    ctx: SystemContext, length: int, make_step: Callable = make_flow_step
+) -> Callable:
     """Build the observed window of one state, with its sensitivities.
+
+    ``make_step`` builds the flow map, with the arguments of
+    ``orbits.make_flow_step``.
 
     Returns
     -------
@@ -143,7 +148,7 @@ def make_trace(ctx: SystemContext, length: int) -> Callable:
     def step(state: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray:
         """Move a state by one step with the given parameters."""
         params = {name: values[i] for i, name in enumerate(names)}
-        return make_flow_step(ctx.spec, params, ctx.interval)(state)
+        return make_step(ctx.spec, params, ctx.interval)(state)
 
     def trace(state, d_state, values, d_values):
         """Integrate the state and its tangents over the window."""
@@ -161,7 +166,9 @@ def make_trace(ctx: SystemContext, length: int) -> Callable:
     return trace
 
 
-def make_window_fit(ctx: SystemContext, length: int) -> Callable:
+def make_window_fit(
+    ctx: SystemContext, length: int, make_step: Callable = make_flow_step
+) -> Callable:
     """Compile the fit of a batch of windows, one start each.
 
     The method is Levenberg-Marquardt with the damping scaled by the diagonal
@@ -174,7 +181,7 @@ def make_window_fit(ctx: SystemContext, length: int) -> Callable:
         ``fit(starts, windows, values) -> (states, cost)`` for physical start
         states ``(n, m)`` and windows ``(n, length)``.
     """
-    trace = make_trace(ctx, length)
+    trace = make_trace(ctx, length, make_step)
     root, center = jnp.asarray(ctx.unwhiten), jnp.asarray(ctx.state_mean)
     whiten, dim = jnp.asarray(ctx.whiten), ctx.spec.dim
     stages = window_stages(length)
@@ -228,7 +235,10 @@ def make_window_fit(ctx: SystemContext, length: int) -> Callable:
 
 
 def model_orbit(
-    ctx: SystemContext, params: dict[str, float], count: int = 30_000
+    ctx: SystemContext,
+    params: dict[str, float],
+    count: int = 30_000,
+    make_step: Callable = make_flow_step,
 ) -> np.ndarray:
     """Return an orbit of the believed equations, without its transient.
 
@@ -242,7 +252,7 @@ def model_orbit(
         If fewer than 1000 states are left.
     """
     burn = 3000
-    step = make_flow_step(ctx.spec, params, ctx.interval)
+    step = make_step(ctx.spec, params, ctx.interval)
     start = jnp.asarray(ctx.spec.initial_state)
     orbit = simulate_trajectory(step, start, burn + count)
     bad = ~np.isfinite(orbit).all(axis=1)

@@ -28,3 +28,19 @@ The recordings are [Zenodo 22857591](https://zenodo.org/records/22857591) (CC BY
 
 - all of board 4;
 - on boards 1 to 3, the runs that `lpcstudy/survey/circuit_split.py` lists: a random third of the 161 run numbers, the same on each board.
+
+Two exceptions happened before the split was drawn. The first lines of run 100 of board 1, which the split then reserved, were read to learn the file format. The other values of that file were only counted.
+
+## Part 3: a simulated copy of the circuit
+
+`tools/circuit_twin.py` tests the diagnosis of [the long-window method](2026-12-24-long-window-method.md) where the answer is known. The truth is the published model with the component values of board 1 at 7.00 V. Only the voltage `u1` is observed, with 1% noise. Each case has one right verdict, fixed before the runs:
+
+| Case | Truth | Believed equations | Right verdict |
+|---|---|---|---|
+| exact | Published model | The same | adequate |
+| parameters | Published model | Each value 5% wrong | parameters corrected |
+| missing effect | Published model with 15 ohm in the base branch | Published model | cannot tell |
+
+The size of the missing effect comes from the open recording at 7.00 V, where the base voltage rises by about 15 mV per mA. The model holds that voltage constant. The runs use DEV-0, 40 windows of 121 samples and 4,600 stored samples. With 40 windows, the misfit ratio of exact equations has a standard error of about 0.026, so the limit of 1.05 refuses them by chance in about 3% of runs.
+
+One property is known in advance. A common factor on all currents leaves `u1` unchanged if the capacitances grow by the factor and the resistance and inductances shrink by it. So `u1` alone can fix only ratios of these values.

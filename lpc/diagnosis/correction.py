@@ -36,6 +36,7 @@ from lpc.diagnosis.window_fit import (
     parameter_values,
 )
 from lpc.signal.context import SystemContext
+from lpc.systems.orbits import make_flow_step
 
 ADEQUATE: str = "adequate"
 CORRECTED: str = "parameters corrected"
@@ -123,9 +124,9 @@ def library_segments(series: np.ndarray, first: int, size: int) -> np.ndarray:
     return series[first : first + count * SEGMENT].reshape(count, SEGMENT)
 
 
-def _make_parts(ctx: SystemContext) -> Callable:
+def _make_parts(ctx: SystemContext, make_step: Callable) -> Callable:
     """Compile the residuals and Jacobians of all segments."""
-    trace = make_trace(ctx, SEGMENT)
+    trace = make_trace(ctx, SEGMENT, make_step)
     root, center = jnp.asarray(ctx.unwhiten), jnp.asarray(ctx.state_mean)
     dim, count = ctx.spec.dim, len(ctx.spec.params)
     d_state = jnp.concatenate([root, jnp.zeros((dim, count))], axis=1)
@@ -149,6 +150,7 @@ def correct_parameters(
     segments: np.ndarray,
     noise: float,
     orbit: np.ndarray,
+    make_step: Callable = make_flow_step,
 ) -> ParameterFit:
     """Fit one relative change of each parameter to all library segments.
 
@@ -168,6 +170,8 @@ def correct_parameters(
         Noise level ``rho``.
     orbit : np.ndarray
         The output of ``model_orbit`` for the believed equations.
+    make_step : Callable, optional
+        Builder of the flow map (``orbits.make_flow_step``).
 
     Raises
     ------
@@ -178,7 +182,7 @@ def correct_parameters(
     if not np.all(np.asarray(believed)):
         raise ValueError("a relative change cannot correct a parameter of 0")
     dim, count = ctx.spec.dim, len(ctx.spec.params)
-    parts = _make_parts(ctx)
+    parts = _make_parts(ctx, make_step)
     prior = noise**2 / PRIOR_SCALE**2
     unit = noise**2 * SEGMENT
 
@@ -228,7 +232,8 @@ def correct_parameters(
         rhs = rhs - np.einsum("n,nki,nk->i", weight, b, solved[:, :, count])
         return matrix, rhs, solved
 
-    found = fit_windows(ctx, params, segments, orbit, starts=3)
+    fit = make_window_fit(ctx, SEGMENT, make_step)
+    found = fit_windows(ctx, params, segments, orbit, starts=3, fit=fit)
     u, change = ctx.whiten_states(found.states), np.zeros(count)
     resid, design, cost = evaluate(u, change)
     limit = cutoff(cost)
@@ -277,6 +282,7 @@ def diagnose(
     segments: np.ndarray,
     noise: float,
     limit: float = MISFIT_LIMIT,
+    make_step: Callable = make_flow_step,
 ) -> Diagnosis:
     """Test the believed equations, and correct their parameters if needed.
 
@@ -295,21 +301,25 @@ def diagnose(
         Noise level ``rho``.
     limit : float, optional
         Largest misfit ratio of adequate equations.
+    make_step : Callable, optional
+        Builder of the flow map (``orbits.make_flow_step``).
     """
-    fit = make_window_fit(ctx, windows.shape[1])
+    fit = make_window_fit(ctx, windows.shape[1], make_step)
 
     def refit(values: dict[str, float], orbit: np.ndarray) -> WindowFit:
         """Fit the windows with the given parameters."""
         return fit_windows(ctx, values, windows, orbit, fit=fit)
 
-    orbit = model_orbit(ctx, params)
+    orbit = model_orbit(ctx, params, make_step=make_step)
     found = refit(params, orbit)
     before = misfit_ratio(found, noise)
     if before <= limit:
         return Diagnosis(ADEQUATE, before, windows=found)
-    correction = correct_parameters(ctx, params, segments, noise, orbit)
+    correction = correct_parameters(
+        ctx, params, segments, noise, orbit, make_step
+    )
     try:
-        orbit = model_orbit(ctx, correction.params)
+        orbit = model_orbit(ctx, correction.params, make_step=make_step)
     except ValueError:
         # Equations without a bounded orbit cannot explain a bounded signal.
         return Diagnosis(CANNOT_TELL, before, float("inf"), correction)
