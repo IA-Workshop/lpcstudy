@@ -527,6 +527,7 @@ def test_check_cp_horizon_returns_counts_under_one_key_and_keeps_the_value(
     from lpc.forecast import moments as forecast_moments
     from lpc.horizon.crossing import realized_horizon
     from lpc.horizon.survival import kaplan_meier
+    from lpcstudy.validation import analog_horizon
     from lpcstudy.validation.analog_horizon import check_cp_horizon
 
     n_states, horizon_max = 4, 6
@@ -573,7 +574,7 @@ def test_check_cp_horizon_returns_counts_under_one_key_and_keeps_the_value(
 
     monkeypatch.setattr(forecast_moments, "forecast_draws", fake)
     monkeypatch.setattr(evaluation, "forecast_draws", fake)
-    monkeypatch.setattr(draws, "forecast_draws", fake)
+    monkeypatch.setattr(analog_horizon, "forecast_draws", fake)
     setup = SimpleNamespace(
         noise=0.01,
         ctx=SimpleNamespace(embed_dim=7, spec=SimpleNamespace(dim=3)),

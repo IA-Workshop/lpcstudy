@@ -1,4 +1,9 @@
-"""Check the theorems of the study on the states of a run."""
+"""Check the theorems of the study on the states of a run.
+
+Each check is a numerical check of a theorem, not a hypothesis test. It has no
+verdict and is not in the validation gate. The module also runs check V3 on
+the core cell and counts the replaced estimates of V7.
+"""
 
 from __future__ import annotations
 
@@ -29,10 +34,9 @@ def cp_horizon_check(
 ) -> dict:
     """Do check V3 (``check_cp_horizon``) and record its handling counts.
 
-    V3 reports the valid prediction time of CP (v3, section 6). The counts
-    go to the study under the ID ``V3-cp-horizon``. Only the CP clip count
-    can change V3. PLP is computed but not used, so the PLP counters of that
-    block are *inert*, and ``log_handling`` marks them so.
+    The counts go to the study under the ID ``V3-cp-horizon``. ``log_handling``
+    marks the counters of the physics-based forecaster as *inert*, because V3
+    does not use its forecasts.
     """
     cfg = study.config
     out = check_cp_horizon(
@@ -58,71 +62,76 @@ def p2c_verification(study: Study, core: Cell, library: AnalogLibrary) -> dict:
     """Check Theorem P2(c), proposal_and_methods_v3.md, for each core state.
 
     Theorem P2(c) bounds the noise sensitivity ``N`` of the analog retrieval.
-    The result goes to ``verification.P2c``. It is a numerical check of a
-    theorem hypothesis, not a hypothesis test. It has no verdict and is not
-    in the validation gate. The check uses the library of the core cell and
-    its oracle noise draws on all three splits. It recomputes ``N`` with them
-    and compares it bit for bit with ``noise_sens`` of the cell
-    (``same_draws_identical``). The checks and their slack are those of
-    :func:`lpcstudy.validation.error_bound.p2_bound_terms`. The oracle noise
-    comes again from the same ``make_rng`` labels, so no new random number is
-    drawn and no other result changes.
-
-    A violation, or a mismatch with ``noise_sens``, is a defect. The run log
-    gets one WARNING line for it. It is never a reason to widen a tolerance.
-
-    Parameters
-    ----------
-    study : Study
-        The study (configuration and the noise generators).
-    core : Cell
-        The core cell, with ``k = 1`` analog.
-    library : AnalogLibrary
-        The core library, built as ``run_cell`` builds it.
+    The check uses the library and the oracle noise draws of the core cell, on
+    all three splits. The noise comes again from the same ``make_rng`` labels,
+    so ``N`` must agree bit for bit with the cell (``same_draws_identical``).
+    The result goes to ``verification.P2c``.
 
     Returns
     -------
     dict
         The result of :func:`lpcstudy.validation.error_bound.check_p2_bound`,
-        plus ``cell``: the noise, library size, analogs, draws and splits.
+        plus ``cell``: the settings of the check.
 
     Raises
     ------
     ValueError
         If the core cell does not use exactly one analog.
     """
-    cfg = study.config
-    ctx = core.ctx
     if core.setup.n_analogs != 1:
         raise ValueError(
             f"P2(c) is stated for the single nearest analog, got "
             f"k = {core.setup.n_analogs}"
         )
-    cleans = {
+    out = check_p2_bound(
+        library,
+        _clean_queries(core),
+        _oracle_noise(study, core),
+        core.noise,
+        {s: core.splits[s].moments.noise_sens for s in SPLITS},
+    )
+    out["cell"] = {
+        "noise": core.noise,
+        "n_lib": core.library_size,
+        "n_analogs": 1,
+        "draws": study.config.n_oracle_draws,
+        "splits": list(SPLITS),
+    }
+    _log_p2c(core.system, out)
+    return out
+
+
+def _clean_queries(core: Cell) -> dict[str, np.ndarray]:
+    """Return the noise-free delay vectors of each split (units of sigma_x)."""
+    ctx = core.ctx
+    return {
         s: delay_vectors(
             ctx.eval_clean, ctx.split_indices[s], ctx.delay, ctx.embed_dim
         )
         for s in SPLITS
     }
-    noises = {
-        s: study.unit_noise(ctx, s, "oracle", cfg.n_oracle_draws, ctx.embed_dim)
+
+
+def _oracle_noise(study: Study, core: Cell) -> dict[str, np.ndarray]:
+    """Return the standard-normal oracle noise of each split."""
+    ctx, n_draws = core.ctx, study.config.n_oracle_draws
+    return {
+        s: study.unit_noise(ctx, s, "oracle", n_draws, ctx.embed_dim)
         for s in SPLITS
     }
-    sensitivity = {s: core.splits[s].moments.noise_sens for s in SPLITS}
-    out = check_p2_bound(library, cleans, noises, core.noise, sensitivity)
-    out["cell"] = {
-        "noise": core.noise,
-        "n_lib": core.library_size,
-        "n_analogs": 1,
-        "draws": cfg.n_oracle_draws,
-        "splits": list(SPLITS),
-    }
+
+
+def _log_p2c(system: str, out: dict) -> None:
+    """Log the P2(c) check, with a warning for a violation or a mismatch.
+
+    Either one is a defect. It is never a reason to widen a tolerance.
+    """
     if out["n_violations"] or not out["same_draws_identical"]:
         LOG.warning(
             "%s P2(c) verification FAILED (a defect, not a tolerance): %d of "
             "%d states violate (chain %s, headline %d), "
             "same_draws_identical = %s",
-            core.system,
+            system,
             out["n_violations"],
             out["n_states"],
             out["n_chain_violations"],
@@ -131,31 +140,18 @@ def p2c_verification(study: Study, core: Cell, library: AnalogLibrary) -> dict:
         )
     LOG.info(
         "%s P2(c) verification: %d of %d states violate, %d switching states",
-        core.system,
+        system,
         out["n_violations"],
         out["n_states"],
         out["n_switching_states"],
     )
-    return out
 
 
 def p1d_prime_verification(study: Study, core: Cell) -> dict:
     """Check Theorem P1(d') on the core cell, and log a violation.
 
-    The result goes to ``verification.P1d_prime``. It has no verdict and is
-    not in the validation gate.
-
-    Parameters
-    ----------
-    study : Study
-        The study (configuration).
-    core : Cell
-        The core cell.
-
-    Returns
-    -------
-    dict
-        The result of :func:`lpcstudy.hypotheses.gain_bound.p1d_prime_check`.
+    The result is that of ``p1d_prime_check``.
+    It goes to ``verification.P1d_prime``.
     """
     out = p1d_prime_check(core, study.config)
     if out["n_violations"]:
@@ -175,23 +171,15 @@ def p1d_prime_verification(study: Study, core: Cell) -> dict:
 def v7_replacements(noise_cells: dict[float, Cell]) -> dict[str, int]:
     """Count the replaced estimates at each noise level, on the V7 states.
 
-    V7 checks that the state estimator is efficient (v3, section 6). The
-    counts are a leaf of the ``V7`` results. The non-finite rule of V7 never
-    acts, because ``StateEstimator`` already replaces a non-finite state by
-    the invariant mean. This count, from the oracle draws of the test-sweep
-    states of each noise cell, shows those replacements next to the V7
-    result. It is reported only, and V7 does not change.
-
-    Parameters
-    ----------
-    noise_cells : dict[float, Cell]
-        The cells of the noise sweep, as given to ``v7_noise_scaling``.
+    ``StateEstimator`` replaces a non-finite state by the invariant mean, so the
+    non-finite rule of V7 never acts. This count, from the oracle draws of the
+    noise sweep, shows those replacements next to the V7 result. It is only
+    reported.
 
     Returns
     -------
     dict[str, int]
-        Maps ``f"{rho:g}"`` to the count of replaced (state, draw)
-        estimates.
+        Maps ``f"{rho:g}"`` to the count of replaced (state, draw) estimates.
 
     Raises
     ------
