@@ -1,4 +1,20 @@
-"""Double the error clip, and compute the errors again."""
+"""Double the error clip, and compute the errors again.
+
+Let ``L`` be the clip level and ``H_ref`` the primary horizon (steps). A
+clipped PLP error at ``H_ref`` is stored as ``sigma L``, with the sign
+``sigma``. The *doubled clip* moves it to ``sigma 2 L``. All else stays
+fixed. On the stored arrays, the update is exact:
+
+* An evaluation draw: ``e_P -> e_P + sigma L``.
+* A state with ``q`` clipped draws out of ``M``, and ``chi = (1/M) sum sigma
+  e_C`` over them: ``E e_P^2 -> E e_P^2 + 3 L^2 q / M`` and ``E e_C e_P ->
+  E e_C e_P + L chi``. ``E e_C^2`` does not change, because CP never clips.
+  This is the *CP hypothesis*, which ``inputs.refusal_reason`` checks.
+
+A raw error in ``(L, 2 L)`` would stay below ``2 L``, but its value is not
+stored. The update is then the extreme case. So a flag can fire more often
+than necessary, never less often.
+"""
 
 from __future__ import annotations
 
@@ -41,30 +57,17 @@ def clipped_draws(handled: np.ndarray) -> np.ndarray:
 def perturb_moments(
     moments: EnsembleMoments, column: int, n_draws: int
 ) -> EnsembleMoments:
-    """Return the oracle moments under the doubled clip.
+    """Return a copy of the oracle moments under the doubled clip.
 
-    Only ``sq_plp`` and ``cross`` at ``column`` change, by the increments of
-    the module docstring. ``sq_cp`` does not change (CP hypothesis). The
-    first moment ``mean_plp``, the correlation fields and ``kept`` are NOT
-    updated. So use the result only in ``oracle_weight``, ``curvature``,
+    Only ``sq_plp`` and ``cross`` at ``column`` (the column of ``H_ref``)
+    change, by the increments of the module docstring. ``n_draws`` is the
+    number ``M`` of oracle draws. A state with no clipped draw does not
+    change bit for bit.
+
+    The first moment ``mean_plp``, the correlation fields and ``kept`` are
+    NOT updated. So use the result only in ``oracle_weight``, ``curvature``,
     ``global_weight`` and ``regime_weight``, which read only the three
-    second moments. A state with no clipped draw gets ``+ 0.0``, so it does
-    not change bit for bit. The input does not change.
-
-    Parameters
-    ----------
-    moments : EnsembleMoments
-        Moments from ``ensemble_moments`` with a reference horizon, so they
-        have ``handled`` and ``clip_cross_ref``.
-    column : int
-        Column of ``H_ref`` in the moment arrays.
-    n_draws : int
-        Number ``M`` of oracle draws for each state.
-
-    Returns
-    -------
-    EnsembleMoments
-        A copy with the new ``sq_plp`` and ``cross``.
+    second moments.
 
     Raises
     ------
@@ -75,7 +78,7 @@ def perturb_moments(
     # The 1e-300 curvature floors of oracle_weight, global_weight and
     # regime_weight are not counted for these moments, for this reason.
     # The curvature is c = E sq_cp - 2 E cross + E sq_plp. CP never clips
-    # (checked in _block), so |e_C| <= L and |chi| <= L q / M. Thus the
+    # (checked in refusal_reason), so |e_C| <= L and |chi| <= L q / M. Thus the
     # doubled clip changes the curvature by
     # c' - c = 3 L^2 q / M - 2 L chi >= L^2 q / M >= 0, and with q = 0 the
     # curvature does not change bit for bit. So a floor binds under the

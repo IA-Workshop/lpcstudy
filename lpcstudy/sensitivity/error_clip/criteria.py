@@ -1,4 +1,11 @@
-"""Compute each hypothesis again under the doubled clip."""
+"""Compute each hypothesis again under the doubled clip.
+
+Each ``*_part`` function reads one verdict again. Its bootstrap gets a fresh
+``make_rng`` generator with the labels of the original verdict. Thus the
+resample indices are the same, and no shared generator advances. Otherwise a
+flag would measure the resampling noise, not the clip. See DEC-0012 (shared
+bootstrap and verdict helpers) in docs/agent/records/decisions.md.
+"""
 
 from __future__ import annotations
 
@@ -78,7 +85,7 @@ def h2d_part(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H2d under the doubled clip, from ``learned_comparison.h2d_empirical_comparison``.
+    """Return H2d under the doubled clip, from ``h2d_empirical_comparison``.
 
     The inputs are the new MSEs of A3 and A4 for each state. The generator
     labels are the same as in the original verdict.
@@ -113,7 +120,7 @@ def h2c_parts(
     system: str,
     n_clipped: dict[str, int],
 ) -> dict:
-    """Return H2c under the doubled clip, from ``state_dependence.h2c_state_dependence``.
+    """Return H2c under the doubled clip, from ``h2c_state_dependence``.
 
     The better single forecaster on the calibration split can change
     (``best_single_2L``). Then the second part no longer compares the same
@@ -122,25 +129,14 @@ def h2c_parts(
 
     Parameters
     ----------
-    original : dict
-        The ``H2c`` result.
     mse_2 : dict[str, np.ndarray]
         New MSE at ``H_ref`` for each state, for A2, A4, A4o and both single
         forecasters at least (squared error units).
     calibration_2 : SimpleNamespace
         ``.evals`` with ``horizons``, ``cp_err`` and the new ``plp_err`` of
         the calibration split.
-    config : StudyConfig
-        Configuration.
-    system : str
-        System name, a label of the bootstrap generator of the verdict.
     n_clipped : dict[str, int]
         Number of clipped ``H_ref`` draws in the inputs, by part name.
-
-    Returns
-    -------
-    dict
-        ``parts``, ``best_single_2L`` and ``flag``.
     """
     out = h2c_state_dependence(
         {k: SimpleNamespace(state_mse_ref=v) for k, v in mse_2.items()},
@@ -195,29 +191,19 @@ def h1b_part(
     """Return H1b (PLP) under the doubled clip.
 
     The statistic is the ordinary least squares (OLS) slope of
-    ``y = 0.5 ln max(E e_P^2, 1e-12)`` on ``x = ln(g d / sqrt(m))``. The
-    statistic, the generator and the verdict are those of the PLP regression
-    in ``seed_amplifier.h1b_seed_amplifier``. The generator is a fresh
-    ``make_rng(config.seed, system, "bootstrap", "H1b")``. The regressor
-    ``x`` does not depend on the errors. If the set of regression states
+    ``y = 0.5 ln max(E e_P^2, 1e-12)`` on ``x = ln(g d / sqrt(m))``, as in
+    ``seed_amplifier.h1b_seed_amplifier``. Here ``g`` is ``gain``
+    (dimensionless), ``d`` is ``seed_err`` (units of sigma_x) and ``m`` is
+    ``dim``. ``sq_plp`` and ``sq_plp_2`` are ``E e_P^2`` at ``H_ref``,
+    original and under the doubled clip. If the set of regression states
     with finite values changes, or is empty, the part is not computed.
-
-    Parameters
-    ----------
-    sq_plp, sq_plp_2 : np.ndarray
-        ``E e_P^2`` at ``H_ref``, original and under the doubled clip
-        (squared error units).
-    gain, seed_err, dim
-        The amplifier gain ``g`` (dimensionless), the PLP seed size ``d``
-        (v3 writes delta, units of sigma_x) and the dimension ``m``.
 
     Returns
     -------
     dict
         A ``part_entry`` or ``not_computed`` entry, plus ``n_floored`` and
         ``n_floored_2L``. These count the regression states with
-        ``E e_P^2 < 1e-12``, original and under the doubled clip. The entry
-        has them also if the part is not computed.
+        ``E e_P^2 < 1e-12``, original and under the doubled clip.
     """
     # Why the floor counts are sufficient. n_floored has the same expression
     # and inputs as H1b.PLP.n_floored, so the two are equal.
@@ -390,7 +376,7 @@ def h2b_library_part(
     system: str,
     n_clipped: int,
 ) -> dict:
-    """Return H2b(ii) under the doubled clip, from ``paired_changes.paired_change``.
+    """Return H2b(ii) under the doubled clip, from ``paired_change``.
 
     The inputs are the new weights. The labels and the level are the same as
     in the original verdict.

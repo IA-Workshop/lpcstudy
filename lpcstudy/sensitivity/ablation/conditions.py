@@ -1,4 +1,20 @@
-"""Remove each condition from the profile, and share the skill between them."""
+"""Remove each condition from the profile, and share the skill between them.
+
+The four conditions R, O, I and N are the coordinates of the profile. The
+procedure is that of the estimate Q-N, "how much does N add to the other
+three?" (v3, section 2), in ``noise_redundancy.qn_profile_block``. A model is
+fitted on each subset ``S`` of the conditions, with the set ``F`` of all
+four. The empty subset is the training-mean predictor.
+
+* Row (b1), leave one out: ``Delta R^2_X = R^2(F) - R^2(F without X)``. For
+  ``X = N`` this is the statistic of Q-N.
+* Row (b2), the Shapley share: ``phi_X = sum_{S not containing X}
+  |S|! (3 - |S|)! / 4! [R^2(S + X) - R^2(S)]``. The sum over ``X`` is
+  ``R^2(F) - R^2(empty)``.
+
+The models stay fixed in the bootstrap resamples. All rows of the three
+targets share the resamples.
+"""
 
 from __future__ import annotations
 
@@ -81,71 +97,30 @@ def profile_ablation_block(
     level: float = PROFILE_LEVEL,
     horizon_cap: float | None = None,
 ) -> dict:
-    """Compute rows (b1) and (b2) for one profile: leave-one-out and Shapley.
+    """Compute rows (b1) and (b2) for one profile, for each target of Q-N.
 
-    The targets, domains and regressor are those of
-    :func:`lpcstudy.hypotheses.noise_redundancy.qn_profile_block`
-    (``qn_targets``, ``qn_regressor(seed)``). For each target, a model is
-    fitted on each non-empty subset ``S`` of the four coordinates, on the
-    training rows of the domain of the target. It is scored on the test rows of
-    that domain. The empty subset is the training-mean predictor. With ``F``
-    the full set:
+    The arrays, targets and domains are those of
+    ``noise_redundancy.qn_profile_block``. The interior filter applies in
+    each resample. With the ``boot_seed`` and level of Q-N, the rows of N
+    equal Q-N bit for bit. ``seed`` is for ``qn_regressor``. ``block`` is in
+    states.
 
-    * (b1) ``Delta R^2_X = R^2(F) - R^2(F without X)``. For ``X = N`` this is
-      the Q-N statistic, with the same operations. Thus, with the same
-      ``boot_seed`` and level, its output values equal those of Q-N bit for
-      bit.
-    * (b2) ``phi_X = sum_{S not containing X} |S|! (3 - |S|)! / 4!
-      [R^2(S + X) - R^2(S)]``. The sum over ``X`` is ``R^2(F) - R^2(empty)``.
-
-    Notes
-    -----
-    All rows of the three targets are one vector statistic, so they share
-    the resamples. These are the Q-N resamples when ``boot_seed`` is the
-    generator of Q-N. The models stay fixed in the resamples. The interior
-    filter applies in each resample, as in Q-N. A resample with a value
-    that is not finite fails and is counted. The Q-N table
-    (``noise_redundancy.qn_reading``) reads each interval, also for the horizon
-    target (draft section 7.2).
-
-    Parameters
-    ----------
-    x_train, x_test, w_train, w_test, log_t_train, log_t_test
-        As in :func:`lpcstudy.hypotheses.noise_redundancy.qn_profile_block`.
-    seed : int
-        Master seed for
-        :func:`lpcstudy.hypotheses.noise_redundancy.qn_regressor`.
-    n_resamples, block : int
-        Number of bootstrap resamples, and block length in states.
-    boot_seed : int or np.random.Generator
-        Source of randomness for the resample indices.
-    level : float, optional
-        Interval level (dimensionless), by default ``PROFILE_LEVEL``.
-    horizon_cap : float, optional
-        Censoring value of the log horizon, ``ln H_max``. If given, each
-        row of ``log_horizon`` gets ``n_censored``, the test states with
-        ``log_t >= horizon_cap`` (``T >= 8`` Lyapunov times), and
-        ``n_uncensored``. A horizon row with fewer than 50 uncensored test
-        states reads "undetermined", with the reason ``n_uncensored < 50``.
+    ``horizon_cap`` is the censoring value of the log horizon, ``ln H_max``.
+    With it, the rows of ``log_horizon`` also count the test states with
+    ``log_t >= horizon_cap``. A horizon row with fewer than 50 uncensored
+    states reads "undetermined".
 
     Returns
     -------
     dict
-        For each target:
-
-        * ``r2_by_subset``: the 16 point values.
-        * ``leave_one_out`` and ``shapley``: for each condition, the point
-          value, ``ci``, ``n_failed_resamples``, ``reading`` and
-          ``reason``. Leave-one-out rows also have ``r2_without``.
-        * ``shapley_sum``, ``r2_full_minus_empty``, ``n_train``, ``n_test``.
-        * With ``horizon_cap``, the horizon target also has ``n_censored``
-          and ``n_uncensored``, in the entry and in each row.
+        For each target, the entry of ``_target_entry``, with ``n_train``
+        and ``n_test``.
     """
     targets = qn_targets(
         x_train, x_test, w_train, w_test, log_t_train, log_t_test
     )
     preds = {
-        name: _subset_predictions(x_train, x_test, rows, y, seed)
+        name: _subset_predictions((x_train[rows], y[rows]), x_test, seed)
         for name, (rows, y, _, _) in targets.items()
     }
 
@@ -168,47 +143,45 @@ def profile_ablation_block(
     n_rows = 2 * len(CONDITIONS)
     out: dict = {}
     for t, (name, (rows_train, _, rows_test, _)) in enumerate(targets.items()):
-        n_test = int(rows_test.sum())
-        censoring: dict[str, int] = {}
+        counts = {"n_test": int(rows_test.sum())}
         if name == "log_horizon" and horizon_cap is not None:
-            n_censored = int(np.sum(log_t_test[rows_test] >= horizon_cap))
-            censoring = {
-                "n_censored": n_censored,
-                "n_uncensored": n_test - n_censored,
-            }
+            counts |= _censoring(log_t_test[rows_test], horizon_cap)
         columns = slice(t * n_rows, (t + 1) * n_rows)
         out[name] = {
-            **_ablation_entry(
+            **_target_entry(
                 r2_all(name, np.flatnonzero(rows_test)),
                 point[columns],
-                values[:, columns],
-                level,
-                n_test,
-                censoring,
+                _interval_rows(values[:, columns], level, counts),
             ),
             "n_train": int(rows_train.sum()),
-            "n_test": n_test,
-            **censoring,
+            **counts,
         }
     return out
 
 
-def _subset_predictions(
-    x_train: np.ndarray,
-    x_test: np.ndarray,
-    rows: np.ndarray,
-    y: np.ndarray,
-    seed: int,
-) -> dict[tuple[int, ...], np.ndarray]:
-    """Fit one target on every condition subset and predict the test states.
+def _censoring(log_t: np.ndarray, horizon_cap: float) -> dict[str, int]:
+    """Count the test states with a censored log horizon, and the others."""
+    n_censored = int(np.sum(log_t >= horizon_cap))
+    return {
+        "n_censored": n_censored,
+        "n_uncensored": len(log_t) - n_censored,
+    }
 
-    The empty subset is the training-mean predictor.
+
+def _subset_predictions(
+    train: tuple[np.ndarray, np.ndarray], x_test: np.ndarray, seed: int
+) -> dict[tuple[int, ...], np.ndarray]:
+    """Fit one target on each subset of conditions, and predict the test.
+
+    ``train`` holds the profile and the target of the training rows. The
+    empty subset is the training-mean predictor.
     """
-    preds = {(): np.full(len(x_test), y[rows].mean())}
+    x, y = train
+    preds = {(): np.full(len(x_test), y.mean())}
     for subset in SUBSETS[1:]:
         preds[subset] = (
             qn_regressor(seed)
-            .fit(_columns(x_train[rows], subset), y[rows])
+            .fit(_columns(x, subset), y)
             .predict(_columns(x_test, subset))
         )
     return preds
@@ -234,23 +207,22 @@ def _condition_shares(r2: dict[tuple[int, ...], float]) -> list[float]:
     return loo + phi
 
 
-def _ablation_entry(
-    r2: dict[tuple[int, ...], float],
-    point: np.ndarray,
-    values: np.ndarray,
-    level: float,
-    n_test: int,
-    censoring: dict[str, int],
-) -> dict:
-    """Return the rows of one target from its eight statistics.
+def _interval_rows(
+    values: np.ndarray, level: float, counts: dict[str, int]
+) -> list[dict]:
+    """Return the interval and the reading of each statistic of one target.
 
-    ``point`` and the columns of ``values`` follow ``_condition_shares``.
+    Each column of ``values`` has the resamples of one statistic. A resample
+    with a value that is not finite fails and is counted. The Q-N table
+    (``noise_redundancy.qn_reading``) reads each interval, also for the
+    horizon target (draft section 7.2). ``counts`` has ``n_test``, and the
+    two censoring counts for a horizon row.
     """
-    full, n_conditions = SUBSETS[-1], len(CONDITIONS)
+    censoring = {k: v for k, v in counts.items() if k != "n_test"}
     rows = []
     for column in values.T:
         lower, upper, n_failed = percentile_interval(column, level)
-        reading, reason = qn_reading_reason(lower, upper, n_test)
+        reading, reason = qn_reading_reason(lower, upper, counts["n_test"])
         if censoring and censoring["n_uncensored"] < MIN_STATES:
             reading = "undetermined"
             reason = f"n_uncensored < {MIN_STATES}"
@@ -263,6 +235,18 @@ def _ablation_entry(
                 **censoring,
             }
         )
+    return rows
+
+
+def _target_entry(
+    r2: dict[tuple[int, ...], float], point: np.ndarray, rows: list[dict]
+) -> dict:
+    """Return the two rows of each condition for one target.
+
+    ``r2`` has the 16 point values. ``point`` and ``rows`` have the eight
+    statistics and their intervals, in the order of ``_condition_shares``.
+    """
+    full, n_conditions = SUBSETS[-1], len(CONDITIONS)
     return {
         "r2_by_subset": {subset_key(s): finite_or_none(r2[s]) for s in SUBSETS},
         "leave_one_out": {
@@ -295,15 +279,6 @@ def profile_ablation(
     ``make_rng(config.seed, system, "bootstrap", "Q-N")``, so the resamples
     are those of Q-N. This sharing is intentional: the row that drops N is
     Q-N.
-
-    Parameters
-    ----------
-    core : Cell
-        Core cell.
-    rules : FittedRules
-        Rules fitted on the core cell.
-    config : StudyConfig
-        Study configuration.
 
     Returns
     -------

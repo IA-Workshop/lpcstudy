@@ -19,16 +19,12 @@ def ablation_block(
 ) -> dict:
     """Return the ``ablation`` block of one system, with no verdict.
 
-    Parameters
-    ----------
-    core : Cell
-        Core cell.
-    rules : FittedRules
-        Rules fitted on the core cell.
-    scores : dict[str, RuleScores]
-        Test scores of the rules. A4 and A5 are the bases of the ratios.
-    config : StudyConfig
-        Study configuration.
+    ``core`` is the core cell, and ``rules`` are fitted on it. ``scores`` are
+    the test scores of the rules. A4 and A5 are the bases of the ratios.
+
+    No existing random stream is consumed or moved. Ablation (a) and row (b3)
+    have their own ``make_rng`` labels. Rows (b1) and (b2) intentionally draw
+    the resamples of Q-N again.
 
     Returns
     -------

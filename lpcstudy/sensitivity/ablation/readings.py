@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
+from dataclasses import dataclass
+
 import numpy as np
 
 from lpcstudy.cells.scoring import score_rules
 from lpcstudy.config import StudyConfig
-from lpcstudy.records import RuleScores, SplitData
+from lpcstudy.records import Cell
 from lpcstudy.statistics.bootstrap import bootstrap_values
 from lpcstudy.statistics.intervals import endpoint_mc_error, percentile_interval
 from lpcstudy.statistics.verdicts import MIN_STATES
@@ -50,12 +53,11 @@ A denominator below the floor gives an undefined weight.
 
 
 def ratio_reading(lower: float, upper: float) -> str:
-    """Return the reading of an MSE-ratio interval.
+    """Return the reading of an MSE-ratio interval (six possible readings).
 
-    The table is that of draft section 6.2, revised: the comparisons with
-    ``RATIO_MARGIN`` are closed, as in H3c, and "substantial" needs a lower
-    bound above the margin. The first matching row applies, on the
-    unrounded float64 bounds:
+    The table is that of draft section 6.2, revised. The first matching row
+    applies, on the unrounded float64 bounds. The comparisons with the margin
+    are closed, as in H3c:
 
     * a NaN or infinite bound: ``"undetermined"``.
     * upper < 1: ``"lowers"`` (removal of the term lowers the MSE).
@@ -66,18 +68,7 @@ def ratio_reading(lower: float, upper: float) -> str:
     * lower > 1 and upper > 1.05: ``"needed, size not determined"``.
     * otherwise: ``"undetermined"``.
 
-    :func:`ratio_reading_reason` applies the 50-state rule and the boundary
-    rule first.
-
-    Parameters
-    ----------
-    lower, upper : float
-        Bounds of the interval of the ratio (dimensionless).
-
-    Returns
-    -------
-    str
-        One of the six readings.
+    :func:`ratio_reading_reason` applies its guards first.
     """
     if not (np.isfinite(lower) and np.isfinite(upper)):
         return "undetermined"
@@ -102,13 +93,12 @@ def ratio_reading_reason(
 ) -> tuple[str, str | None]:
     """Return the ratio reading and its reason, with the guards first.
 
-    The guards apply in this order:
+    The reason is None if no guard applies. The guards, in order:
 
     1. Fewer than ``MIN_STATES`` (50) states, a NaN bound, or an infinite
        bound (failed resamples): "undetermined", with the reason.
     2. ``identifiable`` False (the boundary rule, ablation (a) only):
        "not identifiable".
-    3. Otherwise, :func:`ratio_reading`, with the reason None.
 
     Parameters
     ----------
@@ -118,11 +108,6 @@ def ratio_reading_reason(
         Number of test states.
     identifiable : bool, optional
         False if the boundary rule applies.
-
-    Returns
-    -------
-    tuple[str, str | None]
-        The reading, and the reason or None.
     """
     if n_states < MIN_STATES:
         return "undetermined", f"n_states < {MIN_STATES}"
@@ -140,49 +125,74 @@ def finite_or_none(value: float) -> float | None:
     return float(value) if np.isfinite(value) else None
 
 
+@dataclass(frozen=True)
+class PairedBootstrap:
+    """Hold the settings of a moving-block bootstrap over the test states.
+
+    The bootstrap resamples blocks of consecutive states with replacement,
+    so their serial dependence stays.
+
+    Attributes
+    ----------
+    level : float
+        Level of the intervals (dimensionless).
+    n_resamples : int
+        Number of resamples.
+    block : int
+        Block length (states).
+    generator : np.random.Generator
+        Source of the resample indices. The bootstrap consumes it.
+    """
+
+    level: float
+    n_resamples: int
+    block: int
+    generator: np.random.Generator
+
+
+def _ratio_row(
+    ratio: float, values: np.ndarray, level: float
+) -> tuple[dict, tuple[float, float]]:
+    """Return the numbers of one variant, and its interval bounds.
+
+    ``values`` are the ratios of the resamples (dimensionless).
+    """
+    lower, upper, n_failed = percentile_interval(values, level)
+    return {
+        "mse_ratio": finite_or_none(ratio),
+        "ci": [lower, upper],
+        "ci_mc_se": list(endpoint_mc_error(values, level)),
+        "n_failed_resamples": n_failed,
+    }, (lower, upper)
+
+
 def ratio_rows(
     variant_mse: dict[str, np.ndarray],
     base_mse: np.ndarray,
-    level: float,
-    n_resamples: int,
-    block: int,
-    rng: np.random.Generator,
-    identifiable: dict[str, bool] | None = None,
+    bootstrap: PairedBootstrap,
+    not_identifiable: Collection[str] = (),
 ) -> dict[str, dict]:
-    """Return the MSE ratios of variants to a base rule, with paired intervals.
+    """Return the MSE ratios of variants to a base rule, with intervals.
 
     The statistic of a variant is ``mean(variant[idx]) / mean(base[idx])``,
-    the form of H3c. One index array serves the numerator and the
-    denominator, so the ratio is paired on states. All variants are one
-    vector statistic, so they share the resamples. A resample with a value
-    that is not finite *fails*, and ``percentile_interval`` counts it.
+    the form of H3c. One index array ``idx`` serves both means, so the ratio
+    is paired on states. All variants share the resamples. A resample with a
+    value that is not finite *fails*, and the row counts it.
 
     Parameters
     ----------
     variant_mse : dict[str, np.ndarray]
-        Squared error of each state at ``H_ref`` for each variant, shape
-        ``(n,)`` for ``n`` test states (squared error units).
+        Squared error of each test state at ``H_ref``, for each variant.
     base_mse : np.ndarray
         The same for the base rule (A4 or A5).
-    level : float
-        Interval level (dimensionless).
-    n_resamples, block : int
-        Number of bootstrap resamples, and block length in states.
-    rng : np.random.Generator
-        Generator of the resample indices. The function consumes it.
-    identifiable : dict[str, bool], optional
-        For each variant, False if the boundary rule applies. Then the row
-        reads "not identifiable". The default is True for every variant.
-
-    Returns
-    -------
-    dict[str, dict]
-        For each variant: ``mse_ratio``, ``ci``, ``ci_mc_se``,
-        ``n_failed_resamples``, ``mse_href``, ``reading`` and ``reason``.
+    bootstrap : PairedBootstrap
+        Settings of the intervals.
+    not_identifiable : collection of str, optional
+        The variants to which the boundary rule applies.
     """
     names = list(variant_mse)
 
-    def stat(idx: np.ndarray) -> np.ndarray:
+    def ratios(idx: np.ndarray) -> np.ndarray:
         """Return the ratio of each variant on the resample ``idx``."""
         denominator = base_mse[idx].mean()
         return np.array(
@@ -190,22 +200,20 @@ def ratio_rows(
         )
 
     point, values = bootstrap_values(
-        stat, len(base_mse), n_resamples, block, rng
+        ratios,
+        len(base_mse),
+        bootstrap.n_resamples,
+        bootstrap.block,
+        bootstrap.generator,
     )
     out = {}
     for col, name in enumerate(names):
-        lower, upper, n_failed = percentile_interval(values[:, col], level)
+        row, bounds = _ratio_row(point[col], values[:, col], bootstrap.level)
         reading, reason = ratio_reading_reason(
-            lower,
-            upper,
-            len(base_mse),
-            True if identifiable is None else identifiable[name],
+            *bounds, len(base_mse), identifiable=name not in not_identifiable
         )
         out[name] = {
-            "mse_ratio": finite_or_none(point[col]),
-            "ci": [lower, upper],
-            "ci_mc_se": list(endpoint_mc_error(values[:, col], level)),
-            "n_failed_resamples": n_failed,
+            **row,
             "mse_href": float(variant_mse[name].mean()),
             "reading": reading,
             "reason": reason,
@@ -213,36 +221,19 @@ def ratio_rows(
     return out
 
 
-def score_weight(
-    weight: np.ndarray,
-    split: SplitData,
-    horizons: np.ndarray,
-    config: StudyConfig,
-) -> RuleScores:
-    """Score a weight that has no horizon axis, exactly as A4 is scored.
+def reference_mse(
+    weight: np.ndarray, cell: Cell, config: StudyConfig
+) -> np.ndarray:
+    """Return the squared error of each test state at ``H_ref``.
 
-    The weight is broadcast over the horizons as ``scoring.rule_weights``
-    does for A4, then ``scoring.score_rules`` scores it.
-
-    Parameters
-    ----------
-    weight : np.ndarray
-        Weight on CP, shape ``(n, E)`` for ``n`` states and ``E`` noise
-        draws (dimensionless).
-    split : SplitData
-        Split to score on.
-    horizons : np.ndarray
-        Scored horizons (steps).
-    config : StudyConfig
-        Study configuration.
-
-    Returns
-    -------
-    RuleScores
-        Scores of the weight.
+    ``weight`` is a weight on CP with no horizon axis, shape ``(n, E)`` for
+    ``n`` states and ``E`` noise draws (dimensionless). It is broadcast over
+    the horizons as ``scoring.rule_weights`` does for A4, then scored exactly
+    as A4 is. The result has the shape ``(n,)`` (squared error units).
     """
-    shape = split.evals.cp_err.shape
-    full = np.broadcast_to(weight[..., None], shape).copy()
-    return score_rules(
-        {"variant": full}, split, horizons, config, config.primary_threshold
-    )["variant"]
+    test = cell.splits["test"]
+    full = np.broadcast_to(weight[..., None], test.evals.cp_err.shape).copy()
+    scores = score_rules(
+        {"variant": full}, test, cell.horizons, config, config.primary_threshold
+    )
+    return scores["variant"].state_mse_ref

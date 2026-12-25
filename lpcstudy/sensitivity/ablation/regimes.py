@@ -1,6 +1,13 @@
-"""Remove each condition from the regime tree."""
+"""Remove each condition from the regime tree: row (b3).
+
+Rule A5 looks up the weight of a regime. A regression tree sorts the states
+into ``K`` regimes by their profile, the four conditions R, O, I and N. Row
+(b3) refits A5 on the three conditions other than one of them, ``X``.
+"""
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -13,7 +20,104 @@ from lpcstudy.cells.scoring import score_rules
 from lpcstudy.config import StudyConfig
 from lpcstudy.records import Cell, FittedRules
 from lpcstudy.sensitivity.ablation.conditions import CONDITIONS
-from lpcstudy.sensitivity.ablation.readings import A5_LEVEL, ratio_rows
+from lpcstudy.sensitivity.ablation.readings import (
+    A5_LEVEL,
+    PairedBootstrap,
+    ratio_rows,
+)
+
+A5_THRESHOLD = (
+    "estimate, no pass/fail: r = MSE(A5 without X)/MSE(A5) at H_ref, "
+    "paired block bootstrap; reading by the table of M-2 (WU-0041b), "
+    "without the boundary rule"
+)
+"""The reading rule of the A5 rows, as the results state it."""
+
+
+@dataclass(frozen=True)
+class _TreeData:
+    """Hold what each refit of A5 reads.
+
+    Attributes
+    ----------
+    core : Cell
+        Core cell.
+    global_weights : np.ndarray
+        Rule A2, one weight for each horizon, for a regime with no state.
+    profiles : tuple[np.ndarray, ...]
+        Deployable profiles of the construction, calibration and test
+        splits.
+    w_target, t_target : np.ndarray
+        Best weight and log horizon of each construction state.
+    """
+
+    core: Cell
+    global_weights: np.ndarray
+    profiles: tuple[np.ndarray, ...]
+    w_target: np.ndarray
+    t_target: np.ndarray
+
+
+def _tree_data(
+    core: Cell, rules: FittedRules, config: StudyConfig
+) -> _TreeData:
+    """Return the profiles and the two targets of the regime tree."""
+    moments = core.splits["construction"].moments
+    horizons = state_horizon_target(
+        moments, core.noise, config.primary_threshold
+    )
+    return _TreeData(
+        core,
+        rules.global_weights,
+        tuple(
+            deployable_profile(
+                core.splits[s].evals,
+                rules.proxies,
+                core.noise,
+                config.steps_per_lyapunov,
+            )
+            for s in ("construction", "calibration", "test")
+        ),
+        oracle_weight(moments)[:, config.reference_horizon - 1],
+        np.log(horizons),
+    )
+
+
+def _refit_a5(
+    data: _TreeData, columns: list[int], config: StudyConfig
+) -> tuple[np.ndarray, dict[str, int]]:
+    """Refit A5 on some columns of the profile, and score it on test as A5.
+
+    ``rules.fit_regime_maps`` fits a tree for each ``K`` on construction and
+    the leaf weights on calibration, and it selects ``K`` by the v3 rule.
+    The result is the squared error of each test state at ``H_ref``, then
+    ``chosen_K`` and ``n_empty_regimes`` (the regimes with no state).
+    """
+    core, calibration = data.core, data.core.splits["calibration"]
+    construction_p, calibration_p, test_p = (
+        p[..., columns] for p in data.profiles
+    )
+    regimes, chosen = fit_regime_maps(
+        construction_p,
+        calibration_p,
+        data.w_target,
+        data.t_target,
+        calibration.moments,
+        calibration.evals,
+        data.global_weights,
+        config,
+    )
+    rmap = regimes[chosen]
+    weight = rmap.weights[rmap.assign(test_p)][..., core.horizons - 1]
+    scores = score_rules(
+        {"A5": weight},
+        core.splits["test"],
+        core.horizons,
+        config,
+        config.primary_threshold,
+    )
+    fit = {"chosen_K": chosen, "n_empty_regimes": int(rmap.empty.sum())}
+    return scores["A5"].state_mse_ref, fit
 
 
 def a5_ablation_block(
@@ -22,27 +126,11 @@ def a5_ablation_block(
     a5_state_mse: np.ndarray,
     config: StudyConfig,
 ) -> dict:
-    """Compute row (b3): A5 refitted on the three coordinates other than X.
+    """Compute A5 refitted without each condition ``X``, against A5.
 
-    The refit is the A5 procedure, ``rules.fit_regime_maps``, on the
-    deployable profile without column ``X``. It fits a tree for each number
-    of regimes ``K`` on construction and the leaf weights on calibration,
-    and it selects ``K`` by the v3 rule. The refit is scored on test as A5
-    is. ``full`` is the same refit on all four columns, checked bit for bit
-    against A5.
-
-    Parameters
-    ----------
-    core : Cell
-        Core cell.
-    rules : FittedRules
-        Fitted rules: the proxies for the profile, and rule A2 (one global
-        weight for each horizon) for empty regimes.
-    a5_state_mse : np.ndarray
-        Squared error of A5 on each test state at ``H_ref`` (squared error
-        units).
-    config : StudyConfig
-        Study configuration.
+    ``a5_state_mse`` is the squared error of A5 on each test state at
+    ``H_ref`` (squared error units). ``full`` is the same refit on all four
+    conditions, checked bit for bit against A5.
 
     Returns
     -------
@@ -51,57 +139,22 @@ def a5_ablation_block(
         ``chosen_K``), ``without`` (for each condition: the ratio row,
         ``chosen_K``, ``n_empty_regimes``) and ``threshold``.
     """
-    lt = config.steps_per_lyapunov
-    col = config.reference_horizon - 1
-    con, cal, test = (
-        core.splits[s] for s in ("construction", "calibration", "test")
-    )
-    profiles = [
-        deployable_profile(s.evals, rules.proxies, core.noise, lt)
-        for s in (con, cal, test)
-    ]
-    w_target = oracle_weight(con.moments)[:, col]
-    t_target = np.log(
-        state_horizon_target(con.moments, core.noise, config.primary_threshold)
-    )
-
-    def refit(columns: list[int]) -> tuple[np.ndarray, int, int]:
-        """Return the test MSE, chosen ``K`` and empty regimes of a refit."""
-        con_p, cal_p, test_p = (p[..., columns] for p in profiles)
-        regimes, chosen = fit_regime_maps(
-            con_p,
-            cal_p,
-            w_target,
-            t_target,
-            cal.moments,
-            cal.evals,
-            rules.global_weights,
-            config,
-        )
-        rmap = regimes[chosen]
-        weight = rmap.weights[rmap.assign(test_p)][..., core.horizons - 1]
-        scores = score_rules(
-            {"A5": weight},
-            test,
-            core.horizons,
-            config,
-            config.primary_threshold,
-        )
-        return scores["A5"].state_mse_ref, chosen, int(rmap.empty.sum())
-
-    all_columns = list(range(len(CONDITIONS)))
-    full_mse, full_k, _ = refit(all_columns)
+    data = _tree_data(core, rules, config)
+    columns = list(range(len(CONDITIONS)))
+    full_mse, full_fit = _refit_a5(data, columns, config)
     mse, fits = {}, {}
     for j, name in enumerate(CONDITIONS):
-        mse[name], chosen, empty = refit([k for k in all_columns if k != j])
-        fits[name] = {"chosen_K": chosen, "n_empty_regimes": empty}
+        kept = [k for k in columns if k != j]
+        mse[name], fits[name] = _refit_a5(data, kept, config)
     rows = ratio_rows(
         mse,
         a5_state_mse,
-        A5_LEVEL,
-        config.bootstrap_resamples,
-        config.bootstrap_block,
-        make_rng(config.seed, core.system, "bootstrap", "ablation-A5"),
+        PairedBootstrap(
+            A5_LEVEL,
+            config.bootstrap_resamples,
+            config.bootstrap_block,
+            make_rng(config.seed, core.system, "bootstrap", "ablation-A5"),
+        ),
     )
     return {
         "role": "estimate",
@@ -109,12 +162,8 @@ def a5_ablation_block(
         "n_states": int(len(a5_state_mse)),
         "full": {
             "reproduces_A5": bool(np.array_equal(full_mse, a5_state_mse)),
-            "chosen_K": full_k,
+            "chosen_K": full_fit["chosen_K"],
         },
         "without": {k: {**rows[k], **fits[k]} for k in CONDITIONS},
-        "threshold": (
-            "estimate, no pass/fail: r = MSE(A5 without X)/MSE(A5) at H_ref, "
-            "paired block bootstrap; reading by the table of M-2 (WU-0041b), "
-            "without the boundary rule"
-        ),
+        "threshold": A5_THRESHOLD,
     }
