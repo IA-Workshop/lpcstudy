@@ -16,9 +16,11 @@ import numpy as np
 from lpc.causes.hindcast import PastMisses, mean_miss, systematic_square
 from lpc.causes.windows import physics_error
 from lpc.signal.delay_vectors import delay_vectors
+from lpcstudy.causes.baselines import predict_baselines
 from lpcstudy.causes.measure import (
     PHYSICS_REPAIRS,
     Bench,
+    fit_history,
     in_batches,
     measure_physics,
 )
@@ -64,26 +66,32 @@ def fit_window(
     tuple[np.ndarray, np.ndarray]
         The whitened states at the start and at the end of the window.
     """
-    kernels = bench.window(1)
-    start = in_batches(
-        lambda x, u: kernels.fit(x, u)[0], readings, bench.guess(readings)
-    )
-    return start, in_batches(kernels.advance, start)
+    start = fit_history(bench, readings, 1)
+    return start, in_batches(bench.window(1).advance, start)
 
 
-def rehearse_forecasts(bench: Bench) -> PastMisses:
-    """Repeat the physics forecast at each stored moment of the record."""
+def rehearse_forecasts(
+    bench: Bench, windows: int = 1, skipped: int = 1
+) -> PastMisses:
+    """Repeat the physics forecast at each stored moment of the record.
+
+    ``windows`` is the length of each fit in delay windows. The function
+    leaves out the moments with fewer than ``skipped`` delay windows before
+    them, so that fits of different lengths can use the same moments.
+    """
     ctx, noise = bench.ctx, bench.setup.noise
     series = ctx.library_clean + noise * ctx.library_unit_noise
     indices = ctx.library_admissible(bench.sizes.library, bench.horizon)
-    start, end = fit_window(
-        bench, delay_vectors(series, indices, ctx.delay, ctx.embed_dim)
-    )
+    indices = indices[indices >= max(windows, skipped) * ctx.history]
+    kernels = bench.window(windows)
+    count = windows * (ctx.embed_dim - 1) + 1
+    readings = delay_vectors(series, indices, ctx.delay, count)
+    start = fit_history(bench, readings, windows)
+    end = in_batches(kernels.advance, start)
     ahead = in_batches(bench.lead[0], end)
     gradient = in_batches(bench.lead[1], end)
-    error = in_batches(bench.window(1).error, start)
     # The reading that came next has its own noise.
-    spread = noise * physics_error(gradient, error)
+    spread = noise * physics_error(gradient, in_batches(kernels.error, start))
     return PastMisses(
         states=end,
         misses=ahead - series[indices + bench.horizon],
@@ -100,7 +108,8 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
         ``guess_<repair>``, the prediction of the method, and
         ``plain_<repair>``, a simple baseline that takes the mean miss without
         the test against the noise. Each is ``(n,)``. ``miss`` is the mean
-        miss and ``miss_error`` its standard error.
+        miss and ``miss_error`` its standard error. The rest are the arrays
+        of ``predict_baselines``.
     """
     ctx, noise = bench.ctx, bench.setup.noise
     clean = bench.readings(bench.times, 2)
@@ -122,7 +131,8 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
         "sensor": noise_part(1, True, start),
         "quiet": bench.sizes.quieter * base,
     }
-    mean, variance = mean_miss(rehearse_forecasts(bench), now, test.neighbors)
+    record = rehearse_forecasts(bench)
+    mean, variance = mean_miss(record, now, test.neighbors)
     arrays = {"miss": mean, "miss_error": np.sqrt(variance)}
     squares = {
         "guess": systematic_square(mean, variance, test.threshold),
@@ -132,7 +142,9 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
         for repair, part in parts.items():
             arrays[f"{label}_{repair}"] = np.sqrt(square + part**2)
         arrays[f"{label}_equations"] = base
-    return arrays
+    return arrays | predict_baselines(
+        bench, seen[:, :size], record, test.neighbors, test.threshold
+    )
 
 
 def predict_repairs(

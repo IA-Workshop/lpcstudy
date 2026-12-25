@@ -25,6 +25,7 @@ BANDS: dict[str, tuple[float, float]] = {
     "gain_over_random": (0.0, INF),
     "log_more_over_other": (-INF, 0.0),
     "false_alarm": (-INF, 0.10),
+    "log_length_ratio": (-INF, 0.0),
 }
 """The band in which each statistic passes."""
 

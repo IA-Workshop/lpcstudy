@@ -51,7 +51,7 @@ def test_small_run_writes_names_first(tmp_path) -> None:
 def test_wrong_equations_run_judges_both_claims(tmp_path) -> None:
     """The run with wrong equations has one column per level."""
     sizes = "--states 60 --draws 4 --pairs 2000 --library 1000".split()
-    wrong = ("--wrong", "0", "0.05")
+    wrong = ("--wrong", "0", "0.05", "--noise", "0.02", "--lead", "45")
     done = run_tool(
         *sizes, *wrong, "--systems", "rossler", "--out", str(tmp_path)
     )
@@ -61,8 +61,24 @@ def test_wrong_equations_run_judges_both_claims(tmp_path) -> None:
     assert names["guess_equations"].shape == (60, 2)
     report = json.loads((tmp_path / "causes.json").read_text())
     assert report["wrong"] == [0.0, 0.05]
+    assert (report["noise"], report["horizon"]) == (0.02, 45)
     (result,) = report["results"]
     assert set(result["claims"]) == {"wrong_equations", "false_alarm"}
+    assert set(result["baselines"]) == {"size", "blame"}
+
+
+def test_window_run_writes_choices_first(tmp_path) -> None:
+    """The run chooses one of the lengths before it measures an error."""
+    sizes = "--states 60 --draws 4 --pairs 2000 --library 1000".split()
+    design = "--wrong 0 0.05 --windows 1 2 --systems rossler".split()
+    done = run_tool(*sizes, *design, "--out", str(tmp_path))
+    assert done.returncode == 0, done.stderr
+    choices = np.load(tmp_path / "rossler_DEV-0_names.npz")
+    assert "error" not in choices
+    assert choices["moment"].shape == (60, 2)
+    assert set(np.unique(choices["moment"])) <= {0, 1}
+    (result,) = json.loads((tmp_path / "causes.json").read_text())["results"]
+    assert set(result["claims"]) == {"moment_length", "past_length"}
 
 
 def test_kept_system_and_held_out_seed_are_refused(tmp_path) -> None:

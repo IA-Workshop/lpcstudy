@@ -5,7 +5,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from lpc.causes.hindcast import PastMisses, mean_miss, systematic_square
+from lpc.causes.hindcast import (
+    PastMisses,
+    adapt_setting,
+    best_on_past,
+    mean_miss,
+    systematic_square,
+)
 from lpc.randomness import make_rng
 
 
@@ -65,3 +71,18 @@ def test_bad_inputs_are_refused() -> None:
             mean_miss(past, np.zeros((1, 3)), count)
     with pytest.raises(ValueError, match="threshold"):
         systematic_square(np.ones(2), np.ones(2), 0.5)
+
+
+def test_best_setting_ignores_a_few_huge_misses() -> None:
+    """The median names the second setting, although its mean is worse."""
+    misses = np.tile([-0.2, 0.1, 0.3], (100, 1))
+    misses[:10, 1] = 50.0
+    assert best_on_past(misses) == 1
+
+
+def test_setting_changes_only_for_a_clear_gain() -> None:
+    """The choices are those that a reader gives by hand (exact)."""
+    predicted = np.array(
+        [[1.0, 1.2, 3.0], [1.0, 1.3, 3.0], [2.0, 1.0, 0.5], [np.nan, 9.0, 1.0]]
+    )
+    assert adapt_setting(predicted, 1, 1.25).tolist() == [1, 0, 2, 1]
