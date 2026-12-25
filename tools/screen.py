@@ -175,8 +175,10 @@ def run_screen(args: argparse.Namespace) -> dict:
     from lpc.state.network import train_mlp
     from lpc.alignment.arithmetic import ScreenSettings
     from lpcstudy.screens.conditions import screen_system
+    from lpcstudy.progress import follow, show_progress
     from lpcstudy.seeds import with_seed
 
+    show_progress()
     refuse_unscreened(args.systems)
     settings = ScreenSettings(
         noise=args.noise,
@@ -199,7 +201,9 @@ def run_screen(args: argparse.Namespace) -> dict:
     results = []
     for seed_id, seed in seeds.items():
         config = with_seed(base, seed_id, seed)
-        for system in args.systems:
+        for system in follow(
+            args.systems, f"systems of {seed_id}", args.systems
+        ):
             with jax.default_device(jax.devices("cpu")[0]):
                 ctx = build_context(system, config, args.out)
             start = time.perf_counter()
@@ -383,6 +387,8 @@ def repeat_tool(tool: Path, options: list[str], out: Path, repeat: int) -> int:
         command = [sys.executable, str(tool.resolve()), *options]
         command += ["--out", str(folder)]
         start = time.perf_counter()
+        # The progress of the child goes to the error stream.
+        print(f"{folder.name} of {repeat} starts", flush=True)
         subprocess.run(
             command, env=environment, check=True, stdout=subprocess.DEVNULL
         )

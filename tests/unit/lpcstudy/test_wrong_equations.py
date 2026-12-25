@@ -19,7 +19,7 @@ from lpcstudy.causes.equations import (
     with_missing_term,
 )
 from lpcstudy.causes.judge_equations import EQUATIONS, judge_equations
-from lpcstudy.causes.measure import Bench, RepairSizes, in_batches
+from lpcstudy.causes.measure import Bench, RepairSizes, in_batches, score_draws
 from lpcstudy.cells.study import Study
 from lpcstudy.config import SMOKE
 from lpcstudy.systems.starts import F1_STARTS
@@ -191,6 +191,19 @@ def test_missing_term_has_its_size_and_place(benches) -> None:
     change = np.abs(other - right).max(axis=0)
     (into,) = np.flatnonzero(change > 1e-9 * right.std(axis=0))
     assert change[into] == pytest.approx(0.05 * right[:, into].std(), rel=0.01)
+
+
+def test_infinite_forecast_gets_the_error_of_the_mean(benches) -> None:
+    """A forecast that is not finite counts as the mean of the signal, 0.
+
+    Reference: the formula of the root-mean-square error for two draws.
+    """
+    bench = benches[0]
+    truth = bench.ctx.eval_clean[bench.times + bench.horizon]
+    draws = np.column_stack([truth + 0.3, np.full(len(truth), np.inf)])
+    want = np.sqrt((0.3**2 + truth**2) / 2)
+    got = score_draws(bench, draws.ravel())
+    np.testing.assert_allclose(got, want, rtol=1e-12)
 
 
 def test_cases_and_groups_agree() -> None:

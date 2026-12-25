@@ -27,7 +27,11 @@ from lpc.threads import worker_count
 class PastMisses:
     """Hold the physics forecasts of the stored moments.
 
-    ``L`` counts the stored moments and ``m`` the state variables.
+    ``L`` counts the stored moments and ``m`` the state variables. A forecast
+    can fail: wrong equations can carry a badly fitted state to infinity. Such
+    a moment stays in the arrays with values that are not finite. It has no
+    place among the nearest moments, and it counts as an infinite miss of the
+    whole record.
     """
 
     states: np.ndarray
@@ -38,6 +42,27 @@ class PastMisses:
 
     variances: np.ndarray
     """Variance of each miss that the noise alone explains, ``(L,)``."""
+
+    @property
+    def usable(self) -> np.ndarray:
+        """Tell which forecasts are finite, ``(L,)``."""
+        table = np.column_stack([self.states, self.misses, self.variances])
+        return np.isfinite(table).all(axis=1)
+
+    def nearest(self, present: np.ndarray, count: int) -> np.ndarray:
+        """Return the usable moments nearest to each finite state, ``(n, k)``.
+
+        Raises
+        ------
+        ValueError
+            If ``count`` is below 2 or above the number of usable moments.
+        """
+        usable = np.flatnonzero(self.usable)
+        if not 2 <= count <= len(usable):
+            raise ValueError(f"cannot average {count} of {len(usable)} misses")
+        tree = cKDTree(self.states[usable])
+        _, near = tree.query(present, k=count, workers=worker_count())
+        return usable[near]
 
 
 def mean_miss(
@@ -60,21 +85,22 @@ def mean_miss(
     Returns
     -------
     tuple[np.ndarray, np.ndarray]
-        The mean and its variance, each ``(n,)``.
+        The mean and its variance, each ``(n,)``. Both are NaN for a present
+        state that is not finite.
 
     Raises
     ------
     ValueError
-        If ``count`` is below 2 or above the number of stored moments.
+        If ``count`` is below 2 or above the number of usable moments.
     """
-    if not 2 <= count <= len(past.states):
-        raise ValueError(f"cannot average {count} of {len(past.states)} misses")
-    _, near = cKDTree(past.states).query(
-        present, k=count, workers=worker_count()
-    )
+    known = np.isfinite(present).all(axis=1)
+    near = past.nearest(present[known], count)
     weight = 1.0 / past.variances[near]
     total = weight.sum(axis=1)
-    return (weight * past.misses[near]).sum(axis=1) / total, 1.0 / total
+    mean, variance = np.full((2, len(present)), np.nan)
+    mean[known] = (weight * past.misses[near]).sum(axis=1) / total
+    variance[known] = 1.0 / total
+    return mean, variance
 
 
 def systematic_square(
@@ -105,7 +131,10 @@ def excess_spread(past: PastMisses, least: float = 0.1) -> float:
     the standardized absolute misses, because a few fits in a wrong minimum can
     dominate a mean. A value below ``least`` counts as 0, right equations.
     """
-    standard = np.abs(past.misses) / np.sqrt(past.variances)
+    standard = np.full(len(past.misses), np.inf)
+    usable = past.usable
+    standard[usable] = np.abs(past.misses[usable])
+    standard[usable] /= np.sqrt(past.variances[usable])
     ratio = (np.median(standard) / norm.ppf(0.75)) ** 2 - 1.0
     return float(ratio) if ratio >= least else 0.0
 
@@ -130,7 +159,7 @@ def expected_square(
     count : int, optional
         Number of stored moments in each mean.
     """
-    kept = excess * count / (excess * count + 1.0)
+    kept = 1.0 - 1.0 / (excess * count + 1.0)
     return (kept * mean) ** 2 + kept * variance
 
 
@@ -140,8 +169,10 @@ def best_on_past(misses: np.ndarray) -> int:
     ``misses`` holds one column for each setting of the method, such as a
     window length, ``(L, k)``. The function compares the medians of the
     absolute misses, because a few fits in a wrong minimum can dominate a mean.
+    A forecast that is not finite counts as an infinite miss.
     """
-    return int(np.argmin(np.median(np.abs(misses), axis=0)))
+    size = np.where(np.isfinite(misses), np.abs(misses), np.inf)
+    return int(np.argmin(np.median(size, axis=0)))
 
 
 def adapt_setting(

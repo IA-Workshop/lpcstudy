@@ -172,8 +172,7 @@ def run_lengths(
     choices = predict_lengths(benches, lengths, test)
     np.savez(names_path, **choices)
     config = study.config
-    error = measure_lengths(benches, lengths, config.n_oracle_draws)
-    arrays = choices | {"error": error}
+    arrays = choices | measure_lengths(benches, lengths, config.n_oracle_draws)
     cells = judge_lengths(
         arrays,
         partial(benches[0].rng, "bootstrap"),
@@ -181,8 +180,9 @@ def run_lengths(
         config.bootstrap_block,
     )
     counts = {
-        "forecasts": int(error.size) * config.n_oracle_draws,
-        "bad_moments": int(np.sum(~np.isfinite(error))),
+        "forecasts": int(arrays["error"].size) * config.n_oracle_draws,
+        "lost": arrays["lost"].tolist(),
+        "lost_past": arrays["lost_past"].tolist(),
     }
     return {"system": system, "counts": counts, "claims": cells}, arrays
 

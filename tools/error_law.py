@@ -31,6 +31,7 @@ import os
 import sys
 import time
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -139,8 +140,10 @@ def run_seeds(args: argparse.Namespace) -> dict:
     from lpcstudy.config import FULL
     from lpcstudy.error_law.run import run_law
     from lpcstudy.cells.study import Study
+    from lpcstudy.progress import follow, show_progress
     from lpcstudy.seeds import with_seed
 
+    show_progress()
     seeds, commit = choose_seeds(args)
     window = FULL.steps_per_lyapunov
     base = replace(
@@ -156,21 +159,22 @@ def run_seeds(args: argparse.Namespace) -> dict:
     )
     args.out.mkdir(parents=True, exist_ok=True)
     results = []
-    for seed_id, seed in seeds.items():
-        study = Study(with_seed(base, seed_id, seed), args.out / seed_id)
-        for system in args.systems:
-            start = time.perf_counter()
-            # The orbit is built on the CPU, as in tools/screen.py.
-            with jax.default_device(jax.devices("cpu")[0]):
-                study.context(system)
-            scores, arrays = run_law(study, system, (window, 2 * window))
-            scores |= {
-                "seed_id": seed_id,
-                "seconds": time.perf_counter() - start,
-            }
-            np.savez(args.out / f"{system}_{seed_id}.npz", **arrays)
-            results.append(scores)
-            print_scores(scores)
+    runs = list(product(seeds, args.systems))
+    for seed_id, system in follow(runs, "systems", list(map(" ".join, runs))):
+        config = with_seed(base, seed_id, seeds[seed_id])
+        study = Study(config, args.out / seed_id)
+        start = time.perf_counter()
+        # The orbit is built on the CPU, as in tools/screen.py.
+        with jax.default_device(jax.devices("cpu")[0]):
+            study.context(system)
+        scores, arrays = run_law(study, system, (window, 2 * window))
+        scores |= {
+            "seed_id": seed_id,
+            "seconds": time.perf_counter() - start,
+        }
+        np.savez(args.out / f"{system}_{seed_id}.npz", **arrays)
+        results.append(scores)
+        print_scores(scores)
     kind = "development run of a draft method, not a study result"
     if args.sealed:
         kind = "sealed run of methods version 4"

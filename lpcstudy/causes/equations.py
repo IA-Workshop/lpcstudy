@@ -33,6 +33,7 @@ from lpcstudy.causes.measure import (
     in_batches,
     measure_physics,
 )
+from lpcstudy.progress import follow
 
 EQUATION_REPAIRS: tuple[str, ...] = (*PHYSICS_REPAIRS, "equations")
 
@@ -199,9 +200,9 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
         only the nearest stored moments: ``tested_<repair>`` drops a mean miss
         within the noise, and ``plain_<repair>`` never does.
         ``noise_<repair>`` ignores the error of the equations. ``excess`` is
-        that of the whole record (``excess_spread``). Each is ``(n,)``. ``miss`` is the mean
-        miss and ``miss_error`` its standard error. The rest are the arrays
-        of ``predict_baselines``.
+        that of the whole record (``excess_spread``). Each is ``(n,)``.
+        ``miss`` is the mean miss and ``miss_error`` its standard error. The
+        rest are the arrays of ``predict_baselines``.
     """
     ctx, noise = bench.ctx, bench.setup.noise
     clean = bench.readings(bench.times, 2)
@@ -247,7 +248,10 @@ def predict_repairs(
     benches: list[Bench], test: EquationTest
 ) -> dict[str, np.ndarray]:
     """Return the arrays of ``predict_level`` with one column per case."""
-    found = [predict_level(bench, test) for bench in benches]
+    found = [
+        predict_level(bench, test)
+        for bench in follow(benches, "prediction by case")
+    ]
     return {k: np.stack([part[k] for part in found], 1) for k in found[0]}
 
 
@@ -265,7 +269,9 @@ def measure_repairs(
         ``error_<repair>`` and ``error_base``, each ``(n, cases)``, and the
         counts of ``measure_physics`` for each case.
     """
-    found, counts = zip(*(measure_physics(b, draws) for b in benches))
+    found, counts = zip(
+        *(measure_physics(b, draws) for b in follow(benches, "repairs by case"))
+    )
     arrays = {
         f"error_{name}": np.stack(
             [f[f"physics_error_{name}"] for f in found], 1

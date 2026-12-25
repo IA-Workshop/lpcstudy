@@ -28,7 +28,7 @@ METHOD_LAYERS = (
     ("blend", "causes"),
 )
 STUDY_LAYERS = (
-    ("config", "acceptance"),
+    ("config", "acceptance", "progress"),
     ("statistics", "systems", "baselines"),
     ("seeds", "provenance", "records", "data", "evaluation"),
     ("counts", "dump"),

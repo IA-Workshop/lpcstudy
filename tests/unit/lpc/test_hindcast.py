@@ -126,3 +126,31 @@ def test_expected_square_is_the_mean_given_the_data() -> None:
     want = np.mean(miss[order] ** 2, axis=1)
     np.testing.assert_allclose(got[order].mean(axis=1), want, rtol=0.025)
     assert np.all(expected_square(mean, variance, 0.0) == 0.0)
+
+
+def test_failed_forecasts_are_left_out_and_count_as_misses() -> None:
+    """A forecast that ran off to infinity changes no local mean.
+
+    Reference: the same record without the failed moments. In the medians over
+    the whole record each failure counts as the largest miss.
+    """
+    rng = make_rng(39, "hindcast-test")
+    states, misses = rng.normal(size=(400, 2)), rng.normal(size=400)
+    present = rng.normal(size=(7, 2))
+    want = mean_miss(PastMisses(states, misses, np.ones(400)), present)
+    bad_states = np.vstack([states, [[np.nan, 0.0], [0.0, 0.0]]])
+    bad_misses = np.append(misses, [np.nan, np.inf])
+    past = PastMisses(bad_states, bad_misses, np.ones(402))
+    assert np.sum(~past.usable) == 2
+    present = np.vstack([present, [[np.inf, 0.0]]])
+    for got, right in zip(mean_miss(past, present), want, strict=True):
+        np.testing.assert_array_equal(got[:7], right)
+        assert np.isnan(got[7])
+    columns = np.column_stack([np.ones(5), [0.1, 0.1, np.nan, np.nan, np.inf]])
+    assert best_on_past(columns) == 0
+    half = PastMisses(states[:4], np.array([0, 0, np.inf, np.nan]), np.ones(4))
+    assert excess_spread(half) == np.inf
+    # Then the local mean counts in full.
+    np.testing.assert_allclose(
+        expected_square(np.ones(1), np.ones(1), np.inf), 2.0, rtol=1e-15
+    )

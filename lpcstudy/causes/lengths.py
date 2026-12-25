@@ -33,6 +33,7 @@ from lpcstudy.causes.measure import (
     in_batches,
     score_draws,
 )
+from lpcstudy.progress import follow
 from lpcstudy.statistics.bootstrap import bootstrap_values
 from lpcstudy.statistics.verdicts import combine_verdicts
 
@@ -75,13 +76,15 @@ def predict_lengths(
     dict[str, np.ndarray]
         ``predicted``, ``(n, levels, k)``. ``past``, ``(levels,)``, and
         ``moment``, ``(n, levels)``, are columns of the chosen lengths.
+        ``lost_past``, ``(levels, k)``, counts the stored moments whose
+        forecast is not finite (``PastMisses``).
     """
-    predicted, past, moment = [], [], []
+    predicted, past, moment, lost = [], [], [], []
     longest = test.windows[-1]
-    for bench in benches:
+    for bench in follow(benches, "prediction by level"):
         noise, step = bench.setup.noise, bench.ctx.embed_dim - 1
         seen = read_windows(bench, longest, "diagnosis", 1)[:, 0]
-        columns, misses = [], []
+        columns, misses, failed = [], [], []
         for windows in test.windows:
             kernels = bench.window(windows)
             part = seen[:, : windows * step + 1]
@@ -95,32 +98,46 @@ def predict_lengths(
             spread = noise * physics_error(gradient, error)
             columns.append(np.sqrt(square + spread**2))
             misses.append(record.misses)
+            failed.append(np.sum(~record.usable))
         predicted.append(np.stack(columns, axis=1))
+        lost.append(failed)
         past.append(best_on_past(np.stack(misses, axis=1)))
         moment.append(adapt_setting(predicted[-1], past[-1], MARGIN))
     return {
         "predicted": np.stack(predicted, axis=1),
         "past": np.array(past),
         "moment": np.stack(moment, axis=1),
+        "lost_past": np.array(lost),
     }
 
 
 def measure_lengths(
     benches: list[Bench], test: LengthTest, draws: int
-) -> np.ndarray:
-    """Return the root-mean-square error of each length, ``(n, levels, k)``."""
-    levels = []
-    for bench in benches:
+) -> dict[str, np.ndarray]:
+    """Measure the error of each length.
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        ``error``, the root-mean-square error over the draws,
+        ``(n, levels, k)``, and ``lost``, the number of forecasts that are
+        not finite (``score_draws`` replaces them), ``(levels, k)``.
+    """
+    levels, lost = [], []
+    for bench in follow(benches, "forecasts by level"):
         seen = read_windows(bench, test.windows[-1], "forecast", draws)
-        columns = []
+        columns, failed = [], []
         for windows in test.windows:
             count = windows * (bench.ctx.embed_dim - 1) + 1
             flat = seen[:, :, :count].reshape(-1, count)
             start = fit_history(bench, flat, windows)
             now = in_batches(bench.window(windows).advance, start)
-            columns.append(score_draws(bench, in_batches(bench.lead[0], now)))
+            ahead = in_batches(bench.lead[0], now)
+            failed.append(np.sum(~np.isfinite(ahead)))
+            columns.append(score_draws(bench, ahead))
         levels.append(np.stack(columns, axis=1))
-    return np.stack(levels, axis=1)
+        lost.append(failed)
+    return {"error": np.stack(levels, axis=1), "lost": np.array(lost)}
 
 
 def judge_lengths(

@@ -145,16 +145,19 @@ def inconsistent_share(
     """
     spread = np.sqrt(np.maximum(record.variances - noise**2, 0.0))
     outside = np.abs(record.misses) > BOUND * (spread + noise)
-    _, near = cKDTree(record.states).query(
-        present, k=count, workers=worker_count()
-    )
-    return np.mean(outside[near], axis=1)
+    known = np.isfinite(present).all(axis=1)
+    share = np.full(len(present), np.nan)
+    share[known] = np.mean(outside[record.nearest(present[known], count)], 1)
+    return share
 
 
 def compare_baselines(
     arrays: dict[str, np.ndarray], limited: np.ndarray
 ) -> dict[str, dict[str, list[float | None]]]:
     """Score every method on its question, in each case. No verdict.
+
+    An answer that is not finite counts as the largest one: the fit of the
+    present state ran off to infinity, which is an alarm in itself.
 
     Parameters
     ----------
@@ -173,18 +176,23 @@ def compare_baselines(
         gets the threshold at which it blames the right equations at 5% of
         the moments or fewer, so that the comparison is fair.
     """
+    answers = {
+        name: np.where(np.isfinite(values), values, np.inf)
+        for name, values in arrays.items()
+        if name.startswith(("size_", "blame_"))
+    }
     error = arrays["error_base"]
     levels = range(error.shape[1])
     size = {
         name: [
-            float(spearmanr(arrays[f"size_{name}"][:, k], error[:, k])[0])
+            float(spearmanr(answers[f"size_{name}"][:, k], error[:, k])[0])
             for k in levels
         ]
         for name in SIZES
     }
     blame = {}
     for name in BLAMES:
-        score = arrays[f"blame_{name}"]
+        score = answers[f"blame_{name}"]
         limit = np.quantile(score[:, 0], 1.0 - ALARM_SHARE, method="higher")
         blame[name] = [
             (

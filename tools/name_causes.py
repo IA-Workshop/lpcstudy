@@ -34,6 +34,7 @@ import os
 import sys
 import time
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -88,8 +89,10 @@ def run_seeds(args: argparse.Namespace) -> dict:
     from lpcstudy.causes.run import run_causes, run_equations, run_lengths
     from lpcstudy.cells.study import Study
     from lpcstudy.config import FULL
+    from lpcstudy.progress import follow, show_progress
     from lpcstudy.seeds import with_seed
 
+    show_progress()
     refuse_unscreened(args.systems)
     seeds = {name: development_seed(name) for name in args.seeds}
     sizes = RepairSizes(library=args.library, quieter=args.quieter)
@@ -114,32 +117,33 @@ def run_seeds(args: argparse.Namespace) -> dict:
     )
     args.out.mkdir(parents=True, exist_ok=True)
     results = []
-    for seed_id, seed in seeds.items():
-        study = Study(with_seed(base, seed_id, seed), args.out / seed_id)
-        for system in args.systems:
-            start = time.perf_counter()
-            # The orbit is built on the CPU, as in tools/screen.py.
-            with jax.default_device(jax.devices("cpu")[0]):
-                study.context(system)
-            stem = f"{system}_{seed_id}"
-            names = args.out / f"{stem}_names.npz"
-            if lengths:
-                scores, arrays = run_lengths(
-                    study, system, window, names, test, lengths, sizes
-                )
-            elif test:
-                scores, arrays = run_equations(
-                    study, system, window, names, test, sizes
-                )
-            else:
-                scores, arrays = run_causes(study, system, window, names, sizes)
-            np.savez(args.out / f"{stem}.npz", **arrays)
-            scores |= {
-                "seed_id": seed_id,
-                "seconds": time.perf_counter() - start,
-            }
-            results.append(scores)
-            print_scores(scores)
+    runs = list(product(seeds, args.systems))
+    for seed_id, system in follow(runs, "systems", list(map(" ".join, runs))):
+        config = with_seed(base, seed_id, seeds[seed_id])
+        study = Study(config, args.out / seed_id)
+        start = time.perf_counter()
+        # The orbit is built on the CPU, as in tools/screen.py.
+        with jax.default_device(jax.devices("cpu")[0]):
+            study.context(system)
+        stem = f"{system}_{seed_id}"
+        names = args.out / f"{stem}_names.npz"
+        if lengths:
+            scores, arrays = run_lengths(
+                study, system, window, names, test, lengths, sizes
+            )
+        elif test:
+            scores, arrays = run_equations(
+                study, system, window, names, test, sizes
+            )
+        else:
+            scores, arrays = run_causes(study, system, window, names, sizes)
+        np.savez(args.out / f"{stem}.npz", **arrays)
+        scores |= {
+            "seed_id": seed_id,
+            "seconds": time.perf_counter() - start,
+        }
+        results.append(scores)
+        print_scores(scores)
     report = {
         "kind": "development run of a draft method, not a study result",
         "device": str(jax.devices()[0].device_kind),

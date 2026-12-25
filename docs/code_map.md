@@ -108,6 +108,7 @@ These parts serve all stages:
 | `config.py` | Each setting of the study design, and the presets `full`, `pilot` and `smoke`. Each result file has a copy |
 | `acceptance.py` | The confidence levels and the limits that decide if a result passes. They are constants, so that no option can move a limit after a result is seen |
 | `seeds.py` | Which master seed a run can use. It guards the sealed seeds |
+| `progress.py` | Progress lines of a long run, with the time that is left |
 | `records.py` | The types that the stages pass to one another |
 | `evaluation/` | Both forecasts scored against the true state, over many draws of the noise. It also has the limit on very large errors |
 | `statistics/` | Intervals, tests and verdicts |
