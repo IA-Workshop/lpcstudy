@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import jax.numpy as jnp
@@ -22,23 +23,14 @@ from lpc.systems.spec import SystemSpec
 from lpcstudy.config import StudyConfig
 from lpcstudy.data.context import SystemContext
 from lpcstudy.data.lyapunov_cache import lyapunov_record
-from lpcstudy.data.starts import draw_starts
+from lpcstudy.data.starts import Starts, draw_starts
 from lpcstudy.systems.catalog import SYSTEMS
 
-# The three evaluation splits, in the order they lie on the trajectory.
 SPLITS: tuple[str, ...] = ("construction", "calibration", "test")
+"""The three evaluation splits, in the order they lie on the trajectory."""
 
-
-def _symmetric_root(cov: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Return ``(C^{-1/2}, C^{1/2})`` of a symmetric positive-definite matrix.
-
-    The function uses the eigendecomposition ``C = V diag(w) V^T``. Thus the
-    roots are ``V diag(w^{-1/2}) V^T`` and ``V diag(w^{1/2}) V^T``.
-    """
-    eigval, eigvec = np.linalg.eigh(cov)
-    root = eigvec @ np.diag(np.sqrt(eigval)) @ eigvec.T
-    inv_root = eigvec @ np.diag(1.0 / np.sqrt(eigval)) @ eigvec.T
-    return inv_root, root
+PAIR_STRIDE: int = 5
+"""Steps between two training pairs of the state estimator."""
 
 
 def build_context(
@@ -49,10 +41,7 @@ def build_context(
 ) -> SystemContext:
     """Make all trajectories, units and splits of one system.
 
-    The function does the three steps of the module docstring. It measures
-    the units on the statistics orbit, and it simulates the main trajectory
-    and the estimator trajectory from the seed-selected starts. Then it cuts
-    the main trajectory into the library and the evaluation segments.
+    The three steps are in the docstring of ``lpcstudy.data``.
 
     Parameters
     ----------
@@ -63,13 +52,7 @@ def build_context(
     cache_dir : Path
         The directory for the cached Lyapunov exponents.
     embed_dim : int, optional
-        A different embedding dimension than ``config.embedding_dim``, for
-        the robustness variants.
-
-    Returns
-    -------
-    SystemContext
-        The context, with all fields set.
+        A different embedding dimension than ``config.embedding_dim``.
 
     Raises
     ------
@@ -80,24 +63,22 @@ def build_context(
     dim = embed_dim or config.embedding_dim
     lam, lyapunov_max = lyapunov_record(spec, cache_dir / "lyapunov.json")
     interval = 1.0 / (config.steps_per_lyapunov * lam)
-    step_fn = make_flow_step(spec, spec.params, interval)
-    burn = int(config.burn_in_lyapunov * config.steps_per_lyapunov)
-    # The statistics trajectory gives sigma_x, the invariant covariance, the
-    # delay and the autocorrelation time. It starts at the registry state for
-    # each seed, because it defines the units (sigma_x, C, tau_d, spacing,
-    # lambda), and these are constants of the system. The seed selects the
-    # starts of the data trajectories below.
-    stats, stats_max = _guarded_orbit(
-        spec, step_fn, "statistics", spec.initial_state, burn, 200_000
+    simulate = partial(
+        _guarded_orbit,
+        spec,
+        make_flow_step(spec, spec.params, interval),
+        int(config.burn_in_lyapunov * config.steps_per_lyapunov),
     )
+    # The statistics orbit defines the units, and these are constants of the
+    # system. Thus it starts at the registry state for each seed.
+    stats, stats_max = simulate("statistics", spec.initial_state, 200_000)
     units = _measure_units(stats, spec.observed_index, config, dim)
     history = (dim - 1) * units.delay
     library_len = history + max(config.library_sizes) + config.horizon_max + 1
     offsets, total = _split_offsets(config, library_len, history, units.spacing)
-    # The seed selects the starts on the statistics orbit. Each data trajectory
-    # discards the same burn-in as the statistics orbit. The perturbation grows
-    # to the size of the attractor in about 14 Lyapunov times, so the first
-    # kept state is a new point of the attractor.
+    # The seed selects the starts on the statistics orbit. The perturbation
+    # grows to the size of the attractor in about 14 Lyapunov times, so the
+    # first state after the burn-in is a new point of the attractor.
     starts = draw_starts(
         config.seed,
         spec.name,
@@ -105,28 +86,17 @@ def build_context(
         units.unwhiten,
         config.start_perturbation,
     )
-    main, main_max = _guarded_orbit(
-        spec, step_fn, "main", starts.main_state, burn, total
-    )
+    main, main_max = simulate("main", starts.main_state, total)
     # A separate trajectory, with its own start, trains the state estimator.
-    stride = 5
-    est_traj, est_max = _guarded_orbit(
-        spec,
-        step_fn,
+    training, training_max = simulate(
         "estimator",
         starts.estimator_state,
-        burn,
-        history + stride * config.estimator_pairs + 1,
+        history + PAIR_STRIDE * config.estimator_pairs + 1,
     )
-    est_idx = history + stride * np.arange(config.estimator_pairs)
-
-    def observe(states: np.ndarray) -> np.ndarray:
-        """Return the standardized observable of ``states``."""
-        return (
-            states[:, spec.observed_index] - units.obs_mean
-        ) / units.obs_scale
-
-    library_states = main[:library_len]
+    inputs, targets = _estimator_pairs(
+        training, units, config.estimator_pairs, dim
+    )
+    observed = units.observe(main)
     noise_rng = make_rng(config.seed, spec.name, "library-noise")
     return SystemContext(
         spec=spec,
@@ -142,17 +112,14 @@ def build_context(
         whiten=units.whiten,
         unwhiten=units.unwhiten,
         state_cov=units.state_cov,
-        library_states=library_states,
-        library_clean=observe(library_states),
+        library_states=main[:library_len],
+        library_clean=observed[:library_len],
         library_unit_noise=noise_rng.standard_normal(library_len),
         eval_states=main,
-        eval_clean=observe(main),
+        eval_clean=observed,
         split_indices=offsets,
-        estimator_inputs=delay_vectors(
-            observe(est_traj), est_idx, units.delay, dim
-        ),
-        estimator_targets=(est_traj[est_idx - history] - units.state_mean)
-        @ units.whiten.T,
+        estimator_inputs=inputs,
+        estimator_targets=targets,
         meta={
             "lambda_max": lam,
             "interval": interval,
@@ -169,18 +136,11 @@ def build_context(
             "trajectory_max_abs": {
                 "statistics": stats_max,
                 "main": main_max,
-                "estimator": est_max,
+                "estimator": training_max,
             },
-            "start_index": {
-                "main": starts.main_index,
-                "estimator": starts.estimator_index,
-            },
-            "start_state": {
-                "main": [float(v) for v in starts.main_state],
-                "estimator": [float(v) for v in starts.estimator_state],
-            },
+            **_describe_starts(starts),
             "main_digest": array_digest(main),
-            "estimator_digest": array_digest(est_traj),
+            "estimator_digest": array_digest(training),
         },
     )
 
@@ -190,9 +150,10 @@ class _Units:
     """What the statistics orbit defines: units, delay and state spacing.
 
     ``delay``, ``acf_time``, ``ami_delay`` and ``spacing`` are in steps. The
-    remaining fields are those of :class:`SystemContext`.
+    fields that ``SystemContext`` also has are defined there.
     """
 
+    observed_index: int
     obs_mean: float
     obs_scale: float
     state_mean: np.ndarray
@@ -204,13 +165,17 @@ class _Units:
     acf_time: float
     spacing: int
 
+    def observe(self, states: np.ndarray) -> np.ndarray:
+        """Return the standardized observable of ``states``."""
+        return (states[:, self.observed_index] - self.obs_mean) / self.obs_scale
+
 
 def _guarded_orbit(
     spec: SystemSpec,
     step_fn: Callable,
+    burn: int,
     name: str,
     start: np.ndarray,
-    burn: int,
     length: int,
 ) -> tuple[np.ndarray, float]:
     """Simulate ``length`` states after ``burn`` discarded steps.
@@ -243,6 +208,7 @@ def _measure_units(
     # Lyapunov time (Methods v2, section M3).
     effective_acf = min(acf_time, lt_steps)
     return _Units(
+        observed_index=observed_index,
         obs_mean=obs_mean,
         obs_scale=obs_scale,
         state_mean=stats.mean(axis=0),
@@ -257,6 +223,18 @@ def _measure_units(
             config.theiler_window,
         ),
     )
+
+
+def _symmetric_root(cov: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(C^{-1/2}, C^{1/2})`` of a symmetric positive-definite matrix.
+
+    The function uses the eigendecomposition ``C = V diag(w) V^T``. Thus the
+    roots are ``V diag(w^{-1/2}) V^T`` and ``V diag(w^{1/2}) V^T``.
+    """
+    eigval, eigvec = np.linalg.eigh(cov)
+    root = eigvec @ np.diag(np.sqrt(eigval)) @ eigvec.T
+    inv_root = eigvec @ np.diag(1.0 / np.sqrt(eigval)) @ eigvec.T
+    return inv_root, root
 
 
 def _split_offsets(
@@ -281,3 +259,32 @@ def _split_offsets(
         offsets[split] = start + spacing * np.arange(split_sizes[split])
         cursor = int(offsets[split][-1]) + horizon_max + gap
     return offsets, cursor
+
+
+def _estimator_pairs(
+    orbit: np.ndarray, units: _Units, count: int, dim: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the training pairs of the state estimator.
+
+    Each pair is a clean delay vector of ``dim`` readings, and the whitened
+    state at the start of its window.
+    """
+    history = (dim - 1) * units.delay
+    times = history + PAIR_STRIDE * np.arange(count)
+    inputs = delay_vectors(units.observe(orbit), times, units.delay, dim)
+    first = orbit[times - history]
+    return inputs, (first - units.state_mean) @ units.whiten.T
+
+
+def _describe_starts(starts: Starts) -> dict[str, dict]:
+    """Return the start indices and states as JSON values."""
+    return {
+        "start_index": {
+            "main": starts.main_index,
+            "estimator": starts.estimator_index,
+        },
+        "start_state": {
+            "main": [float(v) for v in starts.main_state],
+            "estimator": [float(v) for v in starts.estimator_state],
+        },
+    }

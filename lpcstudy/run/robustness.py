@@ -213,7 +213,7 @@ def run_robustness(study: Study, system: str) -> dict:
     kept, skipped = robustness_dimensions(cfg, study.context(system).spec.dim)
     variants += [(f"D={d}", {"embed_dim": d}) for d in kept]
     for d in skipped:  # Counted and reported, never dropped.
-        study.record_skipped_variant(system, f"D={d}")
+        study.handling.record_skipped_variant(system, f"D={d}")
     if skipped:
         LOG.warning(
             "robustness %s: skipped_variants = %d (%s): dimension not above "
@@ -238,12 +238,12 @@ def run_robustness(study: Study, system: str) -> dict:
                 **kwargs,
             )
             rules = fit_rules([cell], cfg)
-            study.record_rules(system, cell, rules)
+            study.handling.record_rules(system, cell, rules)
             out[label] = _variant_summary(cell, rules, cfg)
         except Exception as exc:  # noqa: BLE001 - a failed variant is reported.
             LOG.exception("variant %s failed", label)
             # Counted in handling.failed_variants.
-            study.record_failed_variant(system, label)
+            study.handling.record_failed_variant(system, label)
             out[label] = {"error": repr(exc)}
     for scale in cfg.perturbation_scales:
         out[f"Lambda_fin(eps={scale:g}rho)"] = _perturbation_scale_variant(

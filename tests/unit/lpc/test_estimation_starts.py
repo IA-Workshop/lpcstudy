@@ -52,6 +52,10 @@ from lpcstudy.systems.catalog import SYSTEMS
 from lpcstudy.systems.equations import lorenz63_field
 from lpc.systems.starts import SINGLE_START, check_starts
 from lpcstudy.systems.starts import F1_STARTS, F2_STARTS
+from lpcstudy.cells.handling_blocks import (
+    robustness_handling,
+    system_handling,
+)
 from lpcstudy.cells.study import Study
 from lpcstudy.config import StudyConfig
 
@@ -548,12 +552,12 @@ def test_handling_reports_the_tallies_of_multi_start_systems_only(
     single = _estimator(_starts(), SINGLE_START)
     main_key = ("lorenz63_r166", dim, 5, 0.01, 0.0, 1)
     variant_key = ("lorenz63_r166", dim, 5, 0.01, 0.05, 1)
-    study._setups = {
+    study.setup_cache = {
         main_key: SimpleNamespace(estimator=multi),
         variant_key: SimpleNamespace(estimator=variant),
         ("lorenz63", dim, 5, 0.01, 0.0, 1): SimpleNamespace(estimator=single),
     }
-    block = study.system_handling("lorenz63_r166", {})
+    block = system_handling(study, "lorenz63_r166", {})
     assert block["lm_starts"] == {
         str(main_key): {
             "starts": ["network", "pair"],
@@ -563,8 +567,8 @@ def test_handling_reports_the_tallies_of_multi_start_systems_only(
             "lm_start_switched_material": 2,
         }
     }
-    robust = study.robustness_handling("lorenz63_r166", {})
+    robust = robustness_handling(study, "lorenz63_r166", {})
     assert list(robust["lm_starts"]) == [str(variant_key)]
     assert robust["lm_starts"][str(variant_key)]["estimates"] == 0
-    assert "lm_starts" not in study.system_handling("lorenz63", {})
-    assert "lm_starts" not in study.robustness_handling("lorenz63", {})
+    assert "lm_starts" not in system_handling(study, "lorenz63", {})
+    assert "lm_starts" not in robustness_handling(study, "lorenz63", {})

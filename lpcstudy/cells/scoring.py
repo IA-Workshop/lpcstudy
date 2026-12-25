@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from lpc.blend.closed_form import closed_form_weight
@@ -18,7 +20,6 @@ from lpcstudy.config import StudyConfig
 from lpcstudy.records import FittedRules, RuleScores, SplitData
 
 
-# Evaluation.
 def rule_weights(
     rules: FittedRules,
     split: SplitData,
@@ -33,24 +34,14 @@ def rule_weights(
     predictor), A4 (closed form from the estimated seeds), A5 (regimes),
     A4o (closed form from the oracle seeds) and A* (the oracle best weight).
 
-    Parameters
-    ----------
-    rules : FittedRules
-        Fitted rules.
-    split : SplitData
-        Split with evaluation draws and oracle moments.
-    noise : float
-        Noise level of the split (dimensionless). A deployed rule knows it.
-    config : StudyConfig
-        Study configuration.
-    horizons : np.ndarray
-        Horizons of the arrays of the split (steps).
+    ``noise`` is the noise level of the split, which a deployed rule knows.
+    ``horizons`` are those of the arrays of the split (steps).
 
     Returns
     -------
     dict[str, np.ndarray]
-        Map from the rule label to the weights (dimensionless), shape
-        ``(n, E, nH)``: ``n`` states, ``E`` draws, ``nH`` horizons.
+        Map from the rule label to the weights, shape ``(n, E, nH)``: ``n``
+        states, ``E`` draws, ``nH`` horizons.
     """
     ev = split.evals
     shape = ev.cp_err.shape
@@ -85,67 +76,94 @@ def score_rules(
 ) -> dict[str, RuleScores]:
     """Score each rule on a split.
 
-    For each rule the blended error is ``w e_C + (1 - w) e_P``. The scores
-    are its mean squared error, and its *regret*: the excess over the best
-    weight. They are also its agreement with the better forecaster, and the
-    Kaplan-Meier summary of its realized horizons. A state is *decisive* if
-    the root-mean-square (RMS) errors of CP and PLP at ``H_ref`` differ by a
-    factor of at least 1.1.
-
-    Parameters
-    ----------
-    weights : dict[str, np.ndarray]
-        Rule weights, shape ``(n, E, nH)`` (dimensionless).
-    split : SplitData
-        Split data.
-    horizons : np.ndarray
-        Horizons (steps).
-    config : StudyConfig
-        Study configuration.
-    theta : float
-        Error tolerance of the realized horizons (units of the errors).
-
-    Returns
-    -------
-    dict[str, RuleScores]
-        Scores of each rule.
+    ``weights`` has the weights of each rule, ``(n, E, nH)``. ``theta`` is the
+    error tolerance of the realized horizons (units of the errors).
+    ``RuleScores`` defines the scores.
     """
-    ev, moments = split.evals, split.moments
-    ref = int(np.nonzero(horizons == config.reference_horizon)[0][0])
-    decisive_ratio = np.sqrt(
-        moments.sq_cp[:, ref] / np.maximum(moments.sq_plp[:, ref], TINY)
+    column = int(np.nonzero(horizons == config.reference_horizon)[0][0])
+    task = _Task(
+        split=split,
+        horizons=horizons,
+        column=column,
+        ratio=np.sqrt(
+            split.moments.sq_cp[:, column]
+            / np.maximum(split.moments.sq_plp[:, column], TINY)
+        ),
+        theta=theta,
+        unit_time=config.steps_per_lyapunov,
     )
-    decisive = np.abs(np.log(decisive_ratio)) >= np.log(1.1)
-    cp_better = decisive_ratio < 1.0
-    contiguous = np.array_equal(horizons, np.arange(1, len(horizons) + 1))
-    lt = config.steps_per_lyapunov
-    scores: dict[str, RuleScores] = {}
-    for name, w in weights.items():
-        err = w * ev.cp_err + (1 - w) * ev.plp_err
-        sq = err**2
-        regret = np.mean(excess_mse(moments, w), axis=(0, 1))
-        favors_cp = w[:, :, ref].mean(axis=1) > 0.5
-        agreement = (
-            float(np.mean(favors_cp[decisive] == cp_better[decisive]))
-            if decisive.any()
-            else float("nan")
-        )
-        km_median = rmst = float("nan")
-        durations = events = np.empty(0)
-        if contiguous:
-            durations, events = realized_horizon(
-                err - ev.verify_noise, horizons, theta
-            )
-            curve = kaplan_meier(durations, events, len(horizons))
-            km_median, rmst = curve.median() / lt, curve.restricted_mean() / lt
-        scores[name] = RuleScores(
-            mse=sq.mean(axis=(0, 1)),
-            state_mse_ref=sq[:, :, ref].mean(axis=1),
-            regret=regret,
-            agreement=agreement,
-            km_median=km_median,
-            rmst=rmst,
-            durations=durations,
-            events=events,
-        )
-    return scores
+    return {name: _score(task, w) for name, w in weights.items()}
+
+
+@dataclass(frozen=True)
+class _Task:
+    """Hold what the scores of all rules share."""
+
+    split: SplitData
+    """The moments and the evaluation draws."""
+
+    horizons: np.ndarray
+    """Horizons of the arrays (steps)."""
+
+    column: int
+    """Column of the reference horizon."""
+
+    ratio: np.ndarray
+    """Root-mean-square error of CP over that of PLP at the reference
+    horizon, for each state."""
+
+    theta: float
+    """Error tolerance of the realized horizons."""
+
+    unit_time: int
+    """Steps of one Lyapunov time."""
+
+
+def _score(task: _Task, w: np.ndarray) -> RuleScores:
+    """Score one rule. Its blended error is ``w e_C + (1 - w) e_P``."""
+    ev = task.split.evals
+    err = w * ev.cp_err + (1 - w) * ev.plp_err
+    sq = err**2
+    median, mean, durations, events = _realized(task, err - ev.verify_noise)
+    return RuleScores(
+        mse=sq.mean(axis=(0, 1)),
+        state_mse_ref=sq[:, :, task.column].mean(axis=1),
+        regret=np.mean(excess_mse(task.split.moments, w), axis=(0, 1)),
+        agreement=_agreement(task, w),
+        km_median=median,
+        rmst=mean,
+        durations=durations,
+        events=events,
+    )
+
+
+def _agreement(task: _Task, w: np.ndarray) -> float:
+    """Return how often the rule favors the better forecaster.
+
+    Only the *decisive* states count: the errors of the two forecasters differ
+    by a factor of at least 1.1. The value is NaN if there are none.
+    """
+    decisive = np.abs(np.log(task.ratio)) >= np.log(1.1)
+    if not decisive.any():
+        return float("nan")
+    favors_cp = w[:, :, task.column].mean(axis=1) > 0.5
+    cp_better = task.ratio < 1.0
+    return float(np.mean(favors_cp[decisive] == cp_better[decisive]))
+
+
+def _realized(
+    task: _Task, err: np.ndarray
+) -> tuple[float, float, np.ndarray, np.ndarray]:
+    """Return the Kaplan-Meier median and mean, the horizons and the events.
+
+    They need every horizon from 1 on. Without them, the two numbers are NaN
+    and the two arrays are empty.
+    """
+    count = len(task.horizons)
+    if not np.array_equal(task.horizons, np.arange(1, count + 1)):
+        return float("nan"), float("nan"), np.empty(0), np.empty(0)
+    durations, events = realized_horizon(err, task.horizons, task.theta)
+    curve = kaplan_meier(durations, events, count)
+    lt = task.unit_time
+    median, mean = curve.median() / lt, curve.restricted_mean() / lt
+    return median, mean, durations, events

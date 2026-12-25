@@ -6,6 +6,7 @@ import logging
 
 import numpy as np
 
+from lpcstudy.cells.handling_blocks import robustness_handling
 from lpcstudy.cells.study import Study
 from lpcstudy.counts.counters import (
     ALL_COUNTERS,
@@ -256,8 +257,8 @@ def run_handling(study: Study, results: dict) -> dict:
     robustness = {}
     n_variants = 0
     for system, variants in results.get("robustness", {}).items():
-        robustness[system] = study.robustness_handling(
-            system, collect_result_counts(variants)
+        robustness[system] = robustness_handling(
+            study, system, collect_result_counts(variants)
         )
         log_handling(f"{system} robustness", robustness[system])
         n_variants += sum(
@@ -265,24 +266,29 @@ def run_handling(study: Study, results: dict) -> dict:
             for k in variants
             if k != "base" and not k.startswith("Lambda_fin")
         )
-    failed = sum(len(labels) for labels in study.failed_variants.values())
+    failed = sum(
+        len(labels) for labels in study.handling.failed_variants.values()
+    )
     if failed:
         LOG.warning(
             "handling run: failed_variants = %d of %d variants (%s)",
             failed,
             n_variants,
             "; ".join(
-                f"{s}: {', '.join(v)}" for s, v in study.failed_variants.items()
+                f"{s}: {', '.join(v)}"
+                for s, v in study.handling.failed_variants.items()
             ),
         )
-    skipped = sum(len(labels) for labels in study.skipped_variants.values())
+    skipped = sum(
+        len(labels) for labels in study.handling.skipped_variants.values()
+    )
     if skipped:  # The results block also has this count.
         LOG.warning(
             "handling run: skipped_variants = %d (%s)",
             skipped,
             "; ".join(
                 f"{s}: {', '.join(v)}"
-                for s, v in study.skipped_variants.items()
+                for s, v in study.handling.skipped_variants.items()
             ),
         )
     return {
