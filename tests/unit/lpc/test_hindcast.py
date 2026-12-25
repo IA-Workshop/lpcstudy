@@ -9,6 +9,8 @@ from lpc.causes.hindcast import (
     PastMisses,
     adapt_setting,
     best_on_past,
+    excess_spread,
+    expected_square,
     mean_miss,
     systematic_square,
 )
@@ -86,3 +88,41 @@ def test_setting_changes_only_for_a_clear_gain() -> None:
         [[1.0, 1.2, 3.0], [1.0, 1.3, 3.0], [2.0, 1.0, 0.5], [np.nan, 9.0, 1.0]]
     )
     assert adapt_setting(predicted, 1, 1.25).tolist() == [1, 0, 2, 1]
+
+
+def test_excess_spread_finds_the_added_variance() -> None:
+    """The excess is the ratio of the two variances that made the misses.
+
+    The noise has the variance 1 and the equations add 3. The median of 40 000
+    absolute normal values has a relative standard error of 0.6%, so the ratio
+    4 has one of about 0.05, and 0.25 is five of them. A few huge misses do not
+    matter. Without an added miss the value is exactly 0.
+    """
+    rng = make_rng(37, "hindcast-test")
+    misses, states = rng.normal(size=40_000), np.zeros((40_000, 1))
+    past = PastMisses(states, misses, np.ones(40_000))
+    assert excess_spread(past) == 0.0
+    wrong = 2.0 * misses
+    wrong[:20] = 1e6
+    past = PastMisses(states, wrong, np.ones(40_000))
+    assert abs(excess_spread(past) - 3.0) < 0.25
+
+
+def test_expected_square_is_the_mean_given_the_data() -> None:
+    """The estimate is unbiased for every size of the local mean.
+
+    Reference: a simulation of the same model. The miss has the variance 0.5
+    and the noise of a mean over 20 moments has the variance 1/20. In ten
+    groups sorted by the observed mean, the average squared miss must equal
+    the average estimate. Each group has 100 000 draws and a relative standard
+    deviation below 1.5, so 0.5% is one standard error, and 2.5% is five.
+    """
+    rng = make_rng(38, "hindcast-test")
+    miss = np.sqrt(0.5) * rng.normal(size=1_000_000)
+    mean = miss + np.sqrt(1 / 20) * rng.normal(size=1_000_000)
+    variance = np.full(1_000_000, 1 / 20)
+    got = expected_square(mean, variance, 0.5, 20)
+    order = np.argsort(np.abs(mean)).reshape(10, -1)
+    want = np.mean(miss[order] ** 2, axis=1)
+    np.testing.assert_allclose(got[order].mean(axis=1), want, rtol=0.025)
+    assert np.all(expected_square(mean, variance, 0.0) == 0.0)

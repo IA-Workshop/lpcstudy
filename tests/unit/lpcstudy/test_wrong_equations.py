@@ -16,6 +16,7 @@ from lpcstudy.causes.equations import (
     fit_window,
     measure_repairs,
     predict_level,
+    with_missing_term,
 )
 from lpcstudy.causes.judge_equations import EQUATIONS, judge_equations
 from lpcstudy.causes.measure import Bench, RepairSizes, in_batches
@@ -106,16 +107,25 @@ def make_arrays(alarms: float = 0.0, wrong: float = 0.05) -> dict:
     for k, repair in enumerate(EQUATION_REPAIRS):
         arrays[f"error_{repair}"] = np.where(best == k, 0.1, 0.3)
         arrays[f"guess_{repair}"] = np.where(name == k, 0.1, 0.3)
+        arrays[f"tested_{repair}"] = arrays[f"guess_{repair}"]
+        arrays[f"noise_{repair}"] = arrays[f"guess_{repair}"]
         arrays[f"plain_{repair}"] = np.full(
             best.shape, 0.1 if k == EQUATIONS else 0.3
         )
+    # The two-step rule gets an alarm for the record with wrong equations.
+    arrays["excess"] = np.tile([0.0, 2.0], (1000, 1))
+    arrays["error_base"] = np.exp(rng.normal(size=(1000, 2)))
     return arrays
 
 
 def judge(arrays: dict) -> dict:
     """Judge with 300 resamples."""
     return judge_equations(
-        arrays, partial(make_rng, 35, "equations-test"), 300, 5
+        arrays,
+        partial(make_rng, 35, "equations-test"),
+        300,
+        5,
+        ["right", "wrong"],
     )
 
 
@@ -132,8 +142,25 @@ def test_right_names_pass() -> None:
     assert cells["false_alarm"]["estimate"] == 0.0
     assert abs(claim["accuracy"]["estimate"] - 0.95) < 0.03
     assert abs(claim["accuracy_plain"] - 0.25) < 0.05
-    assert claim["levels"][0]["detected"] is None
-    assert claim["levels"][1]["right"]["equations"] > 400
+    assert claim["groups"]["right"]["detected"] is None
+    assert claim["groups"]["wrong"]["right"]["equations"] > 400
+
+
+def test_two_step_rule_is_the_opponent() -> None:
+    """The gain over the rule is the one that the arrays were made with.
+
+    With an alarm the rule always blames the equations, which is right half of
+    the time. Without one it has the names of the method. So the method gains
+    0 and 0.45, or 0.225 on average, with a standard error below 0.01. The
+    wrong names of the rule cost a factor 3 in the error.
+    """
+    cells = judge(make_arrays())
+    assert cells["two_step_names"]["verdict"] == "pass"
+    assert abs(cells["two_step_names"]["estimate"] - 0.225) < 0.05
+    want = -0.225 * np.log(3)
+    assert abs(cells["two_step_error"]["estimate"] - want) < 0.05
+    worst = cells["wrong_equations"]["groups"]["wrong"]["worst"]
+    assert worst["answers"] == 250
 
 
 def test_false_alarms_fail() -> None:
@@ -145,6 +172,40 @@ def test_wrong_names_fail() -> None:
     """Names that are right half of the time fail claim E1."""
     cells = judge(make_arrays(wrong=0.5))
     assert cells["wrong_equations"]["verdict"] == "fail"
+
+
+def test_missing_term_has_its_size_and_place(benches) -> None:
+    """The term changes one rate of change by the stated amplitude.
+
+    Reference: the difference of the two vector fields. The sine reaches its
+    extremes on the attractor, so the largest change is the amplitude, 5% of
+    the standard deviation of the rate, to 1% with this many states.
+    """
+    ctx = benches[0].ctx
+    states = ctx.eval_states[:5000]
+    wrong = with_missing_term(
+        ctx.spec, states, 0.05, make_rng(39, "equations-test")
+    )
+    right = np.array([ctx.spec.field_fn(s, ctx.spec.params) for s in states])
+    other = np.array([wrong.field_fn(s, ctx.spec.params) for s in states])
+    change = np.abs(other - right).max(axis=0)
+    (into,) = np.flatnonzero(change > 1e-9 * right.std(axis=0))
+    assert change[into] == pytest.approx(0.05 * right[:, into].std(), rel=0.01)
+
+
+def test_cases_and_groups_agree() -> None:
+    """Two levels, two sign sets and one term give seven cases."""
+    test = EquationTest((0.0, 0.01, 0.05), draws=2, terms=1)
+    assert test.groups() == [
+        "right",
+        "parameters 0.01",
+        "parameters 0.01",
+        "term 0.01",
+        "parameters 0.05",
+        "parameters 0.05",
+        "term 0.05",
+    ]
+    assert len(set(test.cases())) == 7
 
 
 @pytest.mark.parametrize("levels", [(0.01, 0.05), (0.0,), (0.0, -0.01)])

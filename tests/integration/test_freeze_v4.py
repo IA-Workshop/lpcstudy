@@ -92,12 +92,12 @@ def repository(tmp_path) -> Path:
     return root
 
 
-def run_script(root: Path, step: str, answer: str = ""):
-    """Run one step of the script."""
+def run_script(root: Path, step: str, answer: str = "", hold: str = "no"):
+    """Run one step of the script, by default as if there were no hold."""
     return subprocess.run(
         ["bash", "tools/freeze_v4.sh", step],
         cwd=root,
-        env=os.environ | {"LPC_PYTHON": sys.executable},
+        env=os.environ | {"LPC_PYTHON": sys.executable, "LPC_V4_ON_HOLD": hold},
         input=answer,
         capture_output=True,
         text=True,
@@ -129,6 +129,17 @@ def test_freeze_seals_five_seeds_and_tags(repository) -> None:
     ]
     assert git(repository, "diff", "--name-only", frozen, "freeze-v4") == LEDGER
     assert git(repository, "status", "--porcelain") == ""
+
+
+def test_hold_stops_both_steps(repository) -> None:
+    """During the hold no step runs, and no seed is drawn."""
+    assert run_script(repository, "check").returncode == 0
+    for step in ("check", "freeze"):
+        done = run_script(repository, step, "freeze\n", hold="yes")
+        assert done.returncode != 0
+        assert "on hold" in done.stderr
+    assert (repository / LEDGER).read_text() == ""
+    assert git(repository, "tag") == ""
 
 
 def test_freeze_needs_check_and_approval(repository) -> None:

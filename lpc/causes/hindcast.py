@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.spatial import cKDTree
+from scipy.stats import norm
 
 from lpc.threads import worker_count
 
@@ -94,6 +95,43 @@ def systematic_square(
         raise ValueError(f"threshold must be at least 1, got {threshold}")
     square = mean**2
     return np.where(square < threshold**2 * variance, 0.0, square - variance)
+
+
+def excess_spread(past: PastMisses, least: float = 0.1) -> float:
+    """Return how much larger the past misses are than the noise explains.
+
+    The value is the ratio of the variance that the equations add to the
+    variance from the noise, over the whole record. It comes from the median of
+    the standardized absolute misses, because a few fits in a wrong minimum can
+    dominate a mean. A value below ``least`` counts as 0, right equations.
+    """
+    standard = np.abs(past.misses) / np.sqrt(past.variances)
+    ratio = (np.median(standard) / norm.ppf(0.75)) ** 2 - 1.0
+    return float(ratio) if ratio >= least else 0.0
+
+
+def expected_square(
+    mean: np.ndarray, variance: np.ndarray, excess: float, count: int = 20
+) -> np.ndarray:
+    """Return the expected squared miss of the equations at each moment.
+
+    The whole record says how large the miss usually is, and the nearest
+    stored moments say how large it is here. Both are normal with known
+    variances, so the best estimate moves the local mean toward zero by a fixed
+    share (empirical Bayes), and its remaining variance is added. With
+    ``excess`` 0 the result is 0 everywhere.
+
+    Parameters
+    ----------
+    mean, variance : np.ndarray
+        The output of ``mean_miss``.
+    excess : float
+        The output of ``excess_spread``.
+    count : int, optional
+        Number of stored moments in each mean.
+    """
+    kept = excess * count / (excess * count + 1.0)
+    return (kept * mean) ** 2 + kept * variance
 
 
 def best_on_past(misses: np.ndarray) -> int:

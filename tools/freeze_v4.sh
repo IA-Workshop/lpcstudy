@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Freeze of methods version 4. Human owner only.
 #
+# ON HOLD since 2026-12-25: the study design changes, so this script stops at once and
+# draws no seed. Only its tests set LPC_V4_ON_HOLD=no. A new script comes with the new design.
+#
 # Run from the root of a clean checkout, and do not pull between the two steps:
 #   bash tools/freeze_v4.sh check    GPU run compared with the rehearsal, then the GPU tests
 #   bash tools/freeze_v4.sh freeze   ledger entries, five sealed seeds, tag freeze-v4
@@ -28,6 +31,8 @@ ledger=docs/agent/governance/ledger.jsonl
 text=docs/study/methods_v4.md
 
 refuse() { echo "freeze_v4: $*" >&2; exit "${2:-64}"; }
+
+[ "${LPC_V4_ON_HOLD:-yes}" = no ] || refuse "version 4 is on hold since 2026-12-25; see step 4 in ROADMAP.md"
 
 [ -f "$text" ] || refuse "run from the root of the repository"
 [ -z "$(git status --porcelain)" ] || refuse "the working tree is not clean"

@@ -16,11 +16,14 @@ import numpy as np
 
 from lpc.alignment.kernels import check_device
 from lpc.randomness import make_rng
+from lpc.systems.orbits import make_flow_step
 from lpcstudy.causes.baselines import compare_baselines
 from lpcstudy.causes.equations import (
+    EquationCase,
     EquationTest,
     measure_repairs,
     predict_repairs,
+    with_missing_term,
 )
 from lpcstudy.causes.judge import judge_causes
 from lpcstudy.causes.judge_equations import (
@@ -41,6 +44,7 @@ from lpcstudy.causes.measure import (
     predict_errors,
 )
 from lpcstudy.cells.study import Study
+from lpcstudy.data.context import SystemContext
 from lpcstudy.systems.starts import F1_STARTS
 
 
@@ -84,7 +88,7 @@ def run_causes(
         (``check_device``).
     """
     make_bench = prepare(study, system, horizon, names_path, sizes)
-    bench = make_bench(0.0)
+    bench = make_bench(EquationCase())
     predictions = predict_errors(bench)
     np.savez(names_path, **predictions)
     config = study.config
@@ -109,10 +113,10 @@ def run_equations(
 ) -> tuple[dict, dict[str, np.ndarray]]:
     """Do the same for the physics forecast with wrong equations.
 
-    The parameters are those of ``run_causes``, and ``test`` gives the levels
-    of the equation error. The record must hold ``sizes.library`` moments. The
-    predictions of all levels go to ``names_path`` first. The arrays have the
-    shape ``(n, levels)``.
+    The parameters are those of ``run_causes``, and ``test`` gives the cases
+    of wrong equations. The record must hold ``sizes.library`` moments. The
+    predictions of all cases go to ``names_path`` first. The arrays have the
+    shape ``(n, cases)``.
 
     Raises
     ------
@@ -120,7 +124,7 @@ def run_equations(
         As in ``run_causes``.
     """
     make_bench = prepare(study, system, horizon, names_path, sizes)
-    benches = [make_bench(level) for level in test.levels]
+    benches = [make_bench(case) for case in test.cases()]
     predictions = predict_repairs(benches, test)
     np.savez(names_path, **predictions)
     config = study.config
@@ -131,12 +135,14 @@ def run_equations(
         partial(benches[0].rng, "bootstrap"),
         config.bootstrap_resamples,
         config.bootstrap_block,
+        test.groups(),
     )
     limited = np.argmin(columns(arrays, "error"), axis=2) == EQUATIONS
     scores = {
         "system": system,
         "counts": counts,
         "claims": cells,
+        "groups": test.groups(),
         "baselines": compare_baselines(arrays, limited),
     }
     return scores, arrays
@@ -162,7 +168,7 @@ def run_lengths(
         As in ``run_causes``.
     """
     make_bench = prepare(study, system, horizon, names_path, sizes)
-    benches = [make_bench(level) for level in test.levels]
+    benches = [make_bench(EquationCase(level)) for level in test.levels]
     choices = predict_lengths(benches, lengths, test)
     np.savez(names_path, **choices)
     config = study.config
@@ -187,11 +193,11 @@ def prepare(
     horizon: int,
     names_path: Path,
     sizes: RepairSizes | None,
-) -> Callable[[float], Bench]:
+) -> Callable[[EquationCase], Bench]:
     """Check the names file and the device, and return a maker of benches.
 
-    The maker takes the relative error of each parameter of the equations. All
-    its benches share the moments and the noise.
+    The maker takes the way in which the equations are wrong. All its benches
+    share the moments and the noise.
     """
     if names_path.exists():
         raise FileExistsError(f"{names_path} exists; it is never overwritten")
@@ -203,11 +209,39 @@ def prepare(
         """Return a new generator for one purpose."""
         return make_rng(config.seed, system, "causes", purpose)
 
-    def make_bench(level: float) -> Bench:
-        """Return the bench with equations that are wrong by ``level``."""
+    def make_bench(case: EquationCase) -> Bench:
+        """Return the bench whose equations are wrong as ``case`` says."""
+        level = 0.0 if case.draw or case.term else case.level
         setup = study.setup(context, config.core_noise, misspec=level)
         estimator = replace(setup.estimator, starts=F1_STARTS)
+        if case.level != level:
+            step = wrong_step(context, case, rng)
+            estimator = replace(estimator, model_step=step)
+            setup = replace(setup, model_step=step)
         setup = replace(setup, estimator=estimator)
         return Bench(setup, sizes or RepairSizes(), horizon, rng)
 
     return make_bench
+
+
+def wrong_step(
+    context: SystemContext,
+    case: EquationCase,
+    rng: Callable[[str], np.random.Generator],
+) -> Callable:
+    """Return the flow map over one step for equations with an error.
+
+    The study itself makes draw 0 of the parameter errors. This function makes
+    the other draws and the missing terms.
+    """
+    spec = context.spec
+    if case.term:
+        draw = rng(f"term-{case.draw}")
+        wrong = with_missing_term(spec, context.eval_states, case.level, draw)
+        return make_flow_step(wrong, wrong.params, context.interval)
+    signs = rng(f"signs-{case.draw}").choice([-1.0, 1.0], len(spec.params))
+    params = {
+        name: value * (1.0 + case.level * sign)
+        for (name, value), sign in zip(spec.params.items(), signs, strict=True)
+    }
+    return make_flow_step(spec, params, context.interval)
