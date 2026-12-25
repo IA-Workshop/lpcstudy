@@ -13,7 +13,7 @@ from scipy.spatial import cKDTree
 from scipy.stats import chi2
 
 from lpc.randomness import make_rng
-from lpcstudy.survey.stick import FRAME_TIME, Clip, orbit
+from lpcstudy.survey.stick import FRAME_TIME, Clip, orbit, read_angles
 from lpcstudy.survey.stick_theory import (
     HORIZON,
     PRESENT,
@@ -163,7 +163,8 @@ def forecast_clip(
     scale = np.hypot(noise, CAMERA_NOISE)
     clean, _, _ = fit_states(film, library, constants, CAMERA_NOISE)
     motion = run(clean, constants, TARGET)
-    exact = motion[:, READING_FRAMES, :2].reshape(STATES, -1)
+    shown = np.asarray(read_angles(motion, constants))
+    exact = shown[:, READING_FRAMES].reshape(STATES, -1)
     added = rng.normal(size=(STATES, DRAWS, film.shape[1]))
 
     def forecast(truth, sizes, target):
@@ -172,7 +173,8 @@ def forecast_clip(
         states, cost, step = fit_states(
             readings.reshape(-1, film.shape[1]), library, constants, scale
         )
-        ends = run(states, constants, TARGET)[:, -1, 1].reshape(STATES, DRAWS)
+        ends = read_angles(run(states, constants, TARGET)[:, -1], constants)
+        ends = np.asarray(ends)[:, 1].reshape(STATES, DRAWS)
         misfit = cost / chi2.median(film.shape[1] - 4)
         return (
             wrap(ends - target[:, None]),
@@ -193,8 +195,8 @@ def forecast_clip(
         theory.push,
         theory.growth,
         theory.factors(),
-        np.abs(wrap(motion[:, -1, 1] - target)),
-        forecast(exact, scale, motion[:, -1, 1])[0],
+        np.abs(wrap(shown[:, -1, 1] - target)),
+        forecast(exact, scale, shown[:, -1, 1])[0],
         repair_amplifiers(
             theory, motion[:, PRESENT], constants, future, typical, rng
         ),
@@ -256,7 +258,8 @@ def _fit_one(plan, start, reading, constants, scales):
         def residual(state, frames=frames, size=size):
             """Return the weighted errors of the first readings."""
             path = orbit(state, constants, int(frames[-1]))
-            error = path[frames, :2].ravel() - reading[:size]
+            shown = read_angles(path[frames], constants)
+            error = shown.ravel() - reading[:size]
             return error / scales[:size]
 
         improve = partial(_improve, residual)
@@ -328,8 +331,9 @@ def repair_amplifiers(
     starts = present[:, None, None] + SPREAD * np.stack(
         [drawn, smaller, turned], axis=1
     )
-    paths = run(starts.reshape(-1, 4), constants, HORIZON)[..., 1]
-    paths = paths.reshape(STATES, 3, DRAWS, -1)
+    paths = run(starts.reshape(-1, 4), constants, HORIZON)
+    shown = np.asarray(read_angles(paths, constants))[..., 1]
+    paths = shown.reshape(STATES, 3, DRAWS, -1)
     errors = wrap(paths - future[:, None, None])
     sizes = np.sqrt((errors**2).mean(axis=2))
     rows = np.arange(STATES)

@@ -92,11 +92,13 @@ def practice(args: argparse.Namespace) -> None:
     clips = load_clips(args.angles, open_clips())
     tested = {n: clips[n] for n in list(clips)[args.fold :: FOLDS]}
     others = [x for n, x in clips.items() if n not in tested]
-    constants, error = fit_constants(others)
+    constants = fit_constants(others)
     share = explained_changes(list(tested.values()), constants)
-    print("window error (rad)", error, "explained", share, flush=True)
+    print("explained", share, flush=True)
     usual = {x: usual_moment(others, constants, x) for x in NOISES}
-    found = forecast_all(tested, others, constants, usual)
+    found = forecast_all(
+        tested, others, constants, usual, args.out / f"clips{args.fold}"
+    )
     args.out.mkdir(parents=True, exist_ok=True)
     stored = {"results": found, "usual": usual, "constants": constants}
     (args.out / f"fold{args.fold}.pkl").write_bytes(pickle.dumps(stored))
@@ -126,7 +128,7 @@ def judge(args: argparse.Namespace) -> None:
 def freeze(args: argparse.Namespace) -> None:
     """Fit the constants to all open clips and write what the test needs."""
     clips = load_clips(args.angles, open_clips())
-    constants, error = fit_constants(list(clips.values()))
+    constants = fit_constants(list(clips.values()))
     folds = load_folds(args.out)
     levels = {}
     for noise in NOISES:
@@ -138,7 +140,6 @@ def freeze(args: argparse.Namespace) -> None:
         }
     frozen = {
         "constants": constants.tolist(),
-        "window_error": error,
         "levels": levels,
     }
     FROZEN.write_text(json.dumps(frozen, indent=1) + "\n")
@@ -158,7 +159,7 @@ def test(args: argparse.Namespace) -> None:
         for level in [frozen["levels"][str(noise)]]
     }
     usual = {noise: (x.factors, x.law) for noise, x in levels.items()}
-    found = forecast_all(tested, stored, constants, usual)
+    found = forecast_all(tested, stored, constants, usual, args.out / "clips")
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "reserved.pkl").write_bytes(pickle.dumps(found))
     runs = [
@@ -184,12 +185,20 @@ def load_clips(folder: Path, numbers: list[int]) -> dict[int, Clip]:
     return clips
 
 
-def forecast_all(tested, stored, constants, usual) -> dict:
-    """Forecast each clip at both noise levels."""
+def forecast_all(tested, stored, constants, usual, folder: Path) -> dict:
+    """Forecast each clip at both noise levels.
+
+    Each result is stored, so an interrupted run continues where it stopped.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
     library = Library(stored)
     found = {noise: {} for noise in NOISES}
     for noise in NOISES:
         for number, clip in tested.items():
+            place = folder / f"{noise}-{number}.pkl"
+            if place.exists():
+                found[noise][number] = pickle.loads(place.read_bytes())
+                continue
             result = forecast_clip(
                 clip,
                 library,
@@ -199,6 +208,7 @@ def forecast_all(tested, stored, constants, usual) -> dict:
                 typical=usual[noise][0],
             )
             found[noise][number] = result
+            place.write_bytes(pickle.dumps(result))
             print(
                 noise,
                 number,

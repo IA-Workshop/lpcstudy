@@ -15,11 +15,21 @@ from lpcstudy.survey import (
     stick_theory,
 )
 
-IDEAL = np.r_[6.0, 0.05, 0.7, 25.0, 0.1, 3.0, np.zeros(8)]
-IDEAL = np.r_[IDEAL, np.zeros(len(stick.KNOTS))]
-PULL = 0.8 * np.sin(2 * stick.KNOTS)
-CONSTANTS = np.r_[IDEAL[:6], 0.05, 0.05, 0.02, 0.01, 0.02, 0.01, 0.03, 0.01]
-CONSTANTS = np.r_[CONSTANTS, PULL]
+IDEAL = np.zeros(stick.CONSTANTS)
+IDEAL[:6] = [6.0, 0.05, 0.7, 25.0, 0.1, 3.0]
+CONSTANTS = IDEAL.copy()
+CONSTANTS[6 : stick.MECHANICAL] = [
+    0.05,
+    0.05,
+    0.02,
+    0.01,
+    0.02,
+    0.1,
+    0.05,
+    0.01,
+]
+CONSTANTS[stick.MECHANICAL : stick.TORQUES] = 0.8 * np.sin(2 * stick.KNOTS)
+CONSTANTS[stick.TORQUES :] = 0.001 * np.cos(np.arange(2 * stick.ERROR_SHAPES))
 
 
 def simulate(start: np.ndarray, constants: np.ndarray, frames: int):
@@ -35,22 +45,18 @@ def clips() -> list[stick.Clip]:
     made = []
     for _ in range(6):
         start = np.r_[rng.uniform(-3, 3, 2), rng.normal(0, 4, 2)]
-        angles = simulate(start, CONSTANTS, 1211)[:, :2]
+        path = simulate(start, CONSTANTS, 1211)
+        angles = np.asarray(stick.read_angles(path, CONSTANTS))
         noise = stick_forecast.CAMERA_NOISE * rng.normal(size=angles.shape)
         made.append(stick.make_clip(angles + noise))
     return made
 
 
-def test_energy_is_constant_without_friction() -> None:
-    """The field conserves the energy of its own Lagrangian.
-
-    RK4 has order 4. At 180 steps per second the drift over 10 s stays below
-    1e-4 of the gravity energy.
-    """
-    path = simulate(np.array([1.0, 0.5, 2.0, -3.0]), IDEAL, 600)
+def energy(path: np.ndarray) -> np.ndarray:
+    """Return the energy that belongs to ``IDEAL``."""
     angle_1, angle_2, speed_1, speed_2 = path.T
     inertia, coupling, sine_1, cosine_1, sine_2, cosine_2 = IDEAL[:6]
-    energy = (
+    return (
         inertia * speed_1**2 / 2
         + speed_2**2 / 2
         + coupling * np.cos(angle_2 - angle_1) * speed_1 * speed_2
@@ -59,7 +65,42 @@ def test_energy_is_constant_without_friction() -> None:
         - sine_2 * np.cos(angle_2)
         + cosine_2 * np.sin(angle_2)
     )
-    assert np.ptp(energy) < 1e-4 * cosine_1
+
+
+def test_energy_is_constant_without_friction() -> None:
+    """The field conserves the energy of its own Lagrangian.
+
+    RK4 has order 4. At 60 steps per second the drift over 10 s stays below
+    1e-4 of the gravity energy.
+    """
+    path = simulate(np.array([1.0, 0.5, 2.0, -3.0]), IDEAL, 600)
+    assert np.ptp(energy(path)) < 1e-4 * IDEAL[3]
+
+
+def test_air_drag_takes_the_power_of_its_forces() -> None:
+    """The energy falls by the drag force times the air speed, at each place.
+
+    The speeds come from the positions of the places, by finite differences,
+    so this checks the torque on both sticks. The trapezoid rule at 60 images
+    per second has a relative error of about (4 / 60)^2 / 12 = 4e-4.
+    """
+    constants = IDEAL.copy()
+    constants[12] = 0.5
+    path = simulate(np.array([1.0, 0.5, 2.0, -3.0]), constants, 120)
+    small = 1e-6
+    ahead = path[:, :2] + small * path[:, 2:]
+
+    def places(angles: np.ndarray) -> np.ndarray:
+        """Return the complex positions of the places on stick 2."""
+        hinge = -stick.HINGE_ARM * np.exp(1j * angles[:, :1])
+        return hinge + stick.PLACES * np.exp(1j * angles[:, 1:])
+
+    velocity = (places(ahead) - places(path[:, :2])) / small
+    across = (velocity * np.exp(-1j * path[:, 1:2])).imag
+    power = 0.5 * (across**2).mean(axis=1)
+    lost = np.trapezoid(power, dx=stick.FRAME_TIME)
+    taken = energy(path)[0] - energy(path)[-1]
+    assert taken == pytest.approx(lost, rel=2e-3)
 
 
 def test_pull_between_the_sticks_has_no_net_torque() -> None:
@@ -118,18 +159,23 @@ def test_reserved_clip_is_not_read(tmp_path) -> None:
         stick_images.load_images(tmp_path, 41)
 
 
-def test_the_fit_explains_simulated_clips(clips) -> None:
-    """The fit must reach the camera noise, not only a small error.
+def test_the_fit_recovers_the_forces(clips) -> None:
+    """Compare the forces, because some constants can replace each other.
 
-    A window error is a root mean square over both angles, so with exact
-    constants it is below the mean noise, sqrt((0.0002^2 + 0.0004^2) / 2) =
-    0.00032 rad. The limit allows 25% for the limited steps of the fit.
+    The camera noise gives an error of a speed of about 0.004 and 0.008 rad/s.
+    The unexplained variance must be near that of this noise in a difference
+    of two speeds. The limit is twice that, because two sticks share errors.
     """
-    constants, error = stick_fit.fit_constants(clips)
-    assert error < 4e-4
+    constants = stick_fit.fit_constants(clips)
     np.testing.assert_allclose(
         constants[[0, 3, 5]], CONSTANTS[[0, 3, 5]], rtol=0.02
     )
+    missing = 1 - stick_fit.explained_changes(clips, constants)
+    speeds = np.concatenate(
+        [x.states[60:, 2:] - x.states[:-60, 2:] for x in clips]
+    )
+    limit = 2 * 2 * np.array([0.004, 0.008]) ** 2 / speeds.var(axis=0)
+    assert (missing < limit).all()
 
 
 def test_the_law_predicts_errors_of_exact_equations(clips) -> None:
@@ -161,7 +207,8 @@ def test_the_fit_recovers_fast_motions() -> None:
     """
     starts = np.array([[0.5, 2.0, 5.0, -7.5], [-1.0, 0.3, -5.0, 7.0]])
     paths = stick_forecast.run(starts, CONSTANTS, stick_theory.PRESENT)
-    exact = paths[:, stick_theory.READING_FRAMES, :2].reshape(2, -1)
+    shown = np.asarray(stick.read_angles(paths, CONSTANTS))
+    exact = shown[:, stick_theory.READING_FRAMES].reshape(2, -1)
     noise = 0.03 * np.random.default_rng(5).normal(size=(2, 8, 14))
     near = simulate(np.array([1.0, 1.0, 3.0, -3.0]), CONSTANTS, 1211)
     library = stick_forecast.Library([stick.make_clip(near[:, :2])])

@@ -42,7 +42,7 @@ Approved by the owner on 2026-12-25, before any practice run. The text for reade
 - One device. Some reserved clips can come from the same video as open clips, because the source cut long videos.
 - The pull between the sticks was found in open clips and is fitted, not derived.
 
-## Practice on the open clips (2026-12-25)
+## First practice on the open clips (2026-12-25, commit a8a4d16)
 
 The program forecast each clip from constants that were fitted to the other three quarters of the 57 open clips: 342 states at each noise level, 40 draws. No image was misread and no fit was unfinished. These numbers are practice, not a test result.
 
@@ -74,6 +74,45 @@ With the computed motion as the truth, E / prediction is 0.99, S is 0.88 and the
 
 **Exploratory, no verdict.** Add the error of unknown pushes to the prediction: sqrt(law^2 + (strength x push)^2). The strength is estimated from other clips. It is 0.028 to 0.030 at both noise levels, although each level estimated it alone. The slope becomes 0.99 (0.91 to 1.07) at 0.03 rad and 0.93 (0.79 to 1.07) at 0.01 rad. The medians E / prediction are 0.81 and 0.71. A value near 0.67 to 1 is expected, because the equation error is one draw for each state and not a root mean square. The same numbers will be reported for the reserved clips, without a verdict.
 
+## Second practice with better equations (2026-12-25)
+
+The owner chose "Improve the equations first" on the decision card. The reserved clips stayed closed. Only open clips were used, and no limit changed.
+
+**Search.** The leftover change of speed over 1 s was repeatable: pairs of close states from different clips had correlations of 0.60 (stick 1) and 0.52 (stick 2). About 25 candidate terms were scored on clips that were not used for the fit.
+
+**Kept.** 40 sizes of reading errors and 2 constants of drag:
+
+- The drag of the air on stick 2, which counts the motion of its hinge.
+- A reading error that depends on the angle of the stick (about 5 mrad for stick 1).
+- A reading error of the form of a tilted camera.
+- A reading error in proportion to the speed, as from a camera that records the rows of an image one after the other (about 1 ms).
+
+**Dropped.** A magnet in the base looked likely at first, but forecasts were as good without it. Friction that grows with the load, other friction laws, a rocking stand, a finer pull between the sticks and a pull that depends on direction did not help either, or not beyond the kept terms. The steady torque on stick 2 was removed, because the mean pull can replace it.
+
+**Effect.** From readings at every image, without added noise, the median error after 1 LT on clips not used for the fit fell from 0.057 to 0.049 rad (stick 1) and from 0.080 to 0.067 rad (stick 2), as the mean of two halves. The correlations of close pairs fell to 0.12 and 0.27 (pairs within 0.3 instead of 0.25, so the comparison is approximate). What is left is mostly not a function of the state, so a better equation of the state can gain little more.
+
+The constants now come from changes of speed over 24 and 60 images, without the slower fit of windows. One RK4 step for each image replaces three. This changes an angle by 4e-6 rad (median) after 1 LT.
+
+| Rule | 0.03 rad (main) | 0.01 rad |
+|---|---|---|
+| Misfit | 1.071 | 1.49 |
+| Median E / prediction | 1.52 | 3.05 |
+| P1 Warning | fail | pass |
+| P2 Law, S (95%) | pass, 0.67 (0.59 to 0.73) | cannot tell |
+| P3 Slope (95%) | inconclusive, 0.84 (0.77 to 0.90) | cannot tell |
+| P4 Gain - growth (95%) | pass, 0.17 (0.09 to 0.27) | cannot tell |
+
+| Rule | Named | Cannot tell | Confirmed (95%) | Commonest name | Practice verdict |
+|---|---|---|---|---|---|
+| C1 Source, both levels | 355 | 329 | 81.7% (78 to 86) | 68.5% | pass |
+| C1 at 0.03 rad only | 103 | 239 | 75.7% | 67.0% | not a rule |
+| C1 at 0.01 rad only | 252 | 90 | 84.1% | 82.9% | not a rule |
+| C2 Amplifier, 0.03 rad | 129 | 36 | 88.4% (83 to 93) | 63.6% | pass |
+
+With the computed motion as the truth, E / prediction is 1.01 at 0.03 rad.
+
+**Exploratory, no verdict.** With the error of unknown pushes added to the prediction, at 0.03 rad: E / prediction 0.85, slope 0.91 (0.81 to 1.01), S 0.66 (0.57 to 0.74). At 0.01 rad: 0.72, 0.85 (0.71 to 0.98), 0.48 (0.34 to 0.59).
+
 ## Freeze
 
-The constants are in `lpcstudy/survey/stick_frozen.json`, fitted to all 57 open clips. The commit that adds this section is the freeze. After approval, read clips 41 to 68 with `tools/stick_test.py read --reserved`, then run `tools/stick_test.py test` one time.
+The constants are in `lpcstudy/survey/stick_frozen.json`, fitted to all 57 open clips. The commit that adds this section is the freeze and replaces the one of the first practice. After approval, read clips 41 to 68 with `tools/stick_test.py read --reserved`, then run `tools/stick_test.py test` one time.

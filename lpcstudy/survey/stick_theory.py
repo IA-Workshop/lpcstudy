@@ -9,7 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.stats import norm
 
-from lpcstudy.survey.stick import FRAME_TIME, orbit
+from lpcstudy.survey.stick import FRAME_TIME, orbit, read_angles
 
 HORIZON = 156
 """Images from the present to the target: one Lyapunov time."""
@@ -57,19 +57,19 @@ def linear_theory(
 
     ``scale`` is the noise of a reading of each angle (rad).
     """
-    slopes = np.asarray(
-        _sensitivity(jnp.asarray(states), jnp.asarray(constants))
+    slopes, shown = map(
+        np.asarray, _sensitivity(jnp.asarray(states), jnp.asarray(constants))
     )
-    seen = slopes[:, READING_FRAMES, :2] / scale[:, None]
+    seen = shown[:, READING_FRAMES] / scale[:, None]
     flat = seen.reshape(len(states), -1, 4)
     start = np.linalg.inv(np.swapaxes(flat, 1, 2) @ flat)
-    reach = slopes[:, TARGET, 1]
+    reach = shown[:, TARGET, 1]
     law = np.sqrt(np.einsum("ni,nij,nj->n", reach, start, reach))
     now = slopes[:, PRESENT]
     present = np.einsum("nij,njk,nlk->nil", now, start, now)
     present = present / SPREAD[:, None] / SPREAD
     back = np.linalg.inv(now)
-    rows = np.einsum("nlj,njk->nlk", slopes[:, PRESENT:, 1], back) * SPREAD
+    rows = np.einsum("nlj,njk->nlk", shown[:, PRESENT:, 1], back) * SPREAD
     growth = np.sqrt(np.trace(present, axis1=1, axis2=2)) * _mean_growth(rows)
     push = _push_error(slopes, seen, start, reach)
     return Theory(law, push, growth, start, present, rows)
@@ -77,9 +77,14 @@ def linear_theory(
 
 @jax.jit
 def _sensitivity(states, constants):
-    """Return the change of each later state with each start state."""
-    slopes = jax.jacfwd(orbit)
-    return jax.vmap(slopes, (0, None, None))(states, constants, TARGET)
+    """Return the change of later states and read angles with a start state."""
+
+    def path(state):
+        """Return the states and the angles that the images show."""
+        motion = orbit(state, constants, TARGET)
+        return motion, read_angles(motion, constants)
+
+    return jax.vmap(jax.jacfwd(path))(states)
 
 
 def _mean_growth(rows: np.ndarray) -> np.ndarray:

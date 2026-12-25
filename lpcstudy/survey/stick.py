@@ -13,8 +13,12 @@ from scipy.signal import savgol_filter
 FRAME_TIME = 1 / 60
 """Time between images (s)."""
 
-SUBSTEPS = 3
-"""RK4 steps for each image."""
+SUBSTEPS = 1
+"""RK4 steps for each image.
+
+Compared with 12 steps, one step changes an angle by 4e-6 rad (median) and
+6e-5 rad (95% of states) after one Lyapunov time.
+"""
 
 SMOOTHING = 11
 """Images of the filter that gives angles and speeds."""
@@ -41,6 +45,19 @@ KNOTS = np.concatenate(
 
 They are dense where the sticks overlap, because the torque changes there.
 """
+
+TORQUES = MECHANICAL + len(KNOTS)
+"""Constants before the reading errors."""
+
+ERROR_SHAPES = 20
+"""Shapes of the reading error of one angle."""
+
+CONSTANTS = TORQUES + 2 * ERROR_SHAPES
+HINGE_ARM = 0.637
+"""Distance from the pivot to the hinge. Unit: the long side of stick 2."""
+
+PLACES = np.linspace(-0.792, 1.0, 9)
+"""Places on stick 2 where its air drag acts, from the hinge (same unit)."""
 
 TABLE = 1024
 
@@ -84,7 +101,7 @@ def field(state: jnp.ndarray, constants: jnp.ndarray) -> jnp.ndarray:
 
 def _pull_table(constants: jnp.ndarray) -> jnp.ndarray:
     """Return the torque between the sticks on the even grid."""
-    return jnp.asarray(SHAPES) @ constants[MECHANICAL:]
+    return jnp.asarray(SHAPES) @ constants[MECHANICAL:TORQUES]
 
 
 def _field(
@@ -95,13 +112,13 @@ def _field(
     All constants are divided by the inertia of stick 2 about its hinge. They
     are the inertia of stick 1, the coupling, the gravity terms of both sticks
     (sine and cosine), the viscous, dry and air friction of stick 1, the
-    viscous and dry friction of the hinge, the air friction of stick 2, a
-    steady torque on each stick, and the torque between the sticks at each of
-    ``KNOTS``.
+    viscous and dry friction of the hinge, a steady torque on stick 1, the linear and quadratic drag of the air on
+    stick 2 as its hinge moves, the torque between the sticks at each of
+    ``KNOTS``, and the sizes of the reading errors (see ``read_angles``).
     """
     inertia, coupling, sine_1, cosine_1, sine_2, cosine_2 = constants[:6]
-    viscous, dry, air_1, hinge, hinge_dry, air_2 = constants[6:12]
-    steady_1, steady_2 = constants[12:MECHANICAL]
+    viscous, dry, air_1, hinge, hinge_dry = constants[6:11]
+    steady, slow_drag, fast_drag = constants[11:MECHANICAL]
     angle_1, angle_2, speed_1, speed_2 = state
     relative, slip = angle_2 - angle_1, speed_2 - speed_1
     cosine, sine = jnp.cos(relative), jnp.sin(relative)
@@ -110,6 +127,9 @@ def _field(
     weight, index = place - lower, lower.astype(int) % TABLE
     pull = (1 - weight) * table[index] + weight * table[(index + 1) % TABLE]
     joint = hinge * slip + hinge_dry * jnp.tanh(slip / DRY_SPEED) + pull
+    # Air speed across stick 2 at each place.
+    air = PLACES * speed_2 - HINGE_ARM * cosine * speed_1
+    drag = -(slow_drag + fast_drag * jnp.abs(air)) * air / len(PLACES)
     torque_1 = (
         coupling * sine * speed_2**2
         - sine_1 * jnp.sin(angle_1)
@@ -118,15 +138,15 @@ def _field(
         - dry * jnp.tanh(speed_1 / DRY_SPEED)
         - air_1 * speed_1 * jnp.abs(speed_1)
         + joint
-        + steady_1
+        + steady
+        - HINGE_ARM * cosine * drag.sum()
     )
     torque_2 = (
         -coupling * sine * speed_1**2
         - sine_2 * jnp.sin(angle_2)
         - cosine_2 * jnp.cos(angle_2)
-        - air_2 * speed_2 * jnp.abs(speed_2)
         - joint
-        + steady_2
+        + PLACES @ drag
     )
     mixed = coupling * cosine
     determinant = inertia - mixed**2
@@ -157,3 +177,38 @@ def orbit(state: jnp.ndarray, constants: jnp.ndarray, frames: int):
 
     _, later = jax.lax.scan(advance, state, None, length=frames)
     return jnp.concatenate([state[None], later])
+
+
+def read_angles(states: jnp.ndarray, constants: jnp.ndarray) -> jnp.ndarray:
+    """Return the angles that the images show for true states.
+
+    The error of each angle is a sum of ``ERROR_SHAPES`` shapes. They stand
+    for an imperfect scale of angles, a camera that is slightly tilted, and a
+    camera that records the rows of an image one after the other.
+    """
+    sizes = constants[TORQUES:].reshape(2, ERROR_SHAPES)
+    errors = jnp.einsum("...as,as->...a", _error_shapes(states), sizes)
+    return states[..., :2] + errors
+
+
+def _error_shapes(states: jnp.ndarray) -> jnp.ndarray:
+    """Return the shapes, with the axes (..., angle, shape)."""
+    angle_1, angle_2, speed_1, speed_2 = jnp.moveaxis(states, -1, 0)
+    relative = angle_2 - angle_1
+    scan = [
+        speed * jnp.sin(angle)
+        for speed in (speed_1, speed_2)
+        for angle in (angle_1, angle_2)
+    ]
+    tilt = [*_waves(angle_1 - 2 * angle_2, 1), *_waves(relative, 2)]
+    own = [
+        [*_waves(angle_1, 4), *_waves(angle_2, 1)],
+        [*_waves(angle_2, 4), *_waves(angle_1, 1)],
+    ]
+    return jnp.stack([jnp.stack([*x, *scan, *tilt], -1) for x in own], -2)
+
+
+def _waves(angle: jnp.ndarray, orders: int) -> list[jnp.ndarray]:
+    """Return the sines and cosines of the first multiples of an angle."""
+    turns = [k * angle for k in range(1, orders + 1)]
+    return [f(turn) for turn in turns for f in (jnp.sin, jnp.cos)]
