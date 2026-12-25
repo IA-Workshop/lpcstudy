@@ -11,7 +11,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 
 PRECISIONS: tuple[str, ...] = ("double", "single", "paired")
 """The arithmetic modes of a screen (see the module docstring)."""
@@ -116,15 +116,7 @@ def make_stepper(spec: SystemSpec, interval: float, precision: str) -> Stepper:
     """
     real = real_type(precision)
     substeps = max(1, math.ceil(interval / spec.max_dt))
-    dt = interval / substeps
-
-    def increment(state: jnp.ndarray) -> jnp.ndarray:
-        """Return the RK4 increment of one substep."""
-        k1 = spec.field_fn(state, spec.params)
-        k2 = spec.field_fn(state + 0.5 * dt * k1, spec.params)
-        k3 = spec.field_fn(state + 0.5 * dt * k2, spec.params)
-        k4 = spec.field_fn(state + dt * k3, spec.params)
-        return dt / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+    increment = _make_increment(spec, interval / substeps)
 
     def repeat(substep: Callable) -> Callable:
         """Return ``substeps`` applications of ``substep``."""
@@ -136,20 +128,40 @@ def make_stepper(spec: SystemSpec, interval: float, precision: str) -> Stepper:
     if precision != "paired":
         return Stepper(lambda s: s.astype(real), plain, lambda s: s, plain)
 
-    def pair_substep(pair):
-        """Add one increment to a pair and make the pair normal again."""
-        high, low = pair
-        total, error = two_sum(high, increment(high))
-        error = error + low
-        new_high = total + error
-        return new_high, error - (new_high - total)
-
-    def lift(state: jnp.ndarray):
+    def lift(state: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
         """Split a state into a pair. A float32 state has a zero low part."""
         high = state.astype(real)
         return high, (state - high.astype(state.dtype)).astype(real)
 
-    return Stepper(lift, repeat(pair_substep), lambda pair: pair[0], plain)
+    step = repeat(lambda pair: _add_to_pair(pair, increment(pair[0])))
+    return Stepper(lift, step, lambda pair: pair[0], plain)
+
+
+def _make_increment(
+    spec: SystemSpec, dt: float
+) -> Callable[[jnp.ndarray], jnp.ndarray]:
+    """Build the function that gives the RK4 increment of one substep."""
+
+    def increment(state: jnp.ndarray) -> jnp.ndarray:
+        """Return the change of the state in the time ``dt``."""
+        k1 = spec.field_fn(state, spec.params)
+        k2 = spec.field_fn(state + 0.5 * dt * k1, spec.params)
+        k3 = spec.field_fn(state + 0.5 * dt * k2, spec.params)
+        k4 = spec.field_fn(state + dt * k3, spec.params)
+        return dt / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+
+    return increment
+
+
+def _add_to_pair(
+    pair: tuple[jnp.ndarray, jnp.ndarray], change: jnp.ndarray
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Add a change to a pair and make the pair normal again."""
+    high, low = pair
+    total, error = two_sum(high, change)
+    error = error + low
+    new_high = total + error
+    return new_high, error - (new_high - total)
 
 
 def to_host(values: dict[str, jnp.ndarray]) -> dict[str, np.ndarray]:

@@ -50,13 +50,9 @@ from pathlib import Path
 
 import numpy as np
 
-from lpc.conditions.exact import StateOracles, state_oracles
 from lpc.forecast.analog import AnalogLibrary
-from lpc.forecast.draws import ForecastSetup
-from lpc.forecast.evaluation import EvaluationDraws, evaluation_draws
-from lpc.forecast.moments import ensemble_moments
+from lpc.forecast.setup import ForecastSetup
 from lpc.randomness import make_rng
-from lpc.signal.context import SystemContext
 from lpc.state.estimator import StateEstimator
 from lpc.state.network import train_estimator
 from lpc.systems.orbits import make_flow_step
@@ -72,7 +68,12 @@ from lpcstudy.counts.fits import (
     sum_totals,
 )
 from lpcstudy.data.build import SPLITS, build_context
+from lpcstudy.data.context import SystemContext
 from lpcstudy.dump.state_dump import StateDump
+from lpcstudy.evaluation.exact import StateOracles, state_oracles
+from lpcstudy.evaluation.library import build_library
+from lpcstudy.evaluation.moments import ensemble_moments
+from lpcstudy.evaluation.scoring import EvaluationDraws, evaluation_draws
 from lpcstudy.records import Cell, FittedRules, SplitData
 
 LOG = logging.getLogger("lpcstudy")
@@ -564,7 +565,7 @@ class Study:
         start = time.time()
         ctx = self.context(system, embed_dim)
         setup = self.setup(ctx, noise, misspec, n_analogs)
-        library = AnalogLibrary.build(ctx, noise, library_size, cfg.horizon_max)
+        library = build_library(ctx, noise, library_size, cfg.horizon_max)
         horizons = (
             np.arange(1, cfg.horizon_max + 1)
             if core

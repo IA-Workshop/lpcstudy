@@ -59,7 +59,9 @@ CORE_MODULES = frozenset(
         "lpc.systems",
         "lpcstudy.config",
         "lpcstudy.data",
+        "lpcstudy.evaluation",
         "lpcstudy.statistics",
+        "lpcstudy.systems",
     }
 )
 # Modules and folders that run the study end to end. A change to one selects

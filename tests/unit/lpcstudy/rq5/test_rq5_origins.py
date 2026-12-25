@@ -25,8 +25,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from lpc.forecast.analog import AnalogLibrary
-from lpc.signal.context import SystemContext
+from lpcstudy.evaluation.library import build_library
+from lpcstudy.data.context import SystemContext
 from lpc.signal.delay_vectors import delay_vectors
 from lpcstudy.cells.study import Study
 from lpcstudy.config import SMOKE
@@ -165,13 +165,13 @@ def test_window_length_bounds_and_short_history(setup) -> None:  # noqa: ANN001
 def test_training_series_equals_the_library_noisy_series(setup) -> None:  # noqa: ANN001
     """The training series is the first N values of the analog library data.
 
-    Reference: ``AnalogLibrary.build(...).noisy_series[: history + size +
+    Reference: ``build_library(...).noisy_series[: history + size +
     horizon_max]``. Bitwise: both compute ``clean + rho * unit_noise``.
     """
     study, ctx = setup
     horizon = study.config.horizon_max
     size = 300
-    reference = AnalogLibrary.build(ctx, 0.02, size, horizon).noisy_series
+    reference = build_library(ctx, 0.02, size, horizon).noisy_series
     series = training_series(ctx, 0.02, size, horizon)
     assert len(series) == HISTORY + size + horizon
     assert np.array_equal(series, reference[: len(series)])

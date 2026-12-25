@@ -13,8 +13,8 @@ import numpy as np
 
 from lpc.alignment.arithmetic import ScreenSettings
 from lpc.alignment.kernels import Kernels
-from lpc.signal.context import SystemContext
 from lpc.signal.delay_vectors import delay_vectors
+from lpcstudy.data.context import SystemContext
 
 
 @dataclass(frozen=True)

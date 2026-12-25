@@ -29,8 +29,8 @@ import numpy as np
 import pytest
 
 from lpc.blend.weight import curvature, oracle_weight
-from lpc.forecast.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
-from lpc.forecast.moments import EnsembleMoments
+from lpcstudy.evaluation.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
+from lpcstudy.evaluation.moments import EnsembleMoments
 from lpc.randomness import make_rng
 from lpcstudy.phase_j import learner
 from lpcstudy.rq5 import shift, store
@@ -43,7 +43,15 @@ def _ensemble(sq_cp, sq_plp, cross) -> EnsembleMoments:
     zero = np.zeros_like(sq_cp)
     flat = np.zeros(sq_cp.shape[0])
     return EnsembleMoments(
-        np.array([30]), zero, zero, sq_cp, sq_plp, cross, flat, flat, flat
+        horizons=np.array([30]),
+        mean_cp=zero,
+        mean_plp=zero,
+        sq_cp=sq_cp,
+        sq_plp=sq_plp,
+        cross=cross,
+        analog_seed=flat,
+        est_seed=flat,
+        noise_sens=flat,
     )
 
 

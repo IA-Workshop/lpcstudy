@@ -266,7 +266,7 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
         ), rho
     # The clip and replacement counts. The cell record pools the three
     # splits.
-    from lpc.forecast.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
 
     cell = runs["results"]["on"]["systems"][SYSTEM]["handling"]["cells"][
         CORE_CELL
@@ -400,7 +400,7 @@ def test_schema3_construction_moments_and_a3_arrays_are_what_the_fit_used(
 
     Tolerance: exact (the same operations on the same float64 arrays, CPU).
     """
-    from lpc.blend.error_predictor import ErrorPredictor
+    from lpcstudy.baselines.error_predictor import ErrorPredictor
     from lpcstudy.config import SMOKE
     from lpc.randomness import make_rng
 

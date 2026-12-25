@@ -5,29 +5,17 @@ from __future__ import annotations
 ESTIMATOR_STARTS: tuple[str, ...] = ("network", "pair", "continuation")
 """Known starts of the Levenberg-Marquardt (LM) refinement of the estimator.
 
-* ``network``: the network estimate of the window-start state. This is the
-  only start of the frozen pipeline.
+* ``network``: the network estimate of the window-start state.
 * ``pair``: the whitened window-start state of the estimator training pair
   whose noise-free delay vector is nearest to the noisy input.
 * ``continuation``: the network start refined on the ``m + 1`` oldest delay
   coordinates, then on one more coordinate at each stage.
 
-The *two-start fix* and the *three-start fix* come from section 6 of
-docs/agent/notes/2026-10-25-v7-diagnosis.md. The refinement runs from each
-start and keeps the lowest final cost.
+The fit runs from each start and keeps the lowest final cost.
 """
 
 SINGLE_START: tuple[str, ...] = ("network",)
-"""Default starts: the network start only, as in the frozen pipeline."""
-
-F1_STARTS: tuple[str, ...] = ("network", "pair")
-"""Starts of the two-start fix: the network start and the nearest pair."""
-
-F2_STARTS: tuple[str, ...] = ("network", "pair", "continuation")
-"""Starts of the three-start fix (not used by default).
-
-The two-start fix plus the window-continuation start.
-"""
+"""Default starts: the network start only."""
 
 
 def check_starts(starts: tuple[str, ...]) -> tuple[str, ...]:

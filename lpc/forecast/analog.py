@@ -12,8 +12,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial import cKDTree
 
-from lpc.signal.context import SystemContext
 from lpc.signal.delay_vectors import delay_vectors
+from lpc.signal.model import SignalModel
 from lpc.threads import worker_count
 
 
@@ -39,47 +39,22 @@ class AnalogLibrary:
     tree: cKDTree
 
     @classmethod
-    def build(
-        cls, ctx: SystemContext, noise: float, size: int, horizon_max: int
+    def from_series(
+        cls, series: np.ndarray, indices: np.ndarray, model: SignalModel
     ) -> "AnalogLibrary":
-        """Build a library of ``size`` analogs at noise level ``noise``.
+        """Build a library from a measured series.
 
-        Parameters
-        ----------
-        ctx : SystemContext
-            System context.
-        noise : float
-            Observation-noise level (fraction of sigma_x).
-        size : int
-            Library size ``n_lib``: the first ``n_lib`` admissible points.
-            So a smaller library is a part of each larger library.
-        horizon_max : int
-            Largest forecast horizon (steps).
-
-        Returns
-        -------
-        AnalogLibrary
-            The library.
+        ``series`` holds the normalized observations. ``indices`` are the
+        times that can be analogs, without a gap. Each needs a full delay
+        window before it and the longest forecast after it.
         """
-        noisy = ctx.library_clean + noise * ctx.library_unit_noise
-        indices = ctx.library_admissible(size, horizon_max)
-        vectors = delay_vectors(noisy, indices, ctx.delay, ctx.embed_dim)
-        return cls(indices=indices, noisy_series=noisy, tree=cKDTree(vectors))
+        vectors = delay_vectors(series, indices, model.delay, model.embed_dim)
+        return cls(indices=indices, noisy_series=series, tree=cKDTree(vectors))
 
     def analog_vectors(self, lib_idx: np.ndarray) -> np.ndarray:
-        """Return the delay vectors of the selected analogs.
+        """Return the mean delay vector of the analogs of each query, (n, D).
 
-        Parameters
-        ----------
-        lib_idx : np.ndarray
-            Library time indices, shape ``(n, k)``: ``n`` queries and ``k``
-            analogs.
-
-        Returns
-        -------
-        np.ndarray
-            Mean delay vector of the ``k`` analogs of each query, shape
-            ``(n, D)`` for the embedding dimension ``D``.
+        ``lib_idx`` holds the time indices of the ``k`` analogs, ``(n, k)``.
         """
         return self.tree.data[lib_idx - self.indices[0]].mean(axis=1)
 
@@ -88,19 +63,8 @@ class AnalogLibrary:
     ) -> tuple[np.ndarray, np.ndarray]:
         """Return library time indices and distances of the nearest analogs.
 
-        Parameters
-        ----------
-        vectors : np.ndarray
-            Query delay vectors, shape ``(n, D)``: ``n`` queries, embedding
-            dimension ``D``.
-        n_analogs : int
-            Number of analogs ``k``.
-
-        Returns
-        -------
-        tuple[np.ndarray, np.ndarray]
-            Time indices (steps) and distances (units of sigma_x), each of
-            shape ``(n, k)``.
+        Both have the shape ``(n, n_analogs)`` for query delay vectors
+        ``(n, D)``. The distances are in units of sigma_x.
         """
         dist, pos = self.tree.query(
             vectors, k=n_analogs, workers=worker_count()
@@ -113,25 +77,15 @@ class AnalogLibrary:
 def retrieval_spread(analog_vecs: np.ndarray, noise: float) -> np.ndarray:
     """Return the noise sensitivity ``N`` of the analog retrieval.
 
-    ``N`` is the fourth local predictability condition (Theorem P2(c),
-    v3). The formula is ``N = sqrt(mean_r ||V_r - mean_r V_r||^2 / D) / rho``.
-    Here ``V_r`` is the delay vector of the analog retrieved in draw ``r``.
+    ``N`` is the fourth local predictability condition:
+    ``N = sqrt(mean_r ||V_r - mean_r V_r||^2 / D) / rho``. Here ``V_r`` is
+    the delay vector of the analog retrieved in draw ``r``, from
+    ``analog_vecs`` with the shape ``(..., R, D)``, and ``rho`` is
+    ``noise``.
+
     ``N = 0`` if the noise never changes the retrieved analog. ``N`` is
     about 1 if the analog moves by about one noise standard deviation in
     each coordinate.
-
-    Parameters
-    ----------
-    analog_vecs : np.ndarray
-        Retrieved analog delay vectors, shape ``(..., R, D)``, for ``R``
-        draws.
-    noise : float
-        Noise level ``rho`` (fraction of sigma_x).
-
-    Returns
-    -------
-    np.ndarray
-        Noise sensitivity, shape ``(...)`` (dimensionless).
     """
     centered = analog_vecs - analog_vecs.mean(axis=-2, keepdims=True)
     dim = analog_vecs.shape[-1]

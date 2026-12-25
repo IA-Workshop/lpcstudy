@@ -1,8 +1,7 @@
 """Correct the parameters of the equations from the stored data.
 
 This is the second part of the *long-window method*. ``window_fit`` says
-how that method differs from the study method, and
-``docs/agent/notes/2026-12-24-long-window-method.md`` defines it.
+how that method differs from the blend method.
 
 ``correct_parameters`` fits one relative change of each named parameter to
 all library segments, together with the start state of each segment.
@@ -35,7 +34,7 @@ from lpc.diagnosis.window_fit import (
     model_orbit,
     parameter_values,
 )
-from lpc.signal.context import SystemContext
+from lpc.signal.model import SignalModel
 
 ADEQUATE: str = "adequate"
 CORRECTED: str = "parameters corrected"
@@ -123,7 +122,7 @@ def library_segments(series: np.ndarray, first: int, size: int) -> np.ndarray:
     return series[first : first + count * SEGMENT].reshape(count, SEGMENT)
 
 
-def _make_parts(ctx: SystemContext) -> Callable:
+def _make_parts(ctx: SignalModel) -> Callable:
     """Compile the residuals and Jacobians of all segments."""
     trace = make_trace(ctx, SEGMENT)
     root, center = jnp.asarray(ctx.unwhiten), jnp.asarray(ctx.state_mean)
@@ -144,7 +143,7 @@ def _make_parts(ctx: SystemContext) -> Callable:
 
 
 def correct_parameters(
-    ctx: SystemContext,
+    ctx: SignalModel,
     params: dict[str, float],
     segments: np.ndarray,
     noise: float,
@@ -158,7 +157,7 @@ def correct_parameters(
 
     Parameters
     ----------
-    ctx : SystemContext
+    ctx : SignalModel
         The system. ``ctx.spec`` holds the believed vector field.
     params : dict[str, float]
         The believed parameters, none of them 0.
@@ -271,7 +270,7 @@ def correct_parameters(
 
 
 def diagnose(
-    ctx: SystemContext,
+    ctx: SignalModel,
     params: dict[str, float],
     windows: np.ndarray,
     segments: np.ndarray,
@@ -282,7 +281,7 @@ def diagnose(
 
     Parameters
     ----------
-    ctx : SystemContext
+    ctx : SignalModel
         The system. ``ctx.spec`` holds the believed vector field.
     params : dict[str, float]
         The believed parameters.

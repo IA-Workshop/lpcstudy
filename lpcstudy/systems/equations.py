@@ -2,12 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import jax.numpy as jnp
-
-# A vector field f(state, params) that returns ds/dt.
-VectorField = Callable[[jnp.ndarray, dict[str, float]], jnp.ndarray]
 
 
 def lorenz63_field(state: jnp.ndarray, params: dict[str, float]) -> jnp.ndarray:
@@ -166,24 +161,14 @@ def hindmarsh_rose_field(
 
     The field is ``x' = -x + (y + z - a x^3 + b x^2) / tx``,
     ``y' = -a x^3 - (d - b) x^2 + z``, ``z' = (-s x - z + c) / tz``.
+    The parameters are ``a``, ``b``, ``c``, ``d``, ``s``, ``tx`` and ``tz``.
+
     It is not claimed to be the standard Hindmarsh-Rose model. At
     ``tx = 0.03`` it is not shown to be a rescaling of that model. The source
     is Dysts ``HindmarshRose._rhs``, from the researcher note of 2026-10-20.
     Section 12 of docs/agent/notes/2026-10-20-math-extension-specs-2.md
     checks it term by term and by the divergence identity. Nobody read
     Marhl and Perc (2005).
-
-    Parameters
-    ----------
-    state : jnp.ndarray
-        State ``(x, y, z)``.
-    params : dict[str, float]
-        Keys ``a``, ``b``, ``c``, ``d``, ``s``, ``tx``, ``tz``.
-
-    Returns
-    -------
-    jnp.ndarray
-        Time derivative of the state.
     """
     x, y, z = state[0], state[1], state[2]
     tx, tz = params["tx"], params["tz"]
@@ -238,23 +223,13 @@ def lorenz96_ring_field(
     """Evaluate the cyclic Lorenz-96 field of any length (extension S6).
 
     The field is ``X_k' = (X_{k+1} - X_{k-2}) X_{k-1} - X_k + F``, with
-    indices modulo the state length ``N``. The study uses it only with
-    ``N = 4`` and ``F = 20``. The project scope excludes Lorenz-96 at
-    ``N = 8`` (rule LPC.PC.1 in docs/agent/governance/project-constitution.md).
-    That exclusion rests on ``N > D - 1``, which is false for ``N = 4``.
-    The divergence is ``-N`` exactly.
+    indices modulo the state length ``N``. The only parameter is ``F``.
 
-    Parameters
-    ----------
-    state : jnp.ndarray
-        State ``(X_1, ..., X_N)``.
-    params : dict[str, float]
-        Key ``F``.
-
-    Returns
-    -------
-    jnp.ndarray
-        Time derivative of the state.
+    The study uses it only with ``N = 4`` and ``F = 20``. The project scope
+    excludes Lorenz-96 at ``N = 8`` (rule LPC.PC.1 in
+    docs/agent/governance/project-constitution.md). That exclusion rests on
+    ``N > D - 1``, which is false for ``N = 4``. The divergence is ``-N``
+    exactly.
     """
     return (
         (jnp.roll(state, -1) - jnp.roll(state, 2)) * jnp.roll(state, 1)

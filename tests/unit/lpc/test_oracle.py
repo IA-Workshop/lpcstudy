@@ -724,7 +724,7 @@ def test_oracle_handling_a8_oracle_path_replaces_nothing() -> None:
     through to column 0. All comparisons are exact.
     """
     from lpc.conditions.instability import growth_exponent
-    from lpc.conditions.exact import ORACLE_COUNTERS, oracle_handling
+    from lpcstudy.evaluation.exact import ORACLE_COUNTERS, oracle_handling
 
     assert ORACLE_COUNTERS == (
         "local_dim_zero_distance",
@@ -775,9 +775,7 @@ def test_state_oracles_attaches_handled_and_keeps_values(monkeypatch) -> None:
     """
     from types import SimpleNamespace
 
-    from lpc.conditions import exact
-    from lpc.systems import lyapunov
-    from lpc.systems import orbits
+    from lpcstudy.evaluation import exact
     from lpc.conditions.instability import growth_exponent
 
     rng = np.random.default_rng(1108)
@@ -801,8 +799,7 @@ def test_state_oracles_attaches_handled_and_keeps_values(monkeypatch) -> None:
         split_indices={"test": np.array([10, 12, 14])},
         whiten_states=lambda x: x,
     )
-    monkeypatch.setattr(lyapunov, "make_flow_step", lambda *a, **k: None)
-    monkeypatch.setattr(orbits, "make_flow_step", lambda *a, **k: None)
+    monkeypatch.setattr(exact, "make_flow_step", lambda *a, **k: None)
     monkeypatch.setattr(
         exact, "make_observability", lambda *a, **k: (lambda s: nu)
     )
@@ -947,9 +944,7 @@ def test_oracle_pool_is_the_seeded_labeled_draw_shared_by_the_splits(
     import zlib
     from types import SimpleNamespace
 
-    from lpc.conditions import exact
-    from lpc.systems import lyapunov
-    from lpc.systems import orbits
+    from lpcstudy.evaluation import exact
 
     library = np.random.default_rng(1409).standard_normal((300, 2))
     eval_states = np.random.default_rng(1410).standard_normal((60, 2))
@@ -961,8 +956,7 @@ def test_oracle_pool_is_the_seeded_labeled_draw_shared_by_the_splits(
         pools.append(np.array(pool))
         return np.ones(len(queries)), np.zeros(len(queries), dtype=bool)
 
-    monkeypatch.setattr(lyapunov, "make_flow_step", lambda *a, **k: None)
-    monkeypatch.setattr(orbits, "make_flow_step", lambda *a, **k: None)
+    monkeypatch.setattr(exact, "make_flow_step", lambda *a, **k: None)
     monkeypatch.setattr(
         exact, "make_observability", lambda *a, **k: (lambda s: np.ones(3))
     )

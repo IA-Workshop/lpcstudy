@@ -54,21 +54,12 @@ from lpc.blend.constant import global_weight
 from lpc.blend.profile import ProfileProxies, SeedProxy, deployable_profile
 from lpc.blend.regimes import calibrate_regimes, fit_regime_tree, regime_weight
 from lpc.blend.weight import oracle_weight
-from lpc.forecast.clipping import (
-    DRAW_COLUMN,
-    DRAW_COUNTERS,
-    ENTRY_COUNTERS,
-    clip_errors,
-)
-from lpc.forecast.draws import DrawBatch, forecast_draws
-from lpc.forecast.evaluation import EvaluationDraws, evaluation_draws
-from lpc.forecast.moments import (
-    EnsembleMoments,
-    draw_correlation,
-    ensemble_moments,
-)
 from lpcstudy.cells.scoring import rule_weights, score_rules
 from lpcstudy.config import SMOKE
+from lpcstudy.evaluation.clipping import DRAW_COLUMN, DRAW_COUNTERS, ENTRY_COUNTERS, clip_errors
+from lpcstudy.evaluation.draws import DrawBatch, forecast_draws
+from lpcstudy.evaluation.moments import EnsembleMoments, draw_correlation, ensemble_moments
+from lpcstudy.evaluation.scoring import EvaluationDraws, evaluation_draws
 from lpcstudy.hypotheses.criteria import H1_LEVEL
 from lpcstudy.hypotheses.h1.horizon_law import h1c_horizon_law
 from lpcstudy.hypotheses.h1.seed_amplifier import H1B_BAND, h1b_seed_amplifier
@@ -172,7 +163,7 @@ def _fake_world(
 
     from lpc.signal.delay_vectors import delay_vectors
     from lpc.forecast.analog import AnalogLibrary
-    from lpc.forecast.draws import ForecastSetup
+    from lpc.forecast.setup import ForecastSetup
 
     rng = np.random.default_rng(777)
     horizons = np.asarray(horizons)
@@ -254,9 +245,9 @@ def test_t1_moments_and_increments_to_the_doubled_clip_by_hand(
     cp_err, plp_err, masks = clip_errors(cp_raw, plp_raw, np.zeros((2, 1, 1)))
     sign = np.array([[0, 0, 0, 1], [0, 0, 0, -1]], dtype=np.int8)
     handled = _handled([0, 1], [1, 0])
-    from lpc.forecast import draws
-    from lpc.forecast import evaluation
-    from lpc.forecast import moments as forecast_moments
+    from lpcstudy.evaluation import draws
+    from lpcstudy.evaluation import scoring as evaluation
+    from lpcstudy.evaluation import moments as forecast_moments
 
     def planned(
         setup, library, split, rows, noise, horizons, reference_horizon=None
@@ -454,9 +445,9 @@ def test_t11_evaluation_draws_carry_and_subset_the_sign_array(
     mapped to -1, 0, 1) that a stub ``forecast_draws`` returns. The expected
     array is the plan itself. Tolerance: exact.
     """
-    from lpc.forecast import draws
-    from lpc.forecast import evaluation
-    from lpc.forecast import moments as forecast_moments
+    from lpcstudy.evaluation import draws
+    from lpcstudy.evaluation import scoring as evaluation
+    from lpcstudy.evaluation import moments as forecast_moments
 
     n_states, n_draws, dim, n_hor = 6, 4, 2, 3
     rng = np.random.default_rng(91)

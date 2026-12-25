@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from lpc.forecast.moments import EnsembleMoments
+from lpcstudy.evaluation.moments import EnsembleMoments
 
 
 def _moments_from_draws(cp: np.ndarray, plp: np.ndarray) -> EnsembleMoments:

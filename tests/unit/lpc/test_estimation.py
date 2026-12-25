@@ -33,7 +33,7 @@ import pytest
 from lpc.conditions.observability import delay_map_forward, make_observability
 from lpc.state.estimator import StateEstimator
 from lpc.state.fit_quality import GOF_EXCEED, LMDiagnostics, gof_threshold, lm_summary
-from lpc.systems.catalog import SYSTEMS
+from lpcstudy.systems.catalog import SYSTEMS
 from lpc.systems.orbits import make_flow_step, simulate_trajectory
 
 STATE_MEAN = np.array([0.5, -1.0, 8.0])

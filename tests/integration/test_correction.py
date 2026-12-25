@@ -26,7 +26,7 @@ from lpc.diagnosis.correction import (
 )
 from lpc.diagnosis.trust import assess
 from lpc.diagnosis.window_fit import model_orbit, take_windows
-from lpc.systems.catalog import SYSTEMS
+from lpcstudy.systems.catalog import SYSTEMS
 
 NOISE = 0.01
 INTERVAL = 0.0368

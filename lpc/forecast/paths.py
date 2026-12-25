@@ -19,26 +19,17 @@ def make_observation_paths(
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     """Build a batched function that gives the normalized forecast observations.
 
-    Parameters
-    ----------
-    step_fn : StepFn
-        Flow map over one observation interval (the forecast model).
-    observed_index : int
-        Index of the observed coordinate.
-    obs_mean, obs_scale : float
-        Mean and scale that normalize the observation (observation units).
-    n_steps : int
-        Number of steps to propagate (``H = 1..n_steps``).
+    ``step_fn`` is the forecast model. ``obs_mean`` and ``obs_scale``
+    normalize the observation. The horizons are ``H = 1..n_steps``.
 
     Returns
     -------
     Callable[[jnp.ndarray], jnp.ndarray]
-        A function from states ``(n, m)`` to observations ``(n, n_steps)``,
-        for ``n`` states of dimension ``m``. Entry ``H-1`` is
-        ``h(Phi^H(s))``, where ``h`` is the normalized observation and
-        ``Phi^H`` is ``H`` steps of the flow map. A non-finite value (an
-        orbit that leaves the attractor) becomes ``+inf``. The caller
-        handles it.
+        A function from states ``(n, m)`` to observations ``(n, n_steps)``.
+        Entry ``H-1`` is ``h(Phi^H(s))``, where ``h`` is the normalized
+        observation and ``Phi^H`` is ``H`` steps of the flow map. A
+        non-finite value (an orbit that leaves the attractor) becomes
+        ``+inf``. The caller handles it.
     """
 
     def single(state: jnp.ndarray) -> jnp.ndarray:

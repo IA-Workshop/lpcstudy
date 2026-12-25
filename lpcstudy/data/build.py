@@ -12,17 +12,18 @@ import numpy as np
 
 from lpc.digests import array_digest
 from lpc.randomness import make_rng
-from lpc.signal.context import SystemContext
 from lpc.signal.delay_vectors import (
     autocorrelation_time,
     delay_vectors,
     select_delay,
 )
-from lpc.systems.catalog import SYSTEMS, SystemSpec
 from lpc.systems.orbits import guard_orbit, make_flow_step, simulate_trajectory
+from lpc.systems.spec import SystemSpec
 from lpcstudy.config import StudyConfig
+from lpcstudy.data.context import SystemContext
 from lpcstudy.data.lyapunov_cache import lyapunov_record
 from lpcstudy.data.starts import draw_starts
+from lpcstudy.systems.catalog import SYSTEMS
 
 # The three evaluation splits, in the order they lie on the trajectory.
 SPLITS: tuple[str, ...] = ("construction", "calibration", "test")
@@ -41,7 +42,7 @@ def _symmetric_root(cov: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def build_context(
-    system: str,
+    system: str | SystemSpec,
     config: StudyConfig,
     cache_dir: Path,
     embed_dim: int | None = None,
@@ -55,8 +56,8 @@ def build_context(
 
     Parameters
     ----------
-    system : str
-        A key of ``SYSTEMS``.
+    system : str or SystemSpec
+        A key of ``SYSTEMS``, or the description of any other system.
     config : StudyConfig
         The study configuration.
     cache_dir : Path
@@ -75,7 +76,7 @@ def build_context(
     OrbitDivergence, RuntimeError, ValueError
         As ``lyapunov_record`` and ``orbits.guard_orbit`` raise them.
     """
-    spec = SYSTEMS[system]
+    spec = SYSTEMS[system] if isinstance(system, str) else system
     dim = embed_dim or config.embedding_dim
     lam, lyapunov_max = lyapunov_record(spec, cache_dir / "lyapunov.json")
     interval = 1.0 / (config.steps_per_lyapunov * lam)
@@ -97,7 +98,7 @@ def build_context(
     # discards the same burn-in as the statistics orbit. The perturbation grows
     # to the size of the attractor in about 14 Lyapunov times, so the first
     # kept state is a new point of the attractor.
-    starts = draw_starts(config.seed, system, stats, units.unwhiten)
+    starts = draw_starts(config.seed, spec.name, stats, units.unwhiten)
     main, main_max = _guarded_orbit(
         spec, step_fn, "main", starts.main_state, burn, total
     )
@@ -120,7 +121,7 @@ def build_context(
         ) / units.obs_scale
 
     library_states = main[:library_len]
-    noise_rng = make_rng(config.seed, system, "library-noise")
+    noise_rng = make_rng(config.seed, spec.name, "library-noise")
     return SystemContext(
         spec=spec,
         lambda_max=lam,

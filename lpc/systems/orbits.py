@@ -1,4 +1,8 @@
-"""Integrate the equations in time, and refuse an orbit that diverges."""
+"""Integrate the equations in time, and refuse an orbit that diverges.
+
+The guard is strict, because a diverging orbit can still give a finite,
+plausible Lyapunov exponent, which sets the time unit of every forecast.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +13,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 
 
 def make_flow_step(
@@ -90,9 +94,7 @@ class OrbitDivergence(RuntimeError):
     """Signal that an orbit left the attractor bound or became non-finite.
 
     The run stops. A diverging orbit can give a finite, plausible Lyapunov
-    exponent, and that exponent sets the time unit of the study. See
-    DEC-0017 Q1 (diverging orbit refuses the run) in
-    docs/agent/records/decisions.md.
+    exponent, and that exponent sets the time unit of every forecast.
     """
 
 
@@ -141,26 +143,11 @@ def refuse(
 def guard_orbit(spec: SystemSpec, orbit: str, states: np.ndarray) -> float:
     """Accept an orbit only if all values are finite and ``|x| <= B``.
 
-    The test is ``|states[:, 0]| <= B``. The bound is closed, so ``B``
-    itself passes. The owner is to review this guard before the freeze,
-    because it sets the time unit of the study.
+    ``B`` is ``spec.orbit_bound``. The bound is closed, so ``B`` itself
+    passes. ``states`` has one row for each step, with the burn-in, and row 0
+    is the start. ``orbit`` names the orbit in the refusal message.
 
-    Parameters
-    ----------
-    spec : SystemSpec
-        System description. ``spec.orbit_bound`` is ``B``.
-    orbit : str
-        Name of the orbit in the refusal message (``statistics``, ``main``,
-        ``estimator``).
-    states : np.ndarray
-        Simulated orbit of shape ``(n, m)``, with ``n`` rows and ``m``
-        coordinates. It includes the burn-in. Row 0 is the start.
-
-    Returns
-    -------
-    float
-        ``max_t |states[t, 0]|``, or NaN if a coordinate of a row is not
-        finite.
+    Returns ``max |x|`` over the rows.
 
     Raises
     ------

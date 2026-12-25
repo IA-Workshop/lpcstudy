@@ -17,7 +17,7 @@ import numpy as np
 from lpc.blend.constant import global_weight
 from lpc.blend.profile import deployable_profile
 from lpc.blend.regimes import RegimeMap, regime_weight
-from lpc.forecast.moments import EnsembleMoments
+from lpcstudy.evaluation.moments import EnsembleMoments
 from lpcstudy.records import Cell
 from lpcstudy.sensitivity.error_clip.inputs import ClipInputs
 from lpcstudy.sensitivity.error_clip.perturb import (

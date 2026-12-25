@@ -8,25 +8,13 @@ import numpy as np
 
 
 def array_digest(values: np.ndarray) -> str:
-    """Return the SHA-256 fingerprint of a float64 array.
+    """Return the SHA-256 fingerprint of a float64 array (hexadecimal).
 
-    The digest covers the IEEE-754 binary64 values, little-endian, in
-    row-major (C) order. It is a bitwise fingerprint without a shape or
-    dtype prefix. Thus ``sha256`` of ``ctx.whiten.tobytes()`` on a
-    little-endian host gives the same string, and a signed zero or a NaN
-    payload changes it. The order is that of the logical array: a copy in
-    Fortran order or as ``>f8`` gives the same digest, a transpose does
-    not.
-
-    Parameters
-    ----------
-    values : np.ndarray
-        Array of 64-bit floats, in either byte order.
-
-    Returns
-    -------
-    str
-        64 lowercase hexadecimal characters.
+    The digest covers the binary64 values, little-endian, in row-major (C)
+    order, without a shape or dtype prefix. Thus ``sha256`` of
+    ``ctx.whiten.tobytes()`` on a little-endian host gives the same string,
+    and a signed zero or a NaN payload changes it. A copy in Fortran order or
+    as ``>f8`` gives the same digest. A transpose does not.
 
     Raises
     ------
@@ -46,22 +34,10 @@ def array_digest(values: np.ndarray) -> str:
 def index_digest(values: np.ndarray) -> str:
     """Return the SHA-256 fingerprint of a signed integer array.
 
-    This is the integer form of ``array_digest``. The digest covers the
-    integers as little-endian int64, in row-major (C) order, without a
-    shape or dtype prefix. It identifies an index array, for example the
-    leaf of each (state, draw) pair in a regression tree. A signed integer
-    of any width becomes int64 first. This change loses nothing, so the
-    same values give the same digest.
-
-    Parameters
-    ----------
-    values : np.ndarray
-        Array of signed integers, in either byte order.
-
-    Returns
-    -------
-    str
-        64 lowercase hexadecimal characters.
+    This is the integer form of ``array_digest``. It identifies an index
+    array, for example the leaf of each (state, draw) pair in a regression
+    tree. A signed integer of any width becomes a little-endian int64 first.
+    This change loses nothing, so the same values give the same digest.
 
     Raises
     ------

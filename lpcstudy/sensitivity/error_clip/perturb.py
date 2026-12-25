@@ -22,8 +22,8 @@ from dataclasses import replace
 
 import numpy as np
 
-from lpc.forecast.clipping import DRAW_COLUMN, ERROR_CLIP
-from lpc.forecast.moments import EnsembleMoments
+from lpcstudy.evaluation.clipping import DRAW_COLUMN, ERROR_CLIP
+from lpcstudy.evaluation.moments import EnsembleMoments
 
 # Rules whose mean squared error (MSE) for each state at ``H_ref`` is
 # recomputed. The state-optimal rule ``A*`` feeds no verdict.

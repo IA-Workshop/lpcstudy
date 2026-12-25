@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from lpc.blend.labels import RULE_LABELS
+from lpcstudy.report.rule_labels import RULE_LABELS
 from lpcstudy.report.formatting import format_number
 
 # First and last sentences of the exposure note of the H3a section. See

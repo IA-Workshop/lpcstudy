@@ -17,13 +17,14 @@ from dataclasses import dataclass
 import numpy as np
 
 from lpc.forecast.analog import AnalogLibrary
-from lpc.forecast.clipping import DRAW_COLUMN, DRAW_COUNTERS, ENTRY_COUNTERS
-from lpc.forecast.draws import DrawBatch, forecast_draws
 from lpc.randomness import make_rng
 from lpcstudy.cells.study import Study
 from lpcstudy.config import StudyConfig
 from lpcstudy.counts.cells import check_record
 from lpcstudy.dump.arrays import entry_names, v4_arrays
+from lpcstudy.evaluation.clipping import DRAW_COLUMN, DRAW_COUNTERS, ENTRY_COUNTERS
+from lpcstudy.evaluation.draws import DrawBatch, forecast_draws
+from lpcstudy.evaluation.library import build_library
 from lpcstudy.records import Cell
 
 LOG = logging.getLogger("lpcstudy")
@@ -220,7 +221,7 @@ def _draw_inputs(study: Study, cell: Cell) -> _DrawInputs:
     noise = study.unit_noise(
         ctx, "test", "convergence", max(cfg.convergence_draws), ctx.embed_dim
     )
-    library = AnalogLibrary.build(
+    library = build_library(
         ctx, cell.noise, cell.library_size, cfg.horizon_max
     )
     return _DrawInputs(cell, library, noise[:n_states])

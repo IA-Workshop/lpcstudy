@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from lpc.forecast.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
+from lpcstudy.evaluation.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
 from lpc.randomness import make_rng
 from lpcstudy.phase_j import analysis
 from lpcstudy.phase_j import learner as phase_j_learner

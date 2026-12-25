@@ -9,9 +9,6 @@ import numpy as np
 
 from lpc.blend.profile import deployable_profile
 from lpc.digests import array_digest
-from lpc.forecast.analog import AnalogLibrary
-from lpc.forecast.moments import CORRELATION_FIELDS
-from lpc.signal.context import SystemContext
 from lpcstudy.cells.rules import fit_rules
 from lpcstudy.cells.scoring import rule_weights, score_rules
 from lpcstudy.cells.study import Study
@@ -22,7 +19,10 @@ from lpcstudy.cells.summaries import (
     weight_profiles,
 )
 from lpcstudy.config import StudyConfig
+from lpcstudy.data.context import SystemContext
 from lpcstudy.dump.state_dump import StateDump
+from lpcstudy.evaluation.library import build_library
+from lpcstudy.evaluation.moments import CORRELATION_FIELDS
 from lpcstudy.hypotheses.gain_bound import gain_horizon_bound
 from lpcstudy.hypotheses.h1.estimated_conditions import h1d_proxies
 from lpcstudy.hypotheses.h1.horizon_law import h1c_horizon_law
@@ -283,7 +283,7 @@ def run_system(study: Study, system: str) -> dict:
 def _mechanism_checks(study: Study, core: Cell) -> dict[str, dict]:
     """Return the checks V1-V6 and the P2(c) and P1(d') verifications."""
     cfg, ctx, system = study.config, core.ctx, core.system
-    library = AnalogLibrary.build(
+    library = build_library(
         ctx, cfg.core_noise, cfg.core_library, cfg.horizon_max
     )
     eval_noise = study.unit_noise(ctx, "test", "eval", 1, ctx.embed_dim)

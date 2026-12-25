@@ -30,15 +30,15 @@ import jax.numpy as jnp
 import numpy as np
 
 from lpc.forecast.analog import AnalogLibrary
-from lpc.forecast.clipping import clip_errors
+from lpcstudy.evaluation.clipping import clip_errors
 from lpc.state.estimator import StateEstimator
 from lpc.state.fit_quality import LMDiagnostics
-from lpc.systems.starts import F2_STARTS
+from lpcstudy.systems.starts import F2_STARTS
 from lpcstudy.phase_j.joint.policies import realized_policy_horizon
 
 if TYPE_CHECKING:
-    from lpc.signal.context import SystemContext
-    from lpc.forecast.draws import ForecastSetup
+    from lpcstudy.data.context import SystemContext
+    from lpc.forecast.setup import ForecastSetup
 
 WINDOW = 30
 """Window of the loss and the failure test: 30 steps = 1 Lyapunov time."""

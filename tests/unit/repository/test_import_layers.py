@@ -28,8 +28,8 @@ METHOD_LAYERS = (
     ("blend",),
 )
 STUDY_LAYERS = (
-    ("config", "statistics"),
-    ("seeds", "provenance", "records", "data"),
+    ("config", "statistics", "systems", "baselines"),
+    ("seeds", "provenance", "records", "data", "evaluation"),
     ("counts", "dump"),
     ("cells", "hypotheses"),
     ("validation", "sensitivity"),

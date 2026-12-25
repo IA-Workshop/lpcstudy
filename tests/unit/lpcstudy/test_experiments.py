@@ -26,8 +26,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from lpc.forecast.evaluation import EvaluationDraws
 from lpcstudy.config import SMOKE
+from lpcstudy.evaluation.scoring import EvaluationDraws
 from lpcstudy.records import Cell, SplitData
 from lpcstudy.run.system import _sweep_subset, context_record, fitted_record
 from unit_helpers import _moments_from_draws
@@ -303,7 +303,7 @@ def test_v7_replacements_a14_hand_sum_and_view_invariance() -> None:
     without ``handled`` raises an error, so no count is lost silently. All
     results are exact.
     """
-    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS
     from lpcstudy.validation.theorems import v7_replacements
 
     table = np.zeros((6, len(DRAW_COUNTERS)), dtype=np.int64)
@@ -699,10 +699,9 @@ def test_convergence_check_records_the_lm_block_of_its_forecasts(
     """
     import json
 
-    from lpc.forecast import analog
     from lpcstudy.validation import convergence
-    from lpc.forecast.clipping import DRAW_COUNTERS
-    from lpc.forecast.draws import DrawBatch
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS
+    from lpcstudy.evaluation.draws import DrawBatch
     from lpcstudy.cells.study import Study
 
     config = SMOKE
@@ -713,9 +712,7 @@ def test_convergence_check_records_the_lm_block_of_its_forecasts(
         (n_states + 5, n_draws, 7)
     )
     monkeypatch.setattr(
-        analog.AnalogLibrary,
-        "build",
-        classmethod(lambda cls, *a, **k: None),
+        convergence, "build_library", lambda *a, **k: None
     )
     rng = np.random.default_rng(3)
     errors = rng.standard_normal((n_states, n_draws, 1))
@@ -804,7 +801,7 @@ def test_cp_horizon_check_records_the_lm_block_of_v3(
     (1/3 and 2/3 are compared with ``==`` to the same expression).
     """
     from lpcstudy.validation import theorems
-    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS
     from lpcstudy.cells.study import Study
 
     study = Study(SMOKE, tmp_path)
@@ -980,7 +977,7 @@ def test_no_configured_preset_changes_its_robustness_dimensions_def_0025() -> (
     """
     from lpcstudy.config import FULL, PILOT
     from lpcstudy.run.robustness import robustness_dimensions
-    from lpc.systems.catalog import SYSTEMS
+    from lpcstudy.systems.catalog import SYSTEMS
 
     expected = {"smoke": [], "pilot": [5, 10], "full": [5, 10]}
     # The registry also holds extension systems. The three frozen systems
@@ -1083,10 +1080,9 @@ def test_convergence_check_resamples_come_from_the_v4_generator(
     """
     import zlib
 
-    from lpc.forecast import analog
     from lpcstudy.validation import convergence
-    from lpc.forecast.clipping import DRAW_COUNTERS
-    from lpc.forecast.draws import DrawBatch
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS
+    from lpcstudy.evaluation.draws import DrawBatch
     from lpcstudy.cells.study import Study
 
     config = SMOKE
@@ -1096,9 +1092,7 @@ def test_convergence_check_resamples_come_from_the_v4_generator(
         (n_states + 5, n_draws, 7)
     )
     monkeypatch.setattr(
-        analog.AnalogLibrary,
-        "build",
-        classmethod(lambda cls, *a, **k: None),
+        convergence, "build_library", lambda *a, **k: None
     )
     errors = np.random.default_rng(1411).standard_normal((n_states, n_draws, 1))
 
@@ -1491,11 +1485,10 @@ def _v4_world(
     to the PLP error of the first column, if it is given. The option
     ``clips`` sets the entry counts of that call, if it is given.
     """
-    from lpc.forecast import analog
     from lpcstudy.validation import convergence
     from lpcstudy.dump.state_dump import StateDump
-    from lpc.forecast.clipping import DRAW_COUNTERS
-    from lpc.forecast.draws import DrawBatch
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS
+    from lpcstudy.evaluation.draws import DrawBatch
     from lpcstudy.cells.study import Study
 
     n_states, n_draws = SMOKE.convergence_states, max(SMOKE.convergence_draws)
@@ -1556,9 +1549,7 @@ def _v4_world(
 
     monkeypatch.setattr(convergence, "forecast_draws", fake)
     monkeypatch.setattr(
-        analog.AnalogLibrary,
-        "build",
-        classmethod(lambda cls, *a, **k: None),
+        convergence, "build_library", lambda *a, **k: None
     )
     studies = []
     for name in ("off", "on"):

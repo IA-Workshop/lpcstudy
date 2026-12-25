@@ -1,12 +1,23 @@
-"""Compute how fast a small error grows: the Lyapunov exponents of a system."""
+"""Compute how fast a small error grows: the Lyapunov exponents of a system.
+
+Benettin's method follows small perturbations along the orbit. After each step,
+a QR factorization makes their directions orthonormal again. An exponent is the
+mean log growth rate of one direction.
+
+The inverse of the largest exponent is the *Lyapunov time*, the natural time
+unit of a forecast. The value can differ in the last bits between processors
+and between builds of the XLA compiler.
+"""
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 from lpc.systems.orbits import (
     OrbitDivergence,
     checked_bound,
@@ -14,35 +25,21 @@ from lpc.systems.orbits import (
     refuse,
 )
 
+StepFn = Callable[[jnp.ndarray], jnp.ndarray]
+"""A flow map: a state ``(m,)`` to the state one step later."""
+
+Watch = tuple[jnp.ndarray, jnp.ndarray]
+"""The largest ``|x|`` so far, and the first failing step (-1 for none)."""
+
 
 def lyapunov_guarded(
     spec: SystemSpec, interval: float, n_steps: int, burn_in: int
 ) -> tuple[float, float]:
     """Estimate the largest Lyapunov exponent, with the orbit guard.
 
-    Benettin's method follows small perturbations along the orbit. After
-    each step, a QR factorization makes the directions orthonormal again.
-    The exponent is the mean log growth rate of the first direction.
-
-    The guard checks the states ``0 ... burn_in + n_steps - 1`` (the start
-    is state 0) in the burn-in and the averaging loops. A state fails if
-    ``not (all finite and |x| <= B)``. The state arithmetic is that of the
-    unguarded loop, so the exponent is the same bit for bit on one CPU and
-    XLA build. A regression test and the V4 check (v3, section 6) fix the
-    XLA float path. The Jacobian at a NaN state can be finite, so the
-    exponent alone cannot show a divergence. The owner is to review this
-    guard before the freeze, because it sets the time unit of the study.
-
-    Parameters
-    ----------
-    spec : SystemSpec
-        System description (``orbit_bound`` is required).
-    interval : float
-        Step length used for tangent propagation (natural time units).
-    n_steps : int
-        Number of averaging steps.
-    burn_in : int
-        Number of steps discarded before averaging.
+    The guard checks each state of the burn-in and of the averaging loop (the
+    start is state 0). ``interval`` is the length of one step (natural time
+    units). ``n_steps`` averaging steps follow ``burn_in`` discarded steps.
 
     Returns
     -------
@@ -56,60 +53,84 @@ def lyapunov_guarded(
         If the orbit fails the guard. The message gives the first failing
         step.
     ValueError
-        If the bound is unusable (see ``SystemSpec.orbit_bound``).
+        If the bound is unusable (see ``checked_bound``).
     """
     bound = checked_bound(spec)
     step_fn = make_flow_step(spec, spec.params, interval)
+    state, watch = _burn_guarded(spec, step_fn, burn_in)
     jac_fn = jax.jacfwd(step_fn)
-
-    def check(state, index, largest, first):
-        """Update the running max of ``|x|`` and the first failing index."""
-        finite = jnp.all(jnp.isfinite(state))
-        # NaN marks a non-finite state.
-        size = jnp.where(finite, jnp.abs(state[0]), jnp.nan)
-        bad = jnp.logical_not(finite & (size <= bound))
-        return jnp.maximum(largest, size), jnp.where(
-            (first < 0) & bad, index, first
-        )
-
-    def burn_body(index, carry):
-        """Check one burn-in state, then advance it."""
-        state, largest, first = carry
-        largest, first = check(state, index, largest, first)
-        return step_fn(state), largest, first
-
-    state = jnp.asarray(spec.initial_state, dtype=jnp.float64)
-    state, largest, first = jax.jit(
-        lambda c: jax.lax.fori_loop(0, burn_in, burn_body, c)
-    )(
-        (
-            state,
-            jnp.asarray(0.0, dtype=jnp.float64),
-            jnp.asarray(-1, dtype=jnp.int64),
-        )
-    )
 
     def body(carry, _):
         """Check, propagate and re-orthonormalize one averaging step."""
-        current, basis, index, largest, first = carry
-        largest, first = check(current, index, largest, first)
-        propagated = jac_fn(current) @ basis
-        q_mat, r_mat = jnp.linalg.qr(propagated)
-        signs = jnp.sign(jnp.diag(r_mat))
-        q_mat = q_mat * signs
-        log_growth = jnp.log(jnp.abs(jnp.diag(r_mat)))
-        return (
-            (step_fn(current), q_mat, index + 1, largest, first),
-            log_growth[0],
-        )
+        current, basis, index, watch = carry
+        watch = _watch_state(watch, current, index, bound=bound)
+        basis, growth = _stretch_basis(jac_fn(current), basis)
+        return (step_fn(current), basis, index + 1, watch), growth[0]
 
-    basis = jnp.eye(spec.dim)
-    (_, _, _, largest, first), growth = jax.jit(
+    index = jnp.asarray(burn_in, dtype=jnp.int64)
+    (_, _, _, (largest, first)), growth = jax.jit(
         lambda c: jax.lax.scan(body, c, None, length=n_steps)
-    )((state, basis, jnp.asarray(burn_in, dtype=jnp.int64), largest, first))
+    )((state, jnp.eye(spec.dim), index, watch))
     if int(first) >= 0:
         raise refuse(spec, "lyapunov", float(largest), int(first))
     return float(jnp.sum(growth) / (n_steps * interval)), float(largest)
+
+
+def _burn_guarded(
+    spec: SystemSpec, step_fn: StepFn, burn_in: int
+) -> tuple[jnp.ndarray, Watch]:
+    """Discard the burn-in steps, and check each of their states."""
+    bound = checked_bound(spec)
+
+    def body(index, carry):
+        """Check one burn-in state, then advance it."""
+        state, watch = carry
+        return step_fn(state), _watch_state(watch, state, index, bound=bound)
+
+    state = jnp.asarray(spec.initial_state, dtype=jnp.float64)
+    watch = (
+        jnp.asarray(0.0, dtype=jnp.float64),
+        jnp.asarray(-1, dtype=jnp.int64),
+    )
+    return jax.jit(lambda c: jax.lax.fori_loop(0, burn_in, body, c))(
+        (state, watch)
+    )
+
+
+def _watch_state(
+    watch: Watch, state: jnp.ndarray, index: jnp.ndarray, *, bound: float
+) -> Watch:
+    """Update the largest ``|x|`` and the first failing step.
+
+    A state fails if ``not (all finite and |x| <= bound)``. The Jacobian at a
+    NaN state can be finite, so the exponent alone cannot show a divergence.
+    """
+    largest, first = watch
+    size = _state_size(state)
+    # NaN fails the comparison.
+    bad = jnp.logical_not(size <= bound)
+    return (
+        jnp.maximum(largest, size),
+        jnp.where((first < 0) & bad, index, first),
+    )
+
+
+def _state_size(state: jnp.ndarray) -> jnp.ndarray:
+    """Return ``|x|``, or NaN if a coordinate of the state is not finite."""
+    finite = jnp.all(jnp.isfinite(state))
+    return jnp.where(finite, jnp.abs(state[0]), jnp.nan)
+
+
+def _stretch_basis(
+    jacobian: jnp.ndarray, basis: jnp.ndarray
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Move the directions by one step, and make them orthonormal again.
+
+    The second result is the log growth of each direction.
+    """
+    q_mat, r_mat = jnp.linalg.qr(jacobian @ basis)
+    stretch = jnp.diag(r_mat)
+    return q_mat * jnp.sign(stretch), jnp.log(jnp.abs(stretch))
 
 
 def estimate_lyapunov(
@@ -133,28 +154,16 @@ def estimate_lyapunov(
 def lyapunov_spectrum(
     spec: SystemSpec, interval: float, n_steps: int, burn_in: int
 ) -> np.ndarray:
-    """Estimate the full Lyapunov spectrum by Benettin's method.
+    """Estimate all Lyapunov exponents (per natural time unit).
 
-    The loop is that of :func:`lyapunov_guarded`, but it averages the log
-    growth of every direction, not only the first. The orbit guard checks
-    only the averaging states, not the burn-in states.
-
-    Parameters
-    ----------
-    spec : SystemSpec
-        System description (``orbit_bound`` is required).
-    interval : float
-        Step length used for tangent propagation (natural time units).
-    n_steps : int
-        Number of averaging steps.
-    burn_in : int
-        Number of steps discarded before averaging.
+    The arguments are those of :func:`lyapunov_guarded`. This function
+    averages the growth of every direction, not only the first. The orbit
+    guard checks only the averaging states, not the burn-in states.
 
     Returns
     -------
     np.ndarray
-        Exponents per natural time unit, sorted from the largest, shape
-        ``(spec.dim,)``.
+        Exponents, sorted from the largest, shape ``(spec.dim,)``.
 
     Raises
     ------
@@ -166,29 +175,16 @@ def lyapunov_spectrum(
     bound = checked_bound(spec)
     step_fn = make_flow_step(spec, spec.params, interval)
     jac_fn = jax.jacfwd(step_fn)
-    state = jnp.asarray(spec.initial_state, dtype=jnp.float64)
-
-    def burn_body(_, current):
-        """Advance one burn-in state."""
-        return step_fn(current)
-
-    state = jax.jit(lambda s: jax.lax.fori_loop(0, burn_in, burn_body, s))(
-        state
-    )
 
     def body(carry, _):
         """Propagate and re-orthonormalize one step, and emit its growth."""
         current, basis = carry
-        q_mat, r_mat = jnp.linalg.qr(jac_fn(current) @ basis)
-        q_mat = q_mat * jnp.sign(jnp.diag(r_mat))
-        size = jnp.where(
-            jnp.all(jnp.isfinite(current)), jnp.abs(current[0]), jnp.nan
-        )
-        return (step_fn(current), q_mat), (
-            jnp.log(jnp.abs(jnp.diag(r_mat))),
-            size,
-        )
+        basis, growth = _stretch_basis(jac_fn(current), basis)
+        return (step_fn(current), basis), (growth, _state_size(current))
 
+    state = jax.jit(
+        lambda s: jax.lax.fori_loop(0, burn_in, lambda _, c: step_fn(c), s)
+    )(jnp.asarray(spec.initial_state, dtype=jnp.float64))
     _, (growth, sizes) = jax.jit(
         lambda c: jax.lax.scan(body, c, None, length=n_steps)
     )((state, jnp.eye(spec.dim)))
@@ -198,9 +194,8 @@ def lyapunov_spectrum(
             f"{spec.name}: spectrum orbit max {largest!r} fails the bound "
             f"{bound:g}"
         )
-    return np.sort(np.asarray(jnp.sum(growth, axis=0)) / (n_steps * interval))[
-        ::-1
-    ]
+    exponents = np.asarray(jnp.sum(growth, axis=0)) / (n_steps * interval)
+    return np.sort(exponents)[::-1]
 
 
 def kaplan_yorke(exponents: np.ndarray) -> float:

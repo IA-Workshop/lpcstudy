@@ -23,7 +23,7 @@ from lpc.diagnosis.trust import (
     predict_horizons,
 )
 from lpc.diagnosis.window_fit import WindowFit
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 
 RATE, INTERVAL, NOISE, TOLERANCE = 0.5, 0.1, 0.01, 0.2
 

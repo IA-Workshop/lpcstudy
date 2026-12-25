@@ -131,7 +131,7 @@ def test_sealed_run_refuses_and_writes_nothing(tmp_path, change) -> None:
 
 def test_sealed_plan_is_fixed(tool) -> None:
     """The plan has eleven systems at full size, and no option changes it."""
-    from lpc.systems.catalog import UNSCREENED_SYSTEMS
+    from lpcstudy.systems.catalog import UNSCREENED_SYSTEMS
 
     args = tool.parse_arguments(["--sealed", "CONF-14", "--out", "x"])
     assert args.systems == SYSTEMS

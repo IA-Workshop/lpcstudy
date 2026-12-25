@@ -1,24 +1,16 @@
 """Make delay vectors from one measured signal, and choose their spacing.
 
-The study observes one number at each time step: the observable ``x`` of a
+A sensor reads one number at each time step: the observable ``x`` of a
 chaotic system, plus noise. A *delay vector* stacks past values of ``x``:
-``(x_t, x_{t-tau}, ..., x_{t-(D-1) tau})``. By the delay-embedding theorem
-of Takens, this vector can act as the hidden state of the system. The
-analog forecaster (CP) copies the future of the nearest past delay vector.
-The physics-based forecaster (PLP) fits a hidden state to a delay vector.
-
-The public functions are:
+``(x_t, x_{t-tau}, ..., x_{t-(D-1) tau})``. By the delay-embedding theorem of
+Takens, this vector can act as the hidden state of the system.
 
 * ``delay_vectors``: make the delay vectors.
 * ``select_delay``: choose the spacing ``tau`` at the first minimum of the
-  mutual information. The *mutual information* of two values measures how
-  much one value tells about the other.
-* ``autocorrelation_time``: find the lag at which the signal has mostly
-  lost its correlation with itself. This lag sets how far apart two sampled
-  states must be to count as independent.
-
-``build.build_context`` calls ``select_delay`` and ``autocorrelation_time``
-one time for each system.
+  mutual information.
+* ``autocorrelation_time``: find the lag at which the signal has mostly lost
+  its correlation with itself. It sets how far apart two sampled states must
+  be to count as independent.
 """
 
 from __future__ import annotations
@@ -36,10 +28,7 @@ def delay_vectors(
     delay: int,
     dim: int,
 ) -> np.ndarray:
-    """Stack past values into delay vectors.
-
-    The vector at time ``t`` is ``X_t = (x_t, x_{t-tau}, ...,
-    x_{t-(D-1) tau})``, newest value first.
+    """Stack past values into delay vectors, newest value first.
 
     Parameters
     ----------
@@ -51,10 +40,7 @@ def delay_vectors(
         Delay ``tau`` between stacked values (steps), and the embedding
         dimension ``D``: the number of stacked values.
 
-    Returns
-    -------
-    np.ndarray
-        Delay vectors, shape ``(len(indices), D, ...)``.
+    Returns the delay vectors, shape ``(len(indices), D, ...)``.
 
     Raises
     ------
@@ -71,8 +57,8 @@ def delay_vectors(
 def mutual_information(series: np.ndarray, lag: int) -> float:
     """Estimate the mutual information ``I(x_t; x_{t+lag})`` (nats).
 
-    The value is zero for independent values. It increases as one value
-    predicts the other better. The estimate comes from a two-dimensional
+    *Mutual information* is zero for independent values. It increases as one
+    value predicts the other better. The estimate comes from a two-dimensional
     histogram with ``MI_BINS`` quantile bins on each axis. Each bin holds
     the same number of points, so a change of scale has no effect.
 
@@ -147,8 +133,8 @@ def autocorrelation_time(series: np.ndarray, max_lag: int) -> int:
     """Return the first lag at which the autocorrelation envelope is below 1/e.
 
     The autocorrelation function (ACF) at lag ``k`` is the correlation of
-    ``x_t`` and ``x_{t+k}``. The ACF of an oscillating signal, such as
-    Rossler, crosses zero early and then increases again. Thus the function
+    ``x_t`` and ``x_{t+k}``. The ACF of an oscillating signal crosses zero
+    early and then increases again. Thus the function
     uses the *envelope* ``max_{k <= j <= max_lag} |ACF(j)|``: the largest
     size of the ACF at lag ``k`` or later. The limit ``1/e`` is about 0.37.
 

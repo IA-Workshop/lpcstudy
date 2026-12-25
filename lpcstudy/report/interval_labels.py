@@ -18,9 +18,9 @@ PRIMARY_KEYS = ("H2a", "H2b", "H3c")
 # 0 in practice (dimensionless).
 LEVEL_TOLERANCE = 1e-12
 # Number of bootstrap resamples of check V4. *V4* is the convergence check
-# of the oracle weight in the number of oracle draws. The value is a literal
-# of ``validation/convergence.py`` (``(200, m_draws)``). A test reads that
-# source to make sure that the two are equal.
+# of the oracle weight in the number of oracle draws. The value is a copy
+# of ``validation.convergence.N_RESAMPLES``. A test makes sure that the two
+# are equal.
 V4_RESAMPLES = 200
 
 # Location of the stored level of each decision interval, by table key. Each

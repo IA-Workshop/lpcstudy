@@ -21,8 +21,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from lpc.forecast.analog import AnalogLibrary
-from lpc.forecast.draws import ForecastSetup
-from lpc.forecast.moments import EnsembleMoments, ensemble_moments
+from lpc.forecast.setup import ForecastSetup
+from lpcstudy.evaluation.moments import EnsembleMoments, ensemble_moments
 
 ADDITIVE = ("mean_cp", "mean_plp", "sq_cp", "sq_plp", "cross")
 """Moments that are plain means over the draws.

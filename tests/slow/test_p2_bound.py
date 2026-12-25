@@ -25,11 +25,11 @@ from pathlib import Path
 
 import pytest
 
-from lpc.forecast.analog import AnalogLibrary
 from lpc.signal.delay_vectors import delay_vectors
 from lpcstudy.cells.study import Study
 from lpcstudy.config import PILOT
 from lpcstudy.data.build import SPLITS
+from lpcstudy.evaluation.library import build_library
 from lpcstudy.seeds import (
     REGISTRY_PATH,
     load_registry,
@@ -74,7 +74,7 @@ def _check(
     """
     cfg = study.config
     ctx = study.context(system)
-    library = AnalogLibrary.build(ctx, noise, cfg.core_library, cfg.horizon_max)
+    library = build_library(ctx, noise, cfg.core_library, cfg.horizon_max)
     cleans = {
         s: delay_vectors(
             ctx.eval_clean, ctx.split_indices[s], ctx.delay, ctx.embed_dim

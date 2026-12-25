@@ -1,11 +1,8 @@
 """State how far ahead the equations can be trusted, and what ends a forecast.
 
-This is version 2 of the *long-window method*, which is not the study method
-(``window_fit`` says how they differ).
-``docs/agent/notes/2026-12-24-trust-horizon.md`` defines it and its pass
-criteria. Its numbers are exploratory, never study results.
-
-Version 1 (``correction.diagnose``) says if the equations explain the window.
+This is the third part of the *long-window method* (``window_fit`` says how it
+differs from the blend method). ``correction.diagnose`` says if the equations
+explain the window.
 Two errors are still left after that: the start state has an error from the
 noise of the window, and the parameters have an error from the noise of the
 library. Both grow, and the one that reaches the tolerance first ends the
@@ -53,7 +50,7 @@ from lpc.diagnosis.window_fit import (
     model_orbit,
     parameter_values,
 )
-from lpc.signal.context import SystemContext
+from lpc.signal.model import SignalModel
 from lpc.systems.orbits import make_flow_step
 
 DRAWS: int = 100
@@ -119,7 +116,7 @@ class Assessment:
     horizons: Horizons | None
 
 
-def make_paths(ctx: SystemContext, steps: int) -> Callable:
+def make_paths(ctx: SignalModel, steps: int) -> Callable:
     """Compile the forecast of a batch of states, each with its parameters.
 
     Returns
@@ -159,7 +156,7 @@ def divergence_steps(gap: np.ndarray, tolerance: float) -> np.ndarray:
 
 
 def window_designs(
-    ctx: SystemContext, params: dict[str, float], fit: WindowFit
+    ctx: SignalModel, params: dict[str, float], fit: WindowFit
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return the sensitivity of each window to its state and the parameters.
 
@@ -213,7 +210,7 @@ def misfit_allowance(
 
 
 def predict_horizons(
-    ctx: SystemContext,
+    ctx: SignalModel,
     params: dict[str, float],
     fit: WindowFit,
     draws: np.ndarray,
@@ -226,7 +223,7 @@ def predict_horizons(
 
     Parameters
     ----------
-    ctx : SystemContext
+    ctx : SignalModel
         The system. ``ctx.spec`` holds the believed vector field.
     params : dict[str, float]
         The parameters of the forecast.
@@ -274,7 +271,7 @@ def predict_horizons(
 
 
 def assess(
-    ctx: SystemContext,
+    ctx: SignalModel,
     params: dict[str, float],
     windows: np.ndarray,
     segments: np.ndarray,
