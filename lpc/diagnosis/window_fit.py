@@ -1,30 +1,27 @@
 """Fit the state to every sample of a long window, and test the equations.
 
-This module and ``correction`` are the *long-window method*. It is separate
-from the *blend method*, which does not import it:
+The *long-window method* is separate from the *blend method*, which does not
+import it:
 
 * The *blend method* fits the state to 7 delay samples (``lpc.state``) and
-  blends the finished forecasts of data and physics (``lpc.blend``). Its
-  question is how much each forecast should count.
+  blends the finished forecasts (``lpc.blend``). Its question is how much each
+  forecast should count.
 * The *long-window method* fits the state to every sample of several Lyapunov
-  times, asks if the equations explain them, and corrects the parameters of
-  the equations from the stored data if they do not. Its question is whether
-  the equations are adequate.
+  times. Its question is whether the equations are adequate.
 
-The fit is a least-squares fit of the state at the start of the window. In a
-chaotic system the cost of a long window has many local minima. Thus the
+In a chaotic system the cost of a long window has many local minima. Thus the
 window grows in stages, and each stage starts from the fit before it
 (quasi-static assimilation: Pires, Vautard and Talagrand 1996).
 
-Conventions: states are whitened in the fit, observations are in units of
-``sigma_x``, and time is in steps (30 steps = 1 Lyapunov time). Windows hold
-the oldest sample first.
+States are whitened in the fit, observations are in units of ``sigma_x``, and
+time is in steps. Windows hold the oldest sample first.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -39,22 +36,18 @@ from lpc.systems.orbits import make_flow_step, simulate_trajectory
 
 @dataclass(frozen=True)
 class WindowFit:
-    """Hold the best fit of each window.
-
-    Attributes
-    ----------
-    states : np.ndarray
-        Physical states at the start of the windows, shape ``(n, m)``.
-    cost : np.ndarray
-        Sum of the squared residuals, shape ``(n,)`` (units of
-        ``sigma_x^2``). It is ``inf`` if no start gave a finite cost.
-    length : int
-        Number of samples in a window.
-    """
+    """Hold the best fit of each window."""
 
     states: np.ndarray
+    """Physical states at the start of the windows, ``(n, m)``."""
+
     cost: np.ndarray
+    """Sum of the squared residuals, ``(n,)`` (units of ``sigma_x^2``).
+
+    It is ``inf`` if no start gave a finite cost."""
+
     length: int
+    """Number of samples in a window."""
 
     def misfit(self, noise: float) -> np.ndarray:
         """Return the cost per degree of freedom in noise units.
@@ -150,12 +143,31 @@ def make_trace(ctx: SignalModel, length: int) -> Callable:
     return trace
 
 
+def tangent_directions(
+    ctx: SignalModel, values: jnp.ndarray
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Return the directions of change of the state and of the parameters.
+
+    The first ``m`` directions change one whitened state component. The other
+    ``p`` change one parameter relative to ``values``. The result has the
+    parts of the physical state ``(m, m + p)`` and of the parameters
+    ``(p, m + p)``, for ``make_trace``.
+    """
+    dim, count = ctx.spec.dim, len(ctx.spec.params)
+    d_state = jnp.concatenate(
+        [jnp.asarray(ctx.unwhiten), jnp.zeros((dim, count))], axis=1
+    )
+    d_values = jnp.concatenate(
+        [jnp.zeros((count, dim)), jnp.diag(values)], axis=1
+    )
+    return d_state, d_values
+
+
 def make_window_fit(ctx: SignalModel, length: int) -> Callable:
     """Compile the fit of a batch of windows, one start each.
 
     The method is Levenberg-Marquardt with the damping scaled by the diagonal
-    of the normal matrix. A step is kept only if it lowers the cost. A cost
-    that is not finite counts as ``inf``, so such a step is refused.
+    of the normal matrix.
 
     Returns
     -------
@@ -163,14 +175,38 @@ def make_window_fit(ctx: SignalModel, length: int) -> Callable:
         ``fit(starts, windows, values) -> (states, cost)`` for physical start
         states ``(n, m)`` and windows ``(n, length)``.
     """
+    root, center = jnp.asarray(ctx.unwhiten), jnp.asarray(ctx.state_mean)
+    whiten = jnp.asarray(ctx.whiten)
+    evaluate, stages = _make_evaluate(ctx, length), window_stages(length)
+
+    def fit_one(start, window, values):
+        """Fit one window from one start through all stages."""
+        u, damping = whiten @ (start - center), 1e-3
+        for size, iterations in stages:
+            price = partial(evaluate, window=window, values=values, size=size)
+            (u, (cost, _, _), damping), _ = jax.lax.scan(
+                partial(_damped_step, price),
+                (u, price(u), damping),
+                None,
+                length=iterations,
+            )
+            damping = jnp.minimum(damping, 1e-2)
+        return center + root @ u, cost
+
+    return jax.jit(jax.vmap(fit_one, (0, 0, None)))
+
+
+def _make_evaluate(ctx: SignalModel, length: int) -> Callable:
+    """Build the cost of a whitened state, with its normal equations."""
     trace = make_trace(ctx, length)
     root, center = jnp.asarray(ctx.unwhiten), jnp.asarray(ctx.state_mean)
-    whiten, dim = jnp.asarray(ctx.whiten), ctx.spec.dim
-    stages = window_stages(length)
-    still = jnp.zeros((len(ctx.spec.params), dim))
+    still = jnp.zeros((len(ctx.spec.params), ctx.spec.dim))
 
     def evaluate(u, window, values, size):
-        """Return the cost, normal matrix and gradient of ``size`` samples."""
+        """Return the cost, normal matrix and gradient of ``size`` samples.
+
+        A cost that is not finite counts as ``inf``.
+        """
         x, d_x = trace(center + root @ u, root, values, still)
         used = jnp.arange(length) < size
         resid = jnp.where(used, window - x, 0.0)
@@ -179,41 +215,29 @@ def make_window_fit(ctx: SignalModel, length: int) -> Callable:
         cost = jnp.where(jnp.isfinite(cost), cost, jnp.inf)
         return cost, design.T @ design, design.T @ resid
 
-    def fit_one(start, window, values):
-        """Fit one window from one start through all stages."""
-        u, damping = whiten @ (start - center), 1e-3
-        for size, iterations in stages:
+    return evaluate
 
-            def body(carry, _, size=size):
-                """Try one damped step."""
-                u, (cost, normal, gradient), damping = carry
-                scale = jnp.diag(normal) + 1e-9 * jnp.trace(normal) + 1e-12
-                change = jnp.linalg.solve(
-                    normal + damping * jnp.diag(scale), gradient
-                )
-                # A step longer than 1.5 whitened units crosses the attractor.
-                norm = jnp.linalg.norm(change)
-                change = change * jnp.minimum(1.0, 1.5 / (norm + 1e-30))
-                trial = evaluate(u + change, window, values, size)
-                better = trial[0] < cost
-                kept = jax.tree.map(
-                    lambda new, old: jnp.where(better, new, old),
-                    (u + change, trial),
-                    (u, (cost, normal, gradient)),
-                )
-                return (
-                    *kept,
-                    jnp.where(better, damping / 4.0, damping * 5.0),
-                ), None
 
-            first = (u, evaluate(u, window, values, size), damping)
-            (u, (cost, _, _), damping), _ = jax.lax.scan(
-                body, first, None, length=iterations
-            )
-            damping = jnp.minimum(damping, 1e-2)
-        return center + root @ u, cost
+def _damped_step(price: Callable, carry: tuple, _) -> tuple[tuple, None]:
+    """Try one damped step, and keep it only if it lowers the cost.
 
-    return jax.jit(jax.vmap(fit_one, (0, 0, None)))
+    ``carry`` holds the whitened state, the output of ``price`` there, and the
+    damping.
+    """
+    u, (cost, normal, gradient), damping = carry
+    scale = jnp.diag(normal) + 1e-9 * jnp.trace(normal) + 1e-12
+    change = jnp.linalg.solve(normal + damping * jnp.diag(scale), gradient)
+    # A step longer than 1.5 whitened units crosses the attractor.
+    norm = jnp.linalg.norm(change)
+    change = change * jnp.minimum(1.0, 1.5 / (norm + 1e-30))
+    trial = price(u + change)
+    better = trial[0] < cost
+    kept = jax.tree.map(
+        lambda new, old: jnp.where(better, new, old),
+        (u + change, trial),
+        (u, (cost, normal, gradient)),
+    )
+    return (*kept, jnp.where(better, damping / 4.0, damping * 5.0)), None
 
 
 def model_orbit(
@@ -252,23 +276,14 @@ def nearest_starts(
 ) -> np.ndarray:
     """Return the start states of the orbit pieces most like each window.
 
-    Parameters
-    ----------
-    ctx : SignalModel
-        The system.
-    orbit : np.ndarray
-        States of the believed equations, shape ``(T, m)``.
-    heads : np.ndarray
-        The first samples of each window, shape ``(n, k)``.
-    count : int
-        Number of start states for each window.
-    stride : int, optional
-        The search compares every ``stride``-th sample.
+    ``orbit`` has the states of the believed equations, ``(T, m)``, and
+    ``heads`` the first samples of each window, ``(n, k)``. The search
+    compares every ``stride``-th sample.
 
     Returns
     -------
     np.ndarray
-        Physical states, shape ``(n, count, m)``, the best match first.
+        Physical states, ``(n, count, m)``, the best match first.
     """
     size = heads.shape[1]
     signal = (orbit[:, ctx.spec.observed_index] - ctx.obs_mean) / ctx.obs_scale
@@ -291,10 +306,8 @@ def fit_windows(
 
     Parameters
     ----------
-    ctx : SignalModel
-        The system. ``ctx.spec`` holds the believed vector field.
-    params : dict[str, float]
-        The believed parameters.
+    ctx, params
+        The system with the believed vector field, and its parameters.
     windows : np.ndarray
         Noisy normalized samples, shape ``(n, length)``.
     orbit : np.ndarray
@@ -309,21 +322,33 @@ def fit_windows(
     """
     count, length = windows.shape
     head = window_stages(length)[0][0]
-    fit = fit or make_window_fit(ctx, length)
     first = nearest_starts(
         ctx, orbit, windows[:, :head], starts, settings.search_stride
     )
-    first = first.reshape(count * starts, -1)
-    repeated = np.repeat(windows, starts, axis=0)
-    values = parameter_values(ctx, params)
-    batch = settings.fit_batch
-    parts = [
-        fit(first[i : i + batch], repeated[i : i + batch], values)
-        for i in range(0, len(first), batch)
-    ]
-    states = np.concatenate([np.asarray(p[0]) for p in parts])
-    cost = np.concatenate([np.asarray(p[1]) for p in parts])
+    run, values = fit or make_window_fit(ctx, length), parameter_values(
+        ctx, params
+    )
+    states, cost = _fit_in_batches(
+        lambda some, seen: run(some, seen, values),
+        first.reshape(count * starts, -1),
+        np.repeat(windows, starts, axis=0),
+        settings.fit_batch,
+    )
     states, cost = states.reshape(count, starts, -1), cost.reshape(count, -1)
-    best = np.argmin(cost, axis=1)
-    rows = np.arange(count)
+    best, rows = np.argmin(cost, axis=1), np.arange(count)
     return WindowFit(states[rows, best], cost[rows, best], length)
+
+
+def _fit_in_batches(
+    fit: Callable, starts: np.ndarray, windows: np.ndarray, batch: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fit ``batch`` windows at a time, and join the states and the costs."""
+    parts = [
+        fit(starts[i : i + batch], windows[i : i + batch])
+        for i in range(0, len(starts), batch)
+    ]
+    states, costs = zip(*parts, strict=True)
+    return (
+        np.concatenate([np.asarray(part) for part in states]),
+        np.concatenate([np.asarray(part) for part in costs]),
+    )

@@ -1,17 +1,9 @@
 """State how far ahead the equations can be trusted, and what ends a forecast.
 
-This is the third part of the *long-window method* (``window_fit`` says how it
-differs from the blend method). ``correction.diagnose`` says if the equations
-explain the window.
-Two errors are still left after that: the start state has an error from the
-noise of the window, and the parameters have an error from the noise of the
-library. Both grow, and the one that reaches the tolerance first ends the
-forecast. ``assess`` draws both errors and follows them forward. The parameter
-errors come from the covariance of the library fit. The start errors come from
-new fits to synthetic windows: the fitted orbit plus new noise. A draw from the
-linear covariance of the window fit is not enough, because the states that
-explain a long window lie on a curved valley, and a straight step leaves it.
-The three results are:
+Two errors are left after ``correction.diagnose`` accepts the equations. The
+start state has an error from the noise of the window, and the parameters have
+one from the noise of the library. Both grow, and the one that reaches the
+tolerance first ends the forecast. ``assess`` draws both and follows them:
 
 * the *equation horizon* of a parameter draw: when the drawn equations leave
   the corrected ones, from the same states (median over the states);
@@ -49,6 +41,7 @@ from lpc.diagnosis.window_fit import (
     make_window_fit,
     model_orbit,
     parameter_values,
+    tangent_directions,
 )
 from lpc.signal.model import SignalModel
 from lpc.systems.orbits import make_flow_step
@@ -56,24 +49,19 @@ from lpc.systems.orbits import make_flow_step
 
 @dataclass(frozen=True)
 class Horizons:
-    """Hold the predicted divergence times (steps).
-
-    Attributes
-    ----------
-    equation : np.ndarray
-        Equation horizon of each parameter draw.
-    start : float
-        Start horizon.
-    both : np.ndarray
-        Horizon of each parameter draw with the start errors added.
-    level : float
-        Probability that the equation horizon is below the trust horizon.
-    """
+    """Hold the predicted divergence times (steps)."""
 
     equation: np.ndarray
+    """Equation horizon of each parameter draw."""
+
     start: float
+    """Start horizon."""
+
     both: np.ndarray
+    """Horizon of each parameter draw with the start errors added."""
+
     level: float = DiagnosisSettings.trust_level
+    """Probability that the equation horizon is below the trust horizon."""
 
     @property
     def trust(self) -> float:
@@ -88,29 +76,25 @@ class Horizons:
 
 @dataclass(frozen=True)
 class Assessment:
-    """Hold the verdict with its range.
-
-    Attributes
-    ----------
-    verdict : str
-        One of the verdicts of ``correction``.
-    diagnosis : Diagnosis
-        The result of version 1.
-    correction : ParameterFit
-        The parameter fit. If the believed equations are adequate, only its
-        covariance is used, not its parameters.
-    allowance : float
-        Misfit ratio that the parameter errors may add after a correction.
-        0 if no correction was needed.
-    horizons : Horizons or None
-        The predicted divergence times. None if the verdict is "cannot tell".
-    """
+    """Hold the verdict with its range."""
 
     verdict: str
+    """One of the verdicts of ``correction``."""
+
     diagnosis: Diagnosis
+    """The verdict before the parameter errors are allowed for."""
+
     correction: ParameterFit
+    """The parameter fit. If the believed equations are adequate, only its
+    covariance is used, not its parameters."""
+
     allowance: float
+    """Misfit ratio that the parameter errors may add after a correction.
+
+    0 if no correction was needed."""
+
     horizons: Horizons | None
+    """The predicted divergence times. None if the verdict is "cannot tell"."""
 
 
 def make_paths(ctx: SignalModel, steps: int) -> Callable:
@@ -164,15 +148,9 @@ def window_designs(
         ``(n, length, m)``, and for a relative change of each parameter,
         ``(n, length, p)``.
     """
-    trace = make_trace(ctx, fit.length)
-    dim, count = ctx.spec.dim, len(ctx.spec.params)
+    trace, dim = make_trace(ctx, fit.length), ctx.spec.dim
     values = parameter_values(ctx, params)
-    d_state = jnp.concatenate(
-        [jnp.asarray(ctx.unwhiten), jnp.zeros((dim, count))], axis=1
-    )
-    d_values = jnp.concatenate(
-        [jnp.zeros((count, dim)), jnp.diag(values)], axis=1
-    )
+    d_state, d_values = tangent_directions(ctx, values)
     run = jax.jit(jax.vmap(lambda s: trace(s, d_state, values, d_values)[1]))
     design = np.asarray(run(jnp.asarray(fit.states)))
     return design[:, :, :dim], design[:, :, dim:]
@@ -220,18 +198,15 @@ def predict_horizons(
 
     Parameters
     ----------
-    ctx : SignalModel
-        The system. ``ctx.spec`` holds the believed vector field.
-    params : dict[str, float]
-        The parameters of the forecast.
+    ctx, params
+        The system with the believed vector field, and the parameters of the
+        forecast.
     fit : WindowFit
         The fitted windows for these parameters.
     draws : np.ndarray
         Relative parameter errors, shape ``(k, p)``.
-    noise : float
-        Noise level ``rho``.
-    rng : np.random.Generator
-        Source of the synthetic noise.
+    noise, rng
+        Noise level ``rho``, and the source of the synthetic noise.
     steps : int
         Largest horizon.
     tolerance : float
@@ -239,19 +214,8 @@ def predict_horizons(
     """
     values = np.asarray(parameter_values(ctx, params))
     same = np.broadcast_to(values, (len(fit.states), len(values)))
-    to_end = make_paths(ctx, fit.length - 1)
+    end, moved_end = _window_ends(ctx, fit, same, noise, rng)
     ahead = make_paths(ctx, steps)
-
-    later, end = map(np.asarray, to_end(fit.states, same))
-    first = fit.states[:, ctx.spec.observed_index, None]
-    window = np.hstack([(first - ctx.obs_mean) / ctx.obs_scale, later])
-    synthetic = window + noise * rng.standard_normal(window.shape)
-    # The fit starts at the state that made the window, so it ends in the
-    # same valley. Jumps to a different valley are not part of the prediction.
-    moved, _ = make_window_fit(ctx, fit.length)(
-        fit.states, synthetic, jnp.asarray(values)
-    )
-    moved_end = np.asarray(to_end(moved, same)[1])
     base = np.asarray(ahead(end, same)[0])
 
     def horizon(states: np.ndarray, many: np.ndarray) -> float:
@@ -265,6 +229,33 @@ def predict_horizons(
         start=horizon(moved_end, same),
         both=np.array([horizon(moved_end, many) for many in drawn]),
     )
+
+
+def _window_ends(
+    ctx: SignalModel,
+    fit: WindowFit,
+    values: np.ndarray,
+    noise: float,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the fitted states at the window end, and redrawn ones.
+
+    A redrawn state comes from a new fit to the fitted orbit plus new noise.
+    A draw from the linear covariance of the fit is not enough: the states that
+    explain a long window lie on a curved valley, and a straight step leaves
+    it. ``values`` ``(n, p)`` repeats the parameters for each window.
+    """
+    to_end = make_paths(ctx, fit.length - 1)
+    later, end = map(np.asarray, to_end(fit.states, values))
+    first = fit.states[:, ctx.spec.observed_index, None]
+    window = np.hstack([(first - ctx.obs_mean) / ctx.obs_scale, later])
+    synthetic = window + noise * rng.standard_normal(window.shape)
+    # The fit starts at the state that made the window, so it ends in the
+    # same valley. Jumps to a different valley are not part of the prediction.
+    moved, _ = make_window_fit(ctx, fit.length)(
+        fit.states, synthetic, jnp.asarray(values[0])
+    )
+    return end, np.asarray(to_end(moved, values)[1])
 
 
 def assess(
@@ -282,7 +273,7 @@ def assess(
 
     Parameters
     ----------
-    ctx, params, windows, segments, noise
+    ctx, params, windows, segments, noise, settings
         As in ``correction.diagnose``.
     rng : np.random.Generator
         Source of the drawn errors.
@@ -290,8 +281,6 @@ def assess(
         Largest horizon.
     tolerance : float
         Error that ends a forecast (units of ``sigma_x``).
-    settings : DiagnosisSettings, optional
-        The limits of the verdict and the tuning numbers of the fits.
     """
     result = diagnose(ctx, params, windows, segments, noise, settings)
     correction = result.correction or correct_parameters(
@@ -301,17 +290,16 @@ def assess(
     if fit is None:
         return Assessment(CANNOT_TELL, result, correction, 0.0, None)
     final = params if result.verdict == ADEQUATE else correction.params
-    # The covariance is relative to the believed parameters.
-    ratio = np.asarray(parameter_values(ctx, params)) / np.asarray(
-        parameter_values(ctx, final)
+    draws = _draw_changes(
+        correction,
+        parameter_values(ctx, params) / parameter_values(ctx, final),
+        rng,
+        settings.draws,
     )
-    draws = ratio * rng.multivariate_normal(
-        np.zeros(len(ratio)), np.asarray(correction.covariance), settings.draws
-    )
-    d_state, d_params = window_designs(ctx, final, fit)
     verdict, allowance = result.verdict, 0.0
     if verdict != ADEQUATE:
-        allowance = misfit_allowance(d_state, d_params, draws, noise)
+        designs = window_designs(ctx, final, fit)
+        allowance = misfit_allowance(*designs, draws, noise)
         accepted = result.ratio_after <= settings.misfit_limit + allowance
         verdict = CORRECTED if accepted else CANNOT_TELL
     if verdict == CANNOT_TELL:
@@ -321,3 +309,19 @@ def assess(
     )
     horizons = replace(horizons, level=settings.trust_level)
     return Assessment(verdict, result, correction, allowance, horizons)
+
+
+def _draw_changes(
+    correction: ParameterFit,
+    ratio: np.ndarray,
+    rng: np.random.Generator,
+    count: int,
+) -> np.ndarray:
+    """Draw relative parameter errors from the covariance, ``(count, p)``.
+
+    The covariance is relative to the believed parameters. ``ratio`` is the
+    believed over the final parameters, so the draws are relative to those.
+    """
+    return np.asarray(ratio) * rng.multivariate_normal(
+        np.zeros(len(ratio)), np.asarray(correction.covariance), count
+    )
