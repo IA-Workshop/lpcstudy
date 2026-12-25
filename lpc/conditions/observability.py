@@ -3,6 +3,18 @@
 The observability factor ``nu`` is the error of the estimated state for one unit
 of observation noise. A large value means that different states give almost the
 same signal.
+
+The computation uses only forward steps. Let ``s_old = s_{t-(D-1) tau}`` be the
+oldest state of the window, and ``Q = D Phi^{(D-1) tau}(s_old)`` the Jacobian of
+the flow over the window. Row ``k`` of ``A = d X_t / d s_old`` is
+``grad h D Phi^{(D-1-k) tau}(s_old) / sigma_x``. The Jacobian of the delay map
+at ``s_t`` is ``J_G = A Q^{-1}``, so
+``(J_G^T J_G)^{-1} = Q (A^T A)^{-1} Q^T``. In
+whitened coordinates, with the state covariance ``C``,
+
+    nu^2 = tr[C^{-1/2} Q (A^T A)^{-1} Q^T C^{-1/2}].
+
+Thus no backward integration and no inverse of ``Q`` is necessary.
 """
 
 from __future__ import annotations
@@ -26,28 +38,9 @@ def make_observability(
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     """Build the observability factor ``nu(s)`` of the delay map.
 
-    The factor ``nu`` is how much a state estimate from a delay vector
-    magnifies the observation noise. The function uses only forward steps.
-    Let ``s_old = s_{t-(D-1) tau}`` and ``Q = D Phi^{(D-1) tau}(s_old)``.
-    Row ``k`` of ``A = d X_t / d s_old`` is
-    ``grad h D Phi^{(D-1-k) tau}(s_old) / sigma_x``. The Jacobian of the
-    delay map at ``s_t`` is ``J_G = A Q^{-1}``, so
-    ``(J_G^T J_G)^{-1} = Q (A^T A)^{-1} Q^T``. In whitened coordinates,
-    ``nu^2 = tr[C^{-1/2} Q (A^T A)^{-1} Q^T C^{-1/2}]``. Thus no backward
-    integration and no inverse of ``Q`` is necessary.
-
-    Parameters
-    ----------
-    step_fn : StepFn
-        Flow map.
-    observed_index : int
-        Index of the observed coordinate.
-    obs_scale : float
-        Standard deviation ``sigma_x`` of the observation (observation units).
-    whiten : np.ndarray
-        ``C^{-1/2}``, the inverse square root of the state covariance ``C``.
-    delay, embed_dim : int
-        Delay ``tau`` (steps) and embedding dimension ``D``.
+    ``step_fn`` is the flow map, ``obs_scale`` is ``sigma_x`` and ``whiten``
+    is ``C^{-1/2}``. The delay vector has ``embed_dim`` readings, ``delay``
+    steps apart. The module docstring gives the formula.
 
     Returns
     -------
@@ -98,20 +91,10 @@ def delay_map_forward(
     """Build the delay vector as a function of the oldest window state.
 
     A *delay vector* holds the observation at the current time and at
-    ``D - 1`` earlier times, ``delay`` steps apart. Forward steps from the
-    oldest state of the window give each entry. The Gauss-Newton estimator
-    and the validation checks use this map.
-
-    Parameters
-    ----------
-    step_fn : StepFn
-        Flow map.
-    observed_index : int
-        Index of the observed coordinate.
-    obs_mean, obs_scale : float
-        Mean and scale that normalize the observation (observation units).
-    delay, embed_dim : int
-        Delay ``tau`` (steps) and embedding dimension ``D``.
+    ``embed_dim - 1`` earlier times, ``delay`` steps apart. Forward steps
+    from the oldest state of the window give each entry. ``obs_mean`` and
+    ``obs_scale`` normalize the observation. The Gauss-Newton estimator and
+    the validation checks use this map.
 
     Returns
     -------

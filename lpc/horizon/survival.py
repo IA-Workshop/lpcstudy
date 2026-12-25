@@ -45,34 +45,16 @@ def kaplan_meier(
 ) -> SurvivalCurve:
     """Estimate a survival curve for discrete first-passage times.
 
-    Each run has a duration. For a run with an *event*, it is the step at
-    which the error first exceeded the tolerance. A *censored* run never
-    exceeded it, and its duration is the cutoff ``horizon_max``. At each
-    horizon, the *hazard* is the fraction of the runs still at risk that
-    have an event there. The estimate is the product of ``1 - hazard``.
+    A run with an *event* has as its duration the step at which the error
+    first exceeded the tolerance. A *censored* run never exceeded it, and its
+    duration is the cutoff ``horizon_max``. At each horizon, the *hazard* is
+    the fraction of the runs still at risk that have an event there. The
+    estimate is the product of ``1 - hazard``.
 
-    Where no run is at risk, the hazard is 0, so S carries forward. For
-    the callers, this convention changes no value (see the comment in the
-    code). ``numerics.check_kaplan_meier`` censors at random times, so
-    there the convention is the usual carry-forward. It does not occur at
-    the n = 20000 of that check. An empty set (n = 0, which no caller
-    passes) gives S = 1 at every horizon, a NaN median and a restricted
-    mean of ``H_max``. Then ``durations`` must have an integer dtype,
-    because ``np.bincount`` rejects floats.
-
-    Parameters
-    ----------
-    durations : np.ndarray
-        Observed horizons (event or censoring time), integers in ``1..H_max``.
-    events : np.ndarray
-        True if the tolerance was exceeded at ``durations``.
-    horizon_max : int
-        Censoring horizon (steps).
-
-    Returns
-    -------
-    SurvivalCurve
-        The estimated curve.
+    ``durations`` are integers in ``1..H_max``. An empty set, which no caller
+    passes, gives S = 1 at every horizon, a NaN median and a restricted mean
+    of ``H_max``. It must have an integer dtype, because ``np.bincount``
+    rejects floats.
     """
     durations = np.asarray(durations).ravel()
     events = np.asarray(events, dtype=bool).ravel()
@@ -87,5 +69,7 @@ def kaplan_meier(
     # that every run had an event. At the last event time t_L, the risk set
     # is exactly the d(t_L) runs that fail. The hazard is d / d = 1 in IEEE
     # arithmetic, and S(t_L) = 0 exactly. So the case occurs only where S = 0.
+    # ``numerics.check_kaplan_meier`` censors at random times. There, S carries
+    # forward as usual. The case does not occur at the n = 20000 of that check.
     hazard = np.where(at_risk > 0, deaths / np.maximum(at_risk, 1), 0.0)
     return SurvivalCurve(times=times, survival=np.cumprod(1.0 - hazard))
