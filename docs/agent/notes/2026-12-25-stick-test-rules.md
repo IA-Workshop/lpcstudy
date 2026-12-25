@@ -1,8 +1,8 @@
-# Rules of the swinging-stick test (draft)
+# Rules of the swinging-stick test
 
-Not approved yet. The recordings, the reserved clips and the suitability check are in [the preparation note](2026-12-25-dysts-preparation.md), Part 7. The rules follow [the pendulum test](2026-12-24-pendulum-test-rules.md), and the cause rules follow [the cause analysis](2026-12-25-pendulum-causes.md).
+Approved by the owner on 2026-12-25, before any practice run. The text for readers is the project document [Swinging-stick test](https://claude.ai/artifact/KUjFkptnjbz9gZa6wuHq26). The recordings, the reserved clips and the suitability check are in [the preparation note](2026-12-25-dysts-preparation.md), Part 7. The rules follow [the pendulum test](2026-12-24-pendulum-test-rules.md), and the cause rules follow [the cause analysis](2026-12-25-pendulum-causes.md).
 
-**Known before this draft.** On the open clips 1, 5, 15 and 84, forecasts from readings without added noise had a median error of 7.8 and 8.1 degrees after 1 LT. No error law and no cause has been computed on any clip.
+**Known before these rules.** On the open clips 1, 5, 15 and 84, forecasts from readings without added noise had a median error of 7.8 and 8.1 degrees after 1 LT. No error law and no cause has been computed on any clip.
 
 **Claims.** (1) The error law of methods version 4 for the physics forecast holds on a second real system. (2) The program can name why a forecast fails.
 
