@@ -41,6 +41,7 @@ from lpcstudy.run.totals import collect_result_counts, log_handling
 from lpcstudy.sensitivity.ablation.block import ablation_block
 from lpcstudy.sensitivity.error_clip import block
 from lpcstudy.sensitivity.error_clip import flags
+from lpcstudy.sensitivity.error_clip.inputs import ClipInputs
 from lpcstudy.validation.convergence import convergence_check
 from lpcstudy.validation.estimator_efficiency import (
     check_cramer_rao,
@@ -261,7 +262,9 @@ def run_system(study: Study, system: str) -> dict:
     # reported next to the verdicts, changes none of them and draws no random
     # number.
     res["clip_sensitivity"] = block.clip_sensitivity_block(
-        core, rules, weights, scores, noise_cells, library_cells, res, cfg
+        ClipInputs(
+            core, rules, weights, scores, noise_cells, library_cells, res, cfg
+        )
     )
     flags.log_flags(system, res["clip_sensitivity"])
     res["handling"] = study.system_handling(system, collect_result_counts(res))

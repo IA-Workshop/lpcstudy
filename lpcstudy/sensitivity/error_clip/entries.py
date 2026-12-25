@@ -1,4 +1,19 @@
-"""Record how far the doubled clip moves one number."""
+"""Record how far the doubled clip moves one number.
+
+Let ``T`` be the estimate that decides a verdict, and ``T2`` the same under
+the doubled clip. An entry holds the change ``T2 - T``, its ratio to the
+half-width of the interval, and a flag. Each verdict is in one of four
+*tiers*:
+
+* A, exact recomputation: H1b (PLP), H2a(ii), H2b, H2c, H2d and H3c.
+* B, a bound from counts: H2e, the median of the differences per state.
+* C, a count of the affected states: Q-N and H3b.
+* D, invariant by an argument that the code checks at run time: H1c, H2a(i)
+  and H3a (see ``invariance``).
+
+A quantity that the code cannot compute has ``status = "not_computed"`` and
+a ``reason``. It never has a False flag.
+"""
 
 from __future__ import annotations
 
@@ -18,21 +33,13 @@ def flag_rule(
 ) -> tuple[bool, float | None]:
     """Return the flag: ``10 |delta| > hw``, or a changed verdict.
 
-    Here ``hw = (upper - lower) / 2`` is the half-width of the reported
-    interval. The inequality is strict. The code writes it multiplied out,
-    never as ``|delta| / hw > 0.1``, so the edge is exact in floating point.
-    If ``hw`` is not finite, only the verdict clause applies. This occurs
-    with failed resamples at the A3 tail. If ``hw = 0``, the first clause
-    is ``delta != 0``.
-
-    Parameters
-    ----------
-    delta : float
-        ``T2 - T``, the change of the estimate.
-    lower, upper : float
-        The reported interval of the verdict, at the original clip level.
-    verdict, verdict_2l : str
-        The verdict, and the verdict under the doubled clip.
+    ``delta`` is the change of the estimate. The half-width is ``hw = (upper
+    - lower) / 2`` for the reported interval. ``verdict_2l`` is the verdict
+    under the doubled clip. The inequality is strict. The code writes it
+    multiplied out, never as ``|delta| / hw > 0.1``, so the edge is exact in
+    floating point. If ``hw`` is not finite, only the verdict clause applies.
+    This occurs with failed resamples at the A3 tail. If ``hw = 0``, the
+    first clause is ``delta != 0``.
 
     Returns
     -------
@@ -107,13 +114,8 @@ def part_entry(
         Number of clipped ``H_ref`` draws in the changed inputs of this
         part. The value 0 means that the doubled clip does not affect it.
 
-    Returns
-    -------
-    dict
-        ``status``, ``reason``, ``delta`` (``T2 - T``), ``ratio``
-        (``|delta| / hw``), ``flag``, ``verdict_2L`` and
-        ``n_clipped_inputs``. If ``T`` or ``T2`` is absent or not finite, the
-        status is "not_computed", with a ``reason`` and no flag.
+    If ``T`` or ``T2`` is absent or not finite, the entry has the status
+    "not_computed", with a ``reason`` and no flag.
     """
     if estimate is None or interval is None:
         return not_computed("the verdict itself is not computed", n_clipped)
@@ -148,21 +150,8 @@ def median_bound(diffs: np.ndarray, n_changed: int) -> float:
     median stays in ``[d(m+1-a), d(m+1+a)]`` for ``n = 2m + 1``, and in
     ``[(d(m-a) + d(m+1-a)) / 2, (d(m+a) + d(m+1+a)) / 2]`` for ``n = 2m``.
     The values are differences of correlations, so they are in ``[-2, 2]``.
-    Thus ``d(j)`` is -2 for ``j < 1`` and +2 for ``j > n``.
-
-    Parameters
-    ----------
-    diffs : np.ndarray
-        The differences for each state, finite, 1-D, not empty
-        (dimensionless).
-    n_changed : int
-        ``a``, the number of states whose value can change.
-
-    Returns
-    -------
-    float
-        The larger distance from the median to the two limits
-        (dimensionless).
+    Thus ``d(j)`` is -2 for ``j < 1`` and +2 for ``j > n``. The result is
+    the larger distance from the median to the two limits (dimensionless).
 
     Raises
     ------

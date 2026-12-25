@@ -85,6 +85,7 @@ from lpcstudy.sensitivity.error_clip import entries as error_clip_entries
 from lpcstudy.sensitivity.error_clip import flags
 from lpcstudy.sensitivity.error_clip import invariance
 from lpcstudy.sensitivity.error_clip import perturb
+from lpcstudy.sensitivity.error_clip.inputs import ClipInputs
 
 LEVEL = 10.0
 
@@ -1359,14 +1360,16 @@ def _world(
 
 def _run(world):
     return error_clip_block.clip_sensitivity_block(
-        world.cell,
-        world.rules,
-        world.weights,
-        world.scores,
-        world.noise_cells,
-        world.library_cells,
-        world.results,
-        world.config,
+        ClipInputs(
+            world.cell,
+            world.rules,
+            world.weights,
+            world.scores,
+            world.noise_cells,
+            world.library_cells,
+            world.results,
+            world.config,
+        )
     )
 
 
@@ -2010,14 +2013,16 @@ def _tiny_config():
 
 def _tiny_block(world, results=None):
     return error_clip_block.clip_sensitivity_block(
-        world.cell,
-        world.rules,
-        world.weights,
-        world.scores,
-        {},
-        {},
-        results or {},
-        world.config,
+        ClipInputs(
+            world.cell,
+            world.rules,
+            world.weights,
+            world.scores,
+            {},
+            {},
+            results or {},
+            world.config,
+        )
     )
 
 
@@ -2428,27 +2433,31 @@ def test_an_exception_inside_the_block_is_recorded_not_raised(
     assert "NOT COMPUTED: error: RuntimeError('injected')" in caplog.text
     monkeypatch.undo()
     broken = error_clip_block.clip_sensitivity_block(
-        SimpleNamespace(splits={}),
-        world.rules,
-        world.weights,
-        world.scores,
-        {},
-        {},
-        world.results,
-        world.config,
+        ClipInputs(
+            SimpleNamespace(splits={}),
+            world.rules,
+            world.weights,
+            world.scores,
+            {},
+            {},
+            world.results,
+            world.config,
+        )
     )
     assert broken["status"] == "not_computed" and broken["reason"].startswith(
         "error: KeyError"
     )
     worse = error_clip_block.clip_sensitivity_block(
-        SimpleNamespace(splits={}),
-        None,
-        None,
-        None,
-        {},
-        {},
-        {"H2c": {}},
-        world.config,
+        ClipInputs(
+            SimpleNamespace(splits={}),
+            None,
+            None,
+            None,
+            {},
+            {},
+            {"H2c": {}},
+            world.config,
+        )
     )
     assert worse["status"] == "not_computed" and worse["by_hypothesis"] == {}
 
@@ -2793,19 +2802,7 @@ def test_block_counts_caught_exceptions_a5(monkeypatch, caplog) -> None:
         patch.setattr(error_clip_block, "_compute", boom)
         assert _run(world)["n_caught_exceptions"] == 1
     worse = error_clip_block.clip_sensitivity_block(
-        SimpleNamespace(splits={}),
-        None,
-        None,
-        None,
-        {},
-        {},
-        {"H2c": {}},
-        world.config,
-    )
-    assert worse["n_caught_exceptions"] == 2
-    caplog.clear()
-    with caplog.at_level(logging.ERROR, logger="lpcstudy"):
-        error_clip_block.clip_sensitivity_block(
+        ClipInputs(
             SimpleNamespace(splits={}),
             None,
             None,
@@ -2814,6 +2811,22 @@ def test_block_counts_caught_exceptions_a5(monkeypatch, caplog) -> None:
             {},
             {"H2c": {}},
             world.config,
+        )
+    )
+    assert worse["n_caught_exceptions"] == 2
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger="lpcstudy"):
+        error_clip_block.clip_sensitivity_block(
+            ClipInputs(
+                SimpleNamespace(splits={}),
+                None,
+                None,
+                None,
+                {},
+                {},
+                {"H2c": {}},
+                world.config,
+            )
         )
     logged = [(r.levelno, r.getMessage()) for r in caplog.records]
     assert [m.split(":")[0] for _, m in logged] == [
@@ -2873,14 +2886,16 @@ def test_failed_blocks_without_an_exception_count_zero() -> None:
         }
     )
     block = error_clip_block.clip_sensitivity_block(
-        cell,
-        world.rules,
-        world.weights,
-        world.scores,
-        world.noise_cells,
-        world.library_cells,
-        world.results,
-        world.config,
+        ClipInputs(
+            cell,
+            world.rules,
+            world.weights,
+            world.scores,
+            world.noise_cells,
+            world.library_cells,
+            world.results,
+            world.config,
+        )
     )
     assert (
         block["status"] == "not_computed"

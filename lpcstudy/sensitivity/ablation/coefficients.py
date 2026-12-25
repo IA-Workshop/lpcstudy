@@ -1,4 +1,18 @@
-"""Remove each coefficient of the closed-form weight."""
+"""Remove each coefficient of the closed-form weight: ablation (a).
+
+Rule A4 gives the weight ``w = delta_hat^2 / (eps_hat^2 + delta_hat^2)`` on
+CP, the analog forecaster (v3, section 5). The seeds are
+``eps_hat^2 = a (R nu)^2 + b (rho nu)^2`` and
+``delta_hat^2 = a' (rho nu)^2 + b' rho^2`` (``profile.ProfileProxies``).
+Here ``R`` is the recurrence distance, ``nu`` the deployable observability
+and ``rho`` the noise level.
+
+Mode "zero" sets one coefficient to 0 and keeps the other three at their
+fit. Mode "refit" removes the term and refits its partner by the same robust
+log-scale least squares (``profile.log_scale_fit``). The statistic is
+``r = MSE(variant) / MSE(A4)`` at ``H_ref``. Read ``a4_coefficient_block``
+first.
+"""
 
 from __future__ import annotations
 
@@ -16,9 +30,10 @@ from lpcstudy.sensitivity.ablation.readings import (
     IDENTIFIABLE_CHANGE,
     RATIO_MARGIN,
     UNDEFINED_FLOOR,
+    PairedBootstrap,
     finite_or_none,
     ratio_rows,
-    score_weight,
+    reference_mse,
 )
 
 COEFFICIENTS: dict[str, tuple[str, str]] = {
@@ -41,16 +56,7 @@ def construction_design(
 
     These are the arrays that ``ProfileProxies.fit`` fits on: the median
     over the draws of each squared feature, with the fitted cap on ``nu``,
-    and the squared oracle seeds.
-
-    Parameters
-    ----------
-    proxies : ProfileProxies
-        Fitted proxies (for the cap on ``nu``).
-    split : SplitData
-        Construction split.
-    noise : float
-        Noise level, as a fraction of sigma_x.
+    and the squared oracle seeds. ``noise`` is a fraction of sigma_x.
 
     Returns
     -------
@@ -82,9 +88,9 @@ def term_share(
     """Return the largest share of one term in its fitted seed.
 
     The maximum is over the construction states. For ``b`` the share is
-    ``max_i b g_i / (a f_i + b g_i)`` on the design of the fit. If both
-    coefficients of a hand-built proxy are 0, the share is undefined, and
-    the result is NaN.
+    ``max_i b g_i / (a f_i + b g_i)`` on the design of the fit
+    (dimensionless). If both coefficients of a hand-built proxy are 0, the
+    share is undefined, and the result is NaN.
 
     Parameters
     ----------
@@ -94,11 +100,6 @@ def term_share(
         Design from :func:`construction_design`.
     name : str
         Coefficient, a key of ``COEFFICIENTS``.
-
-    Returns
-    -------
-    float
-        Largest share (dimensionless), or NaN.
     """
     proxy_name, field = COEFFICIENTS[name]
     proxy = getattr(proxies, proxy_name)
@@ -133,14 +134,7 @@ def coefficient_records(
     design : dict[str, np.ndarray]
         Design from :func:`construction_design`.
     weight_change : dict[str, float]
-        Largest weight change of the zero variant of each coefficient
-        (dimensionless).
-
-    Returns
-    -------
-    dict[str, dict]
-        For each coefficient: ``value``, ``max_term_share``,
-        ``max_abs_weight_change`` and ``at_bound``.
+        Largest weight change of each zero variant (dimensionless).
     """
     out = {}
     for name, (proxy_name, field) in COEFFICIENTS.items():
@@ -166,18 +160,9 @@ def refit_variant(
 ) -> tuple[ProfileProxies, dict]:
     """Remove one term and refit its partner by the same log-scale fit.
 
-    The fit of the other proxy is a separate problem, and the removal does
-    not change it. ``log_scale_fit`` is deterministic, so a refit would equal
-    the fit. Thus the function keeps the other proxy.
-
-    Parameters
-    ----------
-    proxies : ProfileProxies
-        Fitted proxies.
-    design : dict[str, np.ndarray]
-        Design from :func:`construction_design`.
-    name : str
-        Removed coefficient, a key of ``COEFFICIENTS``.
+    The fit of the other proxy is a separate problem, and ``log_scale_fit``
+    is deterministic. Thus the function keeps the other proxy. ``name`` is
+    the removed coefficient, a key of ``COEFFICIENTS``.
 
     Returns
     -------
@@ -220,15 +205,7 @@ def a4_weight(
 
     The steps are those of A4 in ``scoring.rule_weights``: seeds, squares,
     then ``closed_form_weight``. Thus the fitted proxies give A4 bit for bit.
-
-    Parameters
-    ----------
-    proxies : ProfileProxies
-        Proxies of the variant.
-    split : SplitData
-        Split to compute the weight on.
-    noise : float
-        Noise level, as a fraction of sigma_x.
+    ``noise`` is a fraction of sigma_x.
 
     Returns
     -------
@@ -237,7 +214,7 @@ def a4_weight(
         (dimensionless). The counts are ``entries``, the (state, draw)
         entries with a denominator below the ``1e-300`` floor, and
         ``states``, the states with at least one. Such a denominator,
-        0 included, is undefined, and the weight there is 0.
+        0 included, is undefined, and the weight there is 0 (PLP).
     """
     eps_hat, delta_hat = proxies.seeds(split.evals, noise)
     eps_sq, delta_sq = eps_hat**2, delta_hat**2
@@ -248,107 +225,122 @@ def a4_weight(
     }
 
 
+A4_THRESHOLD = (
+    "estimate, no pass/fail: r = MSE(variant)/MSE(A4) at H_ref, "
+    "paired block bootstrap; reading by the table of M-2 (WU-0041b): "
+    "n < 50 or a NaN or infinite bound: undetermined; max |dw| of "
+    f"the zero variant <= {IDENTIFIABLE_CHANGE:g}: not identifiable "
+    "(both rows); upper < 1: lowers; lower <= 1 and upper <= "
+    f"{RATIO_MARGIN:g}: negligible; lower > 1 and upper <= "
+    f"{RATIO_MARGIN:g}: small; lower > {RATIO_MARGIN:g}: "
+    "substantial; lower > 1 and upper > "
+    f"{RATIO_MARGIN:g}: needed, size not determined; otherwise "
+    "undetermined"
+)
+"""The reading rule of the A4 rows, as the results state it."""
+
+
+def _variants(
+    proxies: ProfileProxies, design: dict[str, np.ndarray]
+) -> tuple[dict[str, ProfileProxies], dict[str, dict]]:
+    """Return the eight variants, and the record of each refit.
+
+    The keys are ``<mode>/<coefficient>``.
+    """
+    variants, records = {}, {}
+    for name in COEFFICIENTS:
+        variants[f"zero/{name}"] = zero_variant(proxies, name)
+        key = f"refit/{name}"
+        variants[key], records[key] = refit_variant(proxies, design, name)
+    return variants, records
+
+
+def _by_mode(rows: dict[str, dict]) -> dict[str, dict]:
+    """Sort rows with the keys ``<mode>/<coefficient>`` into the two modes."""
+    out: dict[str, dict] = {mode: {} for mode in MODES}
+    for key, row in rows.items():
+        mode, name = key.split("/")
+        out[mode][name] = row
+    return out
+
+
+def _full_record(
+    weight: np.ndarray, state_mse: np.ndarray, a4_state_mse: np.ndarray
+) -> dict:
+    """Return the record of the unchanged proxies, scored again.
+
+    ``reproduces_A4`` is the bit-for-bit check against ``a4_state_mse``.
+    """
+    return {
+        "mse_href": float(state_mse.mean()),
+        "mean_weight": float(weight.mean()),
+        "reproduces_A4": bool(np.array_equal(state_mse, a4_state_mse)),
+    }
+
+
 def a4_coefficient_block(
     core: Cell,
     rules: FittedRules,
     a4_state_mse: np.ndarray,
     config: StudyConfig,
 ) -> dict:
-    """Compute ablation (a): the eight coefficient variants of A4, against A4.
+    """Compute the eight coefficient variants of A4, against A4.
 
-    Parameters
-    ----------
-    core : Cell
-        Core cell. The refits use its construction split, and the scores
-        use its test split.
-    rules : FittedRules
-        Fitted rules (the A4 proxies).
-    a4_state_mse : np.ndarray
-        Squared error of A4 on each test state at ``H_ref``, from
-        ``scores["A4"]`` (squared error units).
-    config : StudyConfig
-        Study configuration.
+    The refits use the construction split of the core cell, and the scores
+    use its test split. ``a4_state_mse`` is the squared error of A4 on each
+    test state at ``H_ref``, from ``scores["A4"]`` (squared error units).
 
     Returns
     -------
     dict
         ``role``, ``level``, ``n_states``, ``coefficients`` (fit records),
-        ``full`` (the unchanged proxies scored again, where
-        ``reproduces_A4`` is the bit-for-bit check against
-        ``a4_state_mse``), ``variants`` (``zero`` and ``refit``, each keyed
-        by coefficient) and ``threshold``.
+        ``full`` (the unchanged proxies), ``variants`` (``zero`` and
+        ``refit``, each keyed by coefficient) and ``threshold``.
     """
-    proxies = rules.proxies
-    test = core.splits["test"]
+    proxies, test = rules.proxies, core.splits["test"]
     design = construction_design(
         proxies, core.splits["construction"], core.noise
     )
+    variants, refits = _variants(proxies, design)
     full_weight, full_floor = a4_weight(proxies, test, core.noise)
-    full_mse = score_weight(
-        full_weight, test, core.horizons, config
-    ).state_mse_ref
-
-    variants: dict[str, ProfileProxies] = {}
-    extra: dict[str, dict] = {}
-    for name in COEFFICIENTS:
-        variants[f"zero/{name}"] = zero_variant(proxies, name)
-        variant, record = refit_variant(proxies, design, name)
-        variants[f"refit/{name}"] = variant
-        extra[f"refit/{name}"] = record
-
-    mse: dict[str, np.ndarray] = {}
-    weights: dict[str, dict] = {}
-    change: dict[str, float] = {}
-    for key, variant in variants.items():
-        weight, floored = a4_weight(variant, test, core.noise)
-        mse[key] = score_weight(
-            weight, test, core.horizons, config
-        ).state_mse_ref
-        weights[key] = {
-            "mean_weight": float(weight.mean()),
-            "n_floored": floored,
-        }
-        mode, name = key.split("/")
-        if mode == "zero":
-            change[name] = float(np.max(np.abs(weight - full_weight)))
+    weighted = {
+        key: a4_weight(variant, test, core.noise)
+        for key, variant in variants.items()
+    }
+    change = {
+        name: float(np.max(np.abs(weighted[f"zero/{name}"][0] - full_weight)))
+        for name in COEFFICIENTS
+    }
     records = coefficient_records(proxies, design, change)
     rows = ratio_rows(
-        mse,
+        {k: reference_mse(w, core, config) for k, (w, _) in weighted.items()},
         a4_state_mse,
-        A4_LEVEL,
-        config.bootstrap_resamples,
-        config.bootstrap_block,
-        make_rng(config.seed, core.system, "bootstrap", "ablation-A4"),
-        identifiable={
-            key: not records[key.split("/")[1]]["at_bound"] for key in mse
-        },
+        PairedBootstrap(
+            A4_LEVEL,
+            config.bootstrap_resamples,
+            config.bootstrap_block,
+            make_rng(config.seed, core.system, "bootstrap", "ablation-A4"),
+        ),
+        not_identifiable=[
+            key for key in variants if records[key.split("/")[1]]["at_bound"]
+        ],
     )
-    by_mode: dict[str, dict] = {mode: {} for mode in MODES}
-    for key, row in rows.items():
-        mode, name = key.split("/")
-        by_mode[mode][name] = {**row, **weights[key], **extra.get(key, {})}
+    for key, (weight, floored) in weighted.items():
+        rows[key] |= {
+            "mean_weight": float(weight.mean()),
+            "n_floored": floored,
+            **refits.get(key, {}),
+        }
+    full_mse = reference_mse(full_weight, core, config)
     return {
         "role": "estimate",
         "level": A4_LEVEL,
         "n_states": int(len(a4_state_mse)),
         "coefficients": records,
         "full": {
-            "mse_href": float(full_mse.mean()),
-            "mean_weight": float(full_weight.mean()),
-            "reproduces_A4": bool(np.array_equal(full_mse, a4_state_mse)),
+            **_full_record(full_weight, full_mse, a4_state_mse),
             "n_floored": full_floor,
         },
-        "variants": by_mode,
-        "threshold": (
-            "estimate, no pass/fail: r = MSE(variant)/MSE(A4) at H_ref, "
-            "paired block bootstrap; reading by the table of M-2 (WU-0041b): "
-            "n < 50 or a NaN or infinite bound: undetermined; max |dw| of "
-            f"the zero variant <= {IDENTIFIABLE_CHANGE:g}: not identifiable "
-            "(both rows); upper < 1: lowers; lower <= 1 and upper <= "
-            f"{RATIO_MARGIN:g}: negligible; lower > 1 and upper <= "
-            f"{RATIO_MARGIN:g}: small; lower > {RATIO_MARGIN:g}: "
-            "substantial; lower > 1 and upper > "
-            f"{RATIO_MARGIN:g}: needed, size not determined; otherwise "
-            "undetermined"
-        ),
+        "variants": _by_mode(rows),
+        "threshold": A4_THRESHOLD,
     }
