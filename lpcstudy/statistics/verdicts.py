@@ -24,27 +24,12 @@ def interval_verdict(
 ) -> Verdict:
     """Compare an interval with a target band, for the bands of v3 section 2.
 
-    The verdict is "pass" if the interval is inside the band, and "fail" if
-    it is fully outside the band. Otherwise it is "inconclusive". A band
-    ``(a, b)`` with ``a = -inf`` or ``b = +inf`` is one-sided, and its
-    infinite edge is always satisfied. ``closed`` tells if each finite edge
-    is in the band. The comparison uses the unrounded float64 values. See
+    The verdict is "pass" if the interval is inside the band, and "fail" if it
+    is fully outside the band. Otherwise, or if a bound is NaN, it is
+    "inconclusive". A band ``(a, b)`` with an infinite edge is one-sided, and
+    that edge is always satisfied. ``closed`` tells if the lower and the upper
+    edge are in the band. The comparison uses the unrounded float64 values. See
     DEC-0008 A1 (boundary rule) in docs/agent/records/decisions.md.
-
-    Parameters
-    ----------
-    lower, upper : float
-        Interval bounds, ``lower <= upper``. A NaN bound gives
-        "inconclusive".
-    band : tuple[float, float]
-        Band edges ``a < b``.
-    closed : tuple[bool, bool], optional
-        Whether the lower and upper edges are in the band.
-
-    Returns
-    -------
-    Verdict
-        "pass", "fail" or "inconclusive".
 
     Raises
     ------
@@ -119,6 +104,13 @@ def combine_verdicts(parts: Iterable[Verdict]) -> Verdict:
     return "pass" if all(part == "pass" for part in listed) else "inconclusive"
 
 
+# A missing system has no pass. So a smoke or development run with fewer than
+# the three v3 systems can never read "supported". ``required`` is the constant
+# ``V3_SYSTEMS``, never the systems of the run configuration. The rule gives a
+# result for each mix of the three verdicts and missing systems. The
+# intersection-union argument of v3 section 7 controls the error rate of
+# "supported" only. "Not supported" is a union over the systems. See DEC-0016
+# (overall verdict and its error rate) in docs/agent/records/decisions.md.
 def overall_verdict(
     by_system: dict[str, Verdict], required: tuple[str, ...] = V3_SYSTEMS
 ) -> tuple[str, list[str]]:
@@ -126,35 +118,15 @@ def overall_verdict(
 
     The result is "supported" if each system in ``required`` is present and
     passes. It is "not supported" if a present system fails, whatever is
-    missing. Otherwise it is "inconclusive". A missing system has no pass.
-    So a smoke or development run with fewer than the three v3 systems can
-    never read "supported". ``required`` is the constant ``V3_SYSTEMS``,
-    never the systems of the run configuration. The rule gives a result for
-    each mix of the three verdicts and missing systems. Only an empty input
-    and bad labels raise an error (see Raises). The intersection-union argument
-    of v3 section 7 controls the error rate of "supported" only. "Not
-    supported" is a union over the systems. See DEC-0016 (overall verdict
-    and its error rate) in docs/agent/records/decisions.md.
-
-    Parameters
-    ----------
-    by_system : dict[str, Verdict]
-        Verdict of each system that was run.
-    required : tuple[str, ...], optional
-        Systems that must all pass. The default is the three v3 systems.
-
-    Returns
-    -------
-    tuple[str, list[str]]
-        The overall verdict and the systems of ``required`` that are absent,
-        in the order of ``required``.
+    missing. Otherwise it is "inconclusive". The second value lists the systems
+    of ``required`` that are absent.
 
     Raises
     ------
     ValueError
-        If ``by_system`` is empty, or has a system that is not in
-        ``required`` (a system outside v3 must not decide "not supported"),
-        or has a value that is not "pass", "fail" or "inconclusive".
+        If ``by_system`` is empty, has a system that is not in ``required`` (a
+        system outside v3 must not decide "not supported"), or has a value that
+        is not a verdict.
     """
     if not by_system:
         raise ValueError(
@@ -186,31 +158,17 @@ def criterion_verdict(
 ) -> tuple[Verdict, str | None]:
     """Return the verdict of one criterion and its reason.
 
-    The verdict guards apply in this order (see ``MIN_STATES``):
+    The guards apply in this order (see ``MIN_STATES``):
 
     1. If ``n_states < MIN_STATES``: inconclusive, reason "n_states < 50".
-    2. If the estimate is not finite, or a bound is NaN: inconclusive,
-       reason "not computable".
-    3. Otherwise ``interval_verdict``. The reason is None for pass and
-       fail. For inconclusive, it is "failed resamples >= threshold" if a
-       bound is infinite, and "interval meets band edge" if not.
+    2. If the estimate is not finite, or a bound is NaN: inconclusive, reason
+       "not computable".
+    3. Otherwise ``interval_verdict``. The reason is None for pass and fail.
+       For inconclusive, it is "failed resamples >= threshold" if a bound is
+       infinite, and "interval meets band edge" if not.
 
-    Parameters
-    ----------
-    estimate : float
-        Point estimate on all states.
-    lower, upper : float
-        Interval bounds (see ``percentile_interval``).
-    band, closed
-        As in ``interval_verdict``.
-    n_states : int
-        Number of states in the full sample, after the removal of the states
-        with a value that is not finite.
-
-    Returns
-    -------
-    tuple[Verdict, str | None]
-        The verdict and the reason.
+    ``n_states`` is the number of states in the full sample, without the states
+    with a value that is not finite.
     """
     if n_states < MIN_STATES:
         return "inconclusive", f"n_states < {MIN_STATES}"

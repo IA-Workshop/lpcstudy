@@ -18,39 +18,20 @@ def block_resample_indices(
 ) -> Iterator[np.ndarray]:
     """Yield moving-block bootstrap index arrays, one per resample.
 
-    A bootstrap resample draws the data again with replacement. The spread
-    of a statistic over the resamples estimates its sampling variation.
-    Consecutive states are not independent, so the function draws blocks
-    of ``block`` consecutive items. Each block starts at a uniform random
-    position. The blocks are joined and cut to ``n_items``. Each start is
-    at most ``n_items - block``, or 0, so each index is in
-    ``0..n_items - 1``.
+    A bootstrap resample draws the data again with replacement. The spread of
+    a statistic over the resamples estimates its sampling variation.
+    Consecutive states are not independent, so the function draws blocks of
+    ``block`` consecutive items. The start of each block is uniform and random.
+    The blocks are joined and cut to ``n_items``.
 
-    The parts of one criterion can need the same resamples. Then give them
-    the same integer seed, or a new generator for each part from the same
-    labels, or use one vector statistic. A shared ``Generator`` advances
-    between calls, so it gives different resamples.
-
-    Parameters
-    ----------
-    n_items : int
-        Number of items (at least 1).
-    n_resamples : int
-        Number of resamples (at least 0).
-    block : int
-        Block length (at least 1).
-    seed : int or np.random.Generator
-        Integer seed, or a generator that is consumed (it advances).
-
-    Returns
-    -------
-    Iterator[np.ndarray]
-        ``n_resamples`` integer arrays of length ``n_items``, drawn lazily.
+    ``seed`` is an integer, or a generator that advances. To give two
+    statistics the same resamples, use the same integer, or a new generator
+    from the same labels. The arrays are drawn lazily.
 
     Raises
     ------
     ValueError
-        If ``n_items`` or ``block`` is below 1 or ``n_resamples`` is negative.
+        If ``n_items`` or ``block`` is below 1, or ``n_resamples`` is negative.
     """
     if n_items < 1 or block < 1 or n_resamples < 0:
         raise ValueError(
@@ -89,30 +70,20 @@ def bootstrap_values(
 ) -> tuple[float | np.ndarray, np.ndarray]:
     """Evaluate a statistic on block-bootstrap resamples and on all items.
 
-    Parameters
-    ----------
-    statistic : Callable[[np.ndarray], float | np.ndarray]
-        Function of an index array. It returns a scalar, or a 1-D array of
-        fixed length ``q`` for quantities that share the resamples. It
-        returns NaN if it cannot compute. This function does not catch
-        exceptions.
-    n_items, n_resamples, block, seed
-        As in ``block_resample_indices``.
+    ``statistic`` takes an index array. It returns a scalar, or a 1-D array of
+    fixed length ``q`` for quantities that share the resamples. It returns NaN
+    if it cannot compute. This function does not catch exceptions. The other
+    arguments are those of ``block_resample_indices``.
 
-    Returns
-    -------
-    point : float or np.ndarray
-        ``statistic(np.arange(n_items))``, evaluated after the resamples.
-    values : np.ndarray
-        Resampled values, shape ``(n_resamples,)`` for a scalar statistic and
-        ``(n_resamples, q)`` for a vector statistic. Values that are not
-        finite stay in the array.
+    The result is the value on all items, then the resampled values with the
+    shape ``(n_resamples,)`` or ``(n_resamples, q)``. Values that are not
+    finite stay in the array.
 
     Raises
     ------
     ValueError
-        If the statistic does not return a scalar or a 1-D array, or if
-        its shape changes.
+        If the statistic does not return a scalar or a 1-D array, or if its
+        shape changes.
     """
     draws = [
         np.asarray(statistic(idx), dtype=float)
@@ -165,24 +136,13 @@ def block_bootstrap_counted(
 ) -> BootstrapInterval:
     """Return a block-bootstrap interval that applies the failure rule.
 
-    The resamples are those of ``block_bootstrap``. With an integer seed and
-    no failed resample, the estimate and both bounds are equal to the
-    output of ``block_bootstrap`` bit for bit.
+    ``statistic`` takes an index array and returns a scalar, or NaN if it
+    cannot compute. ``level`` is the confidence level. The other arguments are
+    those of ``block_resample_indices``.
 
-    Parameters
-    ----------
-    statistic : Callable[[np.ndarray], float]
-        Function of an index array that returns a scalar, or NaN if it
-        cannot compute.
-    n_items, n_resamples, block, seed
-        As in ``block_resample_indices``.
-    level : float, optional
-        Confidence level.
-
-    Returns
-    -------
-    BootstrapInterval
-        The estimate, the interval, the failure count and the resample count.
+    The resamples are those of ``block_bootstrap``. With an integer seed and no
+    failed resample, the estimate and both bounds are equal to its output bit
+    for bit.
 
     Raises
     ------
@@ -219,37 +179,14 @@ def block_bootstrap_dropped(
 ) -> tuple[float, float, float, int]:
     """Bootstrap a statistic of item indices, and drop and count NaN values.
 
-    The items are states in time order. The function resamples blocks of
-    consecutive states with replacement, which keeps the remaining serial
-    dependence. It drops the NaN resamples (``np.nanquantile``), as
-    ``block_bootstrap`` does, and counts them. For the failure rule, which
-    puts failed resamples at the unfavorable tail, use
-    ``block_bootstrap_counted``. ``np.nanquantile`` does not drop a resample
-    of +inf or -inf. That resample stays in the quantiles, and this function
-    does not count it. If every resample is NaN
-    (``n_dropped == n_resamples``), both bounds are NaN and NumPy gives the
-    warning ``All-NaN slice``.
+    The arguments are those of ``block_bootstrap_counted``, which applies the
+    failure rule: it puts failed resamples at the unfavorable tail. This
+    function drops the NaN resamples instead (``np.nanquantile``). It does not
+    drop or count a resample of +inf or -inf. If every resample is NaN, both
+    bounds are NaN, and NumPy gives the warning ``All-NaN slice``.
 
-    Parameters
-    ----------
-    statistic : Callable[[np.ndarray], float]
-        Function of an index array returning a scalar.
-    n_items : int
-        Number of items.
-    n_resamples : int
-        Number of bootstrap resamples.
-    block : int
-        Block length.
-    seed : int or np.random.Generator
-        Seed, or a generator that is consumed.
-    level : float, optional
-        Confidence level.
-
-    Returns
-    -------
-    tuple[float, float, float, int]
-        Point estimate on all items, lower and upper percentile bounds, and
-        the number of NaN resamples that were dropped.
+    The result is the estimate on all items, the lower and upper percentile
+    bounds, and the number of dropped resamples.
     """
     values = np.empty(n_resamples)
     for r, idx in enumerate(
@@ -275,31 +212,10 @@ def block_bootstrap(
 ) -> tuple[float, float, float]:
     """Bootstrap a statistic of item indices, and drop NaN values silently.
 
-    The result is the first three items of ``block_bootstrap_dropped``. The
-    function drops the NaN resamples without a count (``np.nanquantile``).
-    To count them, use ``block_bootstrap_dropped``. For the failure rule,
-    use ``block_bootstrap_counted``. The tests keep this function as an
-    independent reference for the counted version.
-
-    Parameters
-    ----------
-    statistic : Callable[[np.ndarray], float]
-        Function of an index array returning a scalar.
-    n_items : int
-        Number of items.
-    n_resamples : int
-        Number of bootstrap resamples.
-    block : int
-        Block length.
-    seed : int or np.random.Generator
-        Seed, or a generator that is consumed.
-    level : float, optional
-        Confidence level.
-
-    Returns
-    -------
-    tuple[float, float, float]
-        Point estimate on all items, lower and upper percentile bounds.
+    The result is the first three items of ``block_bootstrap_dropped``: the
+    estimate and both bounds, without the count. For the failure rule, use
+    ``block_bootstrap_counted``. The tests keep this function as an independent
+    reference for the counted version.
     """
     return block_bootstrap_dropped(
         statistic, n_items, n_resamples, block, seed, level
