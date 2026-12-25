@@ -20,11 +20,11 @@ import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
 
-from lpc.systems.catalog import SYSTEMS
-from lpc.systems.fields import lorenz63_field
 from lpc.systems.lyapunov import lyapunov_spectrum
 from lpc.systems.orbits import guard_orbit, make_flow_step, simulate_trajectory
-from lpcstudy.screens.fission_loop import (
+from lpcstudy.systems.catalog import SYSTEMS
+from lpcstudy.systems.equations import lorenz63_field
+from lpcstudy.systems.fission_loop import (
     FISSION_LOOP,
     fission_loop_field,
     fission_power,

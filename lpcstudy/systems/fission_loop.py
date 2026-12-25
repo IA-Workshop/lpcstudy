@@ -8,14 +8,15 @@ so it turns the ring without a pump. The flow reverses at irregular times.
 * ``fission_power``: compute the power from the temperatures.
 * ``FISSION_LOOP``: hold the parameters, the start and the step.
 
-The system is not in ``lpc.systems.catalog``, so no study run can select it.
+The system is not in ``lpcstudy.systems.catalog``, so no study run can select
+it.
 """
 
 from __future__ import annotations
 
 import jax.numpy as jnp
 
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 
 
 def fission_power(state: jnp.ndarray, params: dict[str, float]) -> jnp.ndarray:

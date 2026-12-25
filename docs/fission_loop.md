@@ -2,7 +2,7 @@
 
 <!-- techlint: ste flavored -->
 
-This page derives an exploratory test system for the method: a ring of fluid that a small reactor core heats from below. The code is `lpcstudy/screens/fission_loop.py`. No study run can select this system, and its numbers are not study results.
+This page derives an exploratory test system for the method: a ring of fluid that a small reactor core heats from below. The code is `lpcstudy/systems/fission_loop.py`. No study run can select this system, and its numbers are not study results.
 
 The system is useful for two reasons. Without the reactor physics, it is the Lorenz-63 system with one parameter changed. With it, a forecaster can leave out a real physical effect, the temperature feedback, and we can ask if the method finds the fault.
 
