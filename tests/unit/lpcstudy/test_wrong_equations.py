@@ -1,0 +1,154 @@
+"""Test the check with wrong equations of ``lpcstudy.causes``."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from functools import partial
+
+import numpy as np
+import pytest
+from scipy.stats import spearmanr
+
+from lpc.randomness import make_rng
+from lpcstudy.causes.equations import (
+    EQUATION_REPAIRS,
+    EquationTest,
+    fit_window,
+    measure_repairs,
+    predict_level,
+)
+from lpcstudy.causes.judge_equations import EQUATIONS, judge_equations
+from lpcstudy.causes.measure import Bench, RepairSizes, in_batches
+from lpcstudy.cells.study import Study
+from lpcstudy.config import SMOKE
+from lpcstudy.systems.starts import F1_STARTS
+
+TEST = EquationTest(levels=(0.0, 0.05))
+
+
+@pytest.fixture(scope="module")
+def benches(tmp_path_factory) -> list[Bench]:
+    """Return small Lorenz-63 benches with right and with wrong equations.
+
+    The record has 3000 moments. Batches below 4096 stay under the size at
+    which the CPU compiler of jaxlib 0.11.2 fails without its flag
+    (``lpc.alignment.kernels.check_device``).
+    """
+    study = Study(SMOKE, tmp_path_factory.mktemp("equations"))
+    context = study.context("lorenz63")
+    found = []
+    for level in TEST.levels:
+        setup = study.setup(context, 0.01, misspec=level)
+        estimator = replace(setup.estimator, starts=F1_STARTS)
+        found.append(
+            Bench(
+                replace(setup, estimator=estimator),
+                RepairSizes(library=3000),
+                30,
+                partial(make_rng, 36, "equations-test"),
+            )
+        )
+    return found
+
+
+def test_mean_miss_finds_the_miss_of_the_equations(benches) -> None:
+    """The estimate from the noisy record follows the true miss.
+
+    Reference: the wrong equations fitted to noise-free readings of the
+    present, minus the true future. The estimate never sees either. An
+    estimate without information has a correlation of 0, with a standard error
+    of 1 / sqrt(80) = 0.11, so 0.55 is five standard errors.
+    """
+    bench = benches[1]
+    clean = bench.readings(bench.times, 1)
+    _, end = fit_window(bench, clean)
+    truth = bench.ctx.eval_clean[bench.times + bench.horizon]
+    want = in_batches(bench.lead[0], end) - truth
+    found = predict_level(bench, TEST)["miss"]
+    # The rank correlation is not sensitive to a few very large misses.
+    assert spearmanr(want, found).statistic > 0.55
+
+
+def test_right_equations_are_seldom_blamed(benches) -> None:
+    """With the right equations most mean misses are within the noise.
+
+    Reference: the normal distribution gives 0.3% beyond 3 standard errors.
+    The first-order spread ignores fits in a wrong minimum, so the bound is
+    the limit of claim E2, 10%.
+    """
+    found = predict_level(benches[0], TEST)
+    assert np.mean(np.abs(found["miss"]) > 3 * found["miss_error"]) < 0.10
+
+
+def test_right_equations_are_the_repair(benches) -> None:
+    """The error after the repair is that of the right equations (exact)."""
+    arrays, counts = measure_repairs(benches, 3)
+    base, repaired = arrays["error_base"], arrays["error_equations"]
+    np.testing.assert_array_equal(repaired, base[:, [0, 0]])
+    assert np.median(base[:, 1]) > np.median(repaired[:, 1])
+    assert [c["fits"] for c in counts] == [240, 240]
+
+
+def make_arrays(alarms: float = 0.0, wrong: float = 0.05) -> dict:
+    """Return the errors of 1000 moments at two levels, and their names.
+
+    With the right equations the first three repairs are equally often the
+    best. With wrong equations the last one is the best half of the time. A
+    share ``wrong`` of the names moves to the next repair, and a share
+    ``alarms`` of the first level blames the equations.
+    """
+    rng = make_rng(34, "equations-test")
+    best = rng.integers(0, EQUATIONS, (1000, 2))
+    best[:, 1] = np.where(rng.random(1000) < 0.5, EQUATIONS, best[:, 1])
+    name = np.where(rng.random((1000, 2)) < wrong, (best + 1) % 3, best)
+    name[:, 0] = np.where(rng.random(1000) < alarms, EQUATIONS, name[:, 0])
+    arrays = {}
+    for k, repair in enumerate(EQUATION_REPAIRS):
+        arrays[f"error_{repair}"] = np.where(best == k, 0.1, 0.3)
+        arrays[f"guess_{repair}"] = np.where(name == k, 0.1, 0.3)
+        arrays[f"plain_{repair}"] = np.full(
+            best.shape, 0.1 if k == EQUATIONS else 0.3
+        )
+    return arrays
+
+
+def judge(arrays: dict) -> dict:
+    """Judge with 300 resamples."""
+    return judge_equations(
+        arrays, partial(make_rng, 35, "equations-test"), 300, 5
+    )
+
+
+def test_right_names_pass() -> None:
+    """Names that are right 95% of the time pass both claims.
+
+    The accuracy has a standard error of 0.005, so it lies within 0.03. The
+    baseline always blames the equations, which is right for a quarter of the
+    pooled moments, with a standard error of 0.01.
+    """
+    cells = judge(make_arrays())
+    claim = cells["wrong_equations"]
+    assert claim["verdict"] == cells["false_alarm"]["verdict"] == "pass"
+    assert cells["false_alarm"]["estimate"] == 0.0
+    assert abs(claim["accuracy"]["estimate"] - 0.95) < 0.03
+    assert abs(claim["accuracy_plain"] - 0.25) < 0.05
+    assert claim["levels"][0]["detected"] is None
+    assert claim["levels"][1]["right"]["equations"] > 400
+
+
+def test_false_alarms_fail() -> None:
+    """Blaming the right equations in 30% of the answers fails claim E2."""
+    assert judge(make_arrays(alarms=0.3))["false_alarm"]["verdict"] == "fail"
+
+
+def test_wrong_names_fail() -> None:
+    """Names that are right half of the time fail claim E1."""
+    cells = judge(make_arrays(wrong=0.5))
+    assert cells["wrong_equations"]["verdict"] == "fail"
+
+
+@pytest.mark.parametrize("levels", [(0.01, 0.05), (0.0,), (0.0, -0.01)])
+def test_bad_levels_are_refused(levels) -> None:
+    """The right equations come first, and one level must be wrong."""
+    with pytest.raises(ValueError):
+        EquationTest(levels)

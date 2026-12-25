@@ -9,5 +9,7 @@ error of the forecast after each repair, before it makes any forecast. The
   of a forecast from that fit.
 * ``rehearsal``: predict the error of an analog forecast, by a search among the
   stored moments near the present one.
+* ``hindcast``: estimate how much wrong equations miss, from physics forecasts
+  of the stored moments.
 * ``naming``: choose the repair, or say that two repairs help about equally.
 """

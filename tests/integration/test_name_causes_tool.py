@@ -48,6 +48,23 @@ def test_small_run_writes_names_first(tmp_path) -> None:
     }
 
 
+def test_wrong_equations_run_judges_both_claims(tmp_path) -> None:
+    """The run with wrong equations has one column per level."""
+    sizes = "--states 60 --draws 4 --pairs 2000 --library 1000".split()
+    wrong = ("--wrong", "0", "0.05")
+    done = run_tool(
+        *sizes, *wrong, "--systems", "rossler", "--out", str(tmp_path)
+    )
+    assert done.returncode == 0, done.stderr
+    names = np.load(tmp_path / "rossler_DEV-0_names.npz")
+    assert not [key for key in names if key.startswith("error_")]
+    assert names["guess_equations"].shape == (60, 2)
+    report = json.loads((tmp_path / "causes.json").read_text())
+    assert report["wrong"] == [0.0, 0.05]
+    (result,) = report["results"]
+    assert set(result["claims"]) == {"wrong_equations", "false_alarm"}
+
+
 def test_kept_system_and_held_out_seed_are_refused(tmp_path) -> None:
     """The tool shows no system and no seed that a later test needs."""
     done = run_tool("--systems", "thomas", "--out", str(tmp_path / "a"))

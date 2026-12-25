@@ -1,0 +1,96 @@
+"""Estimate how much wrong equations miss, from forecasts of the past.
+
+A stored moment has a known future: the readings that came next. The method
+repeats the physics forecast at each stored moment and subtracts that future.
+Noise gives misses that cancel in a mean. Wrong equations give a miss that
+nearby states share. Thus the mean miss at the stored moments nearest to the
+present state estimates the miss of the equations there.
+
+Correcting a model with its past errors at similar states is known (Gao et al.
+2006, doi 10.1088/1009-1963/15/4/038; Delle Monache et al. 2011, doi
+10.1175/2011mwr3653.1). Here the mean miss is not a correction. It is tested
+against the known noise, to say if the equations limit the forecast.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+from lpc.threads import worker_count
+
+
+@dataclass(frozen=True)
+class PastMisses:
+    """Hold the physics forecasts of the stored moments.
+
+    ``L`` counts the stored moments and ``m`` the state variables.
+    """
+
+    states: np.ndarray
+    """Fitted whitened state of each stored moment, ``(L, m)``."""
+
+    misses: np.ndarray
+    """Forecast minus the noisy reading that came next, ``(L,)``."""
+
+    variances: np.ndarray
+    """Variance of each miss that the noise alone explains, ``(L,)``."""
+
+
+def mean_miss(
+    past: PastMisses, present: np.ndarray, count: int = 20
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the mean miss near each present state, and its variance.
+
+    Each miss has the inverse of its variance as its weight. The variance of
+    the mean assumes that the noise of the neighbors is independent.
+
+    Parameters
+    ----------
+    past : PastMisses
+        The forecasts of the stored moments.
+    present : np.ndarray
+        Fitted whitened present states, ``(n, m)``.
+    count : int, optional
+        Number of nearest stored moments, at least 2.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        The mean and its variance, each ``(n,)``.
+
+    Raises
+    ------
+    ValueError
+        If ``count`` is below 2 or above the number of stored moments.
+    """
+    if not 2 <= count <= len(past.states):
+        raise ValueError(f"cannot average {count} of {len(past.states)} misses")
+    _, near = cKDTree(past.states).query(
+        present, k=count, workers=worker_count()
+    )
+    weight = 1.0 / past.variances[near]
+    total = weight.sum(axis=1)
+    return (weight * past.misses[near]).sum(axis=1) / total, 1.0 / total
+
+
+def systematic_square(
+    mean: np.ndarray, variance: np.ndarray, threshold: float = 3.0
+) -> np.ndarray:
+    """Return the squared miss that the noise does not explain.
+
+    The square of a noisy mean is too large by the variance, so the function
+    subtracts it. The result is zero where the mean is less than ``threshold``
+    standard errors from zero.
+
+    Raises
+    ------
+    ValueError
+        If ``threshold`` is below 1, where the result could be negative.
+    """
+    if not threshold >= 1.0:
+        raise ValueError(f"threshold must be at least 1, got {threshold}")
+    square = mean**2
+    return np.where(square < threshold**2 * variance, 0.0, square - variance)
