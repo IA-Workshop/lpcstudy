@@ -186,4 +186,4 @@ The equations are those of two rigid arms on fixed bearings, with the turning po
 - *Moving camera.* In clips 30, 35 and 75 the camera moves slightly. On clips 35 and 70 the second arm reaches only 95.6%. These clips were not among the judged ones, and the choice was made because their images fitted worse, before the equations were fitted. A test would need a correction for the movement.
 - *Joining clips.* The last image of an open clip never matches the first image of another one, so the clips cannot be joined.
 
-**Open decision for the owner.** The limit of 10 LT in one clip can stay, which excludes this system, or change to a total over many clips. The reserved clips together last about 220 LT.
+**Decision of the owner (2026-12-25).** The limit of 10 LT applies to all clips together, not to one clip. The 28 reserved clips together last about 220 LT, so S1 passes in this form. The limit was changed after the result was known.
