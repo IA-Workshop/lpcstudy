@@ -28,9 +28,11 @@ def judge(results: Sequence[LaunchResult], seed: int) -> dict:
     plain = _join(results, "without_direction")
     growth = _join(results, "growth_rate")
     ratio = float(np.median(error / law))
-    order = _resamples([len(x.law) for x in results], seed)
+    rng = make_rng(seed, "pendulum", "bootstrap")
+    order = _resamples([len(x.law) for x in results], rng)
 
     def measure(statistic: Callable, *series: np.ndarray) -> dict:
+        """Return a statistic and its 95% bootstrap interval."""
         logs = [np.log(x) for x in series]
         draws = [statistic(*(x[index] for x in logs)) for index in order]
         low, high = np.quantile(draws, [0.025, 0.975])
@@ -77,6 +79,7 @@ def explained_share(error: np.ndarray, prediction: np.ndarray) -> float:
 
 
 def _share_difference(error, first, second) -> float:
+    """Return the explained share of one prediction less another."""
     return explained_share(error, first) - explained_share(error, second)
 
 
@@ -96,12 +99,14 @@ def _band_verdict(statistic: dict, low: float, high: float) -> str:
 
 
 def _join(results: Sequence[LaunchResult], name: str) -> np.ndarray:
+    """Return one field of all launches as one array."""
     return np.concatenate([getattr(x, name) for x in results])
 
 
-def _resamples(sizes: Sequence[int], seed: int) -> list[np.ndarray]:
+def _resamples(
+    sizes: Sequence[int], rng: np.random.Generator
+) -> list[np.ndarray]:
     """Draw blocks of neighboring states within each launch."""
-    rng = make_rng(seed, "pendulum", "bootstrap")
     offsets = np.r_[0, np.cumsum(sizes)[:-1]]
     order = []
     for _ in range(RESAMPLES):

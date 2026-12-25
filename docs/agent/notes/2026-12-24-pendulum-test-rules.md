@@ -33,3 +33,42 @@ Approved by the owner on 2026-12-24 (local time), before any forecast on a real 
 - Reported without a verdict: alignment, the forecast that copies the most similar stored motion, estimated against filmed speeds, states left out, fits that did not converge.
 
 The limits of P1 were set after 12 simulated runs. Those runs are in the project files, folder `dysts-real-data-plan/pendulum/rehearsal`.
+
+## Practice on the open launches (2026-12-25)
+
+Everything in this section used only the 14 open launches. No reserved launch was opened, and no limit changed. The numbers are practice results, not evidence for the claim.
+
+**Corrections to the program.**
+
+- *Markers.* The markers do not sit exactly on the joints, and their picture positions carry constant offsets of 1 to 2 px. `calibrate_markers` finds the offsets from the condition that the arms are rigid. The scatter of the arm lengths falls from about 1.4 px to about 0.6 to 0.75 px. The estimated camera noise is now about 0.0010 rad (upper arm) and 0.0017 rad (lower arm).
+- *Rest angles.* Two constants give the angle of each arm at rest, 0.008 and 0.013 rad. The picture axis is not exactly vertical.
+- *Dry friction.* Two constants give a friction that does not depend on the speed. The fit now has ten constants, not six.
+
+**Results.** Each launch was forecast from constants fitted to the other 13. 560 states.
+
+| | First run | Corrected program | Corrected, noise 0.02 rad | Corrected, noise 0.03 rad |
+|---|---|---|---|---|
+| Added noise (rad) | 0.01 | 0.01 (approved) | 0.02 | 0.03 |
+| Misfit | 1.557 | 1.304 | 1.101 | 1.057 |
+| Median E / prediction | 2.28 | 1.96 | 1.36 | 1.23 |
+| Explained share S | 0.49 [0.46, 0.60] | 0.57 [0.54, 0.67] | 0.69 [0.67, 0.78] | 0.71 [0.67, 0.79] |
+| Slope | 0.80 [0.76, 0.87] | 0.85 [0.81, 0.93] | 0.85 [0.82, 0.92] | 0.82 [0.78, 0.89] |
+| S(gain) − S(growth) | 0.25 [0.18, 0.30] | 0.24 [0.18, 0.28] | 0.27 [0.20, 0.31] | 0.27 [0.20, 0.32] |
+| P1 | pass (warning) | pass (warning) | pass (warning) | pass (no warning) |
+| P2, P3, P4 | cannot tell | cannot tell | cannot tell | pass, inconclusive, pass |
+
+The two runs with more noise are exploratory. They were made after the results at 0.01 rad were known.
+
+**Reading.** At 0.01 rad the equations, not the readings, limit the forecast: the errors are twice the prediction, and the misfit says so. With readings three times as noisy, the reading error dominates and the misfit allows a verdict.
+
+**What the equations still miss.** Over a window of 1 LT the median reduced chi-square against the camera noise is 7.7, not 1. These additions were tried and did not remove it: quadratic friction, an angle offset between the arms, harmonic errors of the angles, a time shift, and a support that yields to the force of the pendulum. The cause is open.
+
+**Fits that did not finish.** At 0.01 rad, 541 of 22,400 fits still lowered their cost by more than 1e-6 in the last step. They stay in the results.
+
+**Frozen constants,** fitted to all 14 open launches with seed 20261225. The tool computes them again and prints them:
+
+```
+9.673452272686191, 0.7393870709028965, 671.6169169074881, 68.93060413086384,
+0.16299320691188784, 0.06646265597403819, 0.9336759205259786,
+0.5351170250521209, 0.007826489359341165, 0.01309149227832528
+```

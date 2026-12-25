@@ -22,7 +22,7 @@ READING_FRAMES = np.linspace(0, 192, 7).round().astype(int)
 
 PRESENT = int(READING_FRAMES[-1])
 ADDED_NOISE = 0.01
-"""Noise added to each angle reading (rad)."""
+"""Approved noise that is added to each angle reading (rad)."""
 
 DRAWS = 40
 STATES = 40
@@ -77,16 +77,20 @@ def forecast_launch(
     constants: np.ndarray,
     *,
     seed: int,
+    added_noise: float = ADDED_NOISE,
 ) -> LaunchResult:
-    """Forecast from each test state of a launch and predict the errors."""
+    """Forecast from each test state of a launch and predict the errors.
+
+    ``added_noise`` is the noise of each angle reading (rad).
+    """
     rng = make_rng(seed, "pendulum", "readings")
     frames = test_frames(launch, constants)
     clean = launch.angles[frames[:, None] + READING_FRAMES]
-    noise = ADDED_NOISE * rng.normal(size=(DRAWS, *clean.shape))
+    noise = added_noise * rng.normal(size=(DRAWS, *clean.shape))
     readings = np.swapaxes(clean + noise, 0, 1).reshape(-1, clean[0].size)
-    stored = _store(library, rng)
+    stored = _store(library, added_noise, rng)
     nearest = stored.search(readings)
-    scale = np.sqrt(ADDED_NOISE**2 + launch.camera_noise**2)
+    scale = np.sqrt(added_noise**2 + launch.camera_noise**2)
     starts, cost, step = _fit_states(
         readings, stored.starts(nearest, readings), constants, scale
     )
@@ -130,7 +134,9 @@ class _Store:
         return states
 
 
-def _store(library: Sequence[Launch], rng: np.random.Generator) -> _Store:
+def _store(
+    library: Sequence[Launch], added_noise: float, rng: np.random.Generator
+) -> _Store:
     """Cut the library into windows with noisy readings."""
     readings, states, turns = [], [], []
     for launch in library:
@@ -141,7 +147,7 @@ def _store(library: Sequence[Launch], rng: np.random.Generator) -> _Store:
         now = first + PRESENT
         turns.append(launch.angles[now + HORIZON, 1] - launch.angles[now, 1])
     table = np.concatenate(readings)
-    table = table + ADDED_NOISE * rng.normal(size=table.shape)
+    table = table + added_noise * rng.normal(size=table.shape)
     states = np.concatenate(states)
     spread = np.r_[wrap(states[:, :2]).std(0), states[:, 2:].std(0)]
     tree = cKDTree(_on_circles(table.reshape(len(table), -1)))
@@ -173,10 +179,12 @@ def _fit_states(readings, starts, constants, scale):
     weights = jnp.array(np.tile(scale, len(READING_FRAMES)))
 
     def residual(state, reading):
+        """Return the weighted reading errors."""
         path = orbit(state, jnp.array(constants), PRESENT)
         return (path[READING_FRAMES, :2].ravel() - reading) / weights
 
     def improve(carry, _):
+        """Take one damped step and keep it if the cost falls."""
         state, damping, reading = carry
         now = residual(state, reading)
         slope = jax.jacfwd(residual)(state, reading)
@@ -191,6 +199,7 @@ def _fit_states(readings, starts, constants, scale):
         return (state, damping, reading), gain
 
     def fit(start, reading):
+        """Fit one reading from one start."""
         (state, _, _), gains = jax.lax.scan(
             improve, (start, 1e-2, reading), None, length=FIT_STEPS
         )
@@ -206,6 +215,7 @@ def _run_forward(starts: np.ndarray, constants: np.ndarray):
     """Return the lower angle at the target and the state at present."""
 
     def run(start):
+        """Return the target angle and the present state."""
         path = orbit(start, jnp.array(constants), PRESENT + HORIZON)
         return path[-1, 1], path[PRESENT]
 
@@ -224,7 +234,9 @@ def _predict(states, constants, scale, spread):
     lags = np.r_[np.arange(6, HORIZON, 9), HORIZON]
 
     def derivatives(state):
+        """Return the path derivatives by the start state."""
         def path(start):
+            """Return the states up to the target."""
             return orbit(start, jnp.array(constants), PRESENT + HORIZON)
 
         return jax.jacfwd(path)(state)

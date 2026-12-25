@@ -7,8 +7,9 @@ Usage::
 
 ``FOLDER`` holds ``<launch>.csv``. Without ``--reserved`` the tool practices:
 it forecasts each open launch from constants fitted to the others. With it, the
-tool opens the reserved launches. That run happens one time, and only after the
-owner's approval. The rules are in
+tool opens the reserved launches. That run happens one time, and only after
+the owner's approval. ``--noise`` replaces the approved 0.01 rad of noise that
+is added to each reading. The rules are in
 ``docs/agent/notes/2026-12-24-pendulum-test-rules.md``.
 """
 
@@ -30,7 +31,7 @@ import numpy as np
 
 from lpcstudy.survey.pendulum import Launch, read_launch
 from lpcstudy.survey.pendulum_fit import fit_constants
-from lpcstudy.survey.pendulum_forecast import forecast_launch
+from lpcstudy.survey.pendulum_forecast import ADDED_NOISE, forecast_launch
 from lpcstudy.survey.pendulum_rules import judge
 from lpcstudy.survey.pendulum_split import LAUNCHES, reserved_launches
 
@@ -50,13 +51,18 @@ def main() -> int:
     records, results = [], []
     for number, launch in tested.items():
         others = [x for n, x in library.items() if n != number]
-        record, result = test_one(launch, others, SEED + number)
+        record, result = test_one(
+            launch, others, seed=SEED + number, added_noise=args.noise
+        )
         records.append({"launch": number} | record)
         results.append(result)
         print(json.dumps(records[-1]), flush=True)
     summary = judge(results, SEED)
     args.out.mkdir(parents=True, exist_ok=True)
-    text = json.dumps({"launches": records, "all": summary}, indent=1)
+    text = json.dumps(
+        {"added_noise": args.noise, "launches": records, "all": summary},
+        indent=1,
+    )
     (args.out / "pendulum.json").write_text(text)
     names = type(results[0]).__dataclass_fields__
     arrays = {k: np.stack([getattr(x, k) for x in results]) for k in names}
@@ -71,13 +77,17 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--reserved", action="store_true")
+    parser.add_argument("--noise", type=float, default=ADDED_NOISE)
     return parser.parse_args()
 
 
-def test_one(launch: Launch, library: list[Launch], seed: int):
-    """Fit the library, forecast one launch, and summarize it."""
+def test_one(launch: Launch, library: list[Launch], **options):
+    """Fit the library, forecast one launch, and summarize it.
+
+    The options are those of ``forecast_launch``.
+    """
     fit = fit_constants(library, SEED)
-    result = forecast_launch(launch, library, fit.constants, seed=seed)
+    result = forecast_launch(launch, library, fit.constants, **options)
     record = {
         "constants": fit.constants.tolist(),
         "library_misfit": fit.misfit,

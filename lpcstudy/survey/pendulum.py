@@ -15,6 +15,9 @@ from lpcstudy.survey.pendulum_split import refuse_reserved
 FRAME_TIME = 1 / 400
 """Published time between frames (s). One frame is one RK4 step."""
 
+DRY_SPEED = 0.5
+"""Joint speed (rad/s) at which dry friction reaches 76% of its value."""
+
 SMOOTHING = 33
 """Frames of the filter that gives angles, speeds and accelerations."""
 
@@ -50,10 +53,43 @@ def read_launch(folder: Path, number: int, *, reserved: bool = False) -> Launch:
     if not reserved:
         refuse_reserved(number)
     table = np.genfromtxt(folder / f"{number}.csv", delimiter=",")
-    arms = np.diff(table.reshape(-1, 3, 2), axis=1)
-    lengths = np.linalg.norm(arms, axis=2)
+    arms, camera_noise = calibrate_markers(table.reshape(-1, 3, 2))
     angles = np.unwrap(np.arctan2(arms[..., 1], arms[..., 0]), axis=0)
-    return make_launch(angles, lengths.std(axis=0) / lengths.mean(axis=0))
+    return make_launch(angles, camera_noise)
+
+
+def calibrate_markers(markers: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Turn marker pixels into arm vectors and give the angle noise (rad).
+
+    The markers do not sit exactly on the joints, and markers at different
+    depth are shifted in the picture. Constant offsets describe both. Rigid
+    arms fix the offsets: they make the measured lengths constant. The noise
+    is the scatter of the length that remains, divided by the length.
+    """
+    _, joint, tip = np.moveaxis(markers, 1, 0)
+    # A circle fit finds the pivot: |joint|^2 = 2 pivot . joint + constant.
+    ones = np.ones((len(joint), 1))
+    pivot = _solve(np.hstack([2 * joint, ones]), (joint**2).sum(1))[:2]
+    upper = joint - pivot
+    along = upper / np.linalg.norm(upper, axis=1, keepdims=True)
+    across = np.stack([-along[:, 1], along[:, 0]], axis=1)
+    lower = tip - joint
+    length = np.linalg.norm(lower, axis=1, keepdims=True)
+    unit = lower / length
+    # An offset changes the length by its component along the lower arm.
+    parts = [(unit * along).sum(1), (unit * across).sum(1), *unit.T]
+    matrix = np.column_stack([*parts, ones])
+    offset = _solve(matrix, length[:, 0])
+    upper = upper + offset[0] * along + offset[1] * across
+    lower = lower - offset[0] * along - offset[1] * across - offset[2:4]
+    arms = np.stack([upper, lower], axis=1)
+    lengths = np.linalg.norm(arms, axis=2)
+    return arms, lengths.std(axis=0) / lengths.mean(axis=0)
+
+
+def _solve(matrix: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """Return the least-squares solution."""
+    return np.linalg.lstsq(matrix, values, rcond=None)[0]
 
 
 def make_launch(angles: np.ndarray, camera_noise: np.ndarray) -> Launch:
@@ -72,21 +108,26 @@ def field(state: jnp.ndarray, constants: jnp.ndarray) -> jnp.ndarray:
     """Return the time derivative of the state (rad/s, rad/s^2).
 
     The constants are the inertia of the upper and lower arm, the gravity
-    terms of both (1/s^2), and the friction of both joints (1/s). All are
-    divided by the inertia that couples the arms.
+    terms of both (1/s^2), the viscous friction of both joints (1/s), and
+    the dry friction of both (1/s^2). All are divided by the inertia that
+    couples the arms. The last two constants are the rest angles (rad),
+    because the markers do not show the exact vertical.
     """
-    upper, lower, gravity_1, gravity_2, friction_1, friction_2 = constants
+    upper, lower, gravity_1, gravity_2 = constants[:4]
+    viscous_1, viscous_2, dry_1, dry_2, rest_1, rest_2 = constants[4:]
     angle_1, angle_2, speed_1, speed_2 = state
     cosine = jnp.cos(angle_1 - angle_2)
     sine = jnp.sin(angle_1 - angle_2)
-    drag = friction_2 * (speed_1 - speed_2)
+    slip = speed_1 - speed_2
+    drag = viscous_2 * slip + dry_2 * jnp.tanh(slip / DRY_SPEED)
     torque_1 = (
         -sine * speed_2**2
-        - gravity_1 * jnp.sin(angle_1)
-        - friction_1 * speed_1
+        - gravity_1 * jnp.sin(angle_1 - rest_1)
+        - viscous_1 * speed_1
+        - dry_1 * jnp.tanh(speed_1 / DRY_SPEED)
         - drag
     )
-    torque_2 = sine * speed_1**2 - gravity_2 * jnp.sin(angle_2) + drag
+    torque_2 = sine * speed_1**2 - gravity_2 * jnp.sin(angle_2 - rest_2) + drag
     determinant = upper * lower - cosine**2
     return jnp.stack(
         [
@@ -102,6 +143,7 @@ def orbit(state: jnp.ndarray, constants: jnp.ndarray, frames: int):
     """Return the states at frames 0 to ``frames``, shape (frames + 1, 4)."""
 
     def advance(now: jnp.ndarray, _: None):
+        """Take one RK4 step."""
         half = FRAME_TIME / 2
         k1 = field(now, constants)
         k2 = field(now + half * k1, constants)
@@ -117,13 +159,14 @@ def orbit(state: jnp.ndarray, constants: jnp.ndarray, frames: int):
 def energy_share(states: np.ndarray, constants: np.ndarray) -> np.ndarray:
     """Return the energy, divided by that of both arms upright at rest."""
     upper, lower, gravity_1, gravity_2 = constants[:4]
+    rest_1, rest_2 = constants[-2:]
     angle_1, angle_2, speed_1, speed_2 = np.moveaxis(states, -1, 0)
     motion = (
         upper * speed_1**2 / 2
         + lower * speed_2**2 / 2
         + speed_1 * speed_2 * np.cos(angle_1 - angle_2)
     )
-    height = gravity_1 * (1 - np.cos(angle_1)) + gravity_2 * (
-        1 - np.cos(angle_2)
+    height = gravity_1 * (1 - np.cos(angle_1 - rest_1)) + gravity_2 * (
+        1 - np.cos(angle_2 - rest_2)
     )
     return (motion + height) / (2 * (gravity_1 + gravity_2))

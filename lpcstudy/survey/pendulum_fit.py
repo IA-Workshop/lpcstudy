@@ -1,4 +1,4 @@
-"""Fit the six pendulum constants to stored launches."""
+"""Fit the ten pendulum constants to stored launches."""
 
 from __future__ import annotations
 
@@ -17,7 +17,13 @@ WINDOW = 195
 
 WINDOWS = 240
 POINTS = np.linspace(0, WINDOW, 33).round().astype(int)
-ITERATIONS = 12
+ITERATIONS = 14
+UNITS = np.array([10, 1, 700, 70, 0.3, 0.1, 1, 1, 0.01, 0.01])
+"""Size of a step of one in each constant."""
+
+LARGEST_START_STEP = np.array([0.02, 0.02, 0.5, 0.5])
+"""Largest change of a start state in one step (rad, rad/s)."""
+
 OUTLIER = 9.0
 """A window with more than this multiple of the median cost has no vote."""
 
@@ -28,7 +34,7 @@ class ConstantFit:
 
     ``misfit`` is the median reduced chi-square for the camera noise.
     ``left_out`` counts the outliers in the last step, and ``last_step`` is
-    the largest relative change of a constant in it.
+    the largest change of a constant in it, in ``UNITS``.
     """
 
     constants: np.ndarray
@@ -43,14 +49,16 @@ def fit_constants(launches: Sequence[Launch], seed: int) -> ConstantFit:
     Gauss-Newton steps change the constants and the start state of each
     window together. The first values come from the accelerations.
     """
-    starts, readings, noise = draw_windows(launches, seed)
+    starts, readings, noise = draw_windows(
+        launches, make_rng(seed, "pendulum", "fit-windows")
+    )
     constants = jnp.array(constants_from_accelerations(launches))
     linearize = jax.jit(jax.vmap(_linearize, (0, None, 0, 0)))
     for _ in range(ITERATIONS):
         parts = linearize(starts, constants, readings, noise)
         kept = _inliers(parts[0])
         change, start_change = _joint_step(*parts, kept)
-        constants = constants * (1 + change)
+        constants = constants + UNITS * change
         starts = starts + start_change
     cost = (linearize(starts, constants, readings, noise)[0] ** 2).sum(1)
     freedom = readings.shape[1] - starts.shape[1]
@@ -62,9 +70,8 @@ def fit_constants(launches: Sequence[Launch], seed: int) -> ConstantFit:
     )
 
 
-def draw_windows(launches: Sequence[Launch], seed: int):
+def draw_windows(launches: Sequence[Launch], rng: np.random.Generator):
     """Draw window starts, readings and noise (rad) from the launches."""
-    rng = make_rng(seed, "pendulum", "fit-windows")
     edge = 40
     starts, readings, noise = [], [], []
     for index in rng.integers(0, len(launches), WINDOWS):
@@ -77,7 +84,7 @@ def draw_windows(launches: Sequence[Launch], seed: int):
 
 
 def constants_from_accelerations(launches: Sequence[Launch]) -> np.ndarray:
-    """Estimate the constants by linear least squares on accelerations."""
+    """Estimate six constants from the accelerations. The others are 0."""
     states = np.concatenate([x.states[20:-20] for x in launches])
     turns = np.concatenate([x.accelerations[20:-20] for x in launches])
     angle_1, angle_2, speed_1, speed_2 = states.T
@@ -90,18 +97,20 @@ def constants_from_accelerations(launches: Sequence[Launch]) -> np.ndarray:
         cosine * turns[:, 0] - sine * speed_1**2,
     ]
     matrix = np.concatenate([np.stack(first, 1), np.stack(second, 1)])
-    return np.linalg.lstsq(matrix, -np.concatenate(known), rcond=None)[0]
+    found = np.linalg.lstsq(matrix, -np.concatenate(known), rcond=None)[0]
+    return np.r_[found, np.zeros(len(UNITS) - len(found))]
 
 
 def _linearize(start, constants, readings, noise):
     """Return the scaled residual and its derivatives for one window."""
 
     def residual(start, constants):
+        """Return the weighted angle errors."""
         angles = orbit(start, constants, WINDOW)[POINTS, :2].ravel()
         return (angles - readings) / noise
 
     by_start, by_constants = jax.jacfwd(residual, (0, 1))(start, constants)
-    return residual(start, constants), by_start, by_constants * constants
+    return residual(start, constants), by_start, by_constants * UNITS
 
 
 def _inliers(residuals: jnp.ndarray) -> jnp.ndarray:
@@ -120,10 +129,12 @@ def _joint_step(residuals, by_start, by_constants, kept):
         "nij,njk,nk->ni", by_start, solve, residuals
     )
     weight = kept[:, None]
-    relative = jnp.linalg.lstsq(
-        jnp.where(weight[..., None], reduced, 0).reshape(-1, 6),
+    change = jnp.linalg.lstsq(
+        jnp.where(weight[..., None], reduced, 0).reshape(-1, len(UNITS)),
         -jnp.where(weight, rest, 0).ravel(),
     )[0]
-    combined = residuals + by_constants @ relative
+    combined = residuals + by_constants @ change
     start_change = -jnp.einsum("njk,nk->nj", solve, combined)
-    return relative, jnp.where(weight, start_change, 0)
+    limit = LARGEST_START_STEP
+    start_change = jnp.clip(jnp.nan_to_num(start_change), -limit, limit)
+    return change, start_change
