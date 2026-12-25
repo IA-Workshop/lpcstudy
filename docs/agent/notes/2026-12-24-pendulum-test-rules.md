@@ -105,3 +105,5 @@ A separate script recomputed the medians, the explained shares and the slopes fr
 - At 0.03 rad the law holds by the approved limits, narrowly on two of them. The lower end of the slope interval is 0.804 against a limit of 0.80. The median ratio is 1.234 against 1.25. The errors are still 23% larger than the prediction, and the misfit does not warn of that.
 - The result at 0.03 rad is weaker evidence than one at the approved noise, because that noise level was chosen after the practice results. The launches themselves were unseen.
 - It is one pendulum. The test says nothing about blending.
+
+For the visual explainer, the frozen program ran again on the reserved launches to export the fitted start states. The errors and predictions of all 560 cases equal the stored ones bit for bit. Nothing was changed or chosen from that run except three example moments for display.
