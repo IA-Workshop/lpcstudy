@@ -169,3 +169,21 @@ The limits below were written before any image was opened. Known at that time: t
 | S5 Reach | From a state fitted to the last 0.5 s, the median error of each angle stays below 30 degrees for at least 1 LT |
 
 The equations are those of two rigid arms on fixed bearings, with the turning points inside the arms, plus friction in the bearings. Additions need a physical reason and are listed. All five limits must pass for "suitable".
+
+**Result: four limits pass, S1 fails.** By the rule above the swinging stick is not suitable as it stands, because one clip is too short. Opened: clips 0, 1, 2, 5, 10, 15, 20, 30, 35, 70, 75 and 84, and six images at the ends of every other open clip. No reserved clip was opened. Equations were fitted to clips 0, 2, 10 and 20 and judged on clips 1, 5, 15 and 84.
+
+| Limit | Result |
+|---|---|
+| S1 Length | **Fail.** The mean growth rate along eight filmed clips is 0.38 per second (0.20 to 0.64), so 1 LT is about 2.6 s and a clip of 20.2 s lasts 7.8 LT |
+| S2 Angles | Pass. 23 of 14,544 images were misread (0.16%), all in clips 30 and 75. Independent noise: about 0.01 and 0.02 degrees (0.02 and 0.04 in clip 75) |
+| S3 Time base | Pass. No repeated image, and no jump that a missing image would cause |
+| S4 Equations | Pass, the second arm narrowly: 99.7% and 99.0% (99.1% with the constants of the first fit). By clip, the second arm has 98.7% to 99.4% |
+| S5 Reach | Pass. Median error after 1 LT: 7.8 and 8.1 degrees, 72 starts. Median time until either angle is 30 degrees off: 4.1 s |
+
+- *How the angles are read.* The program draws two sticks over the empty scene and moves them until the drawing matches the image.
+- *Addition with a physical reason.* A torque between the sticks that depends only on the angle between them, given by 48 values. It pulls the short end of stick 2 toward the pivot when the sticks overlap. Magnets in the sticks would do this, but the source does not say so. Without it the equations explain only 42% for the second arm.
+- *Check of the constants.* The fitted ratio of the moments of inertia is 6.0. The published lengths with uniform sticks give about 5.4.
+- *Moving camera.* In clips 30, 35 and 75 the camera moves slightly. On clips 35 and 70 the second arm reaches only 95.6%. These clips were not among the judged ones, and the choice was made because their images fitted worse, before the equations were fitted. A test would need a correction for the movement.
+- *Joining clips.* The last image of an open clip never matches the first image of another one, so the clips cannot be joined.
+
+**Open decision for the owner.** The limit of 10 LT in one clip can stay, which excludes this system, or change to a total over many clips. The reserved clips together last about 220 LT.
