@@ -64,6 +64,7 @@ def test_wrong_equations_run_judges_both_claims(tmp_path) -> None:
     assert (report["noise"], report["horizon"]) == (0.02, 45)
     (result,) = report["results"]
     assert set(result["claims"]) == {"wrong_equations", "false_alarm"}
+    assert set(result["baselines"]) == {"size", "blame"}
 
 
 def test_window_run_writes_choices_first(tmp_path) -> None:

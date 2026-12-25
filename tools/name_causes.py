@@ -165,6 +165,17 @@ def print_scores(scores: dict) -> None:
             ),
             flush=True,
         )
+    print_baselines(scores.get("baselines", {}))
+
+
+def print_baselines(table: dict) -> None:
+    """Print the scores of the earlier methods, one line for each."""
+    for question, methods in table.items():
+        for name, values in methods.items():
+            shown = " ".join(
+                "none" if v is None else f"{v:.2f}" for v in values
+            )
+            print(f"  {question} {name:12} {shown}", flush=True)
 
 
 def main(argv: list[str] | None = None) -> int:

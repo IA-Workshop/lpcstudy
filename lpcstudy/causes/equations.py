@@ -16,6 +16,7 @@ import numpy as np
 from lpc.causes.hindcast import PastMisses, mean_miss, systematic_square
 from lpc.causes.windows import physics_error
 from lpc.signal.delay_vectors import delay_vectors
+from lpcstudy.causes.baselines import predict_baselines
 from lpcstudy.causes.measure import (
     PHYSICS_REPAIRS,
     Bench,
@@ -107,7 +108,8 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
         ``guess_<repair>``, the prediction of the method, and
         ``plain_<repair>``, a simple baseline that takes the mean miss without
         the test against the noise. Each is ``(n,)``. ``miss`` is the mean
-        miss and ``miss_error`` its standard error.
+        miss and ``miss_error`` its standard error. The rest are the arrays
+        of ``predict_baselines``.
     """
     ctx, noise = bench.ctx, bench.setup.noise
     clean = bench.readings(bench.times, 2)
@@ -129,7 +131,8 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
         "sensor": noise_part(1, True, start),
         "quiet": bench.sizes.quieter * base,
     }
-    mean, variance = mean_miss(rehearse_forecasts(bench), now, test.neighbors)
+    record = rehearse_forecasts(bench)
+    mean, variance = mean_miss(record, now, test.neighbors)
     arrays = {"miss": mean, "miss_error": np.sqrt(variance)}
     squares = {
         "guess": systematic_square(mean, variance, test.threshold),
@@ -139,7 +142,9 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
         for repair, part in parts.items():
             arrays[f"{label}_{repair}"] = np.sqrt(square + part**2)
         arrays[f"{label}_equations"] = base
-    return arrays
+    return arrays | predict_baselines(
+        bench, seen[:, :size], record, test.neighbors, test.threshold
+    )
 
 
 def predict_repairs(

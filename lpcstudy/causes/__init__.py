@@ -9,6 +9,7 @@ smallest measured error.
 * ``judge``: judge the claims and the controls from these arrays.
 * ``equations``: predict and measure the errors when the equations are wrong.
 * ``judge_equations``: judge the claims about wrong equations.
+* ``baselines``: run earlier published methods on the same signal.
 * ``lengths``: choose the window length from past forecasts, and judge it.
 * ``run``: do the steps for one system, and write the names first.
 

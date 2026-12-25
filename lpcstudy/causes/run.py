@@ -16,13 +16,18 @@ import numpy as np
 
 from lpc.alignment.kernels import check_device
 from lpc.randomness import make_rng
+from lpcstudy.causes.baselines import compare_baselines
 from lpcstudy.causes.equations import (
     EquationTest,
     measure_repairs,
     predict_repairs,
 )
 from lpcstudy.causes.judge import judge_causes
-from lpcstudy.causes.judge_equations import judge_equations
+from lpcstudy.causes.judge_equations import (
+    EQUATIONS,
+    columns,
+    judge_equations,
+)
 from lpcstudy.causes.lengths import (
     LengthTest,
     judge_lengths,
@@ -127,7 +132,14 @@ def run_equations(
         config.bootstrap_resamples,
         config.bootstrap_block,
     )
-    return {"system": system, "counts": counts, "claims": cells}, arrays
+    limited = np.argmin(columns(arrays, "error"), axis=2) == EQUATIONS
+    scores = {
+        "system": system,
+        "counts": counts,
+        "claims": cells,
+        "baselines": compare_baselines(arrays, limited),
+    }
+    return scores, arrays
 
 
 def run_lengths(
