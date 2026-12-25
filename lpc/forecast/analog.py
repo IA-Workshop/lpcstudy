@@ -12,8 +12,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial import cKDTree
 
-from lpc.signal.context import SystemContext
 from lpc.signal.delay_vectors import delay_vectors
+from lpc.signal.model import SignalModel
 from lpc.threads import worker_count
 
 
@@ -39,19 +39,17 @@ class AnalogLibrary:
     tree: cKDTree
 
     @classmethod
-    def build(
-        cls, ctx: SystemContext, noise: float, size: int, horizon_max: int
+    def from_series(
+        cls, series: np.ndarray, indices: np.ndarray, model: SignalModel
     ) -> "AnalogLibrary":
-        """Build a library of ``size`` analogs at noise level ``noise``.
+        """Build a library from a measured series.
 
-        The library holds the first ``size`` admissible points, so a smaller
-        library is a part of each larger library. ``horizon_max`` is the
-        largest forecast horizon (steps).
+        ``series`` holds the normalized observations. ``indices`` are the
+        times that can be analogs, without a gap. Each needs a full delay
+        window before it and the longest forecast after it.
         """
-        noisy = ctx.library_clean + noise * ctx.library_unit_noise
-        indices = ctx.library_admissible(size, horizon_max)
-        vectors = delay_vectors(noisy, indices, ctx.delay, ctx.embed_dim)
-        return cls(indices=indices, noisy_series=noisy, tree=cKDTree(vectors))
+        vectors = delay_vectors(series, indices, model.delay, model.embed_dim)
+        return cls(indices=indices, noisy_series=series, tree=cKDTree(vectors))
 
     def analog_vectors(self, lib_idx: np.ndarray) -> np.ndarray:
         """Return the mean delay vector of the analogs of each query, (n, D).

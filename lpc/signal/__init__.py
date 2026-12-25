@@ -2,8 +2,8 @@
 
 * ``delay_vectors``: make delay vectors from one measured signal, and choose
   their spacing.
-* ``context``: hold the measured record of one system, its units and its true
-  states.
+* ``model``: hold the equations, the units and the training pairs of one
+  signal.
 
 A *delay vector* stacks the present value and a few past values. By the
 theorem of Takens, it can act as the hidden state of the system.

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from lpc.blend.closed_form import closed_form_floor_count
 from lpc.blend.profile import nu_cap_clip_count
-from lpc.conditions.exact import ORACLE_COUNTERS, StateOracles
 from lpcstudy.counts.counters import ALL_COUNTERS, FIT_COUNTERS
+from lpcstudy.evaluation.exact import ORACLE_COUNTERS, StateOracles
 from lpcstudy.records import Cell, FittedRules
 
 

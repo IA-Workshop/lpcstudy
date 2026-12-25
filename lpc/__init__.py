@@ -5,10 +5,10 @@ and four *local predictability conditions* (LPC) that tell how good each one is
 at this moment. The folders follow the steps of the method:
 
 * ``systems``: the description of a system, its orbits and error growth.
-* ``signal``: the record of one signal, and its delay vectors.
+* ``signal``: the delay vectors of one signal, with its units and equations.
 * ``state``: the fit of the hidden state to the recent signal.
 * ``conditions``: recurrence, observability, instability, noise sensitivity.
-* ``forecast``: the two forecasts, and their errors over many noise draws.
+* ``forecast``: the two forecasts, and the conditions of a moment.
 * ``blend``: the weight between the two forecasts, from the conditions.
 * ``horizon``: how long a forecast stays good.
 * ``alignment``: the part of the error growth that a starting error receives.

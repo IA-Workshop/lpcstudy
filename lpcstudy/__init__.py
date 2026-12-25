@@ -14,6 +14,8 @@ The command ``python -m lpcstudy`` runs the study. The folders follow the run:
 * ``systems``: the equations and parameters of each chaotic system.
 * ``baselines``: a rule for the weight that does not use the conditions.
 * ``data``: the trajectories, units and splits of each system.
+* ``evaluation``: both forecasts scored against the true state, over many noise
+  draws.
 * ``cells``: the forecasts, rules and scores for one noise level and library
   size.
 * ``validation``: the checks that must pass before a result counts.

@@ -25,11 +25,11 @@ from sklearn.tree import DecisionTreeRegressor
 
 from lpc.blend.regimes import RegimeMap
 from lpc.blend.weight import curvature, oracle_weight
-from lpc.forecast.evaluation import EvaluationDraws
 from lpc.randomness import make_rng
 from lpcstudy.cells.rules import _choose_regimes, choose_regime_count
 from lpcstudy.cells.scoring import score_rules
 from lpcstudy.config import StudyConfig
+from lpcstudy.evaluation.scoring import EvaluationDraws
 from lpcstudy.records import SplitData
 from unit_helpers import moments_from_triples, realizable_triples
 
@@ -554,7 +554,7 @@ def test_fit_rules_records_fit_counters(monkeypatch) -> None:
     from types import SimpleNamespace
 
     from lpcstudy.cells import rules as cells_rules
-    from lpc.forecast.evaluation import EvaluationDraws
+    from lpcstudy.evaluation.scoring import EvaluationDraws
 
     config = replace(
         StudyConfig(),
@@ -728,9 +728,9 @@ def test_cell_handling_and_system_assembly_a11(tmp_path) -> None:
     import json
     from types import SimpleNamespace
 
-    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS
     from lpcstudy.run.totals import run_handling
-    from lpc.conditions.exact import StateOracles
+    from lpcstudy.evaluation.exact import StateOracles
     from lpcstudy.counts.cells import cell_handling, cell_id
     from lpcstudy.counts.counters import ALL_COUNTERS
     from lpcstudy.cells.study import Study
@@ -941,7 +941,7 @@ def test_cell_handling_lm_block_hand_values() -> None:
     """
     import json
 
-    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS
     from lpcstudy.counts.cells import cell_handling
 
     n, width = 4, len(DRAW_COUNTERS)
@@ -1050,7 +1050,7 @@ def test_cell_handling_refuses_moments_without_lm_arrays() -> None:
 
     Tolerance: exact.
     """
-    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS
     from lpcstudy.counts.cells import cell_handling
 
     n, width = 4, len(DRAW_COUNTERS)
@@ -1081,7 +1081,7 @@ def test_check_record_lm_block_and_size_check() -> None:
 
     Tolerance: exact.
     """
-    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS
     from lpcstudy.counts.cells import check_record
 
     handled = dict.fromkeys(DRAW_COUNTERS, 0)
@@ -1376,7 +1376,6 @@ def test_run_cell_asks_for_half_draw_moments_only_with_the_dump_on_for_the_base_
     """
     from types import SimpleNamespace
 
-    from lpc.forecast import analog
     from lpcstudy.cells import study as cells_study
     from lpcstudy.config import SMOKE
     from lpcstudy.dump.state_dump import StateDump
@@ -1406,7 +1405,7 @@ def test_run_cell_asks_for_half_draw_moments_only_with_the_dump_on_for_the_base_
     monkeypatch.setattr(cells_study, "ensemble_moments", spy)
     monkeypatch.setattr(cells_study, "cell_handling", lambda *a, **k: {})
     monkeypatch.setattr(
-        analog.AnalogLibrary, "build", classmethod(lambda cls, *a, **k: None)
+        cells_study, "build_library", lambda *a, **k: None
     )
     ctx = SimpleNamespace(spec=SimpleNamespace(dim=3), embed_dim=7)
 

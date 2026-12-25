@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from lpc.forecast.moments import EnsembleMoments
+from lpc.blend.errors import ErrorMoments
 
 
-def oracle_weight(moments: EnsembleMoments, clip: bool = True) -> np.ndarray:
+def oracle_weight(moments: ErrorMoments, clip: bool = True) -> np.ndarray:
     """Return the weight on CP with the least mean squared error at each state.
 
     The best weight is ``u = E[e_P (e_P - e_C)] / E[(e_C - e_P)^2]``, clipped
@@ -28,7 +28,7 @@ def oracle_weight(moments: EnsembleMoments, clip: bool = True) -> np.ndarray:
     return np.clip(raw, 0.0, 1.0) if clip else raw
 
 
-def curvature(moments: EnsembleMoments) -> np.ndarray:
+def curvature(moments: ErrorMoments) -> np.ndarray:
     """Return the curvature ``kappa = E[(e_C - e_P)^2]`` of the error quadratic.
 
     The expected squared error is a quadratic function of the weight. The
@@ -38,7 +38,7 @@ def curvature(moments: EnsembleMoments) -> np.ndarray:
     return moments.sq_cp + moments.sq_plp - 2.0 * moments.cross
 
 
-def hybrid_mse(moments: EnsembleMoments, weight: np.ndarray) -> np.ndarray:
+def hybrid_mse(moments: ErrorMoments, weight: np.ndarray) -> np.ndarray:
     """Return the expected squared error ``E[(w e_C + (1-w) e_P)^2]``.
 
     ``weight`` is the weight on CP and broadcasts to ``(n, nH)``. The error is
@@ -52,7 +52,7 @@ def hybrid_mse(moments: EnsembleMoments, weight: np.ndarray) -> np.ndarray:
     )
 
 
-def excess_mse(moments: EnsembleMoments, weight: np.ndarray) -> np.ndarray:
+def excess_mse(moments: ErrorMoments, weight: np.ndarray) -> np.ndarray:
     """Return the exact excess error ``V(w) - V(w*)`` of a weight.
 
     The excess error is the extra expected squared error of ``weight`` over

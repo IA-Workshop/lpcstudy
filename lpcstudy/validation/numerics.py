@@ -12,8 +12,8 @@ import numpy as np
 from lpc.conditions.instability import make_amplification
 from lpc.conditions.observability import delay_map_forward
 from lpc.horizon.survival import kaplan_meier
-from lpc.signal.context import SystemContext
 from lpc.systems.orbits import make_flow_step, simulate_trajectory
+from lpcstudy.data.context import SystemContext
 
 
 def check_jacobians(

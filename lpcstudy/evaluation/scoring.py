@@ -4,16 +4,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import jax.numpy as jnp
 import numpy as np
 
-from lpc.conditions.instability import growth_exponent
-from lpc.forecast.analog import AnalogLibrary, retrieval_spread
-from lpc.forecast.clipping import DRAW_COLUMN, sum_entries
-from lpc.forecast.draws import (
+from lpc.blend.errors import ForecastErrors
+from lpc.forecast.analog import AnalogLibrary
+from lpc.forecast.estimates import (
+    ConditionEstimates,
+    model_growth,
+    noise_sensitivity,
+)
+from lpc.forecast.setup import ForecastSetup
+from lpcstudy.evaluation.clipping import DRAW_COLUMN, sum_entries
+from lpcstudy.evaluation.draws import (
     LM_FIELDS,
     DrawBatch,
-    ForecastSetup,
     chunk_rows,
     forecast_draws,
     stack_fields,
@@ -21,7 +25,7 @@ from lpc.forecast.draws import (
 
 
 @dataclass
-class EvaluationDraws:
+class EvaluationDraws(ForecastErrors, ConditionEstimates):
     """Hold the evaluation draws and their deployable features.
 
     The evaluation draws are independent of the oracle draws. They copy what
@@ -31,35 +35,11 @@ class EvaluationDraws:
     test builds by hand.
     """
 
-    horizons: np.ndarray
-    """Horizons (steps)."""
-
-    cp_err: np.ndarray
-    """CP errors against the noise-free truth, ``(n, E, nH)`` (sigma_x)."""
-
-    plp_err: np.ndarray
-    """PLP errors against the noise-free truth, ``(n, E, nH)`` (sigma_x)."""
-
-    verify_noise: np.ndarray
-    """Noise ``rho * z`` of the verifying observation, ``(n, E, nH)``."""
-
-    distance: np.ndarray
-    """Recurrence distance ``R``, ``(n, E)``."""
-
-    est_nu: np.ndarray
-    """Observability factor ``nu(s_hat)`` at the estimate, ``(n, E)``."""
-
-    growth_proxy: np.ndarray
-    """Growth rate ``Lambda_hat`` of the model at ``s_hat`` (1/step)."""
-
     gain_proxy: np.ndarray
     """Model amplification ``g_H(s_hat)`` at ``horizons``, ``(n, E, nH)``."""
 
     inputs: np.ndarray
     """Noisy delay vectors, ``(n, E, D)``."""
-
-    noise_sens: np.ndarray
-    """Deployable noise sensitivity ``N_hat``, ``(n, E)``."""
 
     handled: np.ndarray | None = None
     """Handling counts, one column for each ``DRAW_COUNTERS`` entry.
@@ -96,32 +76,6 @@ class EvaluationDraws:
             if k != "horizons"
         }
         return EvaluationDraws(horizons=self.horizons, **views)
-
-
-def sanitize_gains(
-    gains: np.ndarray, window: int
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Replace the non-finite gains of the evaluation draws and flag them.
-
-    ``gains`` holds ``g_H`` of ``N`` draws, ``(N, amp_steps)``. NaN and
-    ``+inf`` become ``1e300``.
-
-    Returns
-    -------
-    clean : np.ndarray
-        Gains after the replacement.
-    replaced : np.ndarray
-        Boolean, ``(N,)``: a gain of the draw is not finite. The counter is
-        ``gain_replacements``.
-    floored : np.ndarray
-        Boolean, ``(N,)``: after the replacement, a gain of the first
-        ``window`` horizons is below ``1e-300``, the floor under the
-        logarithm in ``growth_exponent``. The counter is ``gain_floor``.
-    """
-    replaced = ~np.isfinite(gains).all(axis=1)
-    clean = np.nan_to_num(gains, nan=1e300, posinf=1e300)
-    floored = (clean[:, :window] < 1e-300).any(axis=1)
-    return clean, replaced, floored
 
 
 def evaluation_draws(
@@ -164,7 +118,7 @@ def evaluation_draws(
             {name: getattr(batch, name) for name in COPIED_FIELDS}
             | _growth_features(setup, batch, horizons, window=growth_window)
             | {
-                "noise_sens": _noise_sensitivity(
+                "noise_sens": noise_sensitivity(
                     setup, library, batch.inputs, synth_unit[rows]
                 )
             }
@@ -203,37 +157,15 @@ def _growth_features(
     """
     shape = batch.est_states.shape[:2]
     states = batch.est_states.reshape(-1, batch.est_states.shape[-1])
-    amplify = setup.amplification(max(int(horizons[-1]), window))
-    gains, replaced, floored = sanitize_gains(
-        np.asarray(amplify(jnp.asarray(states))), window
-    )
+    growth = model_growth(setup, states, int(horizons[-1]), window)
     handled = batch.handled.copy()
     for name, flags in (
-        ("gain_replacements", replaced),
-        ("gain_floor", floored),
+        ("gain_replacements", growth.replaced),
+        ("gain_floor", growth.floored),
     ):
         handled[:, DRAW_COLUMN[name]] = flags.reshape(shape).sum(axis=1)
     return {
-        "growth_proxy": growth_exponent(gains, window).reshape(shape),
-        "gain_proxy": gains[:, horizons - 1].reshape(*shape, -1),
+        "growth_proxy": growth.rate.reshape(shape),
+        "gain_proxy": growth.gains[:, horizons - 1].reshape(*shape, -1),
         "handled": handled,
     }
-
-
-def _noise_sensitivity(
-    setup: ForecastSetup,
-    library: AnalogLibrary,
-    inputs: np.ndarray,
-    unit: np.ndarray,
-) -> np.ndarray:
-    """Return the deployable noise sensitivity ``N_hat``, ``(n, E)``.
-
-    This is a parametric bootstrap. It adds new noise to each observed delay
-    vector and repeats the search for its analog.
-    """
-    perturbed = inputs[:, :, None, :] + setup.noise * unit
-    found, _ = library.query(
-        perturbed.reshape(-1, perturbed.shape[-1]), setup.n_analogs
-    )
-    vectors = library.analog_vectors(found).reshape(perturbed.shape)
-    return retrieval_spread(vectors, setup.noise)

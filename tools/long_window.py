@@ -124,7 +124,7 @@ def run_cell(system: str, seed_id: str, states: int, out: Path) -> dict:
     from lpc.randomness import make_rng
     from lpc.forecast.paths import make_observation_paths
     from lpc.signal.delay_vectors import delay_vectors
-    from lpc.forecast.clipping import ERROR_CLIP
+    from lpcstudy.evaluation.clipping import ERROR_CLIP
     from lpc.horizon.crossing import realized_horizon
     from lpcstudy.cells.study import Study
     from lpcstudy.seeds import with_seed

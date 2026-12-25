@@ -26,7 +26,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from lpc.conditions.observability import make_observability
-from lpc.signal.context import SystemContext
+from lpc.signal.model import SignalModel
 from lpc.state.fit_quality import LMDiagnostics
 from lpc.state.network import TrainedNetwork
 from lpc.state.window_fit import (
@@ -60,7 +60,7 @@ class StateEstimator:
     selection.
     """
 
-    ctx: SystemContext
+    ctx: SignalModel
     """The system: embedding, normalization and whitening."""
 
     network: TrainedNetwork

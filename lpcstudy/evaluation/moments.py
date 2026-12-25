@@ -6,12 +6,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from lpc.blend.errors import ErrorMoments
 from lpc.forecast.analog import AnalogLibrary, retrieval_spread
-from lpc.forecast.clipping import sum_entries
-from lpc.forecast.draws import (
+from lpc.forecast.setup import ForecastSetup
+from lpcstudy.evaluation.clipping import sum_entries
+from lpcstudy.evaluation.draws import (
     LM_FIELDS,
     DrawBatch,
-    ForecastSetup,
     chunk_rows,
     forecast_draws,
     reference_column,
@@ -73,7 +74,7 @@ CORRELATION_FIELDS: tuple[str, ...] = (
 
 
 @dataclass
-class EnsembleMoments:
+class EnsembleMoments(ErrorMoments):
     """Hold the moments of each state over the oracle noise draws.
 
     A moment is a mean over the draws. The *oracle* draws give the exact
@@ -85,23 +86,11 @@ class EnsembleMoments:
     slices them, and a horizon subset keeps them.
     """
 
-    horizons: np.ndarray
-    """Horizons, ``(nH,)`` (steps)."""
-
     mean_cp: np.ndarray
     """``E[e_C]``, ``(n, nH)`` (sigma_x)."""
 
     mean_plp: np.ndarray
     """``E[e_P]``, ``(n, nH)`` (sigma_x)."""
-
-    sq_cp: np.ndarray
-    """``E_C = E[e_C^2]``, ``(n, nH)`` (squared error units)."""
-
-    sq_plp: np.ndarray
-    """``E_P = E[e_P^2]``, ``(n, nH)`` (squared error units)."""
-
-    cross: np.ndarray
-    """``C = E[e_C e_P]``, ``(n, nH)`` (squared error units)."""
 
     analog_seed: np.ndarray
     """Root-mean-square whitened analog mismatch ``epsilon_s``, ``(n,)``."""

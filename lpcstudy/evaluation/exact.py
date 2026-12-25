@@ -15,8 +15,8 @@ from lpc.conditions.instability import growth_exponent, make_amplification
 from lpc.conditions.local_dimension import local_dimension_counted
 from lpc.conditions.observability import make_observability
 from lpc.randomness import make_rng
-from lpc.signal.context import SystemContext
 from lpc.systems.orbits import make_flow_step
+from lpcstudy.data.context import SystemContext
 
 ORACLE_COUNTERS: tuple[str, ...] = (
     "local_dim_zero_distance",

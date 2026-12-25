@@ -23,10 +23,10 @@ from sklearn.tree import DecisionTreeRegressor
 
 from lpc.blend import closed_form
 from lpc.blend.closed_form import closed_form_weight
-from lpcstudy.report.rule_labels import RULE_LABELS
 from lpc.blend.profile import SeedProxy
 from lpc.blend.regimes import RegimeMap, regime_regret, regime_weight
 from lpc.blend.weight import curvature, oracle_weight
+from lpcstudy.report.rule_labels import RULE_LABELS
 from unit_helpers import (
     _moments_from_draws,
     moments_from_triples,
@@ -448,7 +448,7 @@ def test_calibrate_regimes_counts_an_empty_regime_a6() -> None:
     (because c = 2 > 0).
     """
     from lpc.blend.regimes import calibrate_regimes
-    from lpc.forecast.evaluation import EvaluationDraws
+    from lpcstudy.evaluation.scoring import EvaluationDraws
 
     x_fit = np.concatenate([-np.ones(10), np.ones(10)])
     tree = DecisionTreeRegressor(max_leaf_nodes=2, random_state=0)

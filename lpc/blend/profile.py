@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import least_squares, nnls
 
-from lpc.forecast.evaluation import EvaluationDraws
+from lpc.forecast.estimates import ConditionEstimates
 
 
 def log_scale_fit(
@@ -180,7 +180,7 @@ class ProfileProxies:
         )
 
     def seeds(
-        self, ev: EvaluationDraws, noise: float
+        self, ev: ConditionEstimates, noise: float
     ) -> tuple[np.ndarray, np.ndarray]:
         """Return the deployable seeds ``(eps_hat, delta_hat)``.
 
@@ -201,7 +201,7 @@ It keeps the logarithm finite when the retrieval never changes."""
 
 
 def deployable_profile(
-    ev: EvaluationDraws,
+    ev: ConditionEstimates,
     proxies: ProfileProxies,
     noise: float,
     steps_per_lyapunov: int,

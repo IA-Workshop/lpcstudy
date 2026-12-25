@@ -66,11 +66,11 @@ from sklearn.tree import DecisionTreeRegressor
 
 from lpc.blend.regimes import RegimeMap, state_horizon_target
 from lpc.conditions.local_dimension import inverse_dimension
-from lpc.forecast.evaluation import EvaluationDraws
-from lpc.forecast.moments import EnsembleMoments
 from lpc.randomness import make_rng, sklearn_seed
 from lpcstudy.config import SMOKE, StudyConfig
 from lpcstudy.dump.state_dump import StateDump
+from lpcstudy.evaluation.moments import EnsembleMoments
+from lpcstudy.evaluation.scoring import EvaluationDraws
 from lpcstudy.hypotheses import gain_bound
 from lpcstudy.hypotheses.criteria import PRIMARY_LEVEL, PROFILE_NAMES, bootstrap_statistic as _boot
 from lpcstudy.hypotheses.gain_bound import gain_horizon_bound, p1d_prime_check

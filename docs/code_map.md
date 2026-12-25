@@ -29,7 +29,7 @@ lpc/
 │   └── lyapunov.py          average growth rate of small errors
 ├── signal/       the measured signal
 │   ├── delay_vectors.py     the recent past as a list of values
-│   └── context.py           the record of one system, its units and splits
+│   └── model.py             the equations, units and training pairs of a signal
 ├── state/        the hidden state
 │   ├── network.py           first guess by a small neural network
 │   ├── window_fit.py        fit of the equations to the recent signal
@@ -38,18 +38,16 @@ lpc/
 ├── conditions/   the four conditions
 │   ├── instability.py       how fast small errors grow
 │   ├── observability.py     how well the signal shows the state
-│   ├── local_dimension.py   local dimension of the attractor
-│   └── exact.py             reference values from the true state
-├── forecast/     the two forecasts and their errors
+│   └── local_dimension.py   local dimension of the attractor
+├── forecast/     the two forecasts, and the conditions of a moment
 │   ├── analog.py            copy the past; recurrence and noise sensitivity
 │   ├── paths.py             solve the equations
-│   ├── draws.py             both forecasts, for many draws of the noise
-│   ├── clipping.py          limit on very large errors
-│   ├── moments.py           mean errors over the draws
-│   └── evaluation.py        draws that score a mix
+│   ├── setup.py             what both forecasts need, compiled once
+│   └── estimates.py         the four conditions, from the signal alone
 ├── blend/        the mix of the two forecasts
+│   ├── errors.py            the known errors, from which a weight is learned
 │   ├── weight.py            the best weight, and the cost of another
-│   ├── profile.py           the four conditions from the signal alone
+│   ├── profile.py           the four conditions as the inputs of a weight
 │   ├── constant.py          one weight for all moments
 │   ├── closed_form.py       weight from a formula
 │   └── regimes.py           one weight for each group of moments
@@ -93,6 +91,7 @@ These parts serve all stages:
 | `config.py` | Each design constant, and the presets `full`, `pilot` and `smoke` |
 | `seeds.py` | Which master seed a run can use. It guards the sealed seeds |
 | `records.py` | The types that the stages pass to one another |
+| `evaluation/` | Both forecasts scored against the true state, over many draws of the noise. It also has the limit on very large errors |
 | `statistics/` | Intervals, tests and verdicts |
 | `counts/` | The count of each clipped, replaced or failed value |
 | `provenance/` | What made a result: code version, seed, settings and computer |
@@ -132,11 +131,11 @@ Until December 2026, all modules were in one folder. The archive, the tags and o
 | `contribution` | `lpcstudy/phase_j/` |
 | `correction`, `trust`, `window_fit` | `lpc/diagnosis/` |
 | `criteria`, `gain_bound`, `identifiers` | `lpcstudy/hypotheses/` |
-| `data` | `lpcstudy/data/`, `lpc/signal/context.py`, `lpc/randomness.py` |
+| `data` | `lpcstudy/data/`, `lpc/signal/model.py`, `lpc/randomness.py` |
 | `dump` | `lpcstudy/dump/` |
-| `dynamics` | `lpc/conditions/`, `lpc/forecast/paths.py` |
+| `dynamics` | `lpc/conditions/`, `lpcstudy/evaluation/exact.py`, `lpc/forecast/paths.py` |
 | `embedding` | `lpc/signal/delay_vectors.py` |
-| `ensemble` | `lpc/forecast/` |
+| `ensemble` | `lpc/forecast/`, `lpcstudy/evaluation/` |
 | `error_budget` | `lpcstudy/screens/error_budget.py` |
 | `error_law` | `lpcstudy/error_law/` |
 | `estimation`, `networks` | `lpc/state/` |

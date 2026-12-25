@@ -189,7 +189,7 @@ The code can measure the four conditions of a signal from a system outside the s
 | Amplifier $g_H$ and instability $\bar\Lambda$ | `make_amplification` and `growth_exponent` in `lpc/conditions/instability.py` |
 | Noise sensitivity $N$ | `retrieval_spread` in `lpc/forecast/analog.py` |
 | Estimate of the state | `StateEstimator` in `lpc/state/estimator.py` |
-| Both forecasts | `forecast_draws` in `lpc/forecast/draws.py` |
+| Both forecasts | `forecast_draws` in `lpcstudy/evaluation/draws.py` |
 | Best weight $w^*$ | `oracle_weight` in `lpc/blend/weight.py` |
 | Separation formula and the other rules | `lpc/blend/` |
 | Time until a forecast fails | `realized_horizon` in `lpc/horizon/crossing.py` |

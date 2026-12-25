@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from lpc.forecast.clipping import clip_errors
+from lpcstudy.evaluation.clipping import clip_errors
 from lpcstudy.phase_j.analysis import LABEL
 from lpcstudy.rq5 import store, tuning
 from lpcstudy.rq5.guard import resolve_seed

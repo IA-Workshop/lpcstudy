@@ -166,7 +166,7 @@ def test_draw_correlation_matches_corrcoef_and_sets_constant_states_to_zero() ->
     expect_cp[[0, 2, 4], [0, 2, 0]] = True
     expect_plp[[1, 2], [1, 2]] = True
 
-    from lpc.forecast.moments import draw_correlation
+    from lpcstudy.evaluation.moments import draw_correlation
 
     corr, cp_constant, plp_constant = draw_correlation(cp, plp)
     assert (
@@ -206,7 +206,7 @@ def test_draw_correlation_rejects_bad_shapes() -> None:
     with one shape). Only the exception type is checked, so there is no
     tolerance.
     """
-    from lpc.forecast.moments import draw_correlation
+    from lpcstudy.evaluation.moments import draw_correlation
 
     good = np.zeros((2, 5, 3))
     for bad_cp, bad_plp in (
@@ -281,7 +281,7 @@ def test_clip_errors_a2_counts_and_boundary() -> None:
     (``tobytes``) with the old lines (copied above). Everything is exact, so
     there is no tolerance.
     """
-    from lpc.forecast.clipping import clip_errors
+    from lpcstudy.evaluation.clipping import clip_errors
 
     cp = np.array([[[20.0, 10.0, -3.0, 0.0, 0.0, 0.0, 0.0]]])
     plp = np.array([[[0.0, 0.0, np.inf, np.nan, -15.0, 10.0, -10.0]]])
@@ -341,7 +341,7 @@ def test_clip_errors_values_bitwise_and_counts_by_loop_on_random_entries() -> (
     """
     import math
 
-    from lpc.forecast.clipping import clip_errors
+    from lpcstudy.evaluation.clipping import clip_errors
 
     rng = np.random.default_rng(1101)
     shape = (50, 20, 10)
@@ -395,7 +395,7 @@ def test_clip_errors_minus_inf_goes_to_minus_clip() -> None:
     Reference: the ``nan_to_num`` contract of the old line (``neginf=-clip``),
     on a hand array. The result is exact, so there is no tolerance.
     """
-    from lpc.forecast.clipping import clip_errors
+    from lpcstudy.evaluation.clipping import clip_errors
 
     _, plp_err, masks = clip_errors(
         np.zeros((1, 1, 3)),
@@ -450,7 +450,7 @@ def _fake_world(
 
     from lpc.signal.delay_vectors import delay_vectors
     from lpc.forecast.analog import AnalogLibrary
-    from lpc.forecast.draws import ForecastSetup
+    from lpc.forecast.setup import ForecastSetup
 
     rng = np.random.default_rng(777)
     horizons = np.asarray(horizons)
@@ -532,8 +532,8 @@ def test_forecast_draws_handled_columns_per_state() -> None:
     clipped values are checked to 1e-12 (the round-off, about 10 u, is far
     below 1e-12).
     """
-    from lpc.forecast.clipping import DRAW_COUNTERS
-    from lpc.forecast.draws import forecast_draws
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS
+    from lpcstudy.evaluation.draws import forecast_draws
 
     n_states, n_draws, horizons = 4, 3, np.array([1, 2, 3])
     diff = np.zeros((12, 3))
@@ -623,7 +623,7 @@ def test_sanitize_gains_a8_evaluation_path() -> None:
     every other entry is unchanged bit for bit (the old line is
     ``np.nan_to_num(gains, nan=1e300, posinf=1e300)``).
     """
-    from lpc.forecast.evaluation import sanitize_gains
+    from lpc.forecast.estimates import sanitize_gains
 
     gains = np.full((6, 5), 2.0)
     gains[0, 3] = np.nan
@@ -676,10 +676,10 @@ def _stubbed_forecasts(
     estimated state of flat row ``r`` (global, state-major) is ``[r, 0]``, so a
     stubbed amplification function can look the planned gains up by row.
     """
-    from lpc.forecast import clipping
-    from lpc.forecast import draws
-    from lpc.forecast import evaluation
-    from lpc.forecast import moments as forecast_moments
+    from lpcstudy.evaluation import clipping
+    from lpcstudy.evaluation import draws
+    from lpcstudy.evaluation import scoring as evaluation
+    from lpcstudy.evaluation import moments as forecast_moments
 
     n_states = len(handled_table)
     rng = np.random.default_rng(31)
@@ -744,7 +744,7 @@ def planned_lm(n_states: int, n_draws: int):
 
 def _planned_tables(n_states: int, n_draws: int):
     """Return planned ``handled`` and entry-count tables (random integers)."""
-    from lpc.forecast.clipping import DRAW_COUNTERS
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS
 
     rng = np.random.default_rng(91)
     handled = rng.integers(
@@ -774,8 +774,8 @@ def test_ensemble_moments_accumulates_handled_exactly_for_any_chunking(
     """
     from types import SimpleNamespace
 
-    from lpc.forecast.clipping import ENTRY_COUNTERS
-    from lpc.forecast.moments import ensemble_moments
+    from lpcstudy.evaluation.clipping import ENTRY_COUNTERS
+    from lpcstudy.evaluation.moments import ensemble_moments
 
     n_states, n_draws, n_hor, dim = 7, 4, 3, 2
     handled, entries = _planned_tables(n_states, n_draws)
@@ -842,8 +842,8 @@ def test_evaluation_draws_accumulates_handled_and_gain_columns(
     from types import SimpleNamespace
 
     from lpc.conditions.instability import growth_exponent
-    from lpc.forecast.clipping import ENTRY_COUNTERS
-    from lpc.forecast.evaluation import evaluation_draws
+    from lpcstudy.evaluation.clipping import ENTRY_COUNTERS
+    from lpcstudy.evaluation.scoring import evaluation_draws
 
     n_states, n_draws, dim, window = 6, 4, 2, 4
     horizons = np.array([1, 3, 5])
@@ -1069,7 +1069,7 @@ def test_ensemble_moments_half_out_holds_the_half_draw_moments_and_changes_nothi
     """
     from types import SimpleNamespace
 
-    from lpc.forecast.moments import ensemble_moments
+    from lpcstudy.evaluation.moments import ensemble_moments
 
     n_states, n_hor, dim = 7, 3, 2
     handled, entries = _planned_tables(n_states, n_draws)
@@ -1148,7 +1148,7 @@ def test_ensemble_moments_half_out_needs_two_draws(monkeypatch) -> None:
     """
     from types import SimpleNamespace
 
-    from lpc.forecast.moments import ensemble_moments
+    from lpcstudy.evaluation.moments import ensemble_moments
 
     handled, entries = _planned_tables(3, 1)
     _stubbed_forecasts(monkeypatch, handled, entries, 1, 2, 2)
@@ -1172,7 +1172,7 @@ def test_ensemble_moments_rejects_a_missing_reference_horizon() -> None:
     """
     from types import SimpleNamespace
 
-    from lpc.forecast.moments import ensemble_moments
+    from lpcstudy.evaluation.moments import ensemble_moments
 
     with pytest.raises(ValueError, match="reference_horizon 7 is not in"):
         ensemble_moments(

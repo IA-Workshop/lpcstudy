@@ -26,7 +26,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from lpc.conditions.observability import delay_map_forward
-from lpc.signal.context import SystemContext
+from lpc.signal.model import SignalModel
 from lpc.state.fit_quality import LATE_DECREASE, LATE_WINDOW
 
 CONTINUATION_STEPS: int = 5
@@ -77,7 +77,7 @@ class _FitState(NamedTuple):
 
 
 def make_generator(
-    ctx: SystemContext, model_step: Callable
+    ctx: SignalModel, model_step: Callable
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     """Build ``G'(u)``: a whitened window-start state to its delay vector.
 
@@ -231,7 +231,7 @@ def _diagnose(state: _FitState) -> FitDiagnostics:
     )
 
 
-def make_continuation(generate: Callable, ctx: SystemContext) -> Callable:
+def make_continuation(generate: Callable, ctx: SignalModel) -> Callable:
     """Build the window-continuation start for one estimate.
 
     From a start ``u0``, the function fits only the ``j`` oldest readings, for

@@ -32,7 +32,7 @@ import numpy as np
 from scipy import stats
 from scipy.spatial import cKDTree
 
-from lpc.signal.context import SystemContext
+from lpc.signal.model import SignalModel
 from lpc.systems.orbits import make_flow_step, simulate_trajectory
 
 MISFIT_LIMIT: float = 1.05
@@ -117,12 +117,12 @@ def take_windows(
     return series[np.asarray(ends)[:, None] + offsets]
 
 
-def parameter_values(ctx: SystemContext, params: dict[str, float]):
+def parameter_values(ctx: SignalModel, params: dict[str, float]):
     """Return the parameters as an array, in the order of the system."""
     return jnp.asarray([params[name] for name in ctx.spec.params])
 
 
-def make_trace(ctx: SystemContext, length: int) -> Callable:
+def make_trace(ctx: SignalModel, length: int) -> Callable:
     """Build the observed window of one state, with its sensitivities.
 
     Returns
@@ -158,7 +158,7 @@ def make_trace(ctx: SystemContext, length: int) -> Callable:
     return trace
 
 
-def make_window_fit(ctx: SystemContext, length: int) -> Callable:
+def make_window_fit(ctx: SignalModel, length: int) -> Callable:
     """Compile the fit of a batch of windows, one start each.
 
     The method is Levenberg-Marquardt with the damping scaled by the diagonal
@@ -225,7 +225,7 @@ def make_window_fit(ctx: SystemContext, length: int) -> Callable:
 
 
 def model_orbit(
-    ctx: SystemContext, params: dict[str, float], count: int = 30_000
+    ctx: SignalModel, params: dict[str, float], count: int = 30_000
 ) -> np.ndarray:
     """Return an orbit of the believed equations, without its transient.
 
@@ -252,13 +252,13 @@ def model_orbit(
 
 
 def nearest_starts(
-    ctx: SystemContext, orbit: np.ndarray, heads: np.ndarray, count: int
+    ctx: SignalModel, orbit: np.ndarray, heads: np.ndarray, count: int
 ) -> np.ndarray:
     """Return the start states of the orbit pieces most like each window.
 
     Parameters
     ----------
-    ctx : SystemContext
+    ctx : SignalModel
         The system.
     orbit : np.ndarray
         States of the believed equations, shape ``(T, m)``.
@@ -281,7 +281,7 @@ def nearest_starts(
 
 
 def fit_windows(
-    ctx: SystemContext,
+    ctx: SignalModel,
     params: dict[str, float],
     windows: np.ndarray,
     orbit: np.ndarray,
@@ -292,7 +292,7 @@ def fit_windows(
 
     Parameters
     ----------
-    ctx : SystemContext
+    ctx : SignalModel
         The system. ``ctx.spec`` holds the believed vector field.
     params : dict[str, float]
         The believed parameters.

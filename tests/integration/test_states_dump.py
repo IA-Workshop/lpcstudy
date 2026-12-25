@@ -266,7 +266,7 @@ def test_b3_the_production_summaries_of_the_dumped_arrays_reproduce_their_leaves
         ), rho
     # The clip and replacement counts. The cell record pools the three
     # splits.
-    from lpc.forecast.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
+    from lpcstudy.evaluation.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
 
     cell = runs["results"]["on"]["systems"][SYSTEM]["handling"]["cells"][
         CORE_CELL

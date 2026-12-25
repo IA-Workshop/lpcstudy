@@ -21,9 +21,9 @@ import numpy as np
 
 from lpc.conditions.observability import delay_map_forward, make_observability
 from lpc.randomness import make_rng
-from lpc.signal.context import SystemContext
 from lpc.systems.orbits import make_flow_step
 from lpcstudy.config import StudyConfig
+from lpcstudy.data.context import SystemContext
 from lpcstudy.hypotheses.criteria import bootstrap_statistic
 from lpcstudy.records import Cell
 

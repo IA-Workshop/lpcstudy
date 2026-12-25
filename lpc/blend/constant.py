@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 
+from lpc.blend.errors import ErrorMoments
 from lpc.blend.weight import curvature
-from lpc.forecast.moments import EnsembleMoments
 
 
-def global_weight(moments: EnsembleMoments) -> np.ndarray:
+def global_weight(moments: ErrorMoments) -> np.ndarray:
     """Return the one weight that minimizes the pooled error, per horizon.
 
     The result has the shape ``(nH,)``: one weight for all states at each
@@ -18,7 +18,7 @@ def global_weight(moments: EnsembleMoments) -> np.ndarray:
 
 
 def pooled_floor_count(
-    moments: EnsembleMoments, members: np.ndarray | None = None
+    moments: ErrorMoments, members: np.ndarray | None = None
 ) -> int:
     """Count horizons where a pooled curvature is below the ``1e-300`` floor.
 
@@ -36,7 +36,7 @@ def pooled_floor_count(
 
 
 def pooled_weight(
-    moments: EnsembleMoments, members: np.ndarray | None = None
+    moments: ErrorMoments, members: np.ndarray | None = None
 ) -> np.ndarray:
     """Return the clipped pooled minimizer ``clip(sum b / sum c, 0, 1)``.
 
@@ -48,7 +48,7 @@ def pooled_weight(
 
 
 def _pooled_sums(
-    moments: EnsembleMoments, members: np.ndarray | None = None
+    moments: ErrorMoments, members: np.ndarray | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return ``(sum b, sum c)`` per horizon over a pool of states.
 

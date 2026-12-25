@@ -3,6 +3,7 @@
 * ``starts``: draw the start states of the trajectories of a run.
 * ``lyapunov_cache``: keep the Lyapunov exponent of each system in a cache
   file.
+* ``context``: hold the record of one system, with its true states and splits.
 * ``build``: build the measured record of one system for a run.
 
 The design is docs/study/proposal_and_methods_v3.md (v3), with the data

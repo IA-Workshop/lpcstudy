@@ -10,13 +10,14 @@ from lpc.alignment.arithmetic import ScreenSettings, to_host
 from lpc.alignment.kernels import curvature_ratio, make_kernels
 from lpc.conditions.instability import growth_exponent
 from lpc.forecast.analog import AnalogLibrary, retrieval_spread
-from lpc.forecast.draws import ForecastSetup
-from lpc.forecast.moments import ensemble_moments
-from lpc.signal.context import SystemContext
+from lpc.forecast.setup import ForecastSetup
 from lpc.signal.delay_vectors import delay_vectors
 from lpc.state.estimator import StateEstimator
 from lpc.state.fit_quality import gof_threshold
 from lpcstudy.cells.study import Study
+from lpcstudy.data.context import SystemContext
+from lpcstudy.evaluation.library import build_library
+from lpcstudy.evaluation.moments import ensemble_moments
 
 
 def window_starts(estimator: StateEstimator, inputs: np.ndarray) -> np.ndarray:
@@ -158,7 +159,7 @@ def measure_law(
     ctx, noise, config = setup.ctx, setup.noise, study.config
     window, last = config.steps_per_lyapunov, horizons[-1]
     lead = np.asarray(horizons)
-    library = AnalogLibrary.build(ctx, noise, config.core_library, last)
+    library = build_library(ctx, noise, config.core_library, last)
     unit = study.unit_noise(
         ctx, "test", "oracle", config.n_oracle_draws, ctx.embed_dim
     )
