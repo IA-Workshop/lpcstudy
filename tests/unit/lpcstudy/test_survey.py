@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from lpc.systems.stiff import make_stiff_step
-from lpcstudy.survey import circuit_split
+from lpcstudy.survey import circuit_split, pendulum_split
 from lpcstudy.survey.circuit import (
     BOARD,
     circuit_field,
@@ -196,3 +196,12 @@ def test_reserved_recordings_are_refused() -> None:
     with pytest.raises(PermissionError):
         circuit_split.refuse_reserved(1, min(reserved))
     circuit_split.refuse_reserved(1, 101)
+
+
+def test_reserved_launches_are_refused() -> None:
+    """Seven fixed launches stay closed. The list is the committed draw."""
+    reserved = pendulum_split.reserved_launches()
+    assert reserved == {0, 5, 8, 11, 13, 16, 19}
+    with pytest.raises(PermissionError):
+        pendulum_split.refuse_reserved(0)
+    pendulum_split.refuse_reserved(1)

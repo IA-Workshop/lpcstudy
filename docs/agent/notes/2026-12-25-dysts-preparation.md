@@ -77,3 +77,19 @@ The recordings are [Zenodo 6633719](https://zenodo.org/records/6633719) (CC BY 4
 - The driven recording 1 has 0.10 to 0.27 J, and recording 2 has about 0.01 J. Both are below the chaotic range.
 
 **Does friction break the stored library?** Not in principle: the equations with friction do not depend on time, so equal states have equal futures. But a swing passes each energy one time, so one recording never returns to an old state. The library must hold many launches. In a simulation with 10 s from each launch at 1 J, the median distance to the nearest stored state is 0.11 standard deviations for 20 launches (10,000 samples), 0.07 for 100 and 0.04 for 1,150. The same number of Lorenz-63 samples gives 0.014. A launch at 1 J stays above 0.4 J for about 30 s.
+
+## Part 5: the filmed launches of the IBM pendulum
+
+The owner chose the 21 launches of the [IBM double pendulum](https://ibm.github.io/double-pendulum-chaotic-dataset) (CDLA Sharing 1.0) for the first real test. This section was committed before any launch was opened.
+
+**Reserved.** `lpcstudy/survey/pendulum_split.py` draws seven launches at random. Nobody opens them before the rules of the later test are fixed.
+
+**The check of the other 14.** It measures only suitability and makes no forecast. The launches are *suitable* if all three rules hold:
+
+| Rule | Limit | Reason |
+|---|---|---|
+| L1 chaos | The chaotic parts of the 14 launches add up to at least 100 LT | The study tests 1 and 2 LT ahead, and test states must be many LT apart in total |
+| L2 share | At least 10 of the 14 launches are chaotic for 5 LT or more | The later test needs chaos in most reserved launches too |
+| L3 signal | The noise of each marker coordinate is at most 1% of its standard deviation | This is the noise of the study |
+
+The chaotic part runs from release until the frictionless equations, fitted to the launch, stop to be chaotic. The largest exponent over 40 s must exceed 0.3 per second, as in Part 4.
