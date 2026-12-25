@@ -1,4 +1,18 @@
-"""Test H2b: more noise and more past data raise the analog weight."""
+"""Test H2b: more noise and more past data raise the analog weight.
+
+H2b is "w* rises with noise level, and with library size below saturation"
+(v3, section 2). It is a primary endpoint with two parts, at the level ``1 -
+0.05/3``. Both must pass (v3, section 7):
+
+* (i) ``noise``: the correlation of ``w*(H_ref)`` with the noise ``rho``,
+* (ii) ``library_change``: the change of ``w*(H_ref)`` from 10^3 to 10^4
+  library points at the core noise (1 %).
+
+The other library results are only reported, at 95 % (v3, section 7; Methods
+v2, section M12). The library Spearman of each ``rho`` and the old saturation
+rule (median ``w*`` at the largest size below 0.95) are removed (Methods v2,
+section M14).
+"""
 
 from __future__ import annotations
 
@@ -34,46 +48,10 @@ def h2b_knob_response(
 ) -> dict:
     """Test H2b (primary): ``w*`` rises with the noise level and library size.
 
-    H2b is "w* rises with noise level, and with library size below
-    saturation" (v3, section 2). It has two parts and a combined verdict:
-
-    * (i) ``noise``: the mean over states of the Spearman correlation of
-      ``w*(H_ref)`` with ``rho`` of each state, at the level ``1 - 0.05/3``.
-      It passes if and only if the lower bound is above 0 (strict). It fails
-      if and only if the interval is at or below 0. Else it is inconclusive
-      (``criterion_verdict``, with the 50-state guard). The generator is
-      ``make_rng(config.seed, system, "bootstrap", "H2b-noise")``.
-    * (ii) ``library_change``: the mean over states of ``w*_i(H_ref, 10^4) -
-      w*_i(H_ref, 10^3)`` at ``rho = config.core_noise`` (1 %). One block
-      index array serves both sizes, at the level ``1 - 0.05/3``. It passes if
-      and only if the lower bound is above 0 (strict). A missing cell gives
-      ``mean_change = None``, an inconclusive verdict and the missing cells in
-      ``reason``. The failure rule applies.
-    * The verdict is ``combine_verdicts`` of (i) and (ii) (v3, section 7: one
-      fail makes a fail). The reason lists the inconclusive parts.
-
-    Part (i) gives three counts, which change no treatment.
-    ``n_constant_states`` counts the states with the same weight at each
-    level, which score 0 (a zero rank denominator). This tie convention is
-    conservative for "> 0", because it moves the mean toward 0. At pilot
-    size, 20 % to 40 % of the states have ``w* = 0`` at each level.
-    ``n_failed_resamples`` counts the resamples that the failure rule places
-    in the unfavorable tail. At the threshold ``floor((B - 1) a) + 1``, both
-    bounds are infinite and the verdict is inconclusive. A mean of finite
-    correlations cannot fail, so the expected count is 0.
-    ``n_dropped_resamples`` is an alias with the same value. It is a published
-    key, and no resample is dropped.
-
-    Reported only, at 95 % (v3, section 7, Methods v2, section M12):
-    ``library_curves`` gives the mean and the median of ``w*(H_ref)`` with
-    intervals for each ``n_lib`` at each ``rho`` of the library sweep. All
-    sizes share each resample. ``library_change_reported`` is the change from
-    10^3 to 10^4 at each other ``rho`` of the sweep (``0.02``).
-    ``library_change_largest`` is the change between the two largest sizes at
-    each ``rho``, for the mean and the median of the paired changes. It shows
-    if ``w*`` still moves at the end of the sweep. The library
-    Spearman of each ``rho`` and the old saturation rule (median ``w*`` at the
-    largest ``n_lib`` below 0.95) are removed (Methods v2, section M14).
+    ``library_curves`` gives ``w*`` for each library size.
+    ``library_change_reported`` is part (ii) at each other noise level.
+    ``library_change_largest`` shows if ``w*`` still moves at the end of the
+    sweep.
 
     Parameters
     ----------
@@ -83,13 +61,6 @@ def h2b_knob_response(
         Library sweep, keyed ``(rho, n_lib)``.
     config : StudyConfig
         Study configuration.
-
-    Returns
-    -------
-    dict
-        ``noise``, ``library_change``, ``library_curves``,
-        ``library_change_reported``, ``library_change_largest``,
-        ``threshold``, ``verdict``, ``reason`` and ``pass``.
     """
     system = noise_cells[min(noise_cells)].system
     noise = _noise_part(noise_cells, config, system)
@@ -136,7 +107,14 @@ def h2b_knob_response(
 def _noise_part(
     noise_cells: dict[float, Cell], config: StudyConfig, system: str
 ) -> dict:
-    """Return part (i) of H2b: the correlation of ``w*`` with the noise."""
+    """Return part (i) of H2b: the correlation of ``w*`` with the noise.
+
+    The statistic is the mean over states of the Spearman correlation of each
+    state. Its lower bound must be above 0 (strict). ``n_constant_states``
+    counts the states that score 0 because their weight is the same at each
+    level: 20 % to 40 % of the states at pilot size. ``n_dropped_resamples`` is
+    a published alias of ``n_failed_resamples``, and no resample is dropped.
+    """
     rho_levels = np.array(sorted(noise_cells))
     w_rho = np.column_stack(
         [split_weights(noise_cells[r], config) for r in rho_levels]
@@ -157,7 +135,6 @@ def _noise_part(
         "median_w_by_noise": dict(zip(map(str, rho_levels), medians.tolist())),
         "mean_state_spearman": float(point),
         "ci": [lo, hi],
-        # WU-0008.2a
         "ci_mc_se": list(endpoint_mc_error(values, PRIMARY_LEVEL)),
         "monotone_medians": bool(np.all(np.diff(medians) > 0)),
         "n_constant_states": n_constant,

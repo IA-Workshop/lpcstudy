@@ -1,4 +1,12 @@
-"""Test H2e: the library size changes how the two forecast errors correlate."""
+"""Test H2e: the library size changes how the two forecast errors correlate.
+
+The correlation of a state is over the oracle noise draws, between the errors
+of the analog forecaster (CP) and of the physics-based forecaster (PLP) at
+``H_ref`` (``moments.draw_correlation``). A state with a constant CP or PLP
+error over the draws has the correlation 0 exactly (Methods v2, section M11).
+Such states can put the lower bound of a median at exactly 0, which is
+inconclusive. This is intended.
+"""
 
 from __future__ import annotations
 
@@ -30,27 +38,9 @@ def h2e_noise_matching(
     """Test H2e: the CP-PLP error correlation changes with library size.
 
     H2e is "Noise matching: CP and PLP errors become correlated as the library
-    grows" (v3, section 2). The correlation ``r_i(rho, n_lib)`` of each state
-    is over the oracle noise draws, of the CP and PLP errors at ``H_ref``
-    (``moments.draw_correlation``, two-pass Pearson). At each ``rho`` of
-    ``H2E_NOISES``, the statistic is the median over states of
-    ``r_i(rho, 10^5) - r_i(rho, 10^3)``. Its 95 % interval uses one block
-    index array for both cells. ``pass`` needs the lower bound above 0
-    (strict) at 1 % and at 2 %.
-
-    A state with a constant CP or PLP error over the draws has the
-    correlation 0 exactly in both cells (Methods v2, section M11). The result
-    gives the count of such states in each cell (``zero_variance_corr``, for
-    CP constant, PLP constant and both). It also gives the count of states
-    with a change of exactly 0 (``n_zero_difference``). A median with an atom
-    at 0 can put the lower bound at exactly 0, which is inconclusive. This is
-    intended.
-
-    The generator is ``make_rng(config.seed, system, "h2e", f"{rho:g}")``. A
-    missing cell for a ``rho`` gives ``median_change = None`` and a reason
-    that names the cell. The smoke preset has neither 10^5 nor 2 %. No NaN is
-    invented. Non-finite correlations are not dropped. They make the estimate
-    or a resample non-finite, so they are counted and widen the interval.
+    grows" (v3, section 2). The correlation must rise at each noise level of
+    ``H2E_NOISES``. ``corr_curve`` and ``zero_variance_corr`` describe each
+    available cell and have no verdict.
 
     Parameters
     ----------
@@ -59,74 +49,100 @@ def h2e_noise_matching(
     config : StudyConfig
         Study configuration.
 
-    Returns
-    -------
-    dict
-        ``by_noise``: for each ``rho``, ``median_change``, ``ci``, ``level``,
-        ``n_states``, ``n_failed_resamples``, ``n_zero_difference``,
-        ``verdict``, ``reason`` and ``pass``. Also ``corr_curve[rho][n_lib]``
-        (median correlation of each available cell),
-        ``zero_variance_corr[rho][n_lib]``, ``threshold``, ``verdict``,
-        ``reason`` and ``pass``.
-
     Raises
     ------
     ValueError
-        If the moments of a cell have no ``err_corr``, ``cp_constant`` or
-        ``plp_constant``.
+        If the moments of a cell have no error correlation.
     """
-    ref = config.reference_horizon
-    corr: dict[tuple[float, int], np.ndarray] = {}
+    columns = {
+        key: _correlation_column(library_cells[key], key, config)
+        for key in sorted(library_cells)
+    }
     out: dict = {"corr_curve": {}, "zero_variance_corr": {}}
-    for rho, n in sorted(library_cells):
-        cell = library_cells[(rho, n)]
-        m = cell.splits["test"].moments
-        if (
-            m.err_corr is None
-            or m.cp_constant is None
-            or m.plp_constant is None
-        ):
-            raise ValueError(
-                f"cell (rho={rho:g}, n_lib={n}) has no err_corr; H2e needs "
-                "moments from ensemble_moments"
-            )
-        col = m.at(ref)
-        corr[(rho, n)] = m.err_corr[:, col]
-        cp_const, plp_const = m.cp_constant[:, col], m.plp_constant[:, col]
-        out["corr_curve"].setdefault(f"{rho:g}", {})[str(n)] = float(
-            np.median(corr[(rho, n)])
+    for (rho, n), column in columns.items():
+        curve = out["corr_curve"].setdefault(f"{rho:g}", {})
+        curve[str(n)] = float(np.median(column[0]))
+        counts = out["zero_variance_corr"].setdefault(f"{rho:g}", {})
+        counts[str(n)] = _constant_counts(*column)
+    corr = {key: column[0] for key, column in columns.items()}
+    out["by_noise"] = {
+        f"{rho:g}": _correlation_change(library_cells, corr, rho, config)
+        for rho in H2E_NOISES
+    }
+    return {
+        **out,
+        "threshold": (
+            "median per-state change in CP-PLP error correlation at H_ref, "
+            "n_lib 10^3 to 10^5: 95% CI lower bound > 0 at rho = 1% and 2%"
+        ),
+        **combined_decision(
+            {
+                f"rho={rho}": (part["verdict"], part["reason"])
+                for rho, part in out["by_noise"].items()
+            }
+        ),
+    }
+
+
+def _correlation_column(
+    cell: Cell, key: tuple[float, int], config: StudyConfig
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return the error correlation of each state at ``H_ref``.
+
+    Two masks follow: the states with a constant CP error, and those with a
+    constant PLP error.
+    """
+    m = cell.splits["test"].moments
+    arrays = (m.err_corr, m.cp_constant, m.plp_constant)
+    if any(a is None for a in arrays):
+        raise ValueError(
+            f"cell (rho={key[0]:g}, n_lib={key[1]}) has no err_corr; H2e needs "
+            "moments from ensemble_moments"
         )
-        out["zero_variance_corr"].setdefault(f"{rho:g}", {})[str(n)] = {
-            "cp_constant": int(cp_const.sum()),
-            "plp_constant": int(plp_const.sum()),
-            "both_constant": int((cp_const & plp_const).sum()),
-            "n_nonfinite": int((~np.isfinite(corr[(rho, n)])).sum()),
-            "n_states": int(len(cp_const)),
-        }
-    parts: dict[str, tuple[str, str | None]] = {}
-    by_noise: dict = {}
-    for rho in H2E_NOISES:
-        wanted = [(rho, n) for n in H2E_LIBRARY_SIZES]
-        missing = missing_cells(library_cells, wanted)
-        fields, verdict, reason = (
-            unavailable(0.95, missing, "median_change")
-            if missing
-            else paired_change(
-                corr[wanted[0]],
-                corr[wanted[1]],
-                config,
-                0.95,
-                (library_cells[wanted[0]].system, "h2e", f"{rho:g}"),
-                "median_change",
-                "median",
-            )
+    col = m.at(config.reference_horizon)
+    corr, cp_constant, plp_constant = (a[:, col] for a in arrays)
+    return corr, cp_constant, plp_constant
+
+
+def _constant_counts(
+    corr: np.ndarray, cp_constant: np.ndarray, plp_constant: np.ndarray
+) -> dict[str, int]:
+    """Count the states with a constant error or a non-finite correlation."""
+    return {
+        "cp_constant": int(cp_constant.sum()),
+        "plp_constant": int(plp_constant.sum()),
+        "both_constant": int((cp_constant & plp_constant).sum()),
+        "n_nonfinite": int((~np.isfinite(corr)).sum()),
+        "n_states": int(len(cp_constant)),
+    }
+
+
+def _correlation_change(
+    library_cells: dict[tuple[float, int], Cell],
+    corr: dict[tuple[float, int], np.ndarray],
+    rho: float,
+    config: StudyConfig,
+) -> dict:
+    """Return the median change of the correlation at one noise level.
+
+    The lower bound of the 95 % interval must be above 0 (strict). A missing
+    cell gives None and a reason: the smoke preset has neither 10^5 nor 2 %.
+    Non-finite correlations are not dropped. They make a resample fail, so
+    they are counted and widen the interval.
+    """
+    wanted = [(rho, n) for n in H2E_LIBRARY_SIZES]
+    missing = missing_cells(library_cells, wanted)
+    fields, verdict, reason = (
+        unavailable(0.95, missing, "median_change")
+        if missing
+        else paired_change(
+            corr[wanted[0]],
+            corr[wanted[1]],
+            config,
+            0.95,
+            (library_cells[wanted[0]].system, "h2e", f"{rho:g}"),
+            "median_change",
+            "median",
         )
-        by_noise[f"{rho:g}"] = {**fields, **criterion_decision(verdict, reason)}
-        parts[f"rho={rho:g}"] = (verdict, reason)
-    out["by_noise"] = by_noise
-    out["threshold"] = (
-        "median per-state change in CP-PLP error correlation at H_ref, n_lib "
-        "10^3 to 10^5: 95% CI lower bound > 0 at rho = 1% and 2%"
     )
-    out.update(combined_decision(parts))
-    return out
+    return {**fields, **criterion_decision(verdict, reason)}

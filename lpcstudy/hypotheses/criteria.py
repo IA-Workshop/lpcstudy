@@ -1,26 +1,19 @@
 """Levels and result helpers that the hypothesis modules share.
 
-The hypothesis modules and the check of the estimator efficiency turn the
-finished forecast errors into numbers. Each public function there returns a
-plain ``dict`` that can be written as JSON, with the point estimate, a
-block-bootstrap confidence interval and the pre-registered threshold. (A block
-bootstrap redraws runs of consecutive states with replacement, so that the
-time order of neighboring states is respected.) The identifiers are the v3
-ones of :mod:`lpcstudy.hypotheses.identifiers`.
+Each hypothesis function returns a ``dict`` for JSON: the point estimate, a
+block-bootstrap interval and the pre-registered threshold. A *block
+bootstrap* redraws runs of consecutive states with replacement, so that it
+respects the time order of neighboring states.
 
-* A criterion with a pass/fail rule returns a three-valued ``verdict``
-  (``pass``, ``fail`` or ``inconclusive``, with a ``reason`` for the last one;
-  DEC-0008 A1/A3) from the helpers of :mod:`lpcstudy.statistics`. ``pass`` is
-  ``verdict == "pass"`` (DEC-0012; v3 section 7).
-* The primary endpoints H2a, H2b and H3c use Bonferroni-adjusted intervals at
-  level ``1 - 0.05/3`` (the 5% error is split over three endpoints); all others
-  use 95% intervals.
-* A result that cannot be computed, or whose interval touches a band edge, is
-  *inconclusive* and says why. Failed bootstrap resamples are counted
-  (``n_failed_resamples``) and widen the interval; they are never dropped.
-* The bands and bounds are pre-registered. They, and the branches that encode
-  them (closed or open edges, the 50-state minimum, the order of the guards),
-  change only with the owner's approval.
+* A criterion has the ``verdict`` ``pass``, ``fail`` or ``inconclusive``,
+  and a ``reason`` for the last one (DEC-0008 A1 and A3, DEC-0012; v3,
+  section 7). ``pass`` is ``verdict == "pass"``.
+* A result is inconclusive if it cannot be computed, or if its interval
+  touches a band edge.
+* The *failure rule*: a resample with no finite value is counted in
+  ``n_failed_resamples`` and widens the interval. It is never dropped.
+* Only the owner can change a band, a bound, or a branch that encodes them:
+  closed or open edges, the 50-state minimum, the order of the guards.
 """
 
 from __future__ import annotations
@@ -28,7 +21,11 @@ from __future__ import annotations
 import numpy as np
 
 from lpcstudy.config import StudyConfig
-from lpcstudy.statistics.bootstrap import block_bootstrap_dropped
+from lpcstudy.statistics.bootstrap import (
+    BootstrapInterval,
+    block_bootstrap_counted,
+    block_bootstrap_dropped,
+)
 from lpcstudy.statistics.intervals import percentile_interval
 from lpcstudy.statistics.verdicts import combine_verdicts
 
@@ -60,12 +57,9 @@ def bootstrap_statistic(
 ) -> tuple[float, float, float, int]:
     """Return a block-bootstrap estimate, interval and dropped count.
 
-    The estimate and the bounds are those of ``bootstrap.block_bootstrap``.
-    The last number counts the resamples with a NaN statistic, which
-    ``np.nanquantile`` drops. The two callers, V7 and the CP part of H1b,
-    give this count as ``n_dropped_resamples``. The call consumes the
-    generator. Thus each call needs its own generator
-    ``make_rng(config.seed, system, "bootstrap", ...)``.
+    The bootstrap drops a resample with a NaN value. The callers, V7 and the
+    CP part of H1b, give the count as ``n_dropped_resamples``. The call
+    consumes the generator, so each call needs its own.
 
     Parameters
     ----------
@@ -79,13 +73,31 @@ def bootstrap_statistic(
         Generator of the resample indices.
     level : float
         Confidence level (dimensionless).
-
-    Returns
-    -------
-    tuple of (float, float, float, int)
-        Estimate, lower bound, upper bound and number of dropped resamples.
     """
     return block_bootstrap_dropped(
+        stat,
+        n_items,
+        config.bootstrap_resamples,
+        config.bootstrap_block,
+        rng,
+        level,
+    )
+
+
+def counted_interval(
+    config: StudyConfig,
+    stat,
+    n_items: int,
+    rng: np.random.Generator,
+    level: float = H1_LEVEL,
+) -> BootstrapInterval:
+    """Return a block-bootstrap interval that applies the failure rule.
+
+    The arguments are those of :func:`bootstrap_statistic`. The call consumes
+    the generator. Two calls with equal new generators and equal ``n_items``
+    use the same resamples, so their statistics are paired.
+    """
+    return block_bootstrap_counted(
         stat,
         n_items,
         config.bootstrap_resamples,
@@ -98,9 +110,8 @@ def bootstrap_statistic(
 def masked_logit(weight: np.ndarray, rows: np.ndarray) -> np.ndarray:
     """Return the logit ``ln(w / (1 - w))`` of ``weight`` on ``rows``, else 0.
 
-    Outside ``rows``, the placeholder weight 0.5 (logit 0) replaces the
-    weight, so the logarithm is defined at each state. The code never reads
-    the placeholder.
+    Outside ``rows``, the placeholder weight 0.5 (logit 0) keeps the logarithm
+    defined. The code never reads the placeholder.
 
     Parameters
     ----------
@@ -127,21 +138,12 @@ def interval_block(values: np.ndarray, level: float) -> tuple[list[float], int]:
 def criterion_decision(verdict: str, reason: str | None) -> dict:
     """Return the ``verdict``, ``reason`` and ``pass`` keys of a result.
 
-    ``verdict`` is "pass", "fail" or "inconclusive". ``reason`` is the reason
-    from ``criterion_verdict`` for an inconclusive result, and None for a pass
-    or a fail. ``pass`` is ``verdict == "pass"``.
-
     Parameters
     ----------
     verdict : str
-        The verdict.
+        "pass", "fail" or "inconclusive".
     reason : str or None
-        The reason of an inconclusive verdict.
-
-    Returns
-    -------
-    dict
-        The three keys.
+        The reason of an inconclusive verdict, else None.
     """
     return {"verdict": verdict, "reason": reason, "pass": verdict == "pass"}
 
@@ -149,9 +151,9 @@ def criterion_decision(verdict: str, reason: str | None) -> dict:
 def combined_decision(parts: dict[str, tuple[str, str | None]]) -> dict:
     """Return ``verdict``, ``reason`` and ``pass`` of a criterion with parts.
 
-    The verdict is ``combine_verdicts`` of the parts (v3, section 7: all parts
-    must pass, and one fail makes a fail). The reason lists the inconclusive
-    parts. It is None if the combined verdict is not inconclusive.
+    All parts must pass, and one fail makes a fail (v3, section 7). The reason
+    lists the inconclusive parts. It is None if the combined verdict is not
+    inconclusive.
 
     Parameters
     ----------

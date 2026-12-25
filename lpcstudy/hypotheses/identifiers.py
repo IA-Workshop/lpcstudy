@@ -1,30 +1,20 @@
 """Hold the identifier table: names, roles and pass rules of the hypotheses.
 
-The study design is docs/study/proposal_and_methods_v3.md (v3). The study
-tests claims about when to blend the analog forecaster (CP) and the
-physics-based forecaster (PLP). An example is H2a, "separation: once the
-seeds are fixed, w* does not depend on horizon or instability" (v3 section
-2). Each of the 14 rows of the table is one claim or reported quantity.
-A row has an identifier, a role (primary, secondary, estimate or
-reported), and a criterion: the statistic and the pass rule. The verdict
-of the study is "supported" only if all three systems pass.
+The study tests claims about when to blend the analog forecaster (CP) and
+the physics-based forecaster (PLP). Each of the 14 rows of the table is one
+claim or reported quantity, with an identifier, a role and a criterion.
 
-This module holds the one table, so that no other module spells an
-identifier of its own. ``h3`` and ``lpcstudy.run`` use it for the keys
-of their results. ``lpcstudy.report`` uses it for the verdicts, the Markdown
-table the figure keys and the declaration of each quantity of interest.
-``check_keys`` makes a remaining old identifier a loud error.
+The rows are those of the identifier map in docs/study/decision_log_lpc.md
+("v3 ID | v2 ID | Role"). The ``criterion`` text is that of section 2 of
+docs/study/proposal_and_methods_v3.md (v3), word for word, without the
+Markdown escapes. For the gain bound, it is the sentence after the RQ3 table.
 
-The rows are the 14 rows of the identifier map in
-``docs/study/decision_log_lpc.md`` ("v3 ID | v2 ID | Role"). The
-``criterion`` text is the statistic and the pass rule of the hypothesis
-tables in v3 section 2, word for word, without the Markdown escapes. For
-the gain bound, it is the sentence after the RQ3 table.
-
-This module defines no statistic, band, level or verdict rule. It only
-names things. The v2 identifiers and the v1 keys below are historical data
-of the map, not live identifiers of the code. The verdict code reads
-``role``. The report reads ``pending``, and no row has it now.
+This is the one table: the run, the verdicts, the reports and the figures
+take their keys from it, and ``check_keys`` refuses an old identifier. The
+module only names things. It defines no statistic, band, level or verdict
+rule. The v2 identifiers and the v1 keys are historical data of the map. The
+verdict code reads ``role``. The report reads ``pending``, and no row has it
+now.
 """
 
 from __future__ import annotations
@@ -38,24 +28,20 @@ class Hypothesis:
 
     Attributes
     ----------
-    v3_id : str
-        Identifier in v3. It is ``(reported)`` for the gain bound, as in the
-        decision log.
-    v2_id : str
-        Identifier of the same hypothesis in Methods v2.
+    v3_id, v2_id : str
+        Identifiers in v3 and in Methods v2. The gain bound has ``(reported)``
+        in v3, as in the decision log.
     key : str
-        Key of the result in ``results["systems"][system]`` and of the
-        entry in ``verdicts``.
+        Key of the result in ``results["systems"][system]`` and ``verdicts``.
     role : str
         ``primary``, ``secondary``, ``estimate`` or ``reported``.
     criterion : str
-        ``"<statistic>; pass if <rule>"`` from v3 section 2. For
+        ``"<statistic>; pass if <rule>"`` from v3, section 2. For
         ``reported``, the sentence itself.
     pending : tuple[str, ...]
-        Planned work that can change the statistic under ``key``: the
-        ``ROADMAP.md`` rows, or the named gap if there is no row. If it is
-        not empty, the report marks the row as computed with the v1
-        statistic.
+        Planned work that can change the statistic: ``ROADMAP.md`` rows or a
+        named gap. If it is not empty, the report marks the row as computed
+        with the v1 statistic.
     """
 
     v3_id: str

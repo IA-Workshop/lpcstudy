@@ -19,19 +19,10 @@ def per_state_spearman_counted(
 ) -> tuple[np.ndarray, int]:
     """Return the Spearman correlation of each row of ``values`` and ``levels``.
 
-    Ties, for example weights clipped to 0 at several levels, get average
-    ranks. Thus a state with the same weight at each level scores 0, not +1.
-    This 0 is the convention that defines the H2b part (i) estimand. It moves
-    the mean toward 0 and cannot change its sign. The states with this score
-    have a zero rank denominator, and the function returns their count.
-
-    The count is of ``not (denom > 0)``, which also includes a NaN
-    denominator. ``rankdata`` propagates NaN, so ``np.where`` scores 0 for a
-    row with a non-finite weight, and the count must include it. With
-    ``denom == 0``, such a row would score 0 without a count. Such a row
-    cannot occur now. The weights are ``oracle_weight`` of moments from errors
-    clipped at +-10, so they are finite. :func:`h2b_knob_response` uses them
-    without a change.
+    Ties, for example weights clipped to 0, get average ranks. A state with the
+    same weight at each level scores 0, not +1. This convention defines the
+    estimand of H2b part (i). It moves the mean toward 0 and cannot change its
+    sign.
 
     Parameters
     ----------
@@ -43,13 +34,14 @@ def per_state_spearman_counted(
     Returns
     -------
     tuple[np.ndarray, int]
-        The correlation of each state, and the number of states that score 0
-        by the convention.
+        The correlations, and the number of states that score 0 this way.
     """
     ranks = rankdata(values, axis=1)
     lev = rankdata(levels)
     lev_c = lev - lev.mean()
     ranks_c = ranks - ranks.mean(axis=1, keepdims=True)
+    # ``not (denom > 0)`` also counts a NaN, which rankdata gives for a row with
+    # a non-finite weight. The weights are finite now, so there is none.
     denom = np.sqrt(np.sum(ranks_c**2, axis=1) * np.sum(lev_c**2))
     return (
         np.where(denom > 0, ranks_c @ lev_c / np.maximum(denom, 1e-300), 0.0),
@@ -82,37 +74,23 @@ def paired_change(
 ) -> tuple[dict, str, str | None]:
     """Return the bootstrap interval of a mean or median of paired differences.
 
-    Each state has a value in a ``low`` cell and in a ``high`` cell, for
-    example the weight at two library sizes. Thus the difference of each state
-    is *paired*. One index array, the block resample of the states, serves
-    both cells. The generator is ``make_rng(config.seed, *labels)``, and the
-    labels of the callers start with the system. The failure rule applies.
-    If ``mc_error`` is True, the result also has ``ci_mc_se``, from
-    ``intervals.endpoint_mc_error`` on the same resample values. Only the
-    primary H2b part (ii) sets it. The estimate and the interval are those of
-    ``block_bootstrap_counted``. This function calls its body
-    (``bootstrap_values``, then ``percentile_interval``), bit for bit the same.
+    Each state has a value in a ``low`` and in a ``high`` cell, for example the
+    weight at two library sizes. One resample of the states serves both cells.
+    The criterion is "lower bound > 0" (strict).
 
     Parameters
     ----------
     low, high : np.ndarray
         Values of each state in the two cells, shape ``(n,)``.
-    config, level, labels, name, statistic, mc_error
-        Study configuration, confidence level, generator labels, result key,
-        ``"mean"`` or ``"median"``, and the flag for ``ci_mc_se``.
+    labels, name : tuple[str, ...], str
+        Labels of the generator, with the system first, and the result key.
+    statistic, mc_error : str, bool
+        ``"mean"`` or ``"median"``, and if the result has ``ci_mc_se``.
 
     Returns
     -------
     tuple[dict, str, str | None]
-        ``{<name>, ci, level, n_states, n_failed_resamples,
-        n_zero_difference}``, plus ``ci_mc_se`` if ``mc_error`` is True. Then
-        the verdict and the reason of the criterion "lower bound > 0" (strict)
-        from ``criterion_verdict``.
-
-    Raises
-    ------
-    ValueError
-        If ``low`` and ``high`` are not 1-D arrays of the same shape.
+        The result, the verdict and its reason.
     """
     if low.shape != high.shape or low.ndim != 1:
         raise ValueError(
@@ -155,22 +133,9 @@ def unavailable(
 ) -> tuple[dict, str, str]:
     """Return a paired change that cannot be computed: no value, inconclusive.
 
-    A missing cell gives None entries, not NaN, and a reason that names the
-    cells. No value is invented.
-
-    Parameters
-    ----------
-    level : float
-        Confidence level (dimensionless).
-    missing : list[str]
-        Names of the missing cells.
-    name : str
-        Key of the statistic.
-
-    Returns
-    -------
-    tuple[dict, str, str]
-        The result, "inconclusive" and the reason.
+    The entries are None, not NaN. The arguments are the confidence level, the
+    names of the missing cells and the key of the statistic. The reason names
+    the cells.
     """
     return (
         {

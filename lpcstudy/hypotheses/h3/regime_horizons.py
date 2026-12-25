@@ -1,4 +1,17 @@
-"""Test H3a: the regimes have different forecast horizons."""
+"""Test H3a: the regimes have different forecast horizons.
+
+A log-rank test compares the time to failure (the realized horizon) of two
+groups, with censored runs. The test covers many pairs, so Holm's step-down
+method adjusts the p-values. There is one observation per state, the first
+evaluation draw, so repeated draws of a state are not treated as independent.
+
+No equivalence margin is set, so H3a cannot fail: it is ``pass`` or
+``inconclusive``. There is no minimum of states for each regime. The state
+and event counts of each regime are beside the p-values for this reason: a
+regime with one event can give an extreme p.
+
+See DEC-0008 A3 (verdict guards) in docs/agent/records/decisions.md.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +29,10 @@ Each adjusted p must be less than this value (dimensionless).
 """
 
 
+ZERO_VARIANCE = "zero log-rank variance"
+"""Reason of a pair that is not computed. ``logrank_test`` would give p = 1."""
+
+
 def h3a_logrank(
     first_regime: np.ndarray,
     durations: np.ndarray,
@@ -27,84 +44,22 @@ def h3a_logrank(
 ) -> dict:
     """Test H3a, "regimes separate forecast horizons" (v3, section 2).
 
-    The states are put in regimes. A log-rank test compares the time to
-    failure (the realized horizon) of two groups, with censored runs. The
-    test covers many pairs, so Holm's step-down method adjusts the p-values.
-    There is one observation per state, the first evaluation draw. The caller
-    gives the regime, realized horizon and event flag of that draw, so the
-    test does not treat repeated draws of a state as independent.
-
-    The regimes are in the order of their Kaplan-Meier median horizon, with
-    ``np.argsort(kind="stable")``. A NaN median (not reached) maps to
-    infinity, so it comes last, and ``n_km_not_reached`` counts these
-    regimes. A tie goes in regime-index order, so the pairs do not depend on
-    the CPU. The family is all ``K_real - 1`` consecutive pairs.
-
-    A pair with an empty regime or a zero log-rank variance
-    (``logrank_parts``) is not computed. Its raw p is None, and it enters the
-    Holm family at p = 1 (conservative). There is no minimum of states for
-    each regime. The full sample of test states needs at least
-    ``MIN_STATES`` = 50, else the result is inconclusive with the reason
-    ``"n_states < 50"``. ``pass`` needs each pair computed and each adjusted
-    p < 0.01 (strict). No equivalence margin is set, so H3a cannot fail. Each
-    other result is inconclusive, with the reason. Fewer than two regimes give
-    no pair, and the result is inconclusive. See DEC-0008 A3 (verdict guards)
-    in docs/agent/records/decisions.md.
-
     Parameters
     ----------
-    first_regime : np.ndarray
-        Regime index of each test state at the first draw, shape ``(n,)``.
-    durations, events : np.ndarray
-        Realized horizon (steps) and event flag of the A5 rule at that draw,
-        shape ``(n,)``.
+    first_regime, durations, events : np.ndarray
+        Regime index, realized horizon (steps) and event flag of the A5 rule
+        for each test state at the first draw.
     horizons_km : np.ndarray
-        Kaplan-Meier median horizon of each regime (steps), shape
-        ``(K_real,)``.
+        Kaplan-Meier median horizon of each regime (steps), from the
+        calibration split. NaN if it is not reached.
     horizon_target : np.ndarray
-        Characteristic horizon of each state (steps), shape ``(n,)``, for the
-        reported spread.
-    lt : int
-        Steps per Lyapunov time.
-    chosen_k : int
-        The number of regimes that the K rule chose.
-
-    Returns
-    -------
-    dict
-        ``chosen_K``, ``pairs`` (regime indices, in test order),
-        ``logrank_p_raw`` (None if not computed), ``logrank_p_holm``,
-        ``n_per_regime``, ``n_events_per_regime``,
-        ``n_censored_per_regime``, ``n_km_not_reached``, ``n_empty_regimes``,
-        ``n_degenerate_pairs``, ``iqr_lt``, ``iqr_lt_mean``, ``threshold``,
-        ``verdict``, ``reason`` and ``pass``.
-
-    Notes
-    -----
-    The counts for each regime are in regime-index order, on the same
-    first-draw states and event flags as the test. Events plus censored runs
-    equal ``n_per_regime``. They are reported beside the p-values, because the
-    test sets no minimum for each regime, and a regime with one event can give
-    an extreme p. They enter no decision. ``n_empty_regimes`` counts the
-    regimes with no test state. It is independent of ``n_km_not_reached``,
-    which counts the regimes with a Kaplan-Meier median (from the calibration
-    split) that is not reached. ``n_degenerate_pairs`` counts the pairs with a
-    log-rank variance of 0, which are not computed. ``logrank_test`` would
-    return p = 1 for them. A pair with an empty regime is not in this count.
-    ``iqr_lt`` is the interquartile range of the characteristic horizon of
-    each regime, in Lyapunov times (None for fewer than 2 states).
-    ``iqr_lt_mean`` is their mean, weighted by regime size (the old
-    ``mean_iqr_lyapunov``, None if no regime has 2 states).
+        Characteristic horizon of each state (steps), for the spread.
+    lt, chosen_k : int
+        Steps per Lyapunov time, and the number of regimes that the K rule
+        chose.
     """
-    n_regimes = len(horizons_km)
-    members = [first_regime == k for k in range(n_regimes)]
-    counts = [int(np.sum(m)) for m in members]
-    # The events and the censored states of each regime, reported beside the
-    # p-values. Only reported: no code below uses them.
-    events_per_regime = [int(np.count_nonzero(events[m])) for m in members]
-    iqr, iqr_mean = _regime_spread(horizon_target / lt, members)
-    order = np.argsort(np.nan_to_num(horizons_km, nan=np.inf), kind="stable")
-    pairs = [(int(a), int(b)) for a, b in zip(order[:-1], order[1:])]
+    members = [first_regime == k for k in range(len(horizons_km))]
+    pairs = _consecutive_pairs(horizons_km)
     tests = [_pair_logrank(durations, events, members, pair) for pair in pairs]
     raw = [p for p, _ in tests]
     why = [
@@ -112,22 +67,19 @@ def h3a_logrank(
         for (a, b), (_, cause) in zip(pairs, tests)
         if cause is not None
     ]
+    # A pair that is not computed enters the family at p = 1 (conservative).
     adjusted = (
         holm_adjust([1.0 if p is None else p for p in raw]) if pairs else []
     )
-    verdict, reason = _h3a_verdict(len(first_regime), adjusted, why)
+    iqr, iqr_mean = _regime_spread(horizon_target / lt, members)
     return {
         "chosen_K": chosen_k,
         "pairs": [list(pair) for pair in pairs],
         "logrank_p_raw": raw,
         "logrank_p_holm": adjusted,
-        "n_per_regime": counts,
-        "n_events_per_regime": events_per_regime,
-        "n_censored_per_regime": [
-            c - e for c, e in zip(counts, events_per_regime)
-        ],
+        **_regime_counts(members, events),
         "n_km_not_reached": int(np.isnan(horizons_km).sum()),
-        "n_empty_regimes": counts.count(0),
+        "n_empty_regimes": sum(not m.any() for m in members),
         "n_degenerate_pairs": sum(cause == ZERO_VARIANCE for _, cause in tests),
         "iqr_lt": iqr,
         "iqr_lt_mean": iqr_mean,
@@ -135,7 +87,33 @@ def h3a_logrank(
             "all Holm-adjusted log-rank p between consecutive regimes < "
             f"{H3A_ALPHA}"
         ),
-        **criterion_decision(verdict, reason),
+        **criterion_decision(*_h3a_verdict(len(first_regime), adjusted, why)),
+    }
+
+
+def _consecutive_pairs(horizons_km: np.ndarray) -> list[tuple[int, int]]:
+    """Return the regime pairs that are next to each other in horizon order.
+
+    A median that is not reached (NaN) comes last. A tie goes in regime-index
+    order, so the pairs do not depend on the CPU.
+    """
+    order = np.argsort(np.nan_to_num(horizons_km, nan=np.inf), kind="stable")
+    return [(int(a), int(b)) for a, b in zip(order[:-1], order[1:])]
+
+
+def _regime_counts(
+    members: list[np.ndarray], events: np.ndarray
+) -> dict[str, list[int]]:
+    """Count the states, events and censored runs of each regime.
+
+    The counts are only reported. They enter no decision.
+    """
+    states = [int(np.sum(m)) for m in members]
+    observed = [int(np.count_nonzero(events[m])) for m in members]
+    return {
+        "n_per_regime": states,
+        "n_events_per_regime": observed,
+        "n_censored_per_regime": [n - e for n, e in zip(states, observed)],
     }
 
 
@@ -159,9 +137,6 @@ def _regime_spread(
         return iqr, None
     values, weights = zip(*spread)
     return iqr, float(np.average(values, weights=weights))
-
-
-ZERO_VARIANCE = "zero log-rank variance"
 
 
 def _pair_logrank(
