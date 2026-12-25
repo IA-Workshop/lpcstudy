@@ -11,6 +11,9 @@ Usage::
 ``--lead`` is the forecast length (30 steps are one Lyapunov time).
 With ``--wrong`` the tool tests if the method finds wrong equations (stage 2).
 The numbers are the relative errors of the parameters, and the first must be 0.
+``--sign-sets`` draws the signs of the parameter errors several times, and
+``--terms`` adds cases with a missing term. ``--quieter`` is the noise of the
+quieter sensor, relative to the noise of the first (default 0.5).
 With ``--windows 1 2 3 4`` as well, it tests how the method chooses the length
 of the window of readings (stage 3). The lengths are in delay windows.
 ``lpcstudy/causes/`` describes the method, the claims and the controls. The
@@ -31,6 +34,7 @@ import os
 import sys
 import time
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +51,7 @@ from screen import (
 ROOT = Path(__file__).resolve().parents[1]
 SYSTEMS = ("lorenz63", "rossler", "chua")
 SIZES = {"states": 1000, "draws": 200, "pairs": 100_000, "library": 10_000}
+DESIGN = ("sign_sets", "terms", "quieter")
 
 
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
@@ -61,6 +66,9 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--noise", type=float, default=0.01)
     parser.add_argument("--lead", type=int, default=30, metavar="STEPS")
     parser.add_argument("--wrong", nargs="+", type=float, metavar="LEVEL")
+    parser.add_argument("--sign-sets", type=int, default=1, metavar="N")
+    parser.add_argument("--terms", type=int, default=0, metavar="N")
+    parser.add_argument("--quieter", type=float, default=0.5, metavar="SHARE")
     parser.add_argument("--windows", nargs="+", type=int, metavar="LENGTH")
     parser.add_argument("--repeat", type=int, metavar="N")
     args = parser.parse_args(argv)
@@ -81,12 +89,16 @@ def run_seeds(args: argparse.Namespace) -> dict:
     from lpcstudy.causes.run import run_causes, run_equations, run_lengths
     from lpcstudy.cells.study import Study
     from lpcstudy.config import FULL
+    from lpcstudy.progress import follow, show_progress
     from lpcstudy.seeds import with_seed
 
+    show_progress()
     refuse_unscreened(args.systems)
     seeds = {name: development_seed(name) for name in args.seeds}
-    sizes = RepairSizes(library=args.library)
-    test = EquationTest(tuple(args.wrong)) if args.wrong else None
+    sizes = RepairSizes(library=args.library, quieter=args.quieter)
+    test = None
+    if args.wrong:
+        test = EquationTest(tuple(args.wrong), args.sign_sets, args.terms)
     lengths = LengthTest(tuple(args.windows)) if args.windows else None
     longest = sizes.library if test else sizes.record
     window = args.lead
@@ -105,32 +117,33 @@ def run_seeds(args: argparse.Namespace) -> dict:
     )
     args.out.mkdir(parents=True, exist_ok=True)
     results = []
-    for seed_id, seed in seeds.items():
-        study = Study(with_seed(base, seed_id, seed), args.out / seed_id)
-        for system in args.systems:
-            start = time.perf_counter()
-            # The orbit is built on the CPU, as in tools/screen.py.
-            with jax.default_device(jax.devices("cpu")[0]):
-                study.context(system)
-            stem = f"{system}_{seed_id}"
-            names = args.out / f"{stem}_names.npz"
-            if lengths:
-                scores, arrays = run_lengths(
-                    study, system, window, names, test, lengths, sizes
-                )
-            elif test:
-                scores, arrays = run_equations(
-                    study, system, window, names, test, sizes
-                )
-            else:
-                scores, arrays = run_causes(study, system, window, names, sizes)
-            np.savez(args.out / f"{stem}.npz", **arrays)
-            scores |= {
-                "seed_id": seed_id,
-                "seconds": time.perf_counter() - start,
-            }
-            results.append(scores)
-            print_scores(scores)
+    runs = list(product(seeds, args.systems))
+    for seed_id, system in follow(runs, "systems", list(map(" ".join, runs))):
+        config = with_seed(base, seed_id, seeds[seed_id])
+        study = Study(config, args.out / seed_id)
+        start = time.perf_counter()
+        # The orbit is built on the CPU, as in tools/screen.py.
+        with jax.default_device(jax.devices("cpu")[0]):
+            study.context(system)
+        stem = f"{system}_{seed_id}"
+        names = args.out / f"{stem}_names.npz"
+        if lengths:
+            scores, arrays = run_lengths(
+                study, system, window, names, test, lengths, sizes
+            )
+        elif test:
+            scores, arrays = run_equations(
+                study, system, window, names, test, sizes
+            )
+        else:
+            scores, arrays = run_causes(study, system, window, names, sizes)
+        np.savez(args.out / f"{stem}.npz", **arrays)
+        scores |= {
+            "seed_id": seed_id,
+            "seconds": time.perf_counter() - start,
+        }
+        results.append(scores)
+        print_scores(scores)
     report = {
         "kind": "development run of a draft method, not a study result",
         "device": str(jax.devices()[0].device_kind),
@@ -140,6 +153,7 @@ def run_seeds(args: argparse.Namespace) -> dict:
         "noise": args.noise,
         "wrong": args.wrong,
         "windows": args.windows,
+        **{name: getattr(args, name) for name in DESIGN},
         "results": results,
     }
     (args.out / "causes.json").write_text(json.dumps(report, indent=1))
@@ -165,7 +179,24 @@ def print_scores(scores: dict) -> None:
             ),
             flush=True,
         )
+    print_groups(scores["claims"].get("wrong_equations", {}).get("groups", {}))
     print_baselines(scores.get("baselines", {}))
+
+
+def print_groups(groups: dict) -> None:
+    """Print the accuracy of the names and of both opponents by group."""
+    for kind, cell in groups.items():
+        for label, part in (
+            (kind, cell),
+            ("  worst quarter", cell.get("worst")),
+        ):
+            if part and part.get("accuracy") is not None:
+                print(
+                    f"  {label:18} right {part['accuracy']:.2f}, one name "
+                    f"{part['best_single']:.2f}, two-step "
+                    f"{part['two_step']:.2f}",
+                    flush=True,
+                )
 
 
 def print_baselines(table: dict) -> None:
@@ -198,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
             for name in SIZES:
                 options += [f"--{name}", str(getattr(args, name))]
             options += ["--noise", str(args.noise), "--lead", str(args.lead)]
+            for name in DESIGN:
+                options += [f"--{name.replace('_', '-')}"]
+                options += [str(getattr(args, name))]
             if args.wrong:
                 options += ["--wrong", *map(str, args.wrong)]
             if args.windows:

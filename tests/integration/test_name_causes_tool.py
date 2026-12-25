@@ -52,18 +52,26 @@ def test_wrong_equations_run_judges_both_claims(tmp_path) -> None:
     """The run with wrong equations has one column per level."""
     sizes = "--states 60 --draws 4 --pairs 2000 --library 1000".split()
     wrong = ("--wrong", "0", "0.05", "--noise", "0.02", "--lead", "45")
+    wrong += ("--sign-sets", "2", "--terms", "1", "--quieter", "0.7")
     done = run_tool(
         *sizes, *wrong, "--systems", "rossler", "--out", str(tmp_path)
     )
     assert done.returncode == 0, done.stderr
     names = np.load(tmp_path / "rossler_DEV-0_names.npz")
     assert not [key for key in names if key.startswith("error_")]
-    assert names["guess_equations"].shape == (60, 2)
+    assert names["guess_equations"].shape == (60, 4)
     report = json.loads((tmp_path / "causes.json").read_text())
     assert report["wrong"] == [0.0, 0.05]
     assert (report["noise"], report["horizon"]) == (0.02, 45)
     (result,) = report["results"]
-    assert set(result["claims"]) == {"wrong_equations", "false_alarm"}
+    assert set(result["claims"]) == {
+        "wrong_equations",
+        "false_alarm",
+        "two_step_names",
+        "two_step_error",
+    }
+    # The two sign sets are different models.
+    assert np.any(names["miss"][:, 1] != names["miss"][:, 2])
     assert set(result["baselines"]) == {"size", "blame"}
 
 

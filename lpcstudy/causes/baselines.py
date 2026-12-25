@@ -32,7 +32,12 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.stats import spearmanr
 
-from lpc.causes.hindcast import PastMisses, mean_miss, systematic_square
+from lpc.causes.hindcast import (
+    PastMisses,
+    excess_spread,
+    expected_square,
+    mean_miss,
+)
 from lpc.causes.windows import physics_error
 from lpc.signal.delay_vectors import delay_vectors
 from lpc.threads import worker_count
@@ -59,7 +64,6 @@ def predict_baselines(
     readings: np.ndarray,
     record: PastMisses,
     count: int,
-    threshold: float,
 ) -> dict[str, np.ndarray]:
     """Return the answer of each method for each moment, ``(n,)``.
 
@@ -71,8 +75,8 @@ def predict_baselines(
         Noisy delay vectors of the present, ``(n, D)``.
     record : PastMisses
         The past forecasts (``rehearse_forecasts``).
-    count, threshold
-        As in ``EquationTest``.
+    count : int
+        Number of nearest stored moments.
     """
     noise, kernels = bench.setup.noise, bench.window(1)
     start = fit_history(bench, readings, 1)
@@ -81,7 +85,7 @@ def predict_baselines(
     error = in_batches(kernels.error, start)
     part = noise * physics_error(gradient, error)
     mean, variance = mean_miss(record, now, count)
-    square = systematic_square(mean, variance, threshold)
+    square = expected_square(mean, variance, excess_spread(record), count)
     residual = in_batches(kernels.readings, start) - readings
     return {
         "size_ours": np.sqrt(square + part**2),
@@ -141,46 +145,54 @@ def inconsistent_share(
     """
     spread = np.sqrt(np.maximum(record.variances - noise**2, 0.0))
     outside = np.abs(record.misses) > BOUND * (spread + noise)
-    _, near = cKDTree(record.states).query(
-        present, k=count, workers=worker_count()
-    )
-    return np.mean(outside[near], axis=1)
+    known = np.isfinite(present).all(axis=1)
+    share = np.full(len(present), np.nan)
+    share[known] = np.mean(outside[record.nearest(present[known], count)], 1)
+    return share
 
 
 def compare_baselines(
     arrays: dict[str, np.ndarray], limited: np.ndarray
 ) -> dict[str, dict[str, list[float | None]]]:
-    """Score every method on its question, at each level. No verdict.
+    """Score every method on its question, in each case. No verdict.
+
+    An answer that is not finite counts as the largest one: the fit of the
+    present state ran off to infinity, which is an alarm in itself.
 
     Parameters
     ----------
     arrays : dict[str, np.ndarray]
         The arrays of ``predict_baselines``, and ``error_base``, each
-        ``(n, levels)``. The first level has the right equations.
+        ``(n, cases)``. The first case has the right equations.
     limited : np.ndarray
-        True where the right equations are the best repair, ``(n, levels)``.
+        True where the right equations are the best repair, ``(n, cases)``.
 
     Returns
     -------
     dict[str, dict[str, list[float | None]]]
         ``size``: the rank correlation of the predicted and the measured
-        error at each level. ``blame``: at each level with wrong equations,
+        error in each case. ``blame``: in each case with wrong equations,
         the share of the limited moments that the method finds. Each method
         gets the threshold at which it blames the right equations at 5% of
         the moments or fewer, so that the comparison is fair.
     """
+    answers = {
+        name: np.where(np.isfinite(values), values, np.inf)
+        for name, values in arrays.items()
+        if name.startswith(("size_", "blame_"))
+    }
     error = arrays["error_base"]
     levels = range(error.shape[1])
     size = {
         name: [
-            float(spearmanr(arrays[f"size_{name}"][:, k], error[:, k])[0])
+            float(spearmanr(answers[f"size_{name}"][:, k], error[:, k])[0])
             for k in levels
         ]
         for name in SIZES
     }
     blame = {}
     for name in BLAMES:
-        score = arrays[f"blame_{name}"]
+        score = answers[f"blame_{name}"]
         limit = np.quantile(score[:, 0], 1.0 - ALARM_SHARE, method="higher")
         blame[name] = [
             (

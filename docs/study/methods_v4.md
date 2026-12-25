@@ -1,6 +1,8 @@
 # Methods version 4: the error law
 
-**Status:** final text for the owner's approval, 2026-12-24. It governs only when the owner freezes it: a ledger entry names the commit, and the tag `freeze-v4` follows. No sealed seed is drawn before that ledger entry.
+**ON HOLD since 2026-12-25. Do not freeze this version.** The owner approved a new study design that names why each forecast fails, and a new text will replace this one. Its freeze needs a separate approval by the owner.
+
+**Status before the hold:** final text for the owner's approval, 2026-12-24. It governs only when the owner freezes it: a ledger entry names the commit, and the tag `freeze-v4` follows. No sealed seed is drawn before that ledger entry.
 
 Version 4 tests one claim: the geometry around a state explains how large each forecast error becomes, and why. It does not revise an earlier result. The sealed results of CONF-1 and CONF-5 to CONF-9 keep their four conditions and their verdicts.
 

@@ -26,6 +26,7 @@ from lpc.signal.delay_vectors import delay_vectors
 from lpc.state.fit_quality import gof_threshold
 from lpcstudy.data.context import SystemContext
 from lpcstudy.error_law.measure import make_window_starts
+from lpcstudy.progress import follow
 
 PHYSICS_REPAIRS: tuple[str, ...] = ("window", "sensor", "quiet")
 DATA_REPAIRS: tuple[str, ...] = ("more", "quiet")
@@ -208,7 +209,8 @@ def predict_errors(bench: Bench) -> dict[str, np.ndarray]:
         "exact": (truth["before"], truth["first"], truth["now"], exact_store),
     }
     arrays = {"state_error": np.linalg.norm(now - truth["now"], axis=1)}
-    for kind, (early, start, present, store) in kinds.items():
+    steps = follow(list(kinds.items()), "prediction by kind", list(kinds))
+    for kind, (early, start, present, store) in steps:
         gradient = in_batches(bench.lead[1], present)
         vectors = in_batches(bench.window(1).readings, start)
         for directed in (True, False):
@@ -327,7 +329,13 @@ def noisy_queries(bench: Bench, draws: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def score_draws(bench: Bench, forecast: np.ndarray) -> np.ndarray:
-    """Return the root-mean-square error of each moment over the draws."""
+    """Return the root-mean-square error of each moment over the draws.
+
+    Wrong equations can carry a badly fitted state to infinity. The mean of the
+    signal, 0 in its normalized units, replaces such a forecast, because nobody
+    would use it. The callers count these forecasts.
+    """
+    forecast = np.where(np.isfinite(forecast), forecast, 0.0)
     truth = bench.ctx.eval_clean[bench.times + bench.horizon]
     gap = forecast.reshape(len(truth), -1) - truth[:, None]
     return np.sqrt(np.mean(gap**2, axis=1))
@@ -343,7 +351,8 @@ def measure_physics(
     tuple[dict[str, np.ndarray], dict[str, int]]
         ``physics_error_<repair>``, the root-mean-square error over the draws,
         each ``(n,)``. The counts are those of the fits before a repair: all
-        fits, the poor ones, and the forecasts that are not finite.
+        fits and the poor ones. The last count has the forecasts that are not
+        finite, over all repairs.
     """
     ctx, noise = bench.ctx, bench.setup.noise
     size = ctx.embed_dim
@@ -368,6 +377,7 @@ def measure_physics(
             return np.column_stack([ahead, cost])
 
         found = in_batches(forecast, flat, guess)
+        lost.append(np.sum(~np.isfinite(found[:, 0])))
         return score_draws(bench, found[:, 0]), found
 
     base = clean + noise * unit
@@ -377,7 +387,7 @@ def measure_physics(
     both = np.concatenate(
         [base[:, :, :size], other[:, None] + noise * other_unit], axis=2
     )
-    errors = {}
+    errors, lost = {}, []
     errors["base"], found = physics(1, False, base[:, :, :size], newest)
     errors["window"], _ = physics(
         2, False, base, bench.guess(flat[:, size - 1 :])
@@ -390,7 +400,7 @@ def measure_physics(
     counts = {
         "fits": len(found),
         "poor_fits": int(np.sum(~(found[:, 1] <= limit))),
-        "bad_forecasts": int(np.sum(~np.isfinite(found[:, 0]))),
+        "bad_forecasts": int(np.sum(lost)),
     }
     return {f"physics_error_{k}": v for k, v in errors.items()}, counts
 
@@ -417,7 +427,8 @@ def measure_data(bench: Bench, draws: int) -> dict[str, np.ndarray]:
         "other": (record[longest:], noise),
     }
     arrays = {}
-    for repair, (indices, level) in plans.items():
+    steps = follow(list(plans.items()), "analog repairs", list(plans))
+    for repair, (indices, level) in steps:
         series = ctx.library_clean + level * ctx.library_unit_noise
         library = AnalogLibrary.from_series(series, indices, ctx)
         query = (clean + level * unit)[:, :, :size].reshape(-1, size)
