@@ -149,3 +149,23 @@ The published equations are tried first, with the nominal and then with fitted v
 - *Tried without success.* Extra time lags of the voltages (0.977, and 0.950 at 6.00 V). A transistor model with stored charge (Ebers-Moll, five states) gave no usable fit: its fit did not converge. The recorded collector voltage goes down to -1.8 V, which that model does not allow, so the readout of this channel is probably distorted too.
 
 **Meaning.** A forecast test needs a better transistor model and a model of the amplifiers. Both would be fitted from the same recordings. No reserved run was opened. The scripts are in the project files, folder `dysts-real-data-plan/circuit`.
+
+## Part 7: can the swinging stick carry the test? (2026-12-25)
+
+The limits below were written before any image was opened. Known at that time: the list of file names, and the appendix of the source paper.
+
+**Source.** Chen and others, "Discovering State Variables Hidden in Experimental Data", Zenodo 6653856 (CC BY 4.0). Two aluminum sticks turn on bearings. The first stick is 24 cm long and turns about a point 17.5 cm from its longer end. The second is 18 cm long and turns about a point 10.1 cm from its longer end. The paper gives a total mass of 248 g without batteries, but not the mass of each stick. A person starts the motion by hand. The camera took 240 images each second. The published images are reduced to 60 each second and 128 by 128 pixels. The set has 85 clips of 1,212 images, which is 20.2 s for each clip. The paper reports 23 videos of 140 s, so several neighboring clips can come from one video.
+
+**Reserved.** Clips 41 to 68, one block chosen at random (`lpcstudy/survey/stick_split.py`). They stay unopened.
+
+**Limits.** Equations are fitted on some open clips and judged on other open clips. LT is one Lyapunov time.
+
+| Limit | Passes if |
+|---|---|
+| S1 Length | A clip lasts at least 10 LT, with the LT from the fitted equations |
+| S2 Angles | Both angles are read in at least 99% of the images, with independent noise of at most 1 degree each |
+| S3 Time base | At most 1% of the images are repeated or missing |
+| S4 Equations | The equations explain at least 99% of the variance of the measured change of each angular velocity over 0.1 s |
+| S5 Reach | From a state fitted to the last 0.5 s, the median error of each angle stays below 30 degrees for at least 1 LT |
+
+The equations are those of two rigid arms on fixed bearings, with the turning points inside the arms, plus friction in the bearings. Additions need a physical reason and are listed. All five limits must pass for "suitable".

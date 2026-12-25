@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from lpc.systems.stiff import make_stiff_step
-from lpcstudy.survey import circuit_split, pendulum_split
+from lpcstudy.survey import circuit_split, pendulum_split, stick_split
 from lpcstudy.survey.circuit import (
     BOARD,
     circuit_field,
@@ -205,3 +205,13 @@ def test_reserved_launches_are_refused() -> None:
     with pytest.raises(PermissionError):
         pendulum_split.refuse_reserved(0)
     pendulum_split.refuse_reserved(1)
+
+
+def test_reserved_stick_clips_are_fixed_and_refused():
+    """The reserved clips are 41 to 68, as the preparation note states."""
+    assert stick_split.reserved_clips() == frozenset(range(41, 69))
+    for clip in (41, 68):
+        with pytest.raises(PermissionError):
+            stick_split.refuse_reserved_clip(clip)
+    for clip in (40, 69):
+        stick_split.refuse_reserved_clip(clip)
