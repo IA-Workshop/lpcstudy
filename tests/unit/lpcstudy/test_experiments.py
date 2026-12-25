@@ -29,12 +29,13 @@ import pytest
 from lpcstudy.config import SMOKE
 from lpcstudy.evaluation.scoring import EvaluationDraws
 from lpcstudy.records import Cell, SplitData
-from lpcstudy.run.system import _sweep_subset, context_record, fitted_record
+from lpcstudy.run.fingerprints import context_record, fitted_record
+from lpcstudy.run.sweeps import sweep_subset
 from unit_helpers import _moments_from_draws
 
 
 class _Oracles:
-    """Stand in for ``StateOracles``: ``_sweep_subset`` only uses ``subset``."""
+    """Stand in for ``StateOracles``: ``sweep_subset`` only uses ``subset``."""
 
     def subset(self, rows: np.ndarray) -> "_Oracles":
         return self
@@ -43,7 +44,7 @@ class _Oracles:
 def test_sweep_subset_slices_the_correlation_fields_to_the_evaluation_horizons() -> (
     None
 ):
-    """``_sweep_subset`` restricts the correlation fields like the other fields.
+    """``sweep_subset`` restricts the correlation fields like the other fields.
 
     What is checked: ``err_corr``, ``cp_constant`` and ``plp_constant`` keep
     only the first ``n_test_sweep`` states and only the evaluation horizons.
@@ -97,7 +98,7 @@ def test_sweep_subset_slices_the_correlation_fields_to_the_evaluation_horizons()
             horizons=np.arange(1, n_hor + 1),
         )
 
-    out = _sweep_subset(cell_of(moments), config).splits["test"].moments
+    out = sweep_subset(cell_of(moments), config).splits["test"].moments
     cols = np.array(config.eval_horizons) - 1
     np.testing.assert_array_equal(out.horizons, config.eval_horizons)
     np.testing.assert_array_equal(out.err_corr, grid[:4][:, cols])
@@ -113,7 +114,7 @@ def test_sweep_subset_slices_the_correlation_fields_to_the_evaluation_horizons()
     np.testing.assert_array_equal(out.mean_cp, moments.mean_cp[:4][:, cols])
 
     plain = (
-        _sweep_subset(
+        sweep_subset(
             cell_of(
                 _moments_from_draws(
                     rng.standard_normal((n_states, n_draws, n_hor)),
@@ -157,7 +158,7 @@ def test_collect_result_counts_walks_nested_dicts_and_lists_a13() -> None:
     """
     import copy
 
-    from lpcstudy.run.totals import RESULT_COUNT_KEYS, collect_result_counts
+    from lpcstudy.run.result_counts import RESULT_COUNT_KEYS, collect_result_counts
 
     tree = {
         "H1b": {
@@ -295,7 +296,7 @@ def test_v7_replacements_a14_hand_sum_and_view_invariance() -> None:
     noise cells: rho 0.01 with column 0 [2, 0, 1, 3, 0, 1] (sum 7), and
     rho 0.02 with [0, 0, 1, 0, 0, 0] (sum 1). The keys are ``f"{rho:g}"``.
 
-    Cell 1 is the view that ``_sweep_subset`` makes of a full-horizon core
+    Cell 1 is the view that ``sweep_subset`` makes of a full-horizon core
     cell with 6 states, keeping the first 4 rows (``n_test_sweep = 4``). So
     the sum on the view is 2 + 0 + 1 + 3 = 6, and EVERY ``handled`` column of
     the view equals the column sum of the first four planned rows, because the
@@ -311,7 +312,7 @@ def test_v7_replacements_a14_hand_sum_and_view_invariance() -> None:
     table[:, 1] = [1, 1, 0, 0, 0, 2]
     table[:, 4] = [0, 2, 0, 0, 1, 0]
     config = dataclasses.replace(SMOKE, n_test_sweep=4)
-    view = _sweep_subset(_handled_cell(table), config)
+    view = sweep_subset(_handled_cell(table), config)
     np.testing.assert_array_equal(
         view.splits["test"].moments.handled, table[:4]
     )
@@ -645,7 +646,7 @@ def test_context_record_adds_the_four_digests_and_leaves_meta_alone() -> None:
 
 
 def test_sweep_subset_slices_lm_arrays_by_rows_only() -> None:
-    """Check that ``_sweep_subset`` slices the LM arrays by rows only.
+    """Check that ``sweep_subset`` slices the LM arrays by rows only.
 
     What is checked: the Levenberg-Marquardt (LM) arrays keep the first
     ``n_test_sweep`` rows and nothing else changes.
@@ -667,7 +668,7 @@ def test_sweep_subset_slices_lm_arrays_by_rows_only() -> None:
             accepted,
             late,
         )
-    view = _sweep_subset(cell, config)
+    view = sweep_subset(cell, config)
     for holder in (view.splits["test"].moments, view.splits["test"].evals):
         assert holder.lm_residual.tobytes() == residual[:4].tobytes()
         assert np.array_equal(holder.lm_accepted, accepted[:4])
@@ -1259,7 +1260,7 @@ def test_lambda_fin_variant_shares_the_h2a_two_part_generator_and_the_directions
     assert not np.isnan(h2a["zero"]["partial_corr"])
     assert not np.isnan(h2a["interior"]["partial_corr"])
     for scale in (1.0, 3.0):
-        out = robustness._perturbation_scale_variant(study, cell, None, scale)
+        out = robustness._perturbation_scale_variant(study, cell, scale)
         assert out["H2a_partial_corr_zero_fin"] == h2a["zero"]["partial_corr"]
         assert (
             out["H2a_partial_corr_interior_fin"]
@@ -1861,7 +1862,7 @@ def test_result_count_keys_include_the_clip_sensitivity_counters_a8() -> None:
     copied. The test also checks that each copied name is in the set of
     counted keys, as the walker test above does.
     """
-    from lpcstudy.run.totals import RESULT_COUNT_KEYS, collect_result_counts
+    from lpcstudy.run.result_counts import RESULT_COUNT_KEYS, collect_result_counts
 
     block = {
         "clip_sensitivity": {

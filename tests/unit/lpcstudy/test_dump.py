@@ -32,7 +32,6 @@ import pytest
 from sklearn.tree import DecisionTreeRegressor
 
 
-import lpcstudy.dump
 from lpc.blend.profile import ProfileProxies, SeedProxy
 from lpc.blend.regimes import RegimeMap
 from lpcstudy.config import SMOKE
@@ -43,6 +42,7 @@ from lpcstudy.evaluation.exact import StateOracles
 from lpcstudy.evaluation.scoring import EvaluationDraws
 from unit_helpers import moments_from_triples
 
+ROOT = Path(__file__).resolve().parents[3]
 N, E, M, N_CAL, N_SWEEP = 4, 2, 6, 3, 3
 N_CON, D, TAU, K_KEPT = 5, 3, 2, 2
 GRID = np.array([1, 8, 30, 120])  # the A3 grid, made by hand (nG = 4)
@@ -607,7 +607,7 @@ def test_collect_and_write_round_trip_and_the_schema_is_documented(
     * ``np.load`` of the written file, with ``allow_pickle`` False, so no
       object array can hide,
     * the arrays that the test put into the V4 and Q-N records,
-    * the module docstring as the schema text. Each key component, except a
+    * docs/states_file.md as the schema text. Each key component, except a
       cell group, a rule label and a target name, must be in it.
 
     After ``collect``, the half-draw, V4 and Q-N records of the system are
@@ -649,7 +649,7 @@ def test_collect_and_write_round_trip_and_the_schema_is_documented(
         other.startswith(key + "/") for key in arrays for other in arrays
     )
     skip = set(weights) | {"qn", "sweep", "construction", "calibration", "test"}
-    text = lpcstudy.dump.__doc__
+    text = (ROOT / "docs" / "states_file.md").read_text()
     for key in arrays:
         for part in key.split("/"):
             if part.startswith("rho=") or part in skip:
@@ -725,11 +725,11 @@ def test_the_a5_leaf_arrays_digest_to_the_fitted_leaf() -> None:
     the leaf ``fitted/a5_leaf_digest``. Reference: ``hashlib.sha256`` of
     the int64 values of the two arrays, packed with ``struct``, calibration
     first, C order. This is the definition of the digest leaf. It is
-    compared with ``system.fitted_record`` on the same world.
+    compared with ``fingerprints.fitted_record`` on the same world.
 
     Tolerance: exact.
     """
-    from lpcstudy.run.system import fitted_record
+    from lpcstudy.run.fingerprints import fitted_record
 
     dump, core, rules, weights, scores, noise_cells, library_cells, _, _ = (
         _world()

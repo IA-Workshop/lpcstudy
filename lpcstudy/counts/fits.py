@@ -51,36 +51,29 @@ def evaluation_block(cell: Cell, rules: FittedRules) -> dict:
     The two floor counters are sentinels. The counts come from the arrays.
     ``ProfileProxies.features`` has no counter, because it runs many times.
     """
-    cap = rules.proxies.nu_cap
-    by_split = {
-        name: nu_cap_clip_count(data.evals.est_nu, cap)
+    evals = {
+        name: data.evals
         for name, data in cell.splits.items()
         if data.evals is not None
     }
+    cap = rules.proxies.nu_cap
+    by_split = {k: nu_cap_clip_count(e.est_nu, cap) for k, e in evals.items()}
     test = cell.splits["test"]
     eps_hat, delta_hat = rules.proxies.seeds(test.evals, cell.noise)
-    moments = test.moments
+    eps, delta = test.moments.analog_seed, test.moments.est_seed
     return {
         "counts": {
             "nu_cap_clips": sum(by_split.values()),
             "closed_form_floor_a4": closed_form_floor_count(
                 eps_hat**2, delta_hat**2
             ),
-            "closed_form_floor_a4o": closed_form_floor_count(
-                moments.analog_seed**2, moments.est_seed**2
-            ),
+            "closed_form_floor_a4o": closed_form_floor_count(eps**2, delta**2),
         },
         "by_split": {"nu_cap_clips": by_split},
         "denominators": {
-            "nu_cap_estimates": int(
-                sum(
-                    data.evals.est_nu.size
-                    for data in cell.splits.values()
-                    if data.evals is not None
-                )
-            ),
+            "nu_cap_estimates": sum(int(e.est_nu.size) for e in evals.values()),
             "test_eval_draws": int(test.evals.est_nu.size),
-            "test_states": int(len(moments.analog_seed)),
+            "test_states": int(len(eps)),
         },
     }
 

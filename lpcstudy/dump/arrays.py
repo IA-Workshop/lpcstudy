@@ -11,11 +11,12 @@ from lpc.blend.weight import oracle_weight
 from lpcstudy.config import StudyConfig
 from lpcstudy.data.build import SPLITS
 from lpcstudy.evaluation.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
+from lpcstudy.evaluation.moments import EnsembleMoments
 
 SCHEMA = "lpcstudy.states/3"
 """Schema version key (``meta/schema``).
 
-A change of a key or a shape in the module docstring changes the version.
+A change of a key or a shape in docs/states_file.md changes the version.
 """
 
 V4_MULTIPLES: tuple[int, ...] = (2, 4)
@@ -38,25 +39,13 @@ def clean(name: str, value: object) -> np.ndarray:
 
     The result is float64, int64, bool or a unicode string. A signed integer
     becomes int64. The function refuses all other dtypes and does not
-    convert them, so no value changes silently.
-
-    Parameters
-    ----------
-    name : str
-        Key, for the error message.
-    value : object
-        Array-like value.
-
-    Returns
-    -------
-    np.ndarray
-        An independent copy. A write to it never changes the study array.
+    convert them, so no value changes silently. A write to the copy never
+    changes the study array. ``name`` is the key, for the error message.
 
     Raises
     ------
     TypeError
-        If the dtype is not float64, a signed integer, bool or unicode
-        string. For example, a float32 or an object array.
+        If the dtype is a different one, for example float32 or object.
     """
     array = np.array(value, copy=True)
     kind = array.dtype.kind
@@ -97,49 +86,65 @@ def core_arrays(
 ) -> dict[str, object]:
     """Return the ``core/`` arrays that no rule weight enters."""
     test = core.splits["test"]
-    m, ev, oracles = test.moments, test.evals, core.oracles["test"]
+    m, oracles = test.moments, core.oracles["test"]
     ref = cfg.reference_horizon
-    cols = np.array(cfg.eval_horizons) - 1
-    out: dict[str, object] = {
+    return {
         "core/horizons": np.array(cfg.eval_horizons),
         "core/ref_index": cfg.eval_horizons.index(ref),
+        **_core_moments(m, halves, np.array(cfg.eval_horizons) - 1),
+        "core/half_n_draws": halves["n_draws"],
+        "core/eps_s": m.analog_seed,
+        "core/delta": m.est_seed,
+        "core/N": m.noise_sens,
+        "core/nu": oracles.nu,
+        "core/Lambda_bar": oracles.growth,
+        "core/d": oracles.local_dim,
+        "core/g_H_ref": oracles.gains[:, ref - 1],
+        "core/oracle_state": oracles.handled,
+        "core/R": test.evals.distance,
+        **_core_profiles(core, rules, cfg),
+    }
+
+
+def _core_moments(
+    moments: EnsembleMoments, halves: dict[str, np.ndarray], cols: np.ndarray
+) -> dict[str, np.ndarray]:
+    """Return the moments and weights, from all draws and from each half.
+
+    ``cols`` holds the columns of the evaluation horizons.
+    """
+    out = {
+        "core/abs_C": halves["abs_cross"][:, cols],
+        "core/w_star": oracle_weight(moments)[:, cols],
     }
     for stem, name in HALF_NAMES:
-        out[f"core/{name}"] = getattr(m, stem)[:, cols]
-        for tag in ("A", "B"):
-            out[f"core/{name}_{tag}"] = halves[f"{stem}_{tag}"][:, cols]
-    out["core/abs_C"] = halves["abs_cross"][:, cols]
-    out["core/w_star"] = oracle_weight(m)[:, cols]
+        out[f"core/{name}"] = getattr(moments, stem)[:, cols]
     for tag in ("A", "B"):
-        half = dataclasses.replace(
-            m, **{stem: halves[f"{stem}_{tag}"] for stem, _ in HALF_NAMES}
-        )
+        fields = {stem: halves[f"{stem}_{tag}"] for stem, _ in HALF_NAMES}
+        for stem, name in HALF_NAMES:
+            out[f"core/{name}_{tag}"] = fields[stem][:, cols]
+        half = dataclasses.replace(moments, **fields)
         out[f"core/w_star_{tag}"] = oracle_weight(half)[:, cols]
-    profile, cal_profile = (
-        deployable_profile(
-            evals, rules.proxies, core.noise, cfg.steps_per_lyapunov
-        )
-        for evals in (ev, core.splits["calibration"].evals)
-    )
-    tree = rules.regimes[rules.chosen_regimes].tree
-    out.update(
-        {
-            "core/half_n_draws": halves["n_draws"],
-            "core/eps_s": m.analog_seed,
-            "core/delta": m.est_seed,
-            "core/N": m.noise_sens,
-            "core/nu": oracles.nu,
-            "core/Lambda_bar": oracles.growth,
-            "core/d": oracles.local_dim,
-            "core/g_H_ref": oracles.gains[:, ref - 1],
-            "core/oracle_state": oracles.handled,
-            "core/R": ev.distance,
-            "core/profile": profile,
-            "core/a5_leaf": _leaf_ids(tree, profile),
-            "core/a5_leaf_calibration": _leaf_ids(tree, cal_profile),
-        }
-    )
     return out
+
+
+def _core_profiles(core, rules, cfg: StudyConfig) -> dict[str, np.ndarray]:
+    """Return the deployable profile, and the A5 tree leaf of each draw."""
+    tree = rules.regimes[rules.chosen_regimes].tree
+    test, calibration = (
+        deployable_profile(
+            core.splits[split].evals,
+            rules.proxies,
+            core.noise,
+            cfg.steps_per_lyapunov,
+        )
+        for split in ("test", "calibration")
+    )
+    return {
+        "core/profile": test,
+        "core/a5_leaf": _leaf_ids(tree, test),
+        "core/a5_leaf_calibration": _leaf_ids(tree, calibration),
+    }
 
 
 def _leaf_ids(tree, profile: np.ndarray) -> np.ndarray:
