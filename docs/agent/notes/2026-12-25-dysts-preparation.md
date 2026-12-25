@@ -93,3 +93,28 @@ The owner chose the 21 launches of the [IBM double pendulum](https://ibm.github.
 | L3 signal | The noise of each marker coordinate is at most 1% of its standard deviation | This is the noise of the study |
 
 The chaotic part runs from release until the frictionless equations, fitted to the launch, stop to be chaotic. The largest exponent over 40 s must exceed 0.3 per second, as in Part 4.
+
+### Result
+
+**The launches are suitable: all three rules hold.** IBM's own download site no longer answers. The recordings came from a copy in the public repository `erwincoumans/tiny-differentiable-simulator` (commit `a016087`, folder `data/ibm-double-pendulum`), which includes the license. The seven reserved files were not opened. The folder `train_and_test_split` there has pieces of all launches, reserved ones too, so do not open it.
+
+| Rule | Limit | Measured |
+|---|---|---|
+| L1 chaos | At least 100 LT in total | 1,153 LT |
+| L2 share | At least 10 of 14 launches with 5 LT | 14 of 14, with 73 to 96 LT each |
+| L3 signal | Noise at most 1% | 0.22% to 0.34%, from the scatter of the measured arm lengths |
+
+Each launch has about 18,000 frames. The equations of a double pendulum with friction explain 99.4% of the variance of the measured accelerations.
+
+**What was done differently from the rules.**
+
+- One fit to all 14 launches gave the equations, not one fit for each launch. The fits to single launches agree with it: the gravity term differs by less than 1%.
+- The first run took the picture's vertical axis as the direction of gravity. The equations then fitted badly and no launch looked chaotic. The camera was turned by 90 degrees: at the end of launch 3 the arms swing about the horizontal axis of the picture. The second run uses that axis.
+- The filter that gives the accelerations was widened from 17 to 33 frames, because the noise was too large. The total stayed at 1,153 LT.
+
+**Two open points.**
+
+- *Time scale.* With 400 frames per second and the published arm length of 91 mm, the fitted gravity term is 68 per second squared. It should be 108. A true rate near 500 frames per second would explain this, and so would a wrong length. The counts in LT do not depend on it.
+- *Friction.* The friction constants change with the energy, so friction proportional to speed is only approximate. The misfit test should find this.
+
+The script and its output are in the project files, folder `dysts-real-data-plan/pendulum`.
