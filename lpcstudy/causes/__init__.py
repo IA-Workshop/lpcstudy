@@ -7,13 +7,16 @@ smallest measured error.
 
 * ``measure``: predict the error after each repair, and measure it.
 * ``judge``: judge the claims and the controls from these arrays.
-* ``run``: do both for one system, and write the names first.
+* ``equations``: predict and measure the errors when the equations are wrong.
+* ``judge_equations``: judge the claims about wrong equations.
+* ``run``: do the steps for one system, and write the names first.
 
 The physics forecast (PLP) has three repairs: a *window* of twice the length, a
 second *sensor*, and a *quiet* sensor with half the noise. The first two point
 to observability. The data forecast (CP) has two: a record with ten times
-*more* moments, which points to recurrence, and a *quiet* sensor.
+*more* moments, which points to recurrence, and a *quiet* sensor. With wrong
+equations the physics forecast has a fourth repair: the right *equations*.
 
-The rules are those of stage 1 of the plan of 2026-12-25. They are not frozen.
+The rules are those of stages 1 and 2 of the plan of 2026-12-25. They are not frozen.
 Until the owner freezes them, each result is exploratory.
 """

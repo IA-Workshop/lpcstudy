@@ -308,33 +308,51 @@ def measure_errors(
 ) -> tuple[dict[str, np.ndarray], dict[str, int]]:
     """Apply every repair and measure the error of both forecasts.
 
-    All repairs share the noise of the readings that they have in common.
+    All repairs share the noise of the readings that they have in common. The
+    results are those of ``measure_physics`` and ``measure_data`` together.
+    """
+    physics, counts = measure_physics(bench, draws)
+    return physics | measure_data(bench, draws), counts
+
+
+def noisy_queries(bench: Bench, draws: int) -> tuple[np.ndarray, np.ndarray]:
+    """Return two windows of clean readings and their unit noise.
+
+    The shapes are ``(n, 1, R)`` and ``(n, draws, R)``. Each call returns the
+    same noise, so all forecasts and repairs share it.
+    """
+    clean = bench.readings(bench.times, 2)[:, None]
+    shape = (len(clean), draws, clean.shape[2])
+    return clean, bench.rng("forecast").standard_normal(shape)
+
+
+def score_draws(bench: Bench, forecast: np.ndarray) -> np.ndarray:
+    """Return the root-mean-square error of each moment over the draws."""
+    truth = bench.ctx.eval_clean[bench.times + bench.horizon]
+    gap = forecast.reshape(len(truth), -1) - truth[:, None]
+    return np.sqrt(np.mean(gap**2, axis=1))
+
+
+def measure_physics(
+    bench: Bench, draws: int
+) -> tuple[dict[str, np.ndarray], dict[str, int]]:
+    """Measure the error of PLP before and after each repair.
 
     Returns
     -------
     tuple[dict[str, np.ndarray], dict[str, int]]
-        ``physics_error_<repair>`` and ``data_error_<repair>``, the
-        root-mean-square error over the draws, each ``(n,)``. The repair
-        ``other`` of the data forecast is the control: a different record of
-        the same length. The counts are those of the fits before a repair:
-        all fits, the poor ones, and the forecasts that are not finite.
+        ``physics_error_<repair>``, the root-mean-square error over the draws,
+        each ``(n,)``. The counts are those of the fits before a repair: all
+        fits, the poor ones, and the forecasts that are not finite.
     """
-    ctx, noise, sizes = bench.ctx, bench.setup.noise, bench.sizes
+    ctx, noise = bench.ctx, bench.setup.noise
     size = ctx.embed_dim
-    count = len(bench.times)
-    truth = ctx.eval_clean[bench.times + bench.horizon]
-    clean = bench.readings(bench.times, 2)[:, None]
-    shape = (count, draws, clean.shape[2])
-    unit = bench.rng("forecast").standard_normal(shape)
+    clean, unit = noisy_queries(bench, draws)
+    count = len(clean)
     index, mean, scale = bench.second
     offsets = bench.times[:, None] - ctx.delay * np.arange(size)
     other = (ctx.eval_states[offsets, index] - mean) / scale
     other_unit = bench.rng("sensor").standard_normal((count, draws, size))
-
-    def score(forecast: np.ndarray) -> np.ndarray:
-        """Return the root-mean-square error of each moment."""
-        gap = forecast.reshape(count, draws) - truth[:, None]
-        return np.sqrt(np.mean(gap**2, axis=1))
 
     def physics(
         windows: int, second: bool, readings: np.ndarray, guess: np.ndarray
@@ -350,10 +368,10 @@ def measure_errors(
             return np.column_stack([ahead, cost])
 
         found = in_batches(forecast, flat, guess)
-        return score(found[:, 0]), found
+        return score_draws(bench, found[:, 0]), found
 
     base = clean + noise * unit
-    calm = (clean + sizes.quieter * noise * unit)[:, :, :size]
+    calm = (clean + bench.sizes.quieter * noise * unit)[:, :, :size]
     flat = base.reshape(count * draws, -1)
     newest = bench.guess(flat[:, :size])
     both = np.concatenate(
@@ -368,7 +386,28 @@ def measure_errors(
     errors["quiet"], _ = physics(
         1, False, calm, bench.guess(calm.reshape(count * draws, -1))
     )
-    arrays = {f"physics_error_{k}": v for k, v in errors.items()}
+    limit = noise**2 * gof_threshold(size - ctx.spec.dim)
+    counts = {
+        "fits": len(found),
+        "poor_fits": int(np.sum(~(found[:, 1] <= limit))),
+        "bad_forecasts": int(np.sum(~np.isfinite(found[:, 0]))),
+    }
+    return {f"physics_error_{k}": v for k, v in errors.items()}, counts
+
+
+def measure_data(bench: Bench, draws: int) -> dict[str, np.ndarray]:
+    """Measure the error of CP before and after each repair.
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        ``data_error_<repair>``, the root-mean-square error over the draws,
+        each ``(n,)``. The repair ``other`` is the control: a different record
+        of the same length.
+    """
+    ctx, noise, sizes = bench.ctx, bench.setup.noise, bench.sizes
+    size = ctx.embed_dim
+    clean, unit = noisy_queries(bench, draws)
     longest = sizes.growth * sizes.library
     record = ctx.library_admissible(sizes.record, bench.horizon)
     plans = {
@@ -377,16 +416,13 @@ def measure_errors(
         "quiet": (record[: sizes.library], sizes.quieter * noise),
         "other": (record[longest:], noise),
     }
+    arrays = {}
     for repair, (indices, level) in plans.items():
         series = ctx.library_clean + level * ctx.library_unit_noise
         library = AnalogLibrary.from_series(series, indices, ctx)
         query = (clean + level * unit)[:, :, :size].reshape(-1, size)
         copied = library.query(query, 1)[0][:, 0]
-        arrays[f"data_error_{repair}"] = score(series[copied + bench.horizon])
-    limit = noise**2 * gof_threshold(size - ctx.spec.dim)
-    counts = {
-        "fits": len(found),
-        "poor_fits": int(np.sum(~(found[:, 1] <= limit))),
-        "bad_forecasts": int(np.sum(~np.isfinite(found[:, 0]))),
-    }
-    return arrays, counts
+        arrays[f"data_error_{repair}"] = score_draws(
+            bench, series[copied + bench.horizon]
+        )
+    return arrays

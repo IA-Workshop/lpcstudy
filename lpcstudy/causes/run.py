@@ -1,7 +1,12 @@
-"""Name the causes of one system, then measure and judge them."""
+"""Name the causes of one system, then measure and judge them.
+
+``run_causes`` is the check with the right equations (stage 1).
+``run_equations`` is the check with wrong equations (stage 2).
+"""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -10,7 +15,13 @@ import numpy as np
 
 from lpc.alignment.kernels import check_device
 from lpc.randomness import make_rng
+from lpcstudy.causes.equations import (
+    EquationTest,
+    measure_repairs,
+    predict_repairs,
+)
 from lpcstudy.causes.judge import judge_causes
+from lpcstudy.causes.judge_equations import judge_equations
 from lpcstudy.causes.measure import (
     Bench,
     RepairSizes,
@@ -60,27 +71,85 @@ def run_causes(
         If the compiler gives wrong least-squares solutions
         (``check_device``).
     """
+    make_bench = prepare(study, system, horizon, names_path, sizes)
+    bench = make_bench(0.0)
+    predictions = predict_errors(bench)
+    np.savez(names_path, **predictions)
+    config = study.config
+    errors, counts = measure_errors(bench, config.n_oracle_draws)
+    arrays = predictions | errors
+    cells = judge_causes(
+        arrays,
+        partial(bench.rng, "bootstrap"),
+        config.bootstrap_resamples,
+        config.bootstrap_block,
+    )
+    return {"system": system, "counts": counts, "claims": cells}, arrays
+
+
+def run_equations(
+    study: Study,
+    system: str,
+    horizon: int,
+    names_path: Path,
+    test: EquationTest,
+    sizes: RepairSizes | None = None,
+) -> tuple[dict, dict[str, np.ndarray]]:
+    """Do the same for the physics forecast with wrong equations.
+
+    The parameters are those of ``run_causes``, and ``test`` gives the levels
+    of the equation error. The record must hold ``sizes.library`` moments. The
+    predictions of all levels go to ``names_path`` first. The arrays have the
+    shape ``(n, levels)``.
+
+    Raises
+    ------
+    FileExistsError, RuntimeError
+        As in ``run_causes``.
+    """
+    make_bench = prepare(study, system, horizon, names_path, sizes)
+    benches = [make_bench(level) for level in test.levels]
+    predictions = predict_repairs(benches, test)
+    np.savez(names_path, **predictions)
+    config = study.config
+    errors, counts = measure_repairs(benches, config.n_oracle_draws)
+    arrays = predictions | errors
+    cells = judge_equations(
+        arrays,
+        partial(benches[0].rng, "bootstrap"),
+        config.bootstrap_resamples,
+        config.bootstrap_block,
+    )
+    return {"system": system, "counts": counts, "claims": cells}, arrays
+
+
+def prepare(
+    study: Study,
+    system: str,
+    horizon: int,
+    names_path: Path,
+    sizes: RepairSizes | None,
+) -> Callable[[float], Bench]:
+    """Check the names file and the device, and return a maker of benches.
+
+    The maker takes the relative error of each parameter of the equations. All
+    its benches share the moments and the noise.
+    """
     if names_path.exists():
         raise FileExistsError(f"{names_path} exists; it is never overwritten")
     # A faulty compiler makes every fit return its first guess, with no error.
     check_device()
-    config = study.config
+    config, context = study.config, study.context(system)
 
     def rng(purpose: str) -> np.random.Generator:
         """Return a new generator for one purpose."""
         return make_rng(config.seed, system, "causes", purpose)
 
-    setup = study.setup(study.context(system), config.core_noise)
-    setup = replace(setup, estimator=replace(setup.estimator, starts=F1_STARTS))
-    bench = Bench(setup, sizes or RepairSizes(), horizon, rng)
-    predictions = predict_errors(bench)
-    np.savez(names_path, **predictions)
-    errors, counts = measure_errors(bench, config.n_oracle_draws)
-    arrays = predictions | errors
-    cells = judge_causes(
-        arrays,
-        partial(rng, "bootstrap"),
-        config.bootstrap_resamples,
-        config.bootstrap_block,
-    )
-    return {"system": system, "counts": counts, "claims": cells}, arrays
+    def make_bench(level: float) -> Bench:
+        """Return the bench with equations that are wrong by ``level``."""
+        setup = study.setup(context, config.core_noise, misspec=level)
+        estimator = replace(setup.estimator, starts=F1_STARTS)
+        setup = replace(setup, estimator=estimator)
+        return Bench(setup, sizes or RepairSizes(), horizon, rng)
+
+    return make_bench

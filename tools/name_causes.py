@@ -4,8 +4,11 @@ Usage::
 
     python3 tools/name_causes.py --device gpu --seeds DEV-0 --out runs/dev/why
     python3 tools/name_causes.py --device gpu --repeat 2 --out runs/dev/repeat
+    python3 tools/name_causes.py --device gpu --wrong 0 0.01 0.05 --out DIR
     python3 tools/name_causes.py --states 200 --draws 16 --out DIR
 
+With ``--wrong`` the tool tests if the method finds wrong equations (stage 2).
+The numbers are the relative errors of the parameters, and the first must be 0.
 ``lpcstudy/causes/`` describes the method, the claims and the controls. The
 defaults are the size of the planned study. The tool works in float64. For each
 system and seed it writes the predictions (``<system>_<seed>_names.npz``) before
@@ -51,6 +54,7 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--seeds", nargs="+", default=["DEV-0"])
     for name, size in SIZES.items():
         parser.add_argument(f"--{name}", type=int, default=size)
+    parser.add_argument("--wrong", nargs="+", type=float, metavar="LEVEL")
     parser.add_argument("--repeat", type=int, metavar="N")
     args = parser.parse_args(argv)
     if args.repeat is not None and args.repeat < 2:
@@ -62,8 +66,9 @@ def run_seeds(args: argparse.Namespace) -> dict:
     """Run each seed and system, and write the results."""
     import jax
 
+    from lpcstudy.causes.equations import EquationTest
     from lpcstudy.causes.measure import RepairSizes
-    from lpcstudy.causes.run import run_causes
+    from lpcstudy.causes.run import run_causes, run_equations
     from lpcstudy.cells.study import Study
     from lpcstudy.config import FULL
     from lpcstudy.seeds import with_seed
@@ -71,11 +76,13 @@ def run_seeds(args: argparse.Namespace) -> dict:
     refuse_unscreened(args.systems)
     seeds = {name: development_seed(name) for name in args.seeds}
     sizes = RepairSizes(library=args.library)
+    test = EquationTest(tuple(args.wrong)) if args.wrong else None
+    longest = sizes.library if test else sizes.record
     window = FULL.steps_per_lyapunov
     base = replace(
         FULL,
         name="causes",
-        library_sizes=tuple(sorted({FULL.core_library, sizes.record})),
+        library_sizes=tuple(sorted({FULL.core_library, longest})),
         n_construction=2,
         n_calibration=2,
         n_test=args.states,
@@ -93,9 +100,13 @@ def run_seeds(args: argparse.Namespace) -> dict:
             with jax.default_device(jax.devices("cpu")[0]):
                 study.context(system)
             stem = f"{system}_{seed_id}"
-            scores, arrays = run_causes(
-                study, system, window, args.out / f"{stem}_names.npz", sizes
-            )
+            names = args.out / f"{stem}_names.npz"
+            if test:
+                scores, arrays = run_equations(
+                    study, system, window, names, test, sizes
+                )
+            else:
+                scores, arrays = run_causes(study, system, window, names, sizes)
             np.savez(args.out / f"{stem}.npz", **arrays)
             scores |= {
                 "seed_id": seed_id,
@@ -109,6 +120,7 @@ def run_seeds(args: argparse.Namespace) -> dict:
         "jax": jax.__version__,
         **{name: getattr(args, name) for name in SIZES},
         "horizon": window,
+        "wrong": args.wrong,
         "results": results,
     }
     (args.out / "causes.json").write_text(json.dumps(report, indent=1))
@@ -155,6 +167,8 @@ def main(argv: list[str] | None = None) -> int:
             options += ["--seeds", *args.seeds]
             for name in SIZES:
                 options += [f"--{name}", str(getattr(args, name))]
+            if args.wrong:
+                options += ["--wrong", *map(str, args.wrong)]
             return repeat_tool(Path(__file__), options, args.out, args.repeat)
         run_seeds(args)
     except SeedRefusal as refusal:
