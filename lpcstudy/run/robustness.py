@@ -113,7 +113,18 @@ def _perturbation_scale_variant(study: Study, cell: Cell, scale: float) -> dict:
     """
     growth = _finite_growth_rates(study, cell, scale * cell.noise)
     linear_growth = cell.oracles["test"].growth
-    parts = _separation_part_ii(study.config, cell, growth)
+    cfg, m = study.config, cell.splits["test"].moments
+    # The generator labels are those of h2a_separation, so the resamples are
+    # shared with H2a(ii).
+    parts = h2a_part_ii(
+        oracle_weight(m)[:, m.at(cfg.reference_horizon)],
+        growth * cfg.steps_per_lyapunov,
+        np.log(np.column_stack([m.analog_seed, m.est_seed]) / cell.noise),
+        n_resamples=cfg.bootstrap_resamples,
+        block=cfg.bootstrap_block,
+        seed=make_rng(cfg.seed, cell.system, "h2a-two-part"),
+        level=PRIMARY_LEVEL,
+    )["part_ii"]
     return {
         "scale_times_rho": scale,
         "H2a_partial_corr_zero_fin": parts["zero"]["partial_corr"],
@@ -122,29 +133,6 @@ def _perturbation_scale_variant(study: Study, cell: Cell, scale: float) -> dict:
         "ci_interior": parts["interior"]["ci"],
         "corr_fin_vs_linear": float(np.corrcoef(growth, linear_growth)[0, 1]),
     }
-
-
-def _separation_part_ii(
-    cfg: StudyConfig, cell: Cell, growth: np.ndarray
-) -> dict[str, dict]:
-    """Return the two parts of H2a(ii) with a different growth rate.
-
-    The statistic and the index sets are those of H2a(ii). The generator
-    labels are those of ``h2a_separation``, so the resamples are shared.
-    """
-    m = cell.splits["test"].moments
-    seeds = np.column_stack(
-        [np.log(m.analog_seed / cell.noise), np.log(m.est_seed / cell.noise)]
-    )
-    return h2a_part_ii(
-        oracle_weight(m)[:, m.at(cfg.reference_horizon)],
-        growth * cfg.steps_per_lyapunov,
-        seeds,
-        n_resamples=cfg.bootstrap_resamples,
-        block=cfg.bootstrap_block,
-        seed=make_rng(cfg.seed, cell.system, "h2a-two-part"),
-        level=PRIMARY_LEVEL,
-    )["part_ii"]
 
 
 def robustness_dimensions(
