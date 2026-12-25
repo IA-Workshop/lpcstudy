@@ -26,59 +26,56 @@ from lpc.systems.starts import F1_STARTS, check_starts
 
 @dataclass(frozen=True)
 class SystemSpec:
-    """Hold the static description of one dynamical system.
-
-    Attributes
-    ----------
-    name : str
-        Identifier, such as ``"lorenz63"``.
-    field_fn : VectorField
-        Vector field ``f(state, params)``.
-    params : dict[str, float]
-        Nominal parameters. The ground truth uses them.
-    dim : int
-        State dimension ``m``.
-    observed_index : int
-        Index of the observed coordinate. The observation is
-        ``h(s) = s[observed_index]``.
-    initial_state : tuple[float, ...]
-        Initial condition before the *burn-in*: the start of the orbit that
-        is discarded, so that the state settles onto the attractor.
-    max_dt : float
-        Largest permitted RK4 step (natural time units).
-    orbit_bound : float or None
-        Bound ``B`` on ``|s[0]|`` for every simulated orbit (natural units of
-        ``s[0]``). The guards refuse an orbit with a non-finite coordinate or
-        with ``|s[0]| > B``. Every guard refuses None with ``ValueError``, so
-        a spec without a bound is never unguarded. The bound is on the first
-        coordinate only, because ``z`` exceeds ``B`` on the Lorenz-63 and Chua
-        attractors. See DEC-0017 Q1 (diverging orbit refuses the run) in
-        docs/agent/records/decisions.md.
-    lyapunov_steps : int
-        Number of averaging steps of the Benettin estimate of the largest
-        Lyapunov exponent (``lyapunov_cache.lyapunov_record``). The default 100
-        000 is the value of the three frozen systems. An extension system can
-        need a longer run for a standard error of about 1%.
-    estimator_starts : tuple[str, ...]
-        Starts of the LM refinement of the state estimator
-        (``estimator.StateEstimator.starts``). The refinement runs from each
-        start and keeps the lowest final cost. Ties go to the network start.
-        The default ``("network",)`` compiles the unchanged estimator of the
-        frozen pipeline. ``F1_STARTS`` is the two-start fix and ``F2_STARTS``
-        the three-start fix. Only the extension systems S2, S4, S5 and S6 use
-        the two-start fix.
-    """
+    """Hold the static description of one dynamical system."""
 
     name: str
+    """Identifier, such as ``"lorenz63"``."""
+
     field_fn: VectorField
+    """Vector field ``f(state, params)``."""
+
     params: dict[str, float]
+    """Nominal parameters. The ground truth uses them."""
+
     dim: int
+    """State dimension ``m``."""
+
     observed_index: int
+    """Index of the observed coordinate: ``h(s) = s[observed_index]``."""
+
     initial_state: tuple[float, ...]
+    """Initial condition before the *burn-in*.
+
+    The burn-in is the start of the orbit that is discarded, so that the
+    state settles onto the attractor."""
+
     max_dt: float
+    """Largest permitted RK4 step (natural time units)."""
+
     orbit_bound: float | None = None
+    """Bound ``B`` on ``|s[0]|`` for every simulated orbit.
+
+    The guards refuse an orbit with a non-finite coordinate or with
+    ``|s[0]| > B``. Every guard refuses None with ``ValueError``, so a spec
+    without a bound is never unguarded. The bound is on the first coordinate
+    only, because ``z`` exceeds ``B`` on the Lorenz-63 and Chua attractors.
+    See DEC-0017 Q1 (diverging orbit refuses the run) in
+    docs/agent/records/decisions.md."""
+
     lyapunov_steps: int = 100_000
+    """Averaging steps of the estimate of the largest Lyapunov exponent.
+
+    The default 100 000 is the value of the three frozen systems. An
+    extension system can need a longer run for a standard error of about 1%."""
+
     estimator_starts: tuple[str, ...] = ("network",)
+    """Starts of the refinement of the state estimator.
+
+    The refinement runs from each start (``StateEstimator.starts``) and keeps
+    the lowest final cost. Ties go to the network start. The default compiles
+    the unchanged estimator of the frozen pipeline. ``F1_STARTS`` is the
+    two-start fix and ``F2_STARTS`` the three-start fix. Only the extension
+    systems S2, S4, S5 and S6 use the two-start fix."""
 
     def __post_init__(self) -> None:
         """Refuse an invalid ``estimator_starts``.

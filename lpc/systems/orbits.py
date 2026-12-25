@@ -1,4 +1,8 @@
-"""Integrate the equations in time, and refuse an orbit that diverges."""
+"""Integrate the equations in time, and refuse an orbit that diverges.
+
+The owner is to review the orbit guard before the freeze, because it sets the
+time unit of the study.
+"""
 
 from __future__ import annotations
 
@@ -141,26 +145,11 @@ def refuse(
 def guard_orbit(spec: SystemSpec, orbit: str, states: np.ndarray) -> float:
     """Accept an orbit only if all values are finite and ``|x| <= B``.
 
-    The test is ``|states[:, 0]| <= B``. The bound is closed, so ``B``
-    itself passes. The owner is to review this guard before the freeze,
-    because it sets the time unit of the study.
+    ``B`` is ``spec.orbit_bound``. The bound is closed, so ``B`` itself
+    passes. ``states`` has one row for each step, with the burn-in, and row 0
+    is the start. ``orbit`` names the orbit in the refusal message.
 
-    Parameters
-    ----------
-    spec : SystemSpec
-        System description. ``spec.orbit_bound`` is ``B``.
-    orbit : str
-        Name of the orbit in the refusal message (``statistics``, ``main``,
-        ``estimator``).
-    states : np.ndarray
-        Simulated orbit of shape ``(n, m)``, with ``n`` rows and ``m``
-        coordinates. It includes the burn-in. Row 0 is the start.
-
-    Returns
-    -------
-    float
-        ``max_t |states[t, 0]|``, or NaN if a coordinate of a row is not
-        finite.
+    Returns ``max |x|`` over the rows.
 
     Raises
     ------

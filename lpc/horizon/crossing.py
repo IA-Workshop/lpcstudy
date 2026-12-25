@@ -11,27 +11,16 @@ def characteristic_horizon(
     """Return the first horizon at which the RMS error exceeds ``theta``.
 
     The root-mean-square (RMS) error is against the noisy truth. Thus the
-    function adds the verification noise in quadrature to the expected
-    squared error. A state with an error that never exceeds ``theta`` is
-    *censored*: its horizon is only known to be at least ``H_max``.
-
-    Parameters
-    ----------
-    mse : np.ndarray
-        Expected squared error against the noise-free truth, shape
-        ``(n, nH)``, on the horizons ``1..H_max`` (squared units of
-        ``sigma_x``).
-    horizons : np.ndarray
-        Horizons ``1..H_max`` (steps).
-    noise : float
-        Verification-noise level ``rho`` (fraction of ``sigma_x``).
-    theta : float
-        Tolerance (fraction of ``sigma_x``).
+    function adds the verification noise ``noise`` in quadrature. ``mse`` is
+    the expected squared error against the noise-free truth, ``(n, nH)``.
+    Both ``noise`` and ``theta`` are fractions of ``sigma_x``.
 
     Returns
     -------
     tuple[np.ndarray, np.ndarray]
-        Horizon in steps (``H_max`` if censored), and the event indicator.
+        Horizon in steps, and the event indicator. A state with an error
+        that never exceeds ``theta`` is *censored*: the horizon is ``H_max``
+        and the event is False.
 
     Raises
     ------
@@ -52,18 +41,9 @@ def realized_horizon(
     """Return the first horizon at which a realized error exceeds ``theta``.
 
     A *realized* error is the actual forecast error against the noisy
-    truth, not an expected error. A path with an error that never exceeds
-    ``theta`` is censored.
-
-    Parameters
-    ----------
-    errors : np.ndarray
-        Realized errors against the noisy truth, shape ``(..., nH)``, on
-        the horizons ``1..H_max`` (fractions of ``sigma_x``).
-    horizons : np.ndarray
-        Horizons ``1..H_max`` (steps). Only the length is used.
-    theta : float
-        Tolerance (fraction of ``sigma_x``).
+    truth, not an expected error. ``errors`` has the shape ``(..., nH)``, on
+    the horizons ``1..H_max``. Only the length of ``horizons`` is used. The
+    errors and ``theta`` are fractions of ``sigma_x``.
 
     Returns
     -------

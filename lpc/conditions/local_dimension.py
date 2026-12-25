@@ -1,4 +1,9 @@
-"""Estimate the local dimension of the attractor around a state."""
+"""Estimate the local dimension of the attractor around a state.
+
+The estimate is the maximum-likelihood estimate of Levina and Bickel. It uses
+``S = sum_{j<k} ln(T_k / T_j)``, the sum of the log ratios of the distances
+``T_j`` from a state to its ``k`` nearest neighbors.
+"""
 
 from __future__ import annotations
 
@@ -13,23 +18,11 @@ def local_dimension_counted(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Estimate the local dimension, and flag the floored distances.
 
-    The estimate is the Levina-Bickel maximum-likelihood estimate of the
-    dimension of the set of the reference points, seen from each query
-    point. It uses the ratios of the distances to the ``k`` nearest
-    neighbors. A distance below ``1e-300`` is set to ``1e-300`` before the
-    logarithm. Such a distance comes from an exact copy of the query in the
-    reference, which the contract excludes. The flag marks those states
-    (counter ``local_dim_zero_distance``).
-
-    Parameters
-    ----------
-    reference : np.ndarray
-        Reference sample of whitened states, shape ``(N, m)``.
-    queries : np.ndarray
-        Whitened query states that are not in ``reference``, shape
-        ``(n, m)``.
-    n_neighbors : int, optional
-        Number of neighbors ``k``.
+    The Levina-Bickel estimate uses the distances from a query to its ``k``
+    nearest reference points. Both sets are whitened states, ``(N, m)`` and
+    ``(n, m)``. A distance below ``1e-300`` is set to ``1e-300`` before the
+    logarithm. It comes from an exact copy of the query in the reference,
+    which the contract excludes. The counter is ``local_dim_zero_distance``.
 
     Returns
     -------
@@ -54,31 +47,15 @@ def inverse_dimension(
 ) -> np.ndarray:
     """Return the Levina-Bickel inverse dimension ``S / (k - 1)`` of each state.
 
-    This value is the independent reference of hypothesis H1a, "the analog
-    seed shrinks with library size as nearest-neighbor theory predicts" (v3,
-    section 2). ``S = sum_{j<k} ln(T_k / T_j)`` is the sum of the ``k - 1``
-    log distance ratios of a state. If the neighbors are uniform on a flat
-    set of dimension ``d``, then ``S d ~ Gamma(k - 1, 1)``. Thus
-    ``E[S / (k - 1)] = 1 / d`` exactly (Levina and Bickel 2005, NIPS 17,
-    section 3.1). The inverse of ``(k - 2) / S`` is too high by
-    ``1 / (k - 2)``, 5.6 % at ``k = 20``. This function corrects for it, so
-    that ``inverse_dimension(local_dimension_counted(r, q, k)[0], k)`` is
-    ``S / (k - 1)``.
+    ``local_dim`` is the first output of ``local_dimension_counted`` for the
+    same ``k``. NaN stays NaN, and infinity (``S = 0``) gives 0. The caller
+    excludes and counts such states.
 
-    Parameters
-    ----------
-    local_dim : np.ndarray
-        First output of ``local_dimension_counted``, shape ``(n,)``. NaN
-        stays NaN. Infinity (``S = 0``) gives 0. The caller excludes and
-        counts such states.
-    n_neighbors : int, optional
-        The ``k`` of ``local_dim``, with the same default as
-        ``local_dimension_counted``.
-
-    Returns
-    -------
-    np.ndarray
-        ``(k - 2) / ((k - 1) local_dim)``, shape ``(n,)`` (dimensionless).
+    This value is the independent reference of hypothesis H1a (v3, section
+    2). Its mean is ``1 / d`` exactly if the neighbors are uniform on a flat
+    set of dimension ``d``, because then ``S d ~ Gamma(k - 1, 1)`` (Levina
+    and Bickel 2005, NIPS 17, section 3.1). The plain inverse of
+    ``local_dim`` is too high by ``1 / (k - 2)``, 5.6 % at ``k = 20``.
 
     Raises
     ------
