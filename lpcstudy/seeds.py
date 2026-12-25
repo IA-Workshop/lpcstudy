@@ -179,8 +179,8 @@ def resolve_dev_seed(seed_id: str, registry: Mapping[str, int]) -> int:
 
 # The ledger is an append-only log. Each entry holds the hash of the entry
 # before it (a hash chain). The owner records a commitment before any data are
-# seen. Thus the hash shows that the seed was fixed in advance, and it does not show
-# the seed.
+# seen. Thus the hash shows that the seed was fixed in advance, and it does not
+# show the seed.
 def check_commitment(
     seed: int,
     salt_hex: str,
