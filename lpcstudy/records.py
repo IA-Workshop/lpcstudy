@@ -11,15 +11,15 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from lpcstudy.baselines.error_predictor import ErrorPredictor
 from lpc.blend.profile import NOISE_SENS_FLOOR, ProfileProxies
 from lpc.blend.regimes import RegimeMap
-from lpc.conditions.exact import StateOracles
-from lpc.forecast.draws import ForecastSetup
-from lpc.forecast.evaluation import EvaluationDraws
-from lpc.forecast.moments import EnsembleMoments
-from lpc.signal.context import SystemContext
+from lpc.forecast.setup import ForecastSetup
+from lpcstudy.baselines.error_predictor import ErrorPredictor
 from lpcstudy.config import StudyConfig
+from lpcstudy.data.context import SystemContext
+from lpcstudy.evaluation.exact import StateOracles
+from lpcstudy.evaluation.moments import EnsembleMoments
+from lpcstudy.evaluation.scoring import EvaluationDraws
 
 
 @dataclass

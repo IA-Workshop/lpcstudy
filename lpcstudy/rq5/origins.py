@@ -22,7 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from lpc.randomness import make_rng
-from lpc.signal.context import SystemContext
+from lpcstudy.data.context import SystemContext
 from lpcstudy.cells.study import Study
 
 PARTITIONS: dict[str, str] = {

@@ -9,14 +9,14 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from lpc.forecast.analog import AnalogLibrary
 from lpc.randomness import make_rng
 from lpc.signal.delay_vectors import delay_vectors
-from lpcstudy.systems.starts import F1_STARTS
 from lpcstudy.cells.study import Study
 from lpcstudy.config import SMOKE
 from lpcstudy.error_law import judge as error_law_judge
 from lpcstudy.error_law import measure
+from lpcstudy.evaluation.library import build_library
+from lpcstudy.systems.starts import F1_STARTS
 
 NOISE = 0.01
 
@@ -57,7 +57,7 @@ def test_analog_parts_match_brute_force(setup) -> None:
     """
     ctx = setup.ctx
     times = ctx.split_indices["test"][:5]
-    library = AnalogLibrary.build(ctx, NOISE, 1000, 30)
+    library = build_library(ctx, NOISE, 1000, 30)
     rng = make_rng(4, "law-test")
     draws = tuple(rng.normal(size=(5, 6, ctx.embed_dim)) for _ in range(2))
     rows = rng.normal(size=(5, 2, 3))

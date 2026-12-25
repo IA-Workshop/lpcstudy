@@ -19,7 +19,7 @@ from lpc.alignment.arithmetic import (
     two_sum,
 )
 from lpc.randomness import make_rng
-from lpc.signal.context import SystemContext
+from lpc.signal.model import SignalModel
 
 CPU_FLAG: str = "--xla_cpu_experimental_ynn_fusion_type="
 """XLA flag that turns off a faulty fusion on the CPU (``check_device``)."""
@@ -155,7 +155,7 @@ class _Frame:
     length of the window and ``last`` the largest horizon (steps).
     """
 
-    ctx: SystemContext
+    ctx: SignalModel
     stepper: Stepper
     real: jnp.dtype
     whiten: jnp.ndarray
@@ -166,7 +166,7 @@ class _Frame:
     last: int
 
 
-def make_kernels(ctx: SystemContext, settings: ScreenSettings) -> Kernels:
+def make_kernels(ctx: SignalModel, settings: ScreenSettings) -> Kernels:
     """Compile the batch functions of a screen."""
     frame = _make_frame(ctx, settings)
 
@@ -182,7 +182,7 @@ def make_kernels(ctx: SystemContext, settings: ScreenSettings) -> Kernels:
     )
 
 
-def _make_frame(ctx: SystemContext, settings: ScreenSettings) -> _Frame:
+def _make_frame(ctx: SignalModel, settings: ScreenSettings) -> _Frame:
     """Convert the constants of a system to the working type."""
     real = real_type(settings.precision)
     return _Frame(
@@ -358,7 +358,7 @@ def rms(errors: np.ndarray) -> np.ndarray:
 
 
 def curvature_ratio(
-    ctx: SystemContext,
+    ctx: SignalModel,
     kernels: Kernels,
     old: np.ndarray,
     rows: dict[str, np.ndarray],

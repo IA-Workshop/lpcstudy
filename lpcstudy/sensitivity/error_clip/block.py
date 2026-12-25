@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from lpc.blend.weight import oracle_weight
-from lpc.forecast.clipping import ERROR_CLIP
+from lpcstudy.evaluation.clipping import ERROR_CLIP
 from lpcstudy.sensitivity.error_clip.criteria import (
     h1b_part,
     h2a_parts,

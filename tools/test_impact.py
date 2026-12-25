@@ -59,6 +59,7 @@ CORE_MODULES = frozenset(
         "lpc.systems",
         "lpcstudy.config",
         "lpcstudy.data",
+        "lpcstudy.evaluation",
         "lpcstudy.statistics",
         "lpcstudy.systems",
     }

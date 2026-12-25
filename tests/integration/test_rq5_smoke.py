@@ -32,12 +32,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from lpc.forecast.analog import AnalogLibrary
-from lpc.forecast.moments import ensemble_moments
 from lpcstudy.cells.rules import fit_rules
 from lpcstudy.cells.scoring import rule_weights
 from lpcstudy.cells.study import Study
 from lpcstudy.config import SMOKE
+from lpcstudy.evaluation.library import build_library
+from lpcstudy.evaluation.moments import ensemble_moments
 from lpcstudy.rq5.baseline import run_hybrid
 from lpcstudy.rq5.moments import combine_groups, grouped_moments
 from lpcstudy.seeds import with_seed
@@ -89,7 +89,7 @@ def test_a2_groups_one_against_eight(hybrid) -> None:  # noqa: ANN001
     cfg = study.config
     cell = result.cell
     ctx = cell.ctx
-    library = AnalogLibrary.build(ctx, noise, size, cfg.horizon_max)
+    library = build_library(ctx, noise, size, cfg.horizon_max)
     noise_units = study.unit_noise(ctx, "test", "oracle", N_DRAWS, ctx.embed_dim)
     noise_units = noise_units[:N_STATES]
     horizons = np.array([1, 15, cfg.reference_horizon])
@@ -153,7 +153,7 @@ def test_groups_must_divide_draws(hybrid) -> None:  # noqa: ANN001
     """Make sure that a group count that does not divide the draws raises."""
     study, result, noise, size = hybrid
     ctx = result.cell.ctx
-    library = AnalogLibrary.build(ctx, noise, size, study.config.horizon_max)
+    library = build_library(ctx, noise, size, study.config.horizon_max)
     units = study.unit_noise(ctx, "test", "oracle", 5, ctx.embed_dim)[:2]
     with pytest.raises(ValueError, match="do not divide"):
         grouped_moments(

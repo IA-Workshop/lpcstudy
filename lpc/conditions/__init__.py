@@ -7,8 +7,8 @@
 
 ``observability`` and ``instability`` compute the second and the third.
 ``local_dimension`` estimates the dimension of the attractor around a state.
-``exact`` gives the exact conditions, from the true state, and
-``lpc.blend.profile`` estimates them from the signal alone.
+``lpc.forecast.estimates`` estimates the four conditions of a moment from its
+signal alone.
 
 The functions take states in *physical* coordinates, unless a docstring says
 otherwise. The gain and the observability factor use *whitened* states (scaled

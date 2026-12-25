@@ -42,12 +42,12 @@ from lpc.blend.constant import global_weight
 from lpc.blend.profile import ProfileProxies, SeedProxy, deployable_profile, log_scale_fit
 from lpc.blend.regimes import state_horizon_target
 from lpc.blend.weight import oracle_weight
-from lpc.forecast.evaluation import EvaluationDraws
-from lpc.forecast.moments import EnsembleMoments
 from lpc.randomness import make_rng
 from lpcstudy.cells.rules import fit_regime_maps
 from lpcstudy.cells.scoring import rule_weights, score_rules
 from lpcstudy.config import SMOKE
+from lpcstudy.evaluation.moments import EnsembleMoments
+from lpcstudy.evaluation.scoring import EvaluationDraws
 from lpcstudy.hypotheses.noise_redundancy import qn_profile_block
 from lpcstudy.records import FittedRules, SplitData
 from lpcstudy.sensitivity.ablation import coefficients

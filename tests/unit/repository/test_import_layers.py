@@ -29,7 +29,7 @@ METHOD_LAYERS = (
 )
 STUDY_LAYERS = (
     ("config", "statistics", "systems", "baselines"),
-    ("seeds", "provenance", "records", "data"),
+    ("seeds", "provenance", "records", "data", "evaluation"),
     ("counts", "dump"),
     ("cells", "hypotheses"),
     ("validation", "sensitivity"),

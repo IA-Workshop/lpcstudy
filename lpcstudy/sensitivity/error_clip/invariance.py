@@ -7,8 +7,8 @@ requires.
 
 from __future__ import annotations
 
-from lpc.forecast.clipping import ERROR_CLIP
 from lpcstudy.config import StudyConfig
+from lpcstudy.evaluation.clipping import ERROR_CLIP
 
 # Words of the tier-D statements of ``invariance``. "not_computed" is the
 # word of a block that the code cannot compute.

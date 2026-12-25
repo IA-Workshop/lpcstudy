@@ -8,9 +8,9 @@ import numpy as np
 
 from lpc.blend.profile import deployable_profile
 from lpc.blend.weight import oracle_weight
-from lpc.forecast.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
 from lpcstudy.config import StudyConfig
 from lpcstudy.data.build import SPLITS
+from lpcstudy.evaluation.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
 
 SCHEMA = "lpcstudy.states/3"
 """Schema version key (``meta/schema``).

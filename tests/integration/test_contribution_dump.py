@@ -164,7 +164,7 @@ def test_policy_crossing_on_the_dumped_curves(smoke) -> None:
     place where the ceiling can differ. Tolerance: exact.
     """
     from lpcstudy.phase_j.joint import policies
-    from lpc.forecast.moments import EnsembleMoments
+    from lpcstudy.evaluation.moments import EnsembleMoments
     from lpc.blend.weight import hybrid_mse
     from lpc.horizon.crossing import characteristic_horizon
 

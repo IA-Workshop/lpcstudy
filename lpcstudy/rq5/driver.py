@@ -132,8 +132,8 @@ import numpy as np
 
 from lpc.blend.profile import deployable_profile
 from lpc.blend.weight import oracle_weight
-from lpc.forecast.analog import AnalogLibrary
-from lpc.forecast.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
+from lpcstudy.evaluation.library import build_library
+from lpcstudy.evaluation.clipping import DRAW_COUNTERS, ENTRY_COUNTERS
 from lpc.randomness import make_rng
 from lpcstudy.cells.study import Study
 from lpcstudy.config import PRESETS
@@ -295,7 +295,7 @@ def _conditions(
     truth = origins.future_clean[:, :INTERVENTION_STEPS]
     times = origins.times
     n_draws = evals.inputs.shape[1]
-    library = AnalogLibrary.build(ctx, spec.noise, spec.size, cfg.horizon_max)
+    library = build_library(ctx, spec.noise, spec.size, cfg.horizon_max)
     cp0, _, lib_idx = cp_forecast(library, evals.inputs, steps, setup.n_analogs)
     plp0, est0, _, _ = plp_forecast(setup, setup.estimator, evals.inputs, steps)
     cp_err0, _ = _arm_errors(cp0, truth, "cp")
@@ -318,7 +318,7 @@ def _conditions(
     big = ENHANCED_SIZE.get(spec.size)
     if big is not None:
         start = time.time()
-        library_big = AnalogLibrary.build(ctx, spec.noise, big, cfg.horizon_max)
+        library_big = build_library(ctx, spec.noise, big, cfg.horizon_max)
         cp1, distance, lib_big = cp_forecast(
             library_big, evals.inputs, steps, setup.n_analogs
         )
@@ -370,7 +370,7 @@ def _moment_rows(
     """
     cell, cfg = result.cell, study.config
     ctx, noise = cell.ctx, spec.noise
-    library = AnalogLibrary.build(ctx, noise, spec.size, cfg.horizon_max)
+    library = build_library(ctx, noise, spec.size, cfg.horizon_max)
     lt = cfg.steps_per_lyapunov
     horizons = np.array(
         [k * lt for k in MOMENT_LYAPUNOV_TIMES if k * lt <= cfg.horizon_max]

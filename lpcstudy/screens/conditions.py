@@ -18,7 +18,7 @@ from lpc.alignment.kernels import (
 )
 from lpc.conditions.instability import growth_exponent
 from lpc.randomness import make_rng
-from lpc.signal.context import SystemContext
+from lpcstudy.data.context import SystemContext
 from lpcstudy.screens.condition_scores import score_horizon
 from lpcstudy.screens.tables import at_horizon, keep_horizons
 from lpcstudy.screens.trial import (

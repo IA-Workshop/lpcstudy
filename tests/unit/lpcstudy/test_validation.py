@@ -521,10 +521,10 @@ def test_check_cp_horizon_returns_counts_under_one_key_and_keeps_the_value(
     (4, 1, 6). The only extra key is ``handling`` (the caller pops it, so no
     validation leaf is added). All comparisons are exact.
     """
-    from lpc.forecast import clipping
-    from lpc.forecast import draws
-    from lpc.forecast import evaluation
-    from lpc.forecast import moments as forecast_moments
+    from lpcstudy.evaluation import clipping
+    from lpcstudy.evaluation import draws
+    from lpcstudy.evaluation import scoring as evaluation
+    from lpcstudy.evaluation import moments as forecast_moments
     from lpc.horizon.crossing import realized_horizon
     from lpc.horizon.survival import kaplan_meier
     from lpcstudy.validation import analog_horizon

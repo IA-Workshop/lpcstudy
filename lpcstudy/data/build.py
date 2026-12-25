@@ -12,18 +12,18 @@ import numpy as np
 
 from lpc.digests import array_digest
 from lpc.randomness import make_rng
-from lpc.signal.context import SystemContext
 from lpc.signal.delay_vectors import (
     autocorrelation_time,
     delay_vectors,
     select_delay,
 )
-from lpc.systems.spec import SystemSpec
-from lpcstudy.systems.catalog import SYSTEMS
 from lpc.systems.orbits import guard_orbit, make_flow_step, simulate_trajectory
+from lpc.systems.spec import SystemSpec
 from lpcstudy.config import StudyConfig
+from lpcstudy.data.context import SystemContext
 from lpcstudy.data.lyapunov_cache import lyapunov_record
 from lpcstudy.data.starts import draw_starts
+from lpcstudy.systems.catalog import SYSTEMS
 
 # The three evaluation splits, in the order they lie on the trajectory.
 SPLITS: tuple[str, ...] = ("construction", "calibration", "test")

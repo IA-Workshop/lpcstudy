@@ -6,8 +6,8 @@ import numpy as np
 
 from lpc.blend.regimes import RegimeMap
 from lpc.blend.weight import curvature
-from lpc.conditions.exact import ORACLE_COUNTERS
-from lpc.forecast.moments import EnsembleMoments
+from lpcstudy.evaluation.exact import ORACLE_COUNTERS
+from lpcstudy.evaluation.moments import EnsembleMoments
 
 
 # Handling counters.

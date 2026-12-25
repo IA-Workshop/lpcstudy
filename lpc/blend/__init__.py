@@ -2,10 +2,12 @@
 
 A blend is ``w * CP + (1 - w) * PLP``. An *allocation rule* gives the weight
 ``w`` on CP for each state and each horizon. The weights have the shape
-``(n, E, nH)``, with ``n`` states, ``E`` evaluation draws and ``nH`` horizons.
+``(n, E, nH)``, with ``n`` states, ``E`` noisy repeats and ``nH`` horizons.
 
+* ``errors``: the known errors of both forecasts, from which a weight is
+  learned.
 * ``weight``: the best weight of a state, and the cost of another weight.
-* ``profile``: the four conditions, estimated from the signal alone.
+* ``profile``: the four conditions as the inputs of a weight.
 * ``closed_form``: the weight from the conditions, with a formula.
 * ``regimes``: one weight for each group of similar conditions.
 * ``constant``: one weight for all states, the simplest reference.

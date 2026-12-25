@@ -2,23 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 from sklearn.tree import DecisionTreeRegressor
 
 from lpc.blend.constant import pooled_floor_count, pooled_weight
+from lpc.blend.errors import ErrorMoments, ForecastErrors
 from lpc.blend.weight import excess_mse, hybrid_mse, oracle_weight
 from lpc.digests import index_digest
-from lpc.forecast.evaluation import EvaluationDraws
-from lpc.forecast.moments import EnsembleMoments
 from lpc.horizon.crossing import characteristic_horizon, realized_horizon
 from lpc.horizon.survival import kaplan_meier
 from lpc.randomness import sklearn_seed
 
 
 def state_horizon_target(
-    moments: EnsembleMoments, noise: float, theta: float
+    moments: ErrorMoments, noise: float, theta: float
 ) -> np.ndarray:
     """Return the characteristic horizon of the oracle blend per state.
 
@@ -149,7 +148,7 @@ def constant_target_count(
     return int(np.sum(targets.std(axis=0) < 1e-12))
 
 
-def regime_weight(moments: EnsembleMoments, members: np.ndarray) -> np.ndarray:
+def regime_weight(moments: ErrorMoments, members: np.ndarray) -> np.ndarray:
     """Return the best common weight of a regime, per horizon.
 
     ``members`` holds the state index of each (state, draw) pair of the
@@ -158,8 +157,7 @@ def regime_weight(moments: EnsembleMoments, members: np.ndarray) -> np.ndarray:
     The mean excess error over the members is a strictly convex quadratic in
     ``w``, with the vertex ``sum_i b_i / sum_i c_i`` (``b_i`` and ``c_i`` as
     in ``constant._pooled_sums``). The minimizer on ``[0, 1]`` is the clipped
-    vertex: sum first, then clip .
-    A ``c_i``-weighted mean of the clipped ``w*_i`` is a different, wrong
+    vertex: sum first, then clip. A ``c_i``-weighted mean of the clipped ``w*_i`` is a different, wrong
     answer. ``pooled_floor_count`` counts the pools where the floor binds.
 
     Raises
@@ -176,16 +174,16 @@ def regime_weight(moments: EnsembleMoments, members: np.ndarray) -> np.ndarray:
 def calibrate_regimes(
     tree: DecisionTreeRegressor,
     profile: np.ndarray,
-    moments: EnsembleMoments,
-    ev: EvaluationDraws,
+    moments: ErrorMoments,
+    ev: ForecastErrors,
     theta: float,
     fallback: np.ndarray,
 ) -> RegimeMap:
     """Compute the weight and median horizon of each regime on calibration.
 
     ``profile`` holds the calibration profiles, ``(n, E, p)``. ``moments``
-    and ``ev`` are the oracle moments and the evaluation draws of the same
-    states, at the same horizons. ``theta`` is the error tolerance of the
+    and ``ev`` are the error moments and the single errors of the same states,
+    at the same horizons. ``theta`` is the error tolerance of the
     regime horizons. ``fallback`` holds the weights, ``(nH,)``, of a regime
     with no calibration states. ``RegimeMap.empty`` marks such a regime.
     """
@@ -214,7 +212,7 @@ def calibrate_regimes(
 
 
 def _median_horizon(
-    ev: EvaluationDraws,
+    ev: ForecastErrors,
     members: tuple[np.ndarray, np.ndarray],
     weight: np.ndarray,
     theta: float,
@@ -242,7 +240,7 @@ def _median_horizon(
 def regime_regret(
     regime_map: RegimeMap,
     profile: np.ndarray,
-    moments: EnsembleMoments,
+    moments: ErrorMoments,
     column: int,
 ) -> tuple[float, float]:
     """Return the mean abstraction regret and its ratio to the best single one.
@@ -263,8 +261,7 @@ def regime_regret(
     w_k = regime_map.weights[regime, column]  # (n, E)
     # Only the three second moments enter ``excess_mse``. Slice them to one
     # column.
-    one_column = replace(
-        moments,
+    one_column = ErrorMoments(
         horizons=moments.horizons[column : column + 1],
         sq_cp=moments.sq_cp[:, column : column + 1],
         sq_plp=moments.sq_plp[:, column : column + 1],

@@ -35,9 +35,11 @@ import pytest
 from scipy.spatial import cKDTree
 
 from lpc.forecast.analog import AnalogLibrary
-from lpc.forecast.clipping import clip_errors
-from lpc.forecast.draws import ForecastSetup, forecast_draws
-from lpc.signal.context import SystemContext
+from lpcstudy.evaluation.library import build_library
+from lpcstudy.evaluation.clipping import clip_errors
+from lpc.forecast.setup import ForecastSetup
+from lpcstudy.evaluation.draws import forecast_draws
+from lpcstudy.data.context import SystemContext
 from lpc.signal.delay_vectors import delay_vectors
 from lpc.state.estimator import StateEstimator
 from lpc.state.fit_quality import LMDiagnostics
@@ -242,8 +244,8 @@ def test_t4_nesting_prefix_and_distance(library_context: SystemContext) -> None:
     admissible delay vectors of each library.
     """
     ctx, horizons = library_context, np.arange(1, 7)
-    small = AnalogLibrary.build(ctx, 0.05, 200, 6)
-    big = AnalogLibrary.build(ctx, 0.05, 800, 6)
+    small = build_library(ctx, 0.05, 200, 6)
+    big = build_library(ctx, 0.05, 800, 6)
     assert np.array_equal(small.indices, big.indices[: len(small.indices)])
     query = np.random.default_rng(6).standard_normal((5, 2, 4))
     _, d_small, _ = cp_forecast(small, query, horizons, 1)

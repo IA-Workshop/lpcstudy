@@ -35,12 +35,12 @@ from sklearn.tree import DecisionTreeRegressor
 import lpcstudy.dump
 from lpc.blend.profile import ProfileProxies, SeedProxy
 from lpc.blend.regimes import RegimeMap
-from lpc.conditions.exact import StateOracles
-from lpc.forecast.clipping import DRAW_COUNTERS
-from lpc.forecast.evaluation import EvaluationDraws
 from lpcstudy.config import SMOKE
 from lpcstudy.dump.arrays import SCHEMA, clean
 from lpcstudy.dump.state_dump import StateDump
+from lpcstudy.evaluation.clipping import DRAW_COUNTERS
+from lpcstudy.evaluation.exact import StateOracles
+from lpcstudy.evaluation.scoring import EvaluationDraws
 from unit_helpers import moments_from_triples
 
 N, E, M, N_CAL, N_SWEEP = 4, 2, 6, 3, 3

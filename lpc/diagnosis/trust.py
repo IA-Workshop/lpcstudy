@@ -50,7 +50,7 @@ from lpc.diagnosis.window_fit import (
     model_orbit,
     parameter_values,
 )
-from lpc.signal.context import SystemContext
+from lpc.signal.model import SignalModel
 from lpc.systems.orbits import make_flow_step
 
 DRAWS: int = 100
@@ -116,7 +116,7 @@ class Assessment:
     horizons: Horizons | None
 
 
-def make_paths(ctx: SystemContext, steps: int) -> Callable:
+def make_paths(ctx: SignalModel, steps: int) -> Callable:
     """Compile the forecast of a batch of states, each with its parameters.
 
     Returns
@@ -156,7 +156,7 @@ def divergence_steps(gap: np.ndarray, tolerance: float) -> np.ndarray:
 
 
 def window_designs(
-    ctx: SystemContext, params: dict[str, float], fit: WindowFit
+    ctx: SignalModel, params: dict[str, float], fit: WindowFit
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return the sensitivity of each window to its state and the parameters.
 
@@ -210,7 +210,7 @@ def misfit_allowance(
 
 
 def predict_horizons(
-    ctx: SystemContext,
+    ctx: SignalModel,
     params: dict[str, float],
     fit: WindowFit,
     draws: np.ndarray,
@@ -223,7 +223,7 @@ def predict_horizons(
 
     Parameters
     ----------
-    ctx : SystemContext
+    ctx : SignalModel
         The system. ``ctx.spec`` holds the believed vector field.
     params : dict[str, float]
         The parameters of the forecast.
@@ -271,7 +271,7 @@ def predict_horizons(
 
 
 def assess(
-    ctx: SystemContext,
+    ctx: SignalModel,
     params: dict[str, float],
     windows: np.ndarray,
     segments: np.ndarray,

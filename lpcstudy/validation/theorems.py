@@ -12,11 +12,11 @@ import logging
 import numpy as np
 
 from lpc.forecast.analog import AnalogLibrary
-from lpc.forecast.clipping import DRAW_COLUMN
 from lpc.signal.delay_vectors import delay_vectors
 from lpcstudy.cells.study import Study
 from lpcstudy.counts.cells import check_record
 from lpcstudy.data.build import SPLITS
+from lpcstudy.evaluation.clipping import DRAW_COLUMN
 from lpcstudy.hypotheses.gain_bound import p1d_prime_check
 from lpcstudy.records import Cell
 from lpcstudy.validation.analog_horizon import check_cp_horizon

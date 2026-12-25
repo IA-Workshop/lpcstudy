@@ -25,12 +25,13 @@ from pathlib import Path
 import numpy as np
 
 from lpc.forecast.analog import AnalogLibrary, retrieval_spread
-from lpc.forecast.draws import forecast_draws
 from lpc.horizon.crossing import realized_horizon
-from lpc.signal.context import SystemContext
 from lpc.signal.delay_vectors import delay_vectors
 from lpcstudy.cells.study import Study
 from lpcstudy.config import FULL
+from lpcstudy.data.context import SystemContext
+from lpcstudy.evaluation.draws import forecast_draws
+from lpcstudy.evaluation.library import build_library
 from lpcstudy.seeds import (
     REGISTRY_PATH,
     load_registry,
@@ -313,7 +314,7 @@ def main() -> None:
         study = small_study(args.moments, Path(folder))
         ctx = study.context(args.system)
         config = study.config
-        library = AnalogLibrary.build(
+        library = build_library(
             ctx, config.core_noise, config.core_library, config.horizon_max
         )
         conditions = measure_conditions(study, ctx, library)

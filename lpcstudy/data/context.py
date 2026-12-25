@@ -1,4 +1,4 @@
-"""Hold the measured record of one system, its units and its true states."""
+"""Hold the simulated records of one system, with the true states."""
 
 from __future__ import annotations
 
@@ -6,11 +6,11 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from lpc.systems.spec import SystemSpec
+from lpc.signal.model import SignalModel
 
 
 @dataclass
-class SystemContext:
+class SystemContext(SignalModel):
     """Hold the data of one system that do not depend on noise or library size.
 
     :func:`build_context` makes one context for each system. The arrays are
@@ -19,41 +19,14 @@ class SystemContext:
     interval.
     """
 
-    spec: SystemSpec
-    """The system: equations, parameters and start state."""
-
     lambda_max: float
     """The largest Lyapunov exponent (per natural time unit)."""
-
-    interval: float
-    """The observation interval ``Delta`` (natural time units)."""
-
-    delay: int
-    """The delay ``tau_d`` (steps)."""
-
-    embed_dim: int
-    """The embedding dimension ``D``."""
 
     acf_time: int
     """The time of ``delay_vectors.autocorrelation_time`` (steps)."""
 
     spacing: int
     """The distance between sampled states (steps)."""
-
-    obs_mean: float
-    """The mean of the observation (observation units)."""
-
-    obs_scale: float
-    """The standard deviation ``sigma_x`` of the observation."""
-
-    state_mean: np.ndarray
-    """The mean of the invariant measure, ``(m,)``."""
-
-    whiten: np.ndarray
-    """``C^{-1/2}``, ``(m, m)``. It changes states to whitened states."""
-
-    unwhiten: np.ndarray
-    """``C^{1/2}``, ``(m, m)``. It changes whitened states back."""
 
     state_cov: np.ndarray
     """The covariance ``C`` of the invariant measure, ``(m, m)``."""
@@ -78,15 +51,6 @@ class SystemContext:
     split_indices: dict[str, np.ndarray]
     """The time indices of each split, into the evaluation trajectory."""
 
-    estimator_inputs: np.ndarray
-    """Noise-free delay vectors that train the state estimator ``psi``."""
-
-    estimator_targets: np.ndarray
-    """The whitened latent states at the *start* of each delay window.
-
-    The order is that of ``estimator_inputs``. The learned estimate is the
-    initial value of a Gauss-Newton refinement in these coordinates."""
-
     meta: dict = field(default_factory=dict)
     """Diagnostic data: sizes, timings, and these items.
 
@@ -98,11 +62,6 @@ class SystemContext:
     * ``main_digest`` and ``estimator_digest``: ``digests.array_digest`` of
       the trajectories after the burn-in. They show if two runs used the same
       trajectory, which sets the tier of a comparison between devices."""
-
-    @property
-    def history(self) -> int:
-        """Return the delay-window length ``(D-1) tau_d`` in steps."""
-        return (self.embed_dim - 1) * self.delay
 
     def library_admissible(self, size: int, horizon_max: int) -> np.ndarray:
         """Return the library times that can be analogs.
@@ -121,10 +80,3 @@ class SystemContext:
         if indices[-1] + horizon_max >= len(self.library_clean):
             raise ValueError("library segment too short for requested size")
         return indices
-
-    def whiten_states(self, states: np.ndarray) -> np.ndarray:
-        """Return the latent states in whitened coordinates.
-
-        The whitened state is ``C^{-1/2} (s - mean)`` (dimensionless).
-        """
-        return (states - self.state_mean) @ self.whiten.T
