@@ -11,8 +11,8 @@ estimator maps it to an estimate of the *latent* (hidden) state in two stages:
 
 Stage 2 is the maximum-likelihood estimate under Gaussian observation noise. To
 first order in the noise level ``rho``, it attains the Cramer-Rao floor
-``rho^2 nu^2``: the smallest error that an unbiased estimator can reach (check
-V2, v3 section 6). The deployable observability proxy is ``nu`` at the estimate.
+``rho^2 nu^2``: the smallest error that an unbiased estimator can reach. The
+deployable observability proxy is ``nu`` at the estimate.
 """
 
 from __future__ import annotations
@@ -44,8 +44,8 @@ START_DECREASE: float = 1e-6
 The fit keeps a start other than the network start if its final cost is
 strictly lower. Round-off between two fits of the same minimum often
 causes this. Only a decrease of more than this fraction of the network
-cost counts as a change of basin (``lm_start_switched_material``, V7
-diagnosis note, section 6, item 4). The value is dimensionless.
+cost counts as a change of basin (``lm_start_switched_material``). The value is
+dimensionless.
 """
 
 
@@ -55,10 +55,9 @@ class StateEstimator:
 
     With several ``starts``, the fit runs from each start and keeps the
     estimate with the strictly lowest final cost. A tie goes to the earlier
-    start, which is the network. Only the systems that name more starts in
-    ``SystemSpec.estimator_starts`` use this (V7 diagnosis,
-    docs/agent/notes/2026-10-25-v7-diagnosis.md, section 5). The choice is made
-    before tracing, so a single-start system compiles the unchanged function.
+    start, which is the network. Use them if the cost has several minima. The
+    choice is made before tracing, so a single start compiles no code for the
+    selection.
     """
 
     ctx: SystemContext
@@ -335,7 +334,7 @@ def _fit_all_starts(estimator: StateEstimator) -> Callable:
         )
 
     def fit(x: jnp.ndarray, guess: jnp.ndarray, pair: jnp.ndarray) -> tuple:
-        """Return the state, its window start, the diagnostics and the choice."""
+        """Return the state, its start, the diagnostics and the choice."""
         points = {"network": guess, "pair": pair}
         fits = [fit_from(name, x, points) for name in names]
         finals = jnp.stack([u for u, _ in fits])

@@ -26,10 +26,11 @@ import numpy as np
 import pytest
 from scipy.linalg import expm
 
-from lpc.systems import fields
+from lpcstudy.systems import equations as fields
 from lpc.systems import lyapunov
 from lpc.systems import orbits
-from lpc.systems.catalog import SYSTEMS, SystemSpec
+from lpc.systems.spec import SystemSpec
+from lpcstudy.systems.catalog import SYSTEMS
 from lpc.systems.orbits import make_flow_step, simulate_trajectory
 
 # Linear test system x' = A x, A = S B S^-1 (A non-normal, |lambda|max ~ 2.0).

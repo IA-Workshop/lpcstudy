@@ -1,8 +1,7 @@
 """Correct the parameters of the equations from the stored data.
 
 This is the second part of the *long-window method*. ``window_fit`` says
-how that method differs from the study method, and
-``docs/agent/notes/2026-12-24-long-window-method.md`` defines it.
+how that method differs from the blend method.
 
 ``correct_parameters`` fits one relative change of each named parameter to
 all library segments, together with the start state of each segment.

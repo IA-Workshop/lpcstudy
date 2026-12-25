@@ -1,6 +1,6 @@
 """Make delay vectors from one measured signal, and choose their spacing.
 
-The study observes one number at each time step: the observable ``x`` of a
+A sensor reads one number at each time step: the observable ``x`` of a
 chaotic system, plus noise. A *delay vector* stacks past values of ``x``:
 ``(x_t, x_{t-tau}, ..., x_{t-(D-1) tau})``. By the delay-embedding theorem of
 Takens, this vector can act as the hidden state of the system.
@@ -133,8 +133,8 @@ def autocorrelation_time(series: np.ndarray, max_lag: int) -> int:
     """Return the first lag at which the autocorrelation envelope is below 1/e.
 
     The autocorrelation function (ACF) at lag ``k`` is the correlation of
-    ``x_t`` and ``x_{t+k}``. The ACF of an oscillating signal, such as
-    Rossler, crosses zero early and then increases again. Thus the function
+    ``x_t`` and ``x_{t+k}``. The ACF of an oscillating signal crosses zero
+    early and then increases again. Thus the function
     uses the *envelope* ``max_{k <= j <= max_lag} |ACF(j)|``: the largest
     size of the ACF at lag ``k`` or later. The limit ``1/e`` is about 0.37.
 

@@ -1,7 +1,7 @@
 """Integrate the equations in time, and refuse an orbit that diverges.
 
-The owner is to review the orbit guard before the freeze, because it sets the
-time unit of the study.
+The guard is strict, because a diverging orbit can still give a finite,
+plausible Lyapunov exponent, which sets the time unit of every forecast.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 
 
 def make_flow_step(
@@ -94,9 +94,7 @@ class OrbitDivergence(RuntimeError):
     """Signal that an orbit left the attractor bound or became non-finite.
 
     The run stops. A diverging orbit can give a finite, plausible Lyapunov
-    exponent, and that exponent sets the time unit of the study. See
-    DEC-0017 Q1 (diverging orbit refuses the run) in
-    docs/agent/records/decisions.md.
+    exponent, and that exponent sets the time unit of every forecast.
     """
 
 

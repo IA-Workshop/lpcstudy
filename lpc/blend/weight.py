@@ -14,12 +14,11 @@ def oracle_weight(moments: EnsembleMoments, clip: bool = True) -> np.ndarray:
     """Return the weight on CP with the least mean squared error at each state.
 
     The best weight is ``u = E[e_P (e_P - e_C)] / E[(e_C - e_P)^2]``, clipped
-    to [0, 1] if ``clip`` is True (Theorem P1, proposal_and_methods_v3.md).
+    to [0, 1] if ``clip`` is True (Theorem P1 in docs/method.md).
     ``E`` is the mean over the noise draws of a state. ``u`` is the exact
-    minimizer of the mean of ``(w e_C + (1 - w) e_P)^2``. It is Proposition 3
-    of Mathematical Framework v2 with sample moments. Thus it includes the
-    copied-noise term and the cross-covariance of the seeds. The curvature
-    has a floor of ``1e-300`` before the division.
+    minimizer of the mean of ``(w e_C + (1 - w) e_P)^2``. Thus it includes
+    the noise that CP copies and the covariance of the two errors. The
+    curvature has a floor of ``1e-300`` before the division.
 
     The weights have the shape ``(n, nH)`` for ``n`` states and ``nH``
     horizons (dimensionless).
@@ -33,7 +32,7 @@ def curvature(moments: EnsembleMoments) -> np.ndarray:
     """Return the curvature ``kappa = E[(e_C - e_P)^2]`` of the error quadratic.
 
     The expected squared error is a quadratic function of the weight. The
-    curvature is its second-order coefficient (Theorem P1, v3), with the
+    curvature is its second-order coefficient (Theorem P1), with the
     shape ``(n, nH)`` (squared error units).
     """
     return moments.sq_cp + moments.sq_plp - 2.0 * moments.cross
@@ -59,14 +58,13 @@ def excess_mse(moments: EnsembleMoments, weight: np.ndarray) -> np.ndarray:
     The excess error is the extra expected squared error of ``weight`` over
     the best admissible weight ``w* = clip(u, 0, 1)``. With the curvature
     ``kappa`` and the unclipped minimizer ``u``, it is
-    ``kappa [(w - u)^2 - (w* - u)^2]`` (Theorem P1(a), v3). This is
+    ``kappa [(w - u)^2 - (w* - u)^2]`` . This is
     ``kappa (w - w*)^2`` only if ``u`` is in [0, 1]. Otherwise that value is
     too small.
 
     ``weight`` has the shape ``(n, nH)``, or ``(n, E, nH)`` for ``E`` draws.
     The result has the same shape. A curvature that is not positive or not
-    finite is not filtered. ``counters.moment_counters`` counts the entries
-    with ``kappa < 1e-300`` as ``curvature_floor``.
+    finite is not filtered.
 
     Raises
     ------

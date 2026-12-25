@@ -17,7 +17,7 @@ from lpc.alignment.arithmetic import ScreenSettings, make_stepper, two_sum
 from lpc.alignment.kernels import factor_columns
 from lpc.alignment.shares import explained_share, shapley_shares
 from lpc.randomness import make_rng
-from lpc.systems.catalog import SYSTEMS
+from lpcstudy.systems.catalog import SYSTEMS
 from lpc.systems.orbits import make_flow_step, simulate_trajectory
 from lpcstudy.screens import rules
 from lpcstudy.screens.condition_scores import score_horizon

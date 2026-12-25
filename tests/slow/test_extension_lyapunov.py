@@ -80,7 +80,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from lpc.systems.catalog import SYSTEMS
+from lpcstudy.systems.catalog import SYSTEMS
 from lpc.systems.lyapunov import lyapunov_guarded
 from lpcstudy.data.lyapunov_cache import lyapunov_record
 

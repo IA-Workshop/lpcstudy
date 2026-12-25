@@ -38,8 +38,9 @@ from scipy.linalg import sqrtm
 from sklearn.utils import check_random_state
 
 from lpc.randomness import make_rng, sklearn_seed
-from lpc.systems.catalog import SYSTEMS, SystemSpec
-from lpc.systems.fields import chua_field
+from lpc.systems.spec import SystemSpec
+from lpcstudy.systems.catalog import SYSTEMS
+from lpcstudy.systems.equations import chua_field
 from lpc.systems.orbits import (
     OrbitDivergence,
     make_flow_step,
@@ -1114,6 +1115,27 @@ def test_build_context_trajectory_digests_are_sha256(
         for k in ("main_digest", "estimator_digest")
     )
     json.dumps(ctx.meta, allow_nan=False)
+
+
+def test_a_context_accepts_a_system_outside_the_catalog(tmp_path) -> None:
+    """``build_context`` accepts a ``SystemSpec`` as well as a name.
+
+    Reference: the same system by name. A spec with another name has the same
+    units, because they are constants of the equations, but another start,
+    because the name labels the random stream. Tolerance: none.
+    """
+    _write_cache(
+        tmp_path / "lyapunov.json", lorenz63=LORENZ_CACHE, other=LORENZ_CACHE
+    )
+    spec = SYSTEMS["lorenz63"]
+    known = build_context("lorenz63", SMOKE, tmp_path)
+    same = build_context(spec, SMOKE, tmp_path)
+    other = build_context(
+        dataclasses.replace(spec, name="other"), SMOKE, tmp_path
+    )
+    assert same.eval_states.tobytes() == known.eval_states.tobytes()
+    assert other.whiten.tobytes() == known.whiten.tobytes()
+    assert other.meta["start_index"] != known.meta["start_index"]
 
 
 def test_the_start_does_not_depend_on_the_embedding_dimension(tmp_path) -> None:

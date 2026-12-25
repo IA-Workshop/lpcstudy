@@ -16,7 +16,7 @@ from lpc.alignment.arithmetic import ScreenSettings
 from lpc.alignment.kernels import check_device, make_kernels
 from lpc.randomness import make_rng
 from lpc.signal.context import SystemContext
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 from lpcstudy.screens.budget_geometry import make_budget
 from lpcstudy.screens.budget_scores import mimic_share, score_case, score_exact
 from lpcstudy.screens.tables import at_horizon, keep_horizons

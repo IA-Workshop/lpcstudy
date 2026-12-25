@@ -1241,7 +1241,7 @@ def test_estimator_streams_are_labeled_by_system_dimension_delay_noise_and_width
 
     from lpcstudy.cells import study as cells_study
     from lpcstudy.config import SMOKE
-    from lpc.systems.catalog import SYSTEMS
+    from lpcstudy.systems.catalog import SYSTEMS
 
     streams: list = []
 
@@ -1303,7 +1303,7 @@ def test_setup_logs_the_weights_digest_of_each_trained_estimator(
     from lpcstudy.cells import study as cells_study
     from lpcstudy.config import SMOKE
     from lpc.state.network import TrainedNetwork
-    from lpc.systems.catalog import SYSTEMS
+    from lpcstudy.systems.catalog import SYSTEMS
 
     params = [
         (np.array([[0.1, 0.2], [0.3, 0.4]]), np.array([0.5, -0.5])),

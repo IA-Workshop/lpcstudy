@@ -24,7 +24,8 @@ from lpc.diagnosis.window_fit import (
     take_windows,
     window_stages,
 )
-from lpc.systems.catalog import SYSTEMS, SystemSpec
+from lpc.systems.spec import SystemSpec
+from lpcstudy.systems.catalog import SYSTEMS
 
 NOISE = 0.01
 LENGTH = 61

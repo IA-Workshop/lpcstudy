@@ -400,7 +400,7 @@ def test_schema3_construction_moments_and_a3_arrays_are_what_the_fit_used(
 
     Tolerance: exact (the same operations on the same float64 arrays, CPU).
     """
-    from lpc.blend.error_predictor import ErrorPredictor
+    from lpcstudy.baselines.error_predictor import ErrorPredictor
     from lpcstudy.config import SMOKE
     from lpc.randomness import make_rng
 

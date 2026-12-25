@@ -10,7 +10,8 @@ ERROR_CLIP: float = 10.0
 """Clip level of a forecast error (units of sigma_x).
 
 The clip keeps a rare blow-up of an off-attractor estimate from dominating
-a second moment. The clip is part of the estimand (v3, section 4).
+a second moment. The clip is part of the quantity that the moments estimate, so
+it is counted, not hidden.
 """
 
 
@@ -99,8 +100,7 @@ def clip_errors(
 
     For the PLP error, NaN and +inf become ``+clip`` and -inf becomes
     ``-clip``. ``np.clip`` keeps a NaN CP error, so it is not counted and
-    stays visible downstream. The clip is part of the estimand (v3, section
-    4), so the counts are reported only.
+    stays visible downstream. The caller reports the counts.
 
     ``cp`` and ``plp`` have the shape ``(n, M, nH)``: ``n`` states, ``M``
     draws and ``nH`` horizons. ``truth`` broadcasts to it. All values and

@@ -34,7 +34,7 @@ def state_horizon_target(
 
 @dataclass
 class RegimeMap:
-    """Hold A5, a regression tree that puts profiles into regimes.
+    """Hold a regression tree that puts profiles into regimes.
 
     The map is ``F_hat -> k -> (w_k(H), T_k)``. Each profile goes to one
     regime ``k``. Each regime has one weight per horizon and one median
@@ -58,7 +58,7 @@ class RegimeMap:
     empty: np.ndarray | None = None
     """True where regime ``k`` had no calibration (state, draw), ``(K,)``.
 
-    Its weights are then the ``fallback`` row (A2) and its Kaplan-Meier
+    Its weights are then the ``fallback`` row and its Kaplan-Meier
     horizon is NaN (``empty_regime_fallback``). None for hand-built maps."""
 
     pooled_curvature_floor: int = 0
@@ -117,7 +117,7 @@ def fit_regime_tree(
     n_regimes : int
         Number of leaves ``K``.
     seed : int
-        Study seed. The seed of the tree comes from it.
+        Master seed. The seed of the tree comes from it.
     """
     n_states, n_draws, _ = profile.shape
     targets = np.column_stack([w_target, log_t_target])
@@ -134,6 +134,21 @@ def fit_regime_tree(
     return tree
 
 
+def constant_target_count(
+    w_target: np.ndarray, log_t_target: np.ndarray
+) -> int:
+    """Count the tree targets whose spread is below the ``1e-12`` guard.
+
+    :func:`fit_regime_tree` divides each target by ``std + 1e-12``. For a
+    constant target (standard deviation 0, or round-off of order 1e-16),
+    the guard is then larger than the spread. This function counts such
+    target columns: 0, 1 or 2. The targets do not depend on the number of
+    regimes ``K``, so the caller counts once for each fit.
+    """
+    targets = np.column_stack([w_target, log_t_target])
+    return int(np.sum(targets.std(axis=0) < 1e-12))
+
+
 def regime_weight(moments: EnsembleMoments, members: np.ndarray) -> np.ndarray:
     """Return the best common weight of a regime, per horizon.
 
@@ -143,7 +158,7 @@ def regime_weight(moments: EnsembleMoments, members: np.ndarray) -> np.ndarray:
     The mean excess error over the members is a strictly convex quadratic in
     ``w``, with the vertex ``sum_i b_i / sum_i c_i`` (``b_i`` and ``c_i`` as
     in ``constant._pooled_sums``). The minimizer on ``[0, 1]`` is the clipped
-    vertex: sum first, then clip (Theorem P3(a), proposal_and_methods_v3.md).
+    vertex: sum first, then clip .
     A ``c_i``-weighted mean of the clipped ``w*_i`` is a different, wrong
     answer. ``pooled_floor_count`` counts the pools where the floor binds.
 

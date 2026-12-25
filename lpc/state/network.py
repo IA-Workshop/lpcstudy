@@ -2,7 +2,7 @@
 
 A *multilayer perceptron* (MLP) is a simple feed-forward neural network. In
 ``estimator``, it predicts a first guess of the hidden state from a noisy delay
-vector. ``lpc.blend.error_predictor`` uses ``train_mlp`` too.
+vector.
 
 Training uses the Adam optimizer on the mean squared error. For the state
 estimator, each minibatch gets new observation noise. Thus the network
@@ -259,8 +259,7 @@ def train_estimator(
     """Train the state estimator ``psi`` at several widths, and select one.
 
     The capacity rule keeps the smallest width with a validation error in
-    5 % of the best. Thus the study does not use a larger network that is
-    not clearly better.
+    5 % of the best. Thus a larger network must be clearly better.
 
     ``inputs`` are delay vectors without noise, and ``targets`` the whitened
     latent states. ``noise`` is the training level of the observation noise

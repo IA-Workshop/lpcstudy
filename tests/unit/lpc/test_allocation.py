@@ -23,7 +23,7 @@ from sklearn.tree import DecisionTreeRegressor
 
 from lpc.blend import closed_form
 from lpc.blend.closed_form import closed_form_weight
-from lpc.blend.labels import RULE_LABELS
+from lpcstudy.report.rule_labels import RULE_LABELS
 from lpc.blend.profile import SeedProxy
 from lpc.blend.regimes import RegimeMap, regime_regret, regime_weight
 from lpc.blend.weight import curvature, oracle_weight
@@ -410,7 +410,7 @@ def test_nu_cap_and_constant_target_counters_a9() -> None:
     target with spread 1e-6 (above the 1e-12 guard) is not counted. All
     results are exact integers, so there is no tolerance.
     """
-    from lpc.blend.error_predictor import constant_target_count
+    from lpc.blend.regimes import constant_target_count
     from lpc.blend.profile import ProfileProxies, nu_cap_clip_count
 
     nu = np.array([1.0, 2.0, 10.0, 11.0, 12.0, 13.0, 5.0, 10.0])

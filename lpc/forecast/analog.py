@@ -79,10 +79,10 @@ class AnalogLibrary:
 def retrieval_spread(analog_vecs: np.ndarray, noise: float) -> np.ndarray:
     """Return the noise sensitivity ``N`` of the analog retrieval.
 
-    ``N`` is the fourth local predictability condition (Theorem P2(c),
-    v3). The formula is ``N = sqrt(mean_r ||V_r - mean_r V_r||^2 / D) / rho``.
-    Here ``V_r`` is the delay vector of the analog retrieved in draw ``r``,
-    from ``analog_vecs`` with the shape ``(..., R, D)``, and ``rho`` is
+    ``N`` is the fourth local predictability condition:
+    ``N = sqrt(mean_r ||V_r - mean_r V_r||^2 / D) / rho``. Here ``V_r`` is
+    the delay vector of the analog retrieved in draw ``r``, from
+    ``analog_vecs`` with the shape ``(..., R, D)``, and ``rho`` is
     ``noise``.
 
     ``N = 0`` if the noise never changes the retrieved analog. ``N`` is

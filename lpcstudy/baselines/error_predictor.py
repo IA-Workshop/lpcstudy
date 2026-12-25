@@ -20,21 +20,6 @@ import numpy as np
 from lpc.state.network import TrainedNetwork, train_mlp
 
 
-def constant_target_count(
-    w_target: np.ndarray, log_t_target: np.ndarray
-) -> int:
-    """Count the tree targets whose spread is below the ``1e-12`` guard.
-
-    :func:`fit_regime_tree` divides each target by ``std + 1e-12``. For a
-    constant target (standard deviation 0, or round-off of order 1e-16),
-    the guard is then larger than the spread. This function counts such
-    target columns: 0, 1 or 2. The targets do not depend on the number of
-    regimes ``K``, so the caller counts once for each fit.
-    """
-    targets = np.column_stack([w_target, log_t_target])
-    return int(np.sum(targets.std(axis=0) < 1e-12))
-
-
 @dataclass
 class ErrorPredictor:
     """Hold A3, the allocator of learned forecast errors.

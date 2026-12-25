@@ -12,11 +12,10 @@ THREADS_DEFAULT: int = 4
 def worker_count() -> int:
     """Return the number of worker threads for k-d tree queries.
 
-    The number comes from the environment variable ``LPC_THREADS``. The
-    wrappers ``tools/run_tests.sh`` and ``tools/run_preset.sh`` export the
-    same thread cap. The function reads the variable at each call. If it is
-    not set or empty, the count is 4, as ``${LPC_THREADS:-4}`` in the
-    wrappers. The count changes the speed of a query, not its values.
+    The number comes from the environment variable ``LPC_THREADS``, which the
+    function reads at each call. If it is not set or empty, the count is
+    ``THREADS_DEFAULT``. The count changes the speed of a query, not its
+    values.
 
     Returns
     -------

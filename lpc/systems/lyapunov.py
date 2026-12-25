@@ -4,10 +4,9 @@ Benettin's method follows small perturbations along the orbit. After each step,
 a QR factorization makes their directions orthonormal again. An exponent is the
 mean log growth rate of one direction.
 
-The largest exponent sets the time unit of the study. Thus a regression test
-and the V4 check (v3, section 6) fix its value bit for bit on one CPU and one
-build of the XLA compiler. The owner is to review the orbit guard before the
-freeze.
+The inverse of the largest exponent is the *Lyapunov time*, the natural time
+unit of a forecast. The value can differ in the last bits between processors
+and between builds of the XLA compiler.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 from lpc.systems.orbits import (
     OrbitDivergence,
     checked_bound,

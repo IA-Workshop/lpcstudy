@@ -980,7 +980,7 @@ def test_no_configured_preset_changes_its_robustness_dimensions_def_0025() -> (
     """
     from lpcstudy.config import FULL, PILOT
     from lpcstudy.run.robustness import robustness_dimensions
-    from lpc.systems.catalog import SYSTEMS
+    from lpcstudy.systems.catalog import SYSTEMS
 
     expected = {"smoke": [], "pilot": [5, 10], "full": [5, 10]}
     # The registry also holds extension systems. The three frozen systems

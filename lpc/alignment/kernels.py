@@ -65,7 +65,7 @@ def check_device() -> None:
     if not np.max(np.abs(np.asarray(solution) - reference)) < 1e-9:
         raise RuntimeError(
             "the compiler gives wrong least-squares solutions; on a CPU, set "
-            f"XLA_FLAGS={CPU_FLAG} before the start (tools/screen.py does)"
+            f"XLA_FLAGS={CPU_FLAG} before the start"
         )
 
 

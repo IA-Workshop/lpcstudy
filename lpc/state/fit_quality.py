@@ -26,10 +26,9 @@ def gof_threshold(dof: int) -> float:
 
     To first order in ``rho``, a converged estimate in the correct basin
     has ``c / rho^2 ~ chi2(D - m)``, with ``D`` readings and ``m`` fitted
-    state components. ``D = 7`` and ``m = 3`` give 4. The robustness variants
-    ``D = 5`` and ``D = 10`` have 2 and 7, so the threshold depends on the
-    cell. The reports print the fraction of estimates above it as a
-    goodness-of-fit diagnostic. It has no gate or verdict role.
+    state components. For example, ``D = 7`` and ``m = 3`` give
+    4. The fraction of estimates above the threshold is a goodness-of-fit
+    diagnostic.
 
     Raises
     ------
@@ -52,9 +51,8 @@ class LMDiagnostics:
     """Hold the diagnostics of the LM fit, one value for each estimate.
 
     The fit stops after a fixed number of iterations, with no tolerance stop.
-    These arrays give the achieved residual and the iteration count that the
-    convergence-evidence rule NVVUQ.10 requires
-    (docs/agent/governance/LVL1-profile-NVVUQ.md). No decision reads them.
+    These arrays give the achieved residual and the iteration count, as evidence
+    of convergence. No decision reads them.
 
     With several starts, the non-finite flags are the union over each run and
     stage of the estimate, also of a run that was not selected. The other
@@ -112,13 +110,11 @@ def lm_summary(
 
     The first three arrays are those of ``LMDiagnostics``. ``noise`` is the
     noise level ``rho`` (fraction of sigma_x), and ``dof`` the degrees of
-    freedom of ``c / rho^2``. The keys are the schema of the convergence
-    evidence of rule NVVUQ.10. With no estimates, the counts are 0 and each
+    freedom of ``c / rho^2``. With no estimates, the counts are 0 and each
     statistic is None.
 
-    The values are not bitwise equal across hosts. See DEF-0023 (thread
-    count) and DEF-0024 (whitening matrices) in
-    docs/agent/records/defects.md.
+    The values are not bitwise equal across hosts: they depend on the thread
+    count and on the last bits of the whitening matrices.
 
     Raises
     ------

@@ -45,9 +45,11 @@ import pytest
 from lpc.conditions.observability import delay_map_forward
 from lpc.state import estimator as estimator_module
 from lpc.state.estimator import START_DECREASE, StateEstimator
-from lpc.systems.catalog import SYSTEMS, SystemSpec
-from lpc.systems.fields import lorenz63_field
-from lpc.systems.starts import F1_STARTS, F2_STARTS, SINGLE_START, check_starts
+from lpc.systems.spec import SystemSpec
+from lpcstudy.systems.catalog import SYSTEMS
+from lpcstudy.systems.equations import lorenz63_field
+from lpc.systems.starts import SINGLE_START, check_starts
+from lpcstudy.systems.starts import F1_STARTS, F2_STARTS
 from lpcstudy.cells.study import Study
 from lpcstudy.config import StudyConfig
 

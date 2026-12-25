@@ -33,7 +33,7 @@ from lpc.forecast.analog import AnalogLibrary
 from lpc.forecast.clipping import clip_errors
 from lpc.state.estimator import StateEstimator
 from lpc.state.fit_quality import LMDiagnostics
-from lpc.systems.starts import F2_STARTS
+from lpcstudy.systems.starts import F2_STARTS
 from lpcstudy.phase_j.joint.policies import realized_policy_horizon
 
 if TYPE_CHECKING:

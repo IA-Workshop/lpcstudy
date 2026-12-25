@@ -61,7 +61,7 @@ import numpy as np
 import pytest
 from scipy import stats as sps
 
-from lpc.systems.catalog import SYSTEMS
+from lpcstudy.systems.catalog import SYSTEMS
 from lpc.systems.orbits import (
     checked_bound,
     make_flow_step,

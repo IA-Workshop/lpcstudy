@@ -9,7 +9,7 @@ from lpc.forecast.moments import EnsembleMoments
 
 
 def global_weight(moments: EnsembleMoments) -> np.ndarray:
-    """Return A2, the one weight that minimizes the pooled error, per horizon.
+    """Return the one weight that minimizes the pooled error, per horizon.
 
     The result has the shape ``(nH,)``: one weight for all states at each
     horizon (dimensionless).
@@ -24,13 +24,12 @@ def pooled_floor_count(
 
     The pooled weight divides by ``sum_i c_i``. A sum below the floor leaves
     the weight undefined at that horizon, so a nonzero count is a warning
-    sign. The count applies to A2 (all states) and to the regime weights (the
-    states ``members``).
+    sign. The count is over all states, or over the states
+    ``members`` of a regime.
 
     No lower bound on the ``c_i`` of one state is claimed. A bound such as
     ``c_i >= rho^2 / k`` needs the expectation to include the library noise,
-    and that hypothesis is not established. The smallest curvature of a state
-    in the DEV-2 prototype data is ``0.012 rho^2``.
+    and that hypothesis is not established.
     """
     _, denominator = _pooled_sums(moments, members)
     return int(np.sum(denominator < 1e-300))

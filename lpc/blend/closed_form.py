@@ -6,7 +6,7 @@ import numpy as np
 
 
 def closed_form_weight(eps_sq: np.ndarray, delta_sq: np.ndarray) -> np.ndarray:
-    """Return the closed-form weight on CP (FW Corollary 1).
+    """Return the closed-form weight on CP.
 
     The weight is ``w = delta^2 / (eps^2 + delta^2)``, with ``eps`` the
     analog seed and ``delta`` the estimation seed. A smaller ``eps`` gives CP
@@ -20,10 +20,10 @@ def closed_form_floor_count(eps_sq: np.ndarray, delta_sq: np.ndarray) -> int:
     """Count the entries where the ``1e-300`` floor of the weight binds.
 
     The floor in :func:`closed_form_weight` binds where
-    ``eps^2 + delta^2 < 1e-300``. The theory gives ``eps^2 > 0`` (FW
-    Lemma 1). Thus a nonzero count on oracle seeds (A4o) or on proxies (A4)
-    is a warning sign. A NaN does not count, because ``NaN < x`` is False.
-    The NaN goes into the weight.
+    ``eps^2 + delta^2 < 1e-300``. An analog is never
+    exact, so ``eps^2 > 0``, and a nonzero count is a warning sign. A NaN
+    does not count, because ``NaN < x`` is False. The NaN goes into the
+    weight.
 
     Parameters
     ----------

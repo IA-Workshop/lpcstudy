@@ -30,11 +30,7 @@ from lpc.signal.context import SystemContext
 from lpc.state.fit_quality import LATE_DECREASE, LATE_WINDOW
 
 CONTINUATION_STEPS: int = 5
-"""Number of LM iterations in each stage of the ``continuation`` start.
-
-The V7 diagnosis tested this value
-(docs/agent/notes/2026-10-25-v7-diagnosis.md, section 3).
-"""
+"""Number of LM iterations in each stage of the ``continuation`` start."""
 
 START_DAMPING: float = 1e-3
 """Damping of the first iteration (dimensionless)."""
@@ -241,7 +237,7 @@ def make_continuation(generate: Callable, ctx: SystemContext) -> Callable:
     From a start ``u0``, the function fits only the ``j`` oldest readings, for
     ``j = m + 1, ..., D - 1`` in turn. ``m`` is the number of state components
     and ``D`` the number of readings. If ``D <= m + 1``, there is no stage and
-    the result is ``u0`` (``cont`` in the V7 diagnosis note, section 3).
+    the result is ``u0``.
 
     Returns
     -------

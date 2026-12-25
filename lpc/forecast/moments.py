@@ -27,7 +27,7 @@ def draw_correlation(
     The errors have the shape ``(n, M, nH)``, with ``M >= 2`` draws. Each one
     is first centered on its mean. The one-pass formula
     ``(E[cp] - E[c]E[p]) / (sd_c sd_p)`` loses almost all digits for a nearly
-    constant error. The result is the input of H2e (v3, section 2).
+    constant error.
 
     Returns
     -------
@@ -47,7 +47,7 @@ def draw_correlation(
             f"and {plp_err.shape}"
         )
     # A constant error has no correlation. For CP, this occurs when each draw
-    # retrieves the same analog (Methods v2, section M11). A variance that is
+    # retrieves the same analog. A variance that is
     # not zero but underflows gives NaN, which the caller counts and keeps.
     cp_constant = np.ptp(cp_err, axis=1) == 0.0
     plp_constant = np.ptp(plp_err, axis=1) == 0.0
@@ -77,7 +77,7 @@ class EnsembleMoments:
     """Hold the moments of each state over the oracle noise draws.
 
     A moment is a mean over the draws. The *oracle* draws give the exact
-    best weight of each state, which the study uses as a reference. Shapes
+    best weight of each state, as a reference. Shapes
     use ``n`` states, ``M`` draws and ``nH`` horizons. A field with the
     default None was not computed, as in moments that a test builds by hand.
 

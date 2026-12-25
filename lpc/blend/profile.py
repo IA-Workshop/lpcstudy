@@ -7,14 +7,13 @@ feature from the data and ``g`` the scale of the noise floor:
 
 * Analog seed: ``f = R nu_hat`` and ``g = rho nu_hat``. The local conditioning
   of the delay map takes the distance ``R`` to the nearest analog into state
-  space (FW Lemma 1). The floor is proportional to ``rho nu`` (FW eq. 3.1).
+  space. The floor is proportional to ``rho nu``.
 * Estimation seed: ``f = rho nu_hat`` and ``g = rho``. The first term is the
   Cramer-Rao floor at the estimate, the smallest error of an unbiased estimator.
   The second is the remaining estimator error.
 
-``FW`` is Mathematical Framework v2, as cited in
-docs/study/methods_experimental_procedures_v2.md. Both terms scale with the
-noise level ``rho``, so a proxy fitted at one noise level applies at another.
+Both terms scale with the noise level ``rho``, so a proxy fitted at one noise
+level applies at another.
 The blend weight depends on seed ratios, so relative accuracy is what matters.
 """
 
@@ -37,9 +36,9 @@ def log_scale_fit(
     are ``c = exp(x)``, so they stay positive. The vector ``x`` minimizes the
     ``soft_l1`` loss of ``ln(sum_j c_j columns[j]) - ln(seed^2)``. If the data
     do not support a term, its coefficient goes toward 0, but it reaches 0
-    only in the limit (1e-16 to 1e-7 in the development runs).
+    only in the limit.
 
-    With two columns, this is the fit of :class:`SeedProxy` (v3, section 5).
+    With two columns, this is the fit of :class:`SeedProxy`.
     With one, it is the refit of a proxy with one term removed.
 
     Returns
