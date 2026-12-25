@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -23,6 +25,16 @@ from lpcstudy.evaluation.moments import ensemble_moments
 def window_starts(estimator: StateEstimator, inputs: np.ndarray) -> np.ndarray:
     """Return the fitted window-start states of the estimator of PLP.
 
+    This is one call of ``make_window_starts``, which has the details.
+    """
+    return make_window_starts(estimator)(inputs)
+
+
+def make_window_starts(
+    estimator: StateEstimator,
+) -> Callable[[np.ndarray], np.ndarray]:
+    """Compile the fit that gives the window-start states of PLP.
+
     ``StateEstimator.estimate_counted`` returns only the state at the end of
     the window. The geometry needs the state at the start. This function runs
     the same fit from the same starts and keeps the lowest cost.
@@ -31,13 +43,12 @@ def window_starts(estimator: StateEstimator, inputs: np.ndarray) -> np.ndarray:
     ----------
     estimator : StateEstimator
         Estimator with the starts ``"network"``, ``"pair"``, or both.
-    inputs : np.ndarray
-        Noisy normalized delay vectors, ``(n, D)``.
 
     Returns
     -------
-    np.ndarray
-        States in physical units, ``(n, m)``.
+    Callable[[np.ndarray], np.ndarray]
+        Noisy normalized delay vectors ``(n, D)`` to states in physical units,
+        ``(n, m)``.
 
     Raises
     ------
@@ -45,15 +56,9 @@ def window_starts(estimator: StateEstimator, inputs: np.ndarray) -> np.ndarray:
         If the estimator uses another start.
     """
     ctx = estimator.ctx
-    guesses = []
     for name in estimator.starts:
-        if name == "network":
-            guess = estimator.network.predict(jnp.asarray(inputs))
-        elif name == "pair":
-            guess = ctx.estimator_targets[estimator.pair_index(inputs)]
-        else:
+        if name not in ("network", "pair"):
             raise ValueError(f"no window start for the start {name!r}")
-        guesses.append(jnp.asarray(guess))
     refine = estimator.refinement().refine
 
     def fit(target: jnp.ndarray, starts: jnp.ndarray) -> jnp.ndarray:
@@ -61,10 +66,22 @@ def window_starts(estimator: StateEstimator, inputs: np.ndarray) -> np.ndarray:
         finals, details = jax.vmap(refine, (0, None))(starts, target)
         return finals[jnp.argmin(details[0])]
 
-    fitted = jax.jit(jax.vmap(fit, (0, 1)))(
-        jnp.asarray(inputs), jnp.stack(guesses)
-    )
-    return ctx.state_mean + np.asarray(fitted) @ np.asarray(ctx.unwhiten).T
+    fit_all = jax.jit(jax.vmap(fit, (0, 1)))
+
+    def start_states(inputs: np.ndarray) -> np.ndarray:
+        """Fit each delay vector from every start."""
+        guesses = [
+            jnp.asarray(
+                estimator.network.predict(jnp.asarray(inputs))
+                if name == "network"
+                else ctx.estimator_targets[estimator.pair_index(inputs)]
+            )
+            for name in estimator.starts
+        ]
+        fitted = fit_all(jnp.asarray(inputs), jnp.stack(guesses))
+        return ctx.state_mean + np.asarray(fitted) @ np.asarray(ctx.unwhiten).T
+
+    return start_states
 
 
 def analog_parts(

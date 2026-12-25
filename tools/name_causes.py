@@ -1,0 +1,170 @@
+"""Name the cause of each forecast failure, and check it by a repair.
+
+Usage::
+
+    python3 tools/name_causes.py --device gpu --seeds DEV-0 --out runs/dev/why
+    python3 tools/name_causes.py --device gpu --repeat 2 --out runs/dev/repeat
+    python3 tools/name_causes.py --states 200 --draws 16 --out DIR
+
+``lpcstudy/causes/`` describes the method, the claims and the controls. The
+defaults are the size of the planned study. The tool works in float64. For each
+system and seed it writes the predictions (``<system>_<seed>_names.npz``) before
+it computes a forecast error, and then all arrays (``<system>_<seed>.npz``).
+``causes.json`` holds the verdicts.
+
+The tool accepts development seeds only, and its numbers are never study
+results. It refuses the systems that are kept for the sealed run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+
+from screen import (
+    EXIT_BUSY,
+    development_seed,
+    refuse_unscreened,
+    repeat_tool,
+    set_environment,
+    take_lock,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+SYSTEMS = ("lorenz63", "rossler", "chua")
+SIZES = {"states": 1000, "draws": 200, "pairs": 100_000, "library": 10_000}
+
+
+def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
+    """Read the command line."""
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--device", choices=("cpu", "gpu"), default="cpu")
+    parser.add_argument("--systems", nargs="+", default=list(SYSTEMS))
+    parser.add_argument("--seeds", nargs="+", default=["DEV-0"])
+    for name, size in SIZES.items():
+        parser.add_argument(f"--{name}", type=int, default=size)
+    parser.add_argument("--repeat", type=int, metavar="N")
+    args = parser.parse_args(argv)
+    if args.repeat is not None and args.repeat < 2:
+        parser.error("--repeat needs at least 2 runs")
+    return args
+
+
+def run_seeds(args: argparse.Namespace) -> dict:
+    """Run each seed and system, and write the results."""
+    import jax
+
+    from lpcstudy.causes.measure import RepairSizes
+    from lpcstudy.causes.run import run_causes
+    from lpcstudy.cells.study import Study
+    from lpcstudy.config import FULL
+    from lpcstudy.seeds import with_seed
+
+    refuse_unscreened(args.systems)
+    seeds = {name: development_seed(name) for name in args.seeds}
+    sizes = RepairSizes(library=args.library)
+    window = FULL.steps_per_lyapunov
+    base = replace(
+        FULL,
+        name="causes",
+        library_sizes=tuple(sorted({FULL.core_library, sizes.record})),
+        n_construction=2,
+        n_calibration=2,
+        n_test=args.states,
+        n_oracle_draws=args.draws,
+        estimator_pairs=args.pairs,
+        horizon_max_lyapunov=2.0,
+    )
+    args.out.mkdir(parents=True, exist_ok=True)
+    results = []
+    for seed_id, seed in seeds.items():
+        study = Study(with_seed(base, seed_id, seed), args.out / seed_id)
+        for system in args.systems:
+            start = time.perf_counter()
+            # The orbit is built on the CPU, as in tools/screen.py.
+            with jax.default_device(jax.devices("cpu")[0]):
+                study.context(system)
+            stem = f"{system}_{seed_id}"
+            scores, arrays = run_causes(
+                study, system, window, args.out / f"{stem}_names.npz", sizes
+            )
+            np.savez(args.out / f"{stem}.npz", **arrays)
+            scores |= {
+                "seed_id": seed_id,
+                "seconds": time.perf_counter() - start,
+            }
+            results.append(scores)
+            print_scores(scores)
+    report = {
+        "kind": "development run of a draft method, not a study result",
+        "device": str(jax.devices()[0].device_kind),
+        "jax": jax.__version__,
+        **{name: getattr(args, name) for name in SIZES},
+        "horizon": window,
+        "results": results,
+    }
+    (args.out / "causes.json").write_text(json.dumps(report, indent=1))
+    return report
+
+
+def print_scores(scores: dict) -> None:
+    """Print the verdicts of one system and seed."""
+    print(
+        f"{scores['system']} {scores['seed_id']}: {scores['seconds']:.0f} s, "
+        f"counts {scores['counts']}"
+    )
+    for name, cell in scores["claims"].items():
+        part = cell.get("accuracy", cell)
+        low, high = part["interval"]
+        print(
+            f"  {name:18} {cell['verdict']:12} {part['estimate']:+.3f} "
+            f"[{low:+.3f}, {high:+.3f}]"
+            + (
+                f" answered {cell['answered']:.2f}"
+                if "answered" in cell
+                else ""
+            ),
+            flush=True,
+        )
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the tool and return its exit code."""
+    args = parse_arguments(argv)
+    set_environment(args.device, "deterministic")
+    sys.path.insert(0, str(ROOT))
+    from lpcstudy.seeds import SeedRefusal
+
+    lock = None
+    if args.device == "gpu" and "LPC_SCREEN_CHILD" not in os.environ:
+        lock = take_lock()
+        if lock is None:
+            print("the GPU is busy: another run holds the lock")
+            return EXIT_BUSY
+    try:
+        if args.repeat:
+            options = ["--device", args.device, "--systems", *args.systems]
+            options += ["--seeds", *args.seeds]
+            for name in SIZES:
+                options += [f"--{name}", str(getattr(args, name))]
+            return repeat_tool(Path(__file__), options, args.out, args.repeat)
+        run_seeds(args)
+    except SeedRefusal as refusal:
+        print(f"refused: {refusal}")
+        return 2
+    finally:
+        if lock is not None:
+            lock.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
