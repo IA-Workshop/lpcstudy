@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 import jax.numpy as jnp
@@ -14,6 +14,7 @@ from lpc.forecast.clipping import (
     DRAW_COLUMN,
     DRAW_COUNTERS,
     ENTRY_COUNTERS,
+    ClipMasks,
     clip_errors,
 )
 from lpc.forecast.paths import make_observation_paths
@@ -27,29 +28,30 @@ class ForecastSetup:
     """Hold the inputs of the CP and PLP forecasts at one noise level.
 
     The two private fields cache the compiled functions by step count.
-
-    Attributes
-    ----------
-    ctx : SystemContext
-        System context.
-    noise : float
-        Observation-noise level ``rho`` (fraction of sigma_x).
-    estimator : StateEstimator
-        State estimator ``psi``: a learned initial guess, then a refinement
-        with the model.
-    model_step : Callable
-        Flow map of PLP: the nominal model or a misspecified model.
-    n_analogs : int
-        Number ``k`` of analogs that CP averages.
     """
 
     ctx: SystemContext
+    """The system."""
+
     noise: float
+    """Observation-noise level ``rho`` (fraction of sigma_x)."""
+
     estimator: StateEstimator
+    """State estimator ``psi``.
+
+    It makes a learned initial guess, then refines it with the model."""
+
     model_step: Callable
+    """Flow map of PLP: the nominal model or a misspecified model."""
+
     n_analogs: int = 1
+    """Number ``k`` of analogs that CP averages."""
+
     _paths: dict[int, Callable] = field(default_factory=dict, repr=False)
+    """Compiled observation paths, by number of steps."""
+
     _amp: dict[int, Callable] = field(default_factory=dict, repr=False)
+    """Compiled amplification functions, by number of steps."""
 
     def paths(self, n_steps: int) -> Callable:
         """Return the compiled function of the PLP observation path.
@@ -92,57 +94,60 @@ class DrawBatch:
 
     Shapes use ``n`` states, ``M`` draws, ``nH`` horizons, the embedding
     dimension ``D`` and the state dimension ``m``. *Whitened* coordinates
-    give each state component unit variance.
-
-    Attributes
-    ----------
-    cp_err, plp_err : np.ndarray
-        Errors against the noise-free truth, ``(n, M, nH)`` (sigma_x).
-    analog_seed_sq, est_seed_sq : np.ndarray
-        Squared whitened seed errors ``||a - s||^2`` and ``||s_hat - s||^2``,
-        ``(n, M)`` (dimensionless).
-    distance : np.ndarray
-        Recurrence distance ``R`` to the nearest analog, ``(n, M)``.
-    inputs, analog_vecs : np.ndarray
-        Noisy query delay vectors and delay vectors of the retrieved
-        analogs, ``(n, M, D)``.
-    est_states : np.ndarray
-        Estimated physical states ``s_hat``, ``(n, M, m)``.
-    est_nu : np.ndarray
-        Observability factor ``nu`` at the estimate, ``(n, M)``.
-    handled : np.ndarray or None
-        Counts of handled draws of each state, ``(n, len(DRAW_COUNTERS))``,
-        int64. The ``gain_*`` columns are 0 here. ``evaluation_draws``
-        fills them.
-    clip_entries : dict[str, int] or None
-        The ``ENTRY_COUNTERS`` totals of this batch.
-    lm_residual, lm_accepted, lm_late : np.ndarray or None
-        Levenberg-Marquardt diagnostics of each estimate, ``(n, M)``: the
-        final cost, the accepted iterations and the ``late_progress`` flag.
-    clip_sign_ref : np.ndarray or None
-        Sign of each clipped PLP error at ``H_ref``, ``(n, M)``, int8: +1 or
-        -1 where the stored error is ``+clip`` or ``-clip``, else 0. A
-        clipped error is finite and past the clip, or not finite.
-
-    A field with the default None is not computed: the batch was built by
-    hand, or (``clip_sign_ref``) no reference horizon was given.
+    give each state component unit variance. A field with the default None is
+    not computed: the batch was built by hand, or (``clip_sign_ref``) no
+    reference horizon was given.
     """
 
     cp_err: np.ndarray
+    """CP errors against the noise-free truth, ``(n, M, nH)`` (sigma_x)."""
+
     plp_err: np.ndarray
+    """PLP errors against the noise-free truth, ``(n, M, nH)`` (sigma_x)."""
+
     analog_seed_sq: np.ndarray
+    """Squared whitened seed error ``||a - s||^2``, ``(n, M)``."""
+
     est_seed_sq: np.ndarray
+    """Squared whitened seed error ``||s_hat - s||^2``, ``(n, M)``."""
+
     distance: np.ndarray
+    """Recurrence distance ``R`` to the nearest analog, ``(n, M)``."""
+
     inputs: np.ndarray
+    """Noisy query delay vectors, ``(n, M, D)``."""
+
     est_states: np.ndarray
+    """Estimated physical states ``s_hat``, ``(n, M, m)``."""
+
     est_nu: np.ndarray
+    """Observability factor ``nu`` at the estimate, ``(n, M)``."""
+
     analog_vecs: np.ndarray
+    """Delay vectors of the retrieved analogs, ``(n, M, D)``."""
+
     handled: np.ndarray | None = None
+    """Counts of handled draws, ``(n, len(DRAW_COUNTERS))``, int64.
+
+    The ``gain_*`` columns are 0 here. ``evaluation_draws`` fills them."""
+
     clip_entries: dict[str, int] | None = None
+    """The ``ENTRY_COUNTERS`` totals of this batch."""
+
     lm_residual: np.ndarray | None = None
+    """Final Levenberg-Marquardt cost of each estimate, ``(n, M)``."""
+
     lm_accepted: np.ndarray | None = None
+    """Accepted Levenberg-Marquardt iterations, ``(n, M)``."""
+
     lm_late: np.ndarray | None = None
+    """The ``late_progress`` flag of each estimate, ``(n, M)``."""
+
     clip_sign_ref: np.ndarray | None = None
+    """Sign of each clipped PLP error at ``H_ref``, ``(n, M)``, int8.
+
+    It is +1 or -1 where the stored error is ``+clip`` or ``-clip``, else 0. A
+    clipped error is finite and past the clip, or not finite."""
 
 
 LM_FIELDS: tuple[str, ...] = ("lm_residual", "lm_accepted", "lm_late")
@@ -153,17 +158,7 @@ Batches, moments and evaluation draws carry these arrays.
 
 
 def stack_optional(parts: list[np.ndarray | None]) -> np.ndarray | None:
-    """Concatenate the parts if all are arrays, or return None if none is.
-
-    Parameters
-    ----------
-    parts : list
-        Arrays or None, in row order.
-
-    Returns
-    -------
-    np.ndarray or None
-        The concatenation, or None if each part is None.
+    """Concatenate the rows if all parts are arrays, or return None if none is.
 
     Raises
     ------
@@ -174,6 +169,13 @@ def stack_optional(parts: list[np.ndarray | None]) -> np.ndarray | None:
     if any(present) and not all(present):
         raise ValueError("cannot stack: only some parts carry the array")
     return np.concatenate(parts) if parts and all(present) else None
+
+
+def stack_fields(
+    parts: list[dict[str, np.ndarray | None]],
+) -> dict[str, np.ndarray | None]:
+    """Concatenate each field of the chunks, as in ``stack_optional``."""
+    return {k: stack_optional([p[k] for p in parts]) for k in parts[0]}
 
 
 def reference_column(
@@ -196,6 +198,48 @@ def reference_column(
     return int(where[0])
 
 
+def chunk_rows(
+    n_states: int, n_draws: int, chunk_traj: int
+) -> Iterator[np.ndarray]:
+    """Yield the state rows of each chunk of at most ``chunk_traj`` forecasts.
+
+    A chunk has at least one state.
+    """
+    per_chunk = max(1, chunk_traj // n_draws)
+    for start in range(0, n_states, per_chunk):
+        yield np.arange(start, min(n_states, start + per_chunk))
+
+
+@dataclass(frozen=True)
+class _Chunk:
+    """Hold the noisy readings of ``n`` states and ``M`` draws.
+
+    ``times`` holds the time index of each state, ``noisy`` the delay vectors
+    ``(n, M, D)``, and ``horizons`` the forecast horizons (steps).
+    """
+
+    ctx: SystemContext
+    times: np.ndarray
+    noisy: np.ndarray
+    horizons: np.ndarray
+
+    @property
+    def queries(self) -> np.ndarray:
+        """Return the delay vectors of all draws, ``(n M, D)``."""
+        return self.noisy.reshape(-1, self.noisy.shape[-1])
+
+    def by_draw(self, values: np.ndarray) -> np.ndarray:
+        """Reshape values of ``n M`` draws to ``(n, M, ...)``."""
+        return values.reshape(*self.noisy.shape[:2], *values.shape[1:])
+
+    def seed_error(self, states: np.ndarray) -> np.ndarray:
+        """Return the squared whitened distance to the true states, (n, M)."""
+        ctx = self.ctx
+        truth = ctx.whiten_states(ctx.eval_states[self.times])
+        seeds = self.by_draw(ctx.whiten_states(states))
+        return np.sum((seeds - truth[:, None, :]) ** 2, axis=-1)
+
+
 def forecast_draws(
     setup: ForecastSetup,
     library: AnalogLibrary,
@@ -207,29 +251,12 @@ def forecast_draws(
 ) -> DrawBatch:
     """Issue CP and PLP forecasts for a chunk of states and many draws.
 
-    Parameters
-    ----------
-    setup : ForecastSetup
-        Forecasters at one noise level.
-    library : AnalogLibrary
-        Analog library.
-    split : str
-        Split name. It selects the time indices.
-    states_idx : np.ndarray
-        Positions in the split, shape ``(n,)``.
-    unit_noise : np.ndarray
-        Standard-normal query noise, shape ``(n, M, D)``.
-    horizons : np.ndarray
-        Forecast horizons, sorted and ``>= 1`` (steps).
-    reference_horizon : int, optional
-        ``H_ref`` (steps), for the two ``error_clips_*_href`` columns of
-        ``handled``. If None, those columns are 0, which means "not
-        computed". Each pipeline caller gives the value.
-
-    Returns
-    -------
-    DrawBatch
-        Errors, seed errors and inputs of each draw, and the counts.
+    ``states_idx`` holds the positions of the ``n`` states in ``split``, and
+    ``unit_noise`` the standard-normal query noise, ``(n, M, D)``. The
+    ``horizons`` are sorted and ``>= 1`` (steps). ``reference_horizon`` is
+    ``H_ref`` (steps), for the two ``error_clips_*_href`` columns of
+    ``handled``. If None, those columns are 0, which means "not computed".
+    Each pipeline caller gives the value.
 
     Raises
     ------
@@ -239,83 +266,108 @@ def forecast_draws(
     ref_col = reference_column(horizons, reference_horizon)
     ctx = setup.ctx
     times = ctx.split_indices[split][states_idx]
-    n_states, n_draws, dim = unit_noise.shape
     clean = delay_vectors(ctx.eval_clean, times, ctx.delay, ctx.embed_dim)
     noisy = clean[:, None, :] + setup.noise * unit_noise
-    flat = noisy.reshape(-1, dim)
+    chunk = _Chunk(ctx, times, noisy, horizons)
+    cp, analog = _forecast_analog(setup, library, chunk)
+    plp, physics, counts = _forecast_physics(setup, chunk)
     truth = ctx.eval_clean[times[:, None] + horizons[None, :]]  # (n, nH)
-    s_true_w = ctx.whiten_states(ctx.eval_states[times])  # (n, m)
-
-    # Context parroting (CP).
-    lib_idx, dist = library.query(flat, setup.n_analogs)
-    futures = library.noisy_series[
-        lib_idx[:, :, None] + horizons[None, None, :]
-    ]
-    cp = futures.mean(axis=1).reshape(n_states, n_draws, -1)
-    analog_w = ctx.whiten_states(ctx.library_states[lib_idx].mean(axis=1))
-    analog_seed = np.sum(
-        (analog_w.reshape(n_states, n_draws, -1) - s_true_w[:, None, :]) ** 2,
-        axis=-1,
-    )
-
-    # Physics-based latent-state propagation (PLP).
-    est_phys, est_nu, state_bad, nu_bad, lm = setup.estimator.estimate_counted(
-        flat
-    )
-    est_w = ctx.whiten_states(est_phys)
-    path = np.asarray(setup.paths(int(horizons[-1]))(jnp.asarray(est_phys)))
-    plp = path[:, horizons - 1].reshape(n_states, n_draws, -1)
-    est_seed = np.sum(
-        (est_w.reshape(n_states, n_draws, -1) - s_true_w[:, None, :]) ** 2,
-        axis=-1,
-    )
-
     cp_err, plp_err, masks = clip_errors(cp, plp, truth[:, None, :])
-    handled = np.zeros((n_states, len(DRAW_COUNTERS)), dtype=np.int64)
-
-    def per_state(flags: np.ndarray) -> np.ndarray:
-        """Return the number of flagged draws of each state."""
-        return flags.reshape(n_states, n_draws).sum(axis=1)
-
-    handled[:, DRAW_COLUMN["invariant_mean_replacements"]] = per_state(
-        state_bad
-    )
-    handled[:, DRAW_COLUMN["nu_replacements"]] = per_state(nu_bad)
-    handled[:, DRAW_COLUMN["lm_nonfinite_cost"]] = per_state(lm.nonfinite_cost)
-    handled[:, DRAW_COLUMN["lm_nonfinite_jacobian"]] = per_state(
-        lm.nonfinite_jacobian
-    )
     clip_sign = None
     if ref_col is not None:
-        handled[:, DRAW_COLUMN["error_clips_plp_href"]] = masks.plp[
-            :, :, ref_col
-        ].sum(axis=1)
-        handled[:, DRAW_COLUMN["error_clips_nonfinite_href"]] = masks.nonfinite[
-            :, :, ref_col
-        ].sum(axis=1)
-        # The sign of each clipped PLP error at H_ref (the stored +-clip),
-        # for the clip-sensitivity block.
-        clipped_ref = masks.plp[:, :, ref_col] | masks.nonfinite[:, :, ref_col]
-        clip_sign = np.where(
-            clipped_ref, np.sign(plp_err[:, :, ref_col]), 0.0
-        ).astype(np.int8)
+        counts |= _count_reference_clips(masks, ref_col)
+        clip_sign = _clip_signs(plp_err, masks, ref_col)
     entries = masks.counts()
     return DrawBatch(
         cp_err=cp_err,
         plp_err=plp_err,
-        analog_seed_sq=analog_seed,
-        est_seed_sq=est_seed,
-        distance=dist[:, 0].reshape(n_states, n_draws),
         inputs=noisy,
-        est_states=est_phys.reshape(n_states, n_draws, -1),
-        est_nu=est_nu.reshape(n_states, n_draws),
-        analog_vecs=library.analog_vectors(lib_idx).reshape(
-            n_states, n_draws, dim
-        ),
-        handled=handled,
+        handled=_handled_table(counts, len(times)),
         clip_entries={k: entries[k] for k in ENTRY_COUNTERS},
-        lm_residual=lm.residual.reshape(n_states, n_draws),
-        lm_accepted=lm.accepted.reshape(n_states, n_draws),
-        lm_late=lm.late_progress.reshape(n_states, n_draws),
         clip_sign_ref=clip_sign,
+        **analog,
+        **physics,
     )
+
+
+def _forecast_analog(
+    setup: ForecastSetup, library: AnalogLibrary, chunk: _Chunk
+) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Forecast by context parroting (CP).
+
+    Returns the forecasts, ``(n, M, nH)``, and the fields of ``DrawBatch``
+    that describe the analogs.
+    """
+    found, dist = library.query(chunk.queries, setup.n_analogs)
+    futures = library.noisy_series[
+        found[:, :, None] + chunk.horizons[None, None, :]
+    ]
+    states = chunk.ctx.library_states[found].mean(axis=1)
+    return chunk.by_draw(futures.mean(axis=1)), {
+        "analog_seed_sq": chunk.seed_error(states),
+        "distance": chunk.by_draw(dist[:, 0]),
+        "analog_vecs": chunk.by_draw(library.analog_vectors(found)),
+    }
+
+
+def _forecast_physics(
+    setup: ForecastSetup, chunk: _Chunk
+) -> tuple[np.ndarray, dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """Forecast by latent-state propagation (PLP).
+
+    Returns the forecasts, ``(n, M, nH)``, the fields of ``DrawBatch`` that
+    describe the estimates, and the handled draws of each state by counter.
+    """
+    states, nu, state_bad, nu_bad, lm = setup.estimator.estimate_counted(
+        chunk.queries
+    )
+    follow = setup.paths(int(chunk.horizons[-1]))
+    path = np.asarray(follow(jnp.asarray(states)))
+    flags = {
+        "invariant_mean_replacements": state_bad,
+        "nu_replacements": nu_bad,
+        "lm_nonfinite_cost": lm.nonfinite_cost,
+        "lm_nonfinite_jacobian": lm.nonfinite_jacobian,
+    }
+    fields = {
+        "est_seed_sq": chunk.seed_error(states),
+        "est_states": chunk.by_draw(states),
+        "est_nu": chunk.by_draw(nu),
+        "lm_residual": chunk.by_draw(lm.residual),
+        "lm_accepted": chunk.by_draw(lm.accepted),
+        "lm_late": chunk.by_draw(lm.late_progress),
+    }
+    counts = {k: chunk.by_draw(v).sum(axis=1) for k, v in flags.items()}
+    return chunk.by_draw(path[:, chunk.horizons - 1]), fields, counts
+
+
+def _count_reference_clips(
+    masks: ClipMasks, ref_col: int
+) -> dict[str, np.ndarray]:
+    """Count the clipped PLP errors of each state at ``H_ref``."""
+    return {
+        "error_clips_plp_href": masks.plp[:, :, ref_col].sum(axis=1),
+        "error_clips_nonfinite_href": masks.nonfinite[:, :, ref_col].sum(
+            axis=1
+        ),
+    }
+
+
+def _clip_signs(
+    plp_err: np.ndarray, masks: ClipMasks, ref_col: int
+) -> np.ndarray:
+    """Return the sign of each clipped PLP error at ``H_ref``, or 0.
+
+    The clip-sensitivity block uses it.
+    """
+    clipped = masks.plp[:, :, ref_col] | masks.nonfinite[:, :, ref_col]
+    signs = np.where(clipped, np.sign(plp_err[:, :, ref_col]), 0.0)
+    return signs.astype(np.int8)
+
+
+def _handled_table(counts: dict[str, np.ndarray], n_states: int) -> np.ndarray:
+    """Put the counts in the columns ``DRAW_COUNTERS``. A missing one is 0."""
+    handled = np.zeros((n_states, len(DRAW_COUNTERS)), dtype=np.int64)
+    for name, values in counts.items():
+        handled[:, DRAW_COLUMN[name]] = values
+    return handled

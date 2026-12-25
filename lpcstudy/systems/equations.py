@@ -2,12 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import jax.numpy as jnp
-
-# A vector field f(state, params) that returns ds/dt.
-VectorField = Callable[[jnp.ndarray, dict[str, float]], jnp.ndarray]
 
 
 def lorenz63_field(state: jnp.ndarray, params: dict[str, float]) -> jnp.ndarray:

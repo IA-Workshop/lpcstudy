@@ -156,7 +156,7 @@ def refuse_unscreened(systems: list[str]) -> None:
     ValueError
         If a system is in ``catalog.UNSCREENED_SYSTEMS``.
     """
-    from lpc.systems.catalog import UNSCREENED_SYSTEMS
+    from lpcstudy.systems.catalog import UNSCREENED_SYSTEMS
 
     kept = [name for name in systems if name in UNSCREENED_SYSTEMS]
     if kept:

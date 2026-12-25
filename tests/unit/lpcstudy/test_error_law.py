@@ -12,7 +12,7 @@ import pytest
 from lpc.forecast.analog import AnalogLibrary
 from lpc.randomness import make_rng
 from lpc.signal.delay_vectors import delay_vectors
-from lpc.systems.starts import F1_STARTS
+from lpcstudy.systems.starts import F1_STARTS
 from lpcstudy.cells.study import Study
 from lpcstudy.config import SMOKE
 from lpcstudy.error_law import judge as error_law_judge

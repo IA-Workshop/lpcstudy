@@ -11,7 +11,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 
 PRECISIONS: tuple[str, ...] = ("double", "single", "paired")
 """The arithmetic modes of a screen (see the module docstring)."""

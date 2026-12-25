@@ -11,6 +11,8 @@ docs/study/proposal_and_methods_v3.md (v3).
 The command ``python -m lpcstudy`` runs the study. The folders follow the run:
 
 * ``run``: the order of the stages, and the command line.
+* ``systems``: the equations and parameters of each chaotic system.
+* ``baselines``: a rule for the weight that does not use the conditions.
 * ``data``: the trajectories, units and splits of each system.
 * ``cells``: the forecasts, rules and scores for one noise level and library
   size.

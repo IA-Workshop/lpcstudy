@@ -6,7 +6,7 @@ import json
 import struct
 from pathlib import Path
 
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 from lpc.systems.lyapunov import lyapunov_guarded
 from lpc.systems.orbits import OrbitDivergence, checked_bound
 

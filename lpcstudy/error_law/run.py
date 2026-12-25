@@ -7,7 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from lpc.randomness import make_rng
-from lpc.systems.starts import F1_STARTS
+from lpcstudy.systems.starts import F1_STARTS
 from lpcstudy.cells.study import Study
 from lpcstudy.error_law.judge import judge_law, law_predictions
 from lpcstudy.error_law.measure import measure_law

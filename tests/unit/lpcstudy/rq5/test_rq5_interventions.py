@@ -41,7 +41,7 @@ from lpc.signal.context import SystemContext
 from lpc.signal.delay_vectors import delay_vectors
 from lpc.state.estimator import StateEstimator
 from lpc.state.fit_quality import LMDiagnostics
-from lpc.systems.catalog import SYSTEMS
+from lpcstudy.systems.catalog import SYSTEMS
 from lpc.systems.orbits import make_flow_step, simulate_trajectory
 from lpcstudy.config import SMOKE
 from lpcstudy.rq5.interventions import (

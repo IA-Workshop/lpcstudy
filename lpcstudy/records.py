@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from lpc.blend.error_predictor import ErrorPredictor
+from lpcstudy.baselines.error_predictor import ErrorPredictor
 from lpc.blend.profile import NOISE_SENS_FLOOR, ProfileProxies
 from lpc.blend.regimes import RegimeMap
 from lpc.conditions.exact import StateOracles

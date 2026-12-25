@@ -20,7 +20,7 @@ from lpc.signal.delay_vectors import (
     delay_vectors,
     select_delay,
 )
-from lpc.systems.catalog import SYSTEMS
+from lpcstudy.systems.catalog import SYSTEMS
 from lpc.systems.orbits import make_flow_step, simulate_trajectory
 
 

@@ -13,7 +13,7 @@ import numpy as np
 
 from lpc.alignment.kernels import factor_columns
 from lpc.signal.context import SystemContext
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 from lpc.systems.orbits import make_flow_step
 
 

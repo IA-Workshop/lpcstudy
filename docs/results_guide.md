@@ -410,7 +410,7 @@ The phase J claims were found on development seeds: DEV-1, DEV-3 and DEV-4, then
 
 A later development campaign, RQ5 (the Central Fair campaign), is also development work only, on development seeds, with provisional thresholds and no verdict. Its report is `docs/agent/notes/rq5/report.md`, and its release is `docs/release/rq5-central-fair/`. It is kept apart from the sealed results.
 
-The extension code is in `lpc/systems/` and `lpcstudy/report/`, as entries that add to the code and change nothing in it. The three studied systems are unchanged from the frozen pipeline.
+The extension code is in `lpcstudy/systems/` and `lpcstudy/report/`, as entries that add to the code and change nothing in it. The three studied systems are unchanged from the frozen pipeline.
 
 ## Glossary of terms
 

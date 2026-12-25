@@ -34,41 +34,37 @@ def state_horizon_target(
 
 @dataclass
 class RegimeMap:
-    """Hold A5, a regression tree that puts profiles into regimes.
+    """Hold a regression tree that puts profiles into regimes.
 
     The map is ``F_hat -> k -> (w_k(H), T_k)``. Each profile goes to one
     regime ``k``. Each regime has one weight per horizon and one median
     horizon.
-
-    Attributes
-    ----------
-    tree : DecisionTreeRegressor
-        Tree fitted on the construction split.
-    leaf_ids : np.ndarray
-        Leaf node IDs. Regime ``k`` is leaf ``leaf_ids[k]``.
-    weights : np.ndarray
-        Best regime weights from the calibration split, shape ``(K, nH)``
-        (Theorem P3(a), proposal_and_methods_v3.md).
-    horizons_km : np.ndarray
-        Kaplan-Meier median horizon per regime (steps). NaN if the median is
-        not reached.
-    empty : np.ndarray or None
-        Boolean, shape ``(K,)``. True where regime ``k`` had no calibration
-        (state, draw). Its weights are then the ``fallback`` row (A2) and its
-        Kaplan-Meier horizon is NaN (``empty_regime_fallback``). None for
-        hand-built maps.
-    pooled_curvature_floor : int
-        Number of (regime, horizon) pools whose summed curvature was below
-        the ``1e-300`` floor of :func:`regime_weight`. A nonzero value is a
-        warning sign. 0 for hand-built maps.
     """
 
     tree: DecisionTreeRegressor
+    """Tree fitted on the construction split."""
+
     leaf_ids: np.ndarray
+    """Leaf node IDs. Regime ``k`` is leaf ``leaf_ids[k]``."""
+
     weights: np.ndarray
+    """Best regime weights from the calibration split, ``(K, nH)``."""
+
     horizons_km: np.ndarray
+    """Kaplan-Meier median horizon of each regime (steps).
+
+    NaN if the median is not reached."""
+
     empty: np.ndarray | None = None
+    """True where regime ``k`` had no calibration (state, draw), ``(K,)``.
+
+    Its weights are then the ``fallback`` row and its Kaplan-Meier
+    horizon is NaN (``empty_regime_fallback``). None for hand-built maps."""
+
     pooled_curvature_floor: int = 0
+    """Number of pools counted by ``pooled_floor_count``.
+
+    A nonzero value is a warning sign. 0 for hand-built maps."""
 
     @property
     def n_regimes(self) -> int:
@@ -88,25 +84,11 @@ class RegimeMap:
     def leaf_digest(self, *profiles: np.ndarray) -> str:
         """Return a SHA-256 fingerprint of the leaf of every (state, draw).
 
-        The leaf IDs are ``tree.apply`` of each array, with ``(n, E, p)``
-        flattened to ``(n E, p)`` in C order. They are joined in the given
-        order and hashed as int64 by :func:`lpc.digests.index_digest`.
-        A change of the leaf of one state, or of the array order, changes the
-        digest. The function only reads the fitted tree. It uses no random
-        number and changes neither the tree nor the profiles. It records the
-        A5 leaf membership of the calibration and test states, so two runs
-        can be compared.
-
-        Parameters
-        ----------
-        *profiles : np.ndarray
-            Profile arrays of shape ``(n, E, p)``, for example the calibration
-            and then the test profiles.
-
-        Returns
-        -------
-        str
-            64 lowercase hexadecimal characters.
+        ``profiles`` are arrays ``(n, E, p)``, for example the calibration and
+        then the test profiles. Their leaf IDs are joined in the given order
+        and hashed by :func:`lpc.digests.index_digest`. A change of the leaf
+        of one state, or of the array order, changes the digest. Two runs can
+        thus be compared.
         """
         leaves = [self.tree.apply(p.reshape(-1, p.shape[-1])) for p in profiles]
         return index_digest(np.concatenate(leaves))
@@ -122,27 +104,20 @@ def fit_regime_tree(
     """Fit a two-output CART tree on the deployable profile.
 
     A classification and regression tree (CART) splits the profile space
-    greedily. The fit uses only the construction split.
+    greedily. The fit uses only the construction split. Both targets are
+    standardized, so they have equal importance.
 
     Parameters
     ----------
     profile : np.ndarray
         Profiles, shape ``(n, E, p)``.
-    w_target : np.ndarray
-        Best weight of each state at the reference horizon ``H_ref``, shape
-        ``(n,)`` (dimensionless).
-    log_t_target : np.ndarray
-        Log characteristic horizon per state, shape ``(n,)``.
+    w_target, log_t_target : np.ndarray
+        Best weight at the reference horizon ``H_ref``, and log
+        characteristic horizon, of each state.
     n_regimes : int
         Number of leaves ``K``.
     seed : int
-        Study seed. The seed of the tree comes from it.
-
-    Returns
-    -------
-    DecisionTreeRegressor
-        The fitted tree. Both targets are standardized, so they have equal
-        importance.
+        Master seed. The seed of the tree comes from it.
     """
     n_states, n_draws, _ = profile.shape
     targets = np.column_stack([w_target, log_t_target])
@@ -159,36 +134,33 @@ def fit_regime_tree(
     return tree
 
 
+def constant_target_count(
+    w_target: np.ndarray, log_t_target: np.ndarray
+) -> int:
+    """Count the tree targets whose spread is below the ``1e-12`` guard.
+
+    :func:`fit_regime_tree` divides each target by ``std + 1e-12``. For a
+    constant target (standard deviation 0, or round-off of order 1e-16),
+    the guard is then larger than the spread. This function counts such
+    target columns: 0, 1 or 2. The targets do not depend on the number of
+    regimes ``K``, so the caller counts once for each fit.
+    """
+    targets = np.column_stack([w_target, log_t_target])
+    return int(np.sum(targets.std(axis=0) < 1e-12))
+
+
 def regime_weight(moments: EnsembleMoments, members: np.ndarray) -> np.ndarray:
     """Return the best common weight of a regime, per horizon.
 
-    This is Theorem P3(a), proposal_and_methods_v3.md. The mean excess error
-    over the members is ``sum_i c_i (w - u_i)^2 / n + const``. It is a
-    strictly convex quadratic in ``w``, with ``b_i`` and ``c_i`` as in
-    ``_pooled_sums`` and the unclipped optima ``u_i = b_i / c_i``. Its vertex
-    is ``sum_i c_i u_i / sum_i c_i``. The minimizer on ``[0, 1]`` is the
-    clipped vertex, ``w_S = clip(sum_i b_i / sum_i c_i, 0, 1)``: sum first,
-    then clip. A ``c_i``-weighted mean of the clipped ``w*_i`` gives a
-    different, wrong answer.
+    ``members`` holds the state index of each (state, draw) pair of the
+    regime. A state appears once per draw that falls in the regime.
 
-    The denominator keeps the ``1e-300`` floor of ``oracle_weight``. No
-    per-state lower bound on ``c_i`` is claimed (see ``pooled_floor_count``).
-    ``pooled_floor_count`` counts the pools where the floor binds. The output
-    key is ``pooled_curvature_floor`` in the ``fitting`` block of
-    ``handling``.
-
-    Parameters
-    ----------
-    moments : EnsembleMoments
-        Oracle moments of the states, arrays of shape ``(n, nH)``.
-    members : np.ndarray
-        State indices of the (state, draw) pairs of the regime, shape
-        ``(m,)``. A state appears once per draw that falls in the regime.
-
-    Returns
-    -------
-    np.ndarray
-        Weights, shape ``(nH,)`` (dimensionless).
+    The mean excess error over the members is a strictly convex quadratic in
+    ``w``, with the vertex ``sum_i b_i / sum_i c_i`` (``b_i`` and ``c_i`` as
+    in ``constant._pooled_sums``). The minimizer on ``[0, 1]`` is the clipped
+    vertex: sum first, then clip .
+    A ``c_i``-weighted mean of the clipped ``w*_i`` is a different, wrong
+    answer. ``pooled_floor_count`` counts the pools where the floor binds.
 
     Raises
     ------
@@ -211,74 +183,60 @@ def calibrate_regimes(
 ) -> RegimeMap:
     """Compute the weight and median horizon of each regime on calibration.
 
-    The weight of each regime is its best weight (Theorem P3(a)). The median
-    horizon comes from a Kaplan-Meier estimate. That estimate handles
-    *censored* runs: runs that are still accurate at the cutoff.
-
-    Parameters
-    ----------
-    tree : DecisionTreeRegressor
-        Fitted tree.
-    profile : np.ndarray
-        Calibration profiles, shape ``(n, E, p)``, with ``p`` the number of
-        profile columns of the tree.
-    moments : EnsembleMoments
-        Calibration oracle moments. Their horizons are ``ev.horizons``.
-    ev : EvaluationDraws
-        Calibration evaluation draws, for the realized horizons.
-    theta : float
-        Error tolerance of the regime horizons.
-    fallback : np.ndarray
-        Weights, shape ``(nH,)``, for a regime with no calibration states.
-
-    Returns
-    -------
-    RegimeMap
-        The calibrated regime map. ``empty`` marks the regimes that use
-        ``fallback``, with a NaN Kaplan-Meier horizon.
-        ``pooled_curvature_floor`` counts the floored pools. Neither changes
-        a weight.
-
-    Notes
-    -----
-    The Kaplan-Meier horizon is computed only if the horizons are
-    ``1, 2, ...`` with no gap. This function sees only the core cells, whose
-    horizons are ``1..H_max`` (``fit_rules``). Thus the branch always runs
-    here, and no regime is skipped without a report.
+    ``profile`` holds the calibration profiles, ``(n, E, p)``. ``moments``
+    and ``ev`` are the oracle moments and the evaluation draws of the same
+    states, at the same horizons. ``theta`` is the error tolerance of the
+    regime horizons. ``fallback`` holds the weights, ``(nH,)``, of a regime
+    with no calibration states. ``RegimeMap.empty`` marks such a regime.
     """
     leaf_ids = np.nonzero(tree.tree_.children_left == -1)[0]
     leaves = tree.apply(profile.reshape(-1, profile.shape[-1])).reshape(
         profile.shape[:2]
     )
     regime = np.searchsorted(leaf_ids, leaves)
-    n_regimes = len(leaf_ids)
-    weights = np.tile(fallback, (n_regimes, 1)).astype(float)
-    horizons_km = np.full(n_regimes, np.nan)
-    empty = np.zeros(n_regimes, dtype=bool)
-    pooled_floor = 0
-    for k in range(n_regimes):
-        state_idx, draw_idx = np.nonzero(regime == k)
-        if state_idx.size == 0:
-            empty[k] = True
-            continue
-        pooled_floor += pooled_floor_count(moments, state_idx)
-        weights[k] = regime_weight(moments, state_idx)
-        if np.array_equal(ev.horizons, np.arange(1, len(ev.horizons) + 1)):
-            err = (
-                weights[k] * ev.cp_err[state_idx, draw_idx]
-                + (1 - weights[k]) * ev.plp_err[state_idx, draw_idx]
-                - ev.verify_noise[state_idx, draw_idx]
-            )
-            dur, event = realized_horizon(err, ev.horizons, theta)
-            horizons_km[k] = kaplan_meier(dur, event, len(ev.horizons)).median()
+    members = [np.nonzero(regime == k) for k in range(len(leaf_ids))]
+    filled = [k for k, (states, _) in enumerate(members) if states.size]
+    weights = np.tile(fallback, (len(leaf_ids), 1)).astype(float)
+    horizons_km = np.full(len(leaf_ids), np.nan)
+    for k in filled:
+        weights[k] = regime_weight(moments, members[k][0])
+        horizons_km[k] = _median_horizon(ev, members[k], weights[k], theta)
     return RegimeMap(
         tree=tree,
         leaf_ids=leaf_ids,
         weights=weights,
         horizons_km=horizons_km,
-        empty=empty,
-        pooled_curvature_floor=pooled_floor,
+        empty=~np.isin(np.arange(len(leaf_ids)), filled),
+        pooled_curvature_floor=sum(
+            pooled_floor_count(moments, members[k][0]) for k in filled
+        ),
     )
+
+
+def _median_horizon(
+    ev: EvaluationDraws,
+    members: tuple[np.ndarray, np.ndarray],
+    weight: np.ndarray,
+    theta: float,
+) -> float:
+    """Return the median horizon of the blend over a regime (steps).
+
+    ``members`` holds the state and the draw of each run. The Kaplan-Meier
+    estimate handles *censored* runs, which are still accurate at the cutoff.
+
+    The result is NaN if the horizons are not ``1, 2, ...`` with no gap. The
+    core cells (``fit_rules``) have the horizons ``1..H_max``, so there no
+    regime is skipped.
+    """
+    if not np.array_equal(ev.horizons, np.arange(1, len(ev.horizons) + 1)):
+        return float("nan")
+    error = (
+        weight * ev.cp_err[members]
+        + (1 - weight) * ev.plp_err[members]
+        - ev.verify_noise[members]
+    )
+    duration, event = realized_horizon(error, ev.horizons, theta)
+    return kaplan_meier(duration, event, len(ev.horizons)).median()
 
 
 def regime_regret(
@@ -290,28 +248,16 @@ def regime_regret(
     """Return the mean abstraction regret and its ratio to the best single one.
 
     The *abstraction regret* is the extra error from the common weight of a
-    regime instead of the best weight of the state.
-
-    Parameters
-    ----------
-    regime_map : RegimeMap
-        Regime map.
-    profile : np.ndarray
-        Profiles, shape ``(n, E, p)``.
-    moments : EnsembleMoments
-        Oracle moments of the same states.
-    column : int
-        Index of the horizon column.
+    regime instead of the best weight of the state. ``column`` is the index
+    of the horizon.
 
     Returns
     -------
     tuple[float, float]
-        The mean exact excess error ``V(w_k) - V(w*)`` (squared error
-        units), Theorem P1(a). It equals ``c (w_k - w*)^2`` only for states
-        whose ``w*`` is not clipped. The second value is its ratio to the
-        mean of ``min(E e_C^2, E e_P^2)`` (dimensionless). The minimum is
-        the definition of the best single forecaster of a state, not a
-        guard.
+        The mean exact excess error ``V(w_k) - V(w*)`` (squared error units),
+        Theorem P1(a). Then its ratio to the mean of
+        ``min(E e_C^2, E e_P^2)`` (dimensionless). The minimum is the
+        definition of the best single forecaster of a state, not a guard.
     """
     regime = regime_map.assign(profile)
     w_k = regime_map.weights[regime, column]  # (n, E)

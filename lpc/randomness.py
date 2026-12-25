@@ -40,12 +40,9 @@ scikit-learn accepts ``random_state`` only in ``[0, 2**32 - 1]``."""
 def sklearn_seed(seed: int, label: str) -> int:
     """Make a seed that scikit-learn accepts for ``random_state=``.
 
-    A seed below ``SKLEARN_SEED_LIMIT`` returns without change, so the streams
-    of DEV-0 do not change. For another seed, such as DEV-1 to DEV-4 and each
-    62-bit confirmatory seed, the result is a 32-bit value from
-    ``make_rng(seed, "sklearn", label)``. Use a different ``label`` at each
-    ``random_state=`` site. See DEC-0008 B (scikit-learn seeds) in
-    docs/agent/records/decisions.md.
+    A seed below ``SKLEARN_SEED_LIMIT`` returns without change. For a larger
+    seed, the result is a 32-bit value from ``make_rng(seed, "sklearn",
+    label)``. Use a different ``label`` at each ``random_state=`` site.
 
     Raises
     ------

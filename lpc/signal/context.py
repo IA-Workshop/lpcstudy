@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 
 
 @dataclass
@@ -56,7 +56,7 @@ class SystemContext:
     """``C^{1/2}``, ``(m, m)``. It changes whitened states back."""
 
     state_cov: np.ndarray
-    """The covariance ``C`` of the invariant measure, for the platform record."""
+    """The covariance ``C`` of the invariant measure, ``(m, m)``."""
 
     library_states: np.ndarray
     """The latent (hidden) library states, ``(L, m)``."""

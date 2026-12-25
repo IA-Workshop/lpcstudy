@@ -41,11 +41,11 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from lpc.systems import catalog
-from lpc.systems import fields as systems_fields
+from lpcstudy.systems import catalog
+from lpcstudy.systems import equations as systems_fields
 from lpc.systems import lyapunov
 from lpc.systems import orbits
-from lpc.systems.catalog import SYSTEMS
+from lpcstudy.systems.catalog import SYSTEMS
 from lpc.systems.orbits import OrbitDivergence, checked_bound, guard_orbit, make_flow_step
 from lpcstudy.config import FULL, PILOT, SMOKE
 from lpcstudy.statistics.verdicts import V3_SYSTEMS

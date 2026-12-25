@@ -2368,7 +2368,7 @@ def test_verdicts_of_an_extension_run_are_per_system_only() -> None:
     still raises, with or without an extension system beside it. Exact checks.
     """
     from lpcstudy.report.extension import EXTENSION_SYSTEMS, PER_SYSTEM_VERDICT
-    from lpc.systems.catalog import SYSTEMS
+    from lpcstudy.systems.catalog import SYSTEMS
     from lpcstudy.statistics.verdicts import V3_SYSTEMS
 
     assert set(EXTENSION_SYSTEMS) == set(SYSTEMS) - set(V3_SYSTEMS)

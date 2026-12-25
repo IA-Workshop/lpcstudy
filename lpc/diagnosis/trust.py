@@ -1,11 +1,8 @@
 """State how far ahead the equations can be trusted, and what ends a forecast.
 
-This is version 2 of the *long-window method*, which is not the study method
-(``window_fit`` says how they differ).
-``docs/agent/notes/2026-12-24-trust-horizon.md`` defines it and its pass
-criteria. Its numbers are exploratory, never study results.
-
-Version 1 (``correction.diagnose``) says if the equations explain the window.
+This is the third part of the *long-window method* (``window_fit`` says how it
+differs from the blend method). ``correction.diagnose`` says if the equations
+explain the window.
 Two errors are still left after that: the start state has an error from the
 noise of the window, and the parameters have an error from the noise of the
 library. Both grow, and the one that reaches the tolerance first ends the

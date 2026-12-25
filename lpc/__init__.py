@@ -4,7 +4,7 @@ The page docs/method.md explains the ideas: two forecasts from a noisy record,
 and four *local predictability conditions* (LPC) that tell how good each one is
 at this moment. The folders follow the steps of the method:
 
-* ``systems``: the equations of the chaotic systems, and their orbits.
+* ``systems``: the description of a system, its orbits and error growth.
 * ``signal``: the record of one signal, and its delay vectors.
 * ``state``: the fit of the hidden state to the recent signal.
 * ``conditions``: recurrence, observability, instability, noise sensitivity.
@@ -14,8 +14,8 @@ at this moment. The folders follow the steps of the method:
 * ``alignment``: the part of the error growth that a starting error receives.
 * ``diagnosis``: a separate long-window method, which tests the equations.
 
-The package holds nothing about the study that tests the method, and it never
-imports ``lpcstudy``. All numbers are float64.
+The package holds only the method. The caller supplies the signal and the
+equations, so no particular system is named here. All numbers are float64.
 """
 
 import jax

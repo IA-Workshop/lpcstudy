@@ -12,7 +12,8 @@ from collections.abc import Mapping
 import numpy as np
 
 from lpc.blend.constant import global_weight, pooled_floor_count
-from lpc.blend.error_predictor import ErrorPredictor, constant_target_count
+from lpc.blend.regimes import constant_target_count
+from lpcstudy.baselines.error_predictor import ErrorPredictor
 from lpc.blend.profile import ProfileProxies, deployable_profile
 from lpc.blend.regimes import (
     RegimeMap,

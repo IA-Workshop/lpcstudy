@@ -1,18 +1,15 @@
 """Fit the state to every sample of a long window, and test the equations.
 
-This module and ``correction`` are the *long-window method*. It is not the
-study method, and no module of the study method imports it:
+This module and ``correction`` are the *long-window method*. It is separate
+from the *blend method*, which does not import it:
 
-* The *study method* fits the state to 7 delay samples (``lpc.state``) and
+* The *blend method* fits the state to 7 delay samples (``lpc.state``) and
   blends the finished forecasts of data and physics (``lpc.blend``). Its
   question is how much each forecast should count.
 * The *long-window method* fits the state to every sample of several Lyapunov
   times, asks if the equations explain them, and corrects the parameters of
   the equations from the stored data if they do not. Its question is whether
   the equations are adequate.
-
-``docs/agent/notes/2026-12-24-long-window-method.md`` defines the method and
-its pass criteria. Its numbers are exploratory, never study results.
 
 The fit is a least-squares fit of the state at the start of the window. In a
 chaotic system the cost of a long window has many local minima. Thus the

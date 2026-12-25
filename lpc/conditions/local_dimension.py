@@ -51,8 +51,7 @@ def inverse_dimension(
     same ``k``. NaN stays NaN, and infinity (``S = 0``) gives 0. The caller
     excludes and counts such states.
 
-    This value is the independent reference of hypothesis H1a (v3, section
-    2). Its mean is ``1 / d`` exactly if the neighbors are uniform on a flat
+    Its mean is ``1 / d`` exactly if the neighbors are uniform on a flat
     set of dimension ``d``, because then ``S d ~ Gamma(k - 1, 1)`` (Levina
     and Bickel 2005, NIPS 17, section 3.1). The plain inverse of
     ``local_dim`` is too high by ``1 / (k - 2)``, 5.6 % at ``k = 20``.

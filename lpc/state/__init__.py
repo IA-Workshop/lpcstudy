@@ -6,6 +6,7 @@ equations to the delay vector then improves the guess.
 * ``network``: train the small neural networks of the state estimator and the
   allocator.
 * ``fit_quality``: describe how well the fit of the hidden state went.
+* ``window_fit``: fit the state at the start of the window to the readings.
 * ``estimator``: estimate the PLP state ``psi``: a learned guess plus a
   model-based fit.
 """

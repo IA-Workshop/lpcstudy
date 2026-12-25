@@ -13,7 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from lpc.signal.context import SystemContext
-from lpc.systems.catalog import SystemSpec
+from lpc.systems.spec import SystemSpec
 
 WRONG_SHARE: float = 0.05
 """Relative size of each parameter error, and of the false term, in the test."""
