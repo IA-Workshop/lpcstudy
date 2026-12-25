@@ -1,27 +1,21 @@
 """Train the small neural networks of the state estimator and the allocator.
 
-The study design is docs/study/proposal_and_methods_v3.md (v3). A
-*multilayer perceptron* (MLP) is a simple feed-forward neural network. The
-physics-based forecaster (PLP) estimates the hidden state from a noisy delay
-vector. ``estimator`` does this in two stages. The first stage is an MLP
-from this module, which predicts a first guess of the state. The
-model-based refinement then improves that guess.
-``lpc.blend.error_predictor`` uses ``train_mlp`` too.
+A *multilayer perceptron* (MLP) is a simple feed-forward neural network. In
+``estimator``, it predicts a first guess of the hidden state from a noisy delay
+vector. ``lpc.blend.error_predictor`` uses ``train_mlp`` too.
 
 Training uses the Adam optimizer on the mean squared error. For the state
 estimator, each minibatch gets new observation noise. Thus the network
 approximates the posterior-mean estimate of the state under the attractor
 prior, at the training noise level. The posterior mean is the mean of the
-states that can make the observation. ``train_estimator`` trains several
-widths and keeps the smallest width that is almost as good as the best.
-``TrainedNetwork.weights_digest`` makes a fingerprint of the weights with
-the digest of ``lpc.digests``.
+states that can make the observation.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -39,19 +33,8 @@ def init_mlp(sizes: list[int], key: jax.Array) -> Params:
 
     He-uniform draws each weight uniformly in ``[-b, b]``, with
     ``b = sqrt(6 / fan_in)``. This standard choice keeps the size of the
-    signal almost constant from layer to layer.
-
-    Parameters
-    ----------
-    sizes : list[int]
-        Layer widths, input and output included.
-    key : jax.Array
-        Key of the JAX pseudo-random number generator.
-
-    Returns
-    -------
-    Params
-        One ``(weight, bias)`` pair for each layer.
+    signal almost constant from layer to layer. ``sizes`` holds the layer
+    widths, input and output included.
     """
     params: Params = []
     for fan_in, fan_out in zip(sizes[:-1], sizes[1:]):
@@ -67,19 +50,8 @@ def init_mlp(sizes: list[int], key: jax.Array) -> Params:
 def apply_mlp(params: Params, inputs: jnp.ndarray) -> jnp.ndarray:
     """Evaluate the MLP with GELU hidden activations and a linear output.
 
-    GELU is a smooth activation function, similar to ReLU.
-
-    Parameters
-    ----------
-    params : Params
-        Network parameters.
-    inputs : jnp.ndarray
-        Inputs, shape ``(..., d_in)`` for ``d_in`` input values.
-
-    Returns
-    -------
-    jnp.ndarray
-        Outputs, shape ``(..., d_out)`` for ``d_out`` output values.
+    GELU is a smooth activation function, similar to ReLU. The last axis of
+    the inputs and of the outputs holds the values of one sample.
     """
     hidden = inputs
     for weight, bias in params[:-1]:
@@ -95,51 +67,44 @@ class TrainedNetwork:
     The standardization subtracts a mean and divides by a scale, so that
     the network gets values of order one. ``predict`` reverses it, so that
     the callers use the original units.
-
-    Attributes
-    ----------
-    params : Params
-        Network parameters.
-    in_mean, in_scale : np.ndarray
-        Mean and scale of the input standardization.
-    out_mean, out_scale : np.ndarray
-        Mean and scale that convert the outputs back to the original units.
-    val_loss : float
-        Validation mean squared error in the original output units: the
-        mean over the samples of the sum over the output values.
-    width : int
-        Hidden width.
     """
 
     params: Params
+    """Network parameters."""
+
     in_mean: np.ndarray
+    """Mean of the inputs."""
+
     in_scale: np.ndarray
+    """Scale of the inputs."""
+
     out_mean: np.ndarray
+    """Mean of the outputs."""
+
     out_scale: np.ndarray
+    """Scale of the outputs."""
+
     val_loss: float
+    """Validation mean squared error in the original output units.
+
+    It is the mean over the samples of the sum over the output values."""
+
     width: int
+    """Hidden width."""
 
     def weights_digest(self) -> str:
         """Return the SHA-256 digest of the weights, as a provenance record.
 
-        The arrays go in the order W1, b1, W2, b2, ..., each flattened in C
-        order as float64, and ``digests.array_digest`` hashes them. Thus
-        the digest covers only ``params``. The standardization arrays are
-        functions of the training data, and the digest excludes them. A
-        digest difference between two runs with the same trajectory shows
+        ``digests.array_digest`` hashes the arrays W1, b1, W2, b2, ... The
+        digest excludes the standardization arrays, which are functions of
+        the training data. A different digest for the same trajectory shows
         that the weights are different.
-
-        Returns
-        -------
-        str
-            64 lowercase hexadecimal characters.
 
         Raises
         ------
         TypeError
-            If a parameter array is not float64. The function converts no
-            value silently: the concatenation would promote a float32
-            parameter next to float64 parameters.
+            If a parameter array is not float64. No value is converted
+            silently: the concatenation would promote a float32 parameter.
         """
         arrays = [np.asarray(a) for layer in self.params for a in layer]
         bad = sorted({str(a.dtype) for a in arrays if a.dtype != np.float64})
@@ -150,18 +115,7 @@ class TrainedNetwork:
         return array_digest(np.concatenate([a.ravel() for a in arrays]))
 
     def predict(self, inputs: jnp.ndarray) -> jnp.ndarray:
-        """Evaluate the network in the original units.
-
-        Parameters
-        ----------
-        inputs : jnp.ndarray
-            Inputs, shape ``(..., d_in)``.
-
-        Returns
-        -------
-        jnp.ndarray
-            Predictions, shape ``(..., d_out)``.
-        """
+        """Evaluate the network in the original units."""
         scaled = (inputs - self.in_mean) / self.in_scale
         return apply_mlp(self.params, scaled) * self.out_scale + self.out_mean
 
@@ -179,121 +133,119 @@ def train_mlp(
 ) -> TrainedNetwork:
     """Train an MLP with two hidden layers by minibatch Adam on the MSE.
 
-    Parameters
-    ----------
-    inputs : np.ndarray
-        Inputs without noise, shape ``(n, d_in)``.
-    targets : np.ndarray
-        Targets, shape ``(n, d_out)``.
-    width : int
-        Hidden width.
-    epochs : int
-        Number of passes over the training data.
-    rng : np.random.Generator
-        The only source of randomness, used in a fixed order. First come
-        the two 32-bit seeds of the JAX keys (initialization, then the
-        epoch stream), each ``int(rng.integers(0, 2**32))``. Then come the
-        validation permutation and, after the training, the validation
-        input noise. The keys come first, so that they do not depend on
-        ``len(inputs)`` through the number of values that
-        ``Generator.permutation`` uses. The caller makes the generator from
-        ``make_rng`` labels.
-    input_noise : float, optional
-        Standard deviation of the Gaussian noise on the inputs. Each
-        minibatch gets new noise, and the validation set gets noise once.
-    batch_size : int, optional
-        Minibatch size.
-    learning_rate : float, optional
-        Peak learning rate, with a cosine decay to 1 % of it.
-    val_fraction : float, optional
-        Fraction of the samples for validation.
+    ``input_noise`` is the standard deviation of the Gaussian noise on the
+    inputs. Each minibatch gets new noise, and the validation set gets noise
+    once. ``learning_rate`` is the peak rate, with a cosine decay to 1 % of it.
+    ``val_fraction`` of the samples are for validation.
 
-    Returns
-    -------
-    TrainedNetwork
-        Trained network and its validation loss.
+    ``rng`` is the only source of randomness, used in a fixed order: the seeds
+    of the initialization and of the epochs, the validation permutation and,
+    after the training, the validation noise. The caller makes it from
+    ``make_rng`` labels.
     """
     # Draw the seeds of the two 32-bit JAX keys first. The number of values
     # that Generator.permutation uses depends on len(inputs).
     init_seed = int(rng.integers(0, 2**32))
     epoch_seed = int(rng.integers(0, 2**32))
-    n_samples = len(inputs)
-    order = rng.permutation(n_samples)
-    n_val = max(1, int(val_fraction * n_samples))
+    order = rng.permutation(len(inputs))
+    n_val = max(1, int(val_fraction * len(inputs)))
     val_idx, train_idx = order[:n_val], order[n_val:]
-    in_mean = inputs[train_idx].mean(axis=0)
-    in_scale = np.sqrt(inputs[train_idx].var(axis=0) + input_noise**2)
-    out_mean = targets[train_idx].mean(axis=0)
-    out_scale = targets[train_idx].std(axis=0) + 1e-12
-    x_train = jnp.asarray((inputs[train_idx] - in_mean) / in_scale)
-    y_train = jnp.asarray((targets[train_idx] - out_mean) / out_scale)
-    noise_scaled = jnp.asarray(input_noise / in_scale)
-
-    params = init_mlp(
-        [inputs.shape[1], width, width, targets.shape[1]],
-        jax.random.PRNGKey(init_seed),
-    )
-    steps_per_epoch = max(1, len(train_idx) // batch_size)
-    schedule = optax.cosine_decay_schedule(
-        learning_rate, epochs * steps_per_epoch, alpha=0.01
-    )
-    optimizer = optax.adam(schedule)
-    opt_state = optimizer.init(params)
-
-    def loss_fn(p: Params, xb: jnp.ndarray, yb: jnp.ndarray) -> jnp.ndarray:
-        """Return the mean squared error of the network on one batch."""
-        return jnp.mean((apply_mlp(p, xb) - yb) ** 2)
-
-    @jax.jit
-    def run_epoch(
-        p: Params, state: optax.OptState, key: jax.Array
-    ) -> tuple[Params, optax.OptState]:
-        """Run one epoch of minibatch updates, with new noise on each batch."""
-        perm_key, noise_key = jax.random.split(key)
-        perm = jax.random.permutation(perm_key, x_train.shape[0])
-        perm = perm[: steps_per_epoch * batch_size].reshape(
-            steps_per_epoch, batch_size
-        )
-        noise = (
-            jax.random.normal(
-                noise_key, (steps_per_epoch, batch_size, x_train.shape[1])
-            )
-            * noise_scaled
-        )
-
-        def step(carry, batch):
-            """Apply one Adam update for one minibatch."""
-            p_c, s_c = carry
-            idx, eps = batch
-            grads = jax.grad(loss_fn)(p_c, x_train[idx] + eps, y_train[idx])
-            updates, s_c = optimizer.update(grads, s_c, p_c)
-            return (optax.apply_updates(p_c, updates), s_c), None
-
-        (p, state), _ = jax.lax.scan(step, (p, state), (perm, noise))
-        return p, state
-
-    key = jax.random.PRNGKey(epoch_seed)
-    for _ in range(epochs):
-        key, sub = jax.random.split(key)
-        params, opt_state = run_epoch(params, opt_state, sub)
-
+    x_train, y_train = inputs[train_idx], targets[train_idx]
+    sizes = [inputs.shape[1], width, width, targets.shape[1]]
     net = TrainedNetwork(
-        params=params,
-        in_mean=in_mean,
-        in_scale=in_scale,
-        out_mean=out_mean,
-        out_scale=out_scale,
+        params=init_mlp(sizes, jax.random.PRNGKey(init_seed)),
+        in_mean=x_train.mean(axis=0),
+        in_scale=np.sqrt(x_train.var(axis=0) + input_noise**2),
+        out_mean=y_train.mean(axis=0),
+        out_scale=y_train.std(axis=0) + 1e-12,
         val_loss=np.nan,
         width=width,
     )
-    val_inputs = inputs[val_idx] + input_noise * rng.standard_normal(
-        inputs[val_idx].shape
+    net.params = _run_training(
+        net.params,
+        _TrainingSet(
+            inputs=jnp.asarray((x_train - net.in_mean) / net.in_scale),
+            targets=jnp.asarray((y_train - net.out_mean) / net.out_scale),
+            noise=jnp.asarray(input_noise / net.in_scale),
+        ),
+        jax.random.PRNGKey(epoch_seed),
+        epochs=epochs,
+        batch_size=batch_size,
+        learning_rate=learning_rate,
     )
-    residual = (
-        np.asarray(net.predict(jnp.asarray(val_inputs))) - targets[val_idx]
-    )
+    clean = inputs[val_idx]
+    noisy = clean + input_noise * rng.standard_normal(clean.shape)
+    residual = np.asarray(net.predict(jnp.asarray(noisy))) - targets[val_idx]
     net.val_loss = float(np.mean(np.sum(residual**2, axis=1)))
     return net
+
+
+class _TrainingSet(NamedTuple):
+    """Hold the standardized samples, and the noise level of each input."""
+
+    inputs: jnp.ndarray
+    targets: jnp.ndarray
+    noise: jnp.ndarray
+
+
+def _run_training(
+    params: Params,
+    samples: _TrainingSet,
+    key: jax.Array,
+    *,
+    epochs: int,
+    batch_size: int,
+    learning_rate: float,
+) -> Params:
+    """Run all epochs of the Adam optimizer and return the parameters."""
+    n_batches = max(1, len(samples.inputs) // batch_size)
+    schedule = optax.cosine_decay_schedule(
+        learning_rate, epochs * n_batches, alpha=0.01
+    )
+    optimizer = optax.adam(schedule)
+    state = optimizer.init(params)
+    run_epoch = _make_epoch(samples, optimizer, (n_batches, batch_size))
+    for _ in range(epochs):
+        key, sub = jax.random.split(key)
+        params, state = run_epoch(params, state, sub)
+    return params
+
+
+def _make_epoch(
+    samples: _TrainingSet,
+    optimizer: optax.GradientTransformation,
+    shape: tuple[int, int],
+) -> Callable:
+    """Compile one epoch: ``shape`` is (number of batches, batch size)."""
+
+    def loss(p: Params, xb: jnp.ndarray, yb: jnp.ndarray) -> jnp.ndarray:
+        """Return the mean squared error of the network on one batch."""
+        return jnp.mean((apply_mlp(p, xb) - yb) ** 2)
+
+    def step(carry, batch):
+        """Apply one Adam update for one minibatch."""
+        params, state = carry
+        idx, noise = batch
+        grads = jax.grad(loss)(
+            params, samples.inputs[idx] + noise, samples.targets[idx]
+        )
+        updates, state = optimizer.update(grads, state, params)
+        return (optax.apply_updates(params, updates), state), None
+
+    @jax.jit
+    def run_epoch(
+        params: Params, state: optax.OptState, key: jax.Array
+    ) -> tuple[Params, optax.OptState]:
+        """Run one epoch of minibatch updates, with new noise on each batch."""
+        perm_key, noise_key = jax.random.split(key)
+        count, width = samples.inputs.shape
+        order = jax.random.permutation(perm_key, count)
+        order = order[: shape[0] * shape[1]].reshape(shape)
+        noise = jax.random.normal(noise_key, (*shape, width)) * samples.noise
+        carry, _ = jax.lax.scan(step, (params, state), (order, noise))
+        return carry
+
+    return run_epoch
 
 
 def train_estimator(
@@ -310,28 +262,13 @@ def train_estimator(
     5 % of the best. Thus the study does not use a larger network that is
     not clearly better.
 
-    Parameters
-    ----------
-    inputs : np.ndarray
-        Delay vectors without noise, shape ``(n, D)`` for ``D`` delays.
-    targets : np.ndarray
-        Whitened latent states, shape ``(n, m)`` for ``m`` state variables.
-    noise : float
-        Training level of the observation noise (fraction of ``sigma_x``).
-    widths : tuple[int, ...]
-        Candidate hidden widths.
-    epochs : int
-        Training epochs.
-    stream : Callable[[int], np.random.Generator]
-        Gives a new generator for each width. The caller makes it from
-        ``make_rng`` labels that include the width. Thus each width trains
-        from an independent stream, which does not depend on the other
-        widths.
+    ``inputs`` are delay vectors without noise, and ``targets`` the whitened
+    latent states. ``noise`` is the training level of the observation noise
+    (fraction of sigma_x). ``stream`` gives a new generator for each width,
+    from ``make_rng`` labels that include the width. Thus no width depends on
+    the other widths.
 
-    Returns
-    -------
-    tuple[TrainedNetwork, dict[int, float]]
-        The selected network, and the validation loss of each width.
+    Returns the selected network, and the validation loss of each width.
     """
     nets = {
         w: train_mlp(inputs, targets, w, epochs, stream(w), input_noise=noise)

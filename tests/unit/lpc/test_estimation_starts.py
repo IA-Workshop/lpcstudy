@@ -43,6 +43,7 @@ import numpy as np
 import pytest
 
 from lpc.conditions.observability import delay_map_forward
+from lpc.state import estimator as estimator_module
 from lpc.state.estimator import START_DECREASE, StateEstimator
 from lpc.systems.catalog import SYSTEMS, SystemSpec
 from lpc.systems.fields import lorenz63_field
@@ -284,7 +285,7 @@ def test_ties_go_to_the_network_start() -> None:
 def test_switch_off_never_enters_the_multi_start_code(monkeypatch) -> None:
     """With ``("network",)`` the estimator builds the single-start function.
 
-    Reference: ``_build_multi`` is replaced by a function that raises, so any
+    Reference: ``_fit_all_starts`` is replaced by a function that raises, so any
     use of it fails the test. The single-start function is the one that
     ``test_estimation.py::test_l4_no_number_changes_bitwise_against_the_pre_
     change_function`` compares bitwise with a verbatim copy of the old code.
@@ -293,10 +294,10 @@ def test_switch_off_never_enters_the_multi_start_code(monkeypatch) -> None:
     A smoke leaf comparison checks the frozen run itself. Tolerance: none.
     """
 
-    def refuse(self):
+    def refuse(estimator):
         raise AssertionError("the multi-start code was entered")
 
-    monkeypatch.setattr(StateEstimator, "_build_multi", refuse)
+    monkeypatch.setattr(estimator_module, "_fit_all_starts", refuse)
     targets = _noisy_targets(4, seed=3903)
     u0 = _starts()[:4]
     default = StateEstimator(

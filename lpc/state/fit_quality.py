@@ -25,23 +25,11 @@ def gof_threshold(dof: int) -> float:
     """Return the 0.999 quantile of chi-square with ``dof`` degrees of freedom.
 
     To first order in ``rho``, a converged estimate in the correct basin
-    has ``c / rho^2 ~ chi2(D - m)``. ``D`` is the number of delay
-    coordinates and ``m`` the number of fitted state components. Thus
-    ``D = 7`` and ``m = 3`` give 4. The robustness variants ``D = 5`` and
-    ``D = 10`` have 2 and 7 degrees of freedom, so the threshold depends on
-    the cell. The value for 4 is 18.4668 (18.47 to four digits). The
-    reports print the fraction of estimates above it as a goodness-of-fit
-    diagnostic. It has no gate or verdict role.
-
-    Parameters
-    ----------
-    dof : int
-        Degrees of freedom ``D - m``, at least 1.
-
-    Returns
-    -------
-    float
-        The quantile (dimensionless).
+    has ``c / rho^2 ~ chi2(D - m)``, with ``D`` readings and ``m`` fitted
+    state components. ``D = 7`` and ``m = 3`` give 4. The robustness variants
+    ``D = 5`` and ``D = 10`` have 2 and 7, so the threshold depends on the
+    cell. The reports print the fraction of estimates above it as a
+    goodness-of-fit diagnostic. It has no gate or verdict role.
 
     Raises
     ------
@@ -63,64 +51,54 @@ GOF_EXCEED: float = gof_threshold(4)
 class LMDiagnostics:
     """Hold the diagnostics of the LM fit, one value for each estimate.
 
-    The fit stops after a fixed ``refine_steps``, with no tolerance stop.
-    These arrays give the achieved residual and the iteration count that
-    the convergence-evidence rule NVVUQ.10 requires
-    (docs/agent/governance/LVL1-profile-NVVUQ.md). They are for reports
-    only: no decision reads them. ``n`` is the number of estimates.
+    The fit stops after a fixed number of iterations, with no tolerance stop.
+    These arrays give the achieved residual and the iteration count that the
+    convergence-evidence rule NVVUQ.10 requires
+    (docs/agent/governance/LVL1-profile-NVVUQ.md). No decision reads them.
 
-    Attributes
-    ----------
-    residual : np.ndarray
-        Final carried cost ``c = ||X_t - G'(u_hat)||^2``, float64 ``(n,)``,
-        in normalized observation units (``sigma_x = 1``). It is ``inf`` if
-        a cost was not finite and no step was accepted. With
-        ``refine_steps = 0``, it is the cost at the network start.
-    accepted : np.ndarray
-        Integer ``(n,)``: the iterations whose candidate cost was strictly
-        lower than the carried cost. The count includes round-off accepts
-        after convergence (*null steps*). Thus it is an upper bound on the
-        productive steps, not the iterations to convergence.
-    nonfinite_cost : np.ndarray
-        Bool ``(n,)``: at least one of the ``1 + refine_steps`` costs (the
-        start and each candidate) was not finite. ``cost`` maps it to
-        ``inf``.
-    nonfinite_jacobian : np.ndarray
-        Bool ``(n,)``: in at least one iteration, the fit set a Jacobian
-        entry to 0.
-    late_progress : np.ndarray
-        Integer ``(n,)``, 0 or 1: 1 if an accepted step in the last
-        ``LATE_WINDOW`` iterations was material (``LATE_DECREASE``). A step
-        from an infinite cost (a non-finite start) to a finite cost is also
-        material. The flag is a fast screen for an estimate that still
-        moved at the end of the iteration budget. Without noise, the cost
-        is at the round-off floor, where null steps lower it by large
-        relative amounts. There the flag has no meaning.
-    start_selected : np.ndarray or None
-        Integer ``(n,)``: the index into ``StateEstimator.starts`` of the
-        selected start (0 is the network). None for a single start.
-    start_material : np.ndarray or None
-        Bool ``(n,)``: True if the fit kept a start other than the network
-        start and its final cost is lower than the network cost by more
-        than ``START_DECREASE`` relative, or if the network cost is
-        infinite. None for a single start.
-
-    Notes
-    -----
-    With several starts, ``residual``, ``accepted`` and ``late_progress``
-    come from the selected run. For the continuation start, they come from
-    its final fit on the full window. ``nonfinite_cost`` and
-    ``nonfinite_jacobian`` are the union over each run and stage of the
-    estimate. Thus a run that was not selected still counts its events.
+    With several starts, the non-finite flags are the union over each run and
+    stage of the estimate, also of a run that was not selected. The other
+    values come from the selected run, which for the continuation start is its
+    final fit on the full window.
     """
 
     residual: np.ndarray
+    """Final cost ``c = ||X_t - G'(u_hat)||^2``, with ``sigma_x = 1``.
+
+    It is ``inf`` if a cost was not finite and no step was accepted. With
+    ``refine_steps = 0``, it is the cost at the network start."""
+
     accepted: np.ndarray
+    """Iterations whose candidate cost was strictly lower than the carried cost.
+
+    The count includes round-off accepts after convergence (*null steps*).
+    Thus it is an upper bound on the productive steps."""
+
     nonfinite_cost: np.ndarray
+    """True if the cost of the start or of a candidate was not finite."""
+
     nonfinite_jacobian: np.ndarray
+    """True if the fit set a Jacobian entry to 0 at least once."""
+
     late_progress: np.ndarray
+    """1 if an accepted step of the last ``LATE_WINDOW`` was material.
+
+    A step from an infinite cost to a finite cost is also material. The flag
+    is a fast screen for an estimate that still moved at the end of the
+    iteration budget. Without noise, null steps lower the cost by large
+    relative amounts, so there the flag has no meaning."""
+
     start_selected: np.ndarray | None = None
+    """Index into ``StateEstimator.starts`` of the selected start.
+
+    0 is the network. None for a single start."""
+
     start_material: np.ndarray | None = None
+    """True if the fit switched its start for a material decrease.
+
+    The final cost is lower than the network cost by more than
+    ``START_DECREASE`` relative, or the network cost is infinite. None for a
+    single start."""
 
 
 def lm_summary(
@@ -132,82 +110,55 @@ def lm_summary(
 ) -> dict:
     """Summarize the LM diagnostics of a set of estimates.
 
-    The keys of the result are the schema of the convergence evidence that
-    rule NVVUQ.10 requires (docs/agent/governance/LVL1-profile-NVVUQ.md).
+    The first three arrays are those of ``LMDiagnostics``. ``noise`` is the
+    noise level ``rho`` (fraction of sigma_x), and ``dof`` the degrees of
+    freedom of ``c / rho^2``. The keys are the schema of the convergence
+    evidence of rule NVVUQ.10. With no estimates, the counts are 0 and each
+    statistic is None.
 
-    Parameters
-    ----------
-    residual : np.ndarray
-        Final cost ``c`` of each estimate (normalized observation units).
-        ``inf`` is permitted, NaN is not.
-    accepted : np.ndarray
-        Accepted iterations of each estimate, same size as ``residual``.
-    late_progress : np.ndarray
-        ``LMDiagnostics.late_progress`` (0 or 1), same size.
-    noise : float
-        Noise level ``rho`` (fraction of ``sigma_x``), positive. It scales
-        the goodness-of-fit value ``c / rho^2``.
-    dof : int
-        Degrees of freedom ``D - m`` of the first-order chi-square
-        reference of ``c / rho^2``, with ``D`` delay coordinates and ``m``
-        state components. It is 4 for the main systems. It sets the
-        threshold of ``fraction_above_chi2``, and the result stores it as
-        ``gof_dof``.
-
-    Returns
-    -------
-    dict
-        The keys are listed in the Notes section.
+    The values are not bitwise equal across hosts. See DEF-0023 (thread
+    count) and DEF-0024 (whitening matrices) in
+    docs/agent/records/defects.md.
 
     Raises
     ------
     ValueError
         If the sizes differ, ``noise`` is not positive, ``dof`` is not a
-        positive integer, or a residual is NaN. The loop maps each
-        non-finite cost to ``inf``, so a NaN is a bug, and the function
-        does not summarize it.
-
-    Notes
-    -----
-    The keys of the result:
-
-    * ``n_estimates``, ``noise`` and ``gof_dof``.
-    * ``median_residual`` (``np.median``) and ``p95_residual``
-      (``np.quantile`` with ``method="inverted_cdf"``). The second is the
-      order statistic ``x_(ceil(0.95 n))``, so it is finite if that order
-      statistic is finite. The linear method returns NaN for a finite
-      quantile next to an ``inf``. An ``inf`` value is reported as None.
-    * ``median_iterations``: the median of ``accepted``. It counts accepted
-      steps, with the round-off accepts after the cost has converged (null
-      steps whose candidate cost is one ulp lower). Thus it is an upper
-      bound on the productive steps, not the iterations to convergence.
-    * ``fraction_no_decrease``: the mean of ``accepted == 0``. With a fixed
-      budget, it indicates a failure, not convergence: a non-finite cost, a
-      corrupted gradient, or a start that is already stationary.
-    * ``nonfinite_residuals``: the count of ``inf`` residuals.
-    * ``fraction_late_progress``: the mean of ``late_progress``.
-    * ``fraction_above_chi2``: the fraction with ``c / rho^2`` above the
-      0.999 quantile of chi-square with ``dof`` degrees of freedom (18.47
-      for 4, ``gof_threshold``). It is a diagnostic, with no gate or
-      verdict role. To first order, a converged estimate in the correct
-      basin has ``c / rho^2 ~ chi2(dof)`` (for 4: median 3.36, p95 9.49).
-      Thus the fraction is about 0.001 plus the unconverged and wrong-basin
-      estimates.
-
-    With no estimates, ``n_estimates`` and ``nonfinite_residuals`` are 0,
-    and each other value is None.
-
-    The values are not bitwise equal across hosts. See DEF-0023 (thread
-    count) and DEF-0024 (whitening matrices) in
-    docs/agent/records/defects.md.
+        positive integer, or a residual is NaN.
     """
     residual = np.asarray(residual, dtype=np.float64).ravel()
     accepted = np.asarray(accepted).ravel()
     late = np.asarray(late_progress).ravel()
-    if not (residual.size == accepted.size == late.size):
-        raise ValueError(
-            f"sizes differ: {residual.size}, {accepted.size}, {late.size}"
-        )
+    _check_summary_inputs(residual, (accepted, late), noise)
+    limit = gof_threshold(dof) * noise**2
+    some = residual.size > 0
+    return {
+        "n_estimates": int(residual.size),
+        "noise": float(noise),
+        "gof_dof": int(dof),
+        **_residual_statistics(residual),
+        # An upper bound on the productive steps, because it counts null steps.
+        "median_iterations": float(np.median(accepted)) if some else None,
+        # With a fixed budget, this is a failure, not convergence: a non-finite
+        # cost, a corrupted gradient, or a start that is already stationary.
+        "fraction_no_decrease": _mean_or_none(accepted == 0),
+        "nonfinite_residuals": int(np.isinf(residual).sum()),
+        "fraction_late_progress": _mean_or_none(late),
+        # About 0.001, plus the unconverged and wrong-basin estimates.
+        "fraction_above_chi2": _mean_or_none(residual > limit),
+    }
+
+
+def _check_summary_inputs(
+    residual: np.ndarray, others: tuple[np.ndarray, ...], noise: float
+) -> None:
+    """Refuse different sizes, a noise level of 0 and a NaN residual.
+
+    The fit maps each non-finite cost to ``inf``, so a NaN is a bug.
+    """
+    sizes = [residual.size, *(values.size for values in others)]
+    if len(set(sizes)) > 1:
+        raise ValueError(f"sizes differ: {', '.join(map(str, sizes))}")
     if not noise > 0.0:
         raise ValueError(f"noise must be positive, got {noise}")
     if np.isnan(residual).any():
@@ -215,32 +166,22 @@ def lm_summary(
             "a residual is NaN; the refinement maps non-finite costs to inf"
         )
 
-    def finite_or_none(value: float) -> float | None:
-        """Return ``value`` as a float, or None if it is not finite."""
-        return float(value) if np.isfinite(value) else None
 
-    threshold = gof_threshold(dof)
-    out: dict = {
-        "n_estimates": int(residual.size),
-        "noise": float(noise),
-        "gof_dof": int(dof),
-        "median_residual": None,
-        "p95_residual": None,
-        "median_iterations": None,
-        "fraction_no_decrease": None,
-        "nonfinite_residuals": int(np.isinf(residual).sum()),
-        "fraction_late_progress": None,
-        "fraction_above_chi2": None,
+def _residual_statistics(residual: np.ndarray) -> dict[str, float | None]:
+    """Return the median and the 95th percentile. An ``inf`` becomes None.
+
+    The percentile is the order statistic ``x_(ceil(0.95 n))``. The linear
+    method returns NaN for a finite quantile next to an ``inf``.
+    """
+    if not residual.size:
+        return {"median_residual": None, "p95_residual": None}
+    values = {
+        "median_residual": np.median(residual),
+        "p95_residual": np.quantile(residual, 0.95, method="inverted_cdf"),
     }
-    if residual.size:
-        out["median_residual"] = finite_or_none(np.median(residual))
-        out["p95_residual"] = finite_or_none(
-            np.quantile(residual, 0.95, method="inverted_cdf")
-        )
-        out["median_iterations"] = float(np.median(accepted))
-        out["fraction_no_decrease"] = float(np.mean(accepted == 0))
-        out["fraction_late_progress"] = float(np.mean(late))
-        out["fraction_above_chi2"] = float(
-            np.mean(residual > threshold * noise**2)
-        )
-    return out
+    return {k: float(v) if np.isfinite(v) else None for k, v in values.items()}
+
+
+def _mean_or_none(values: np.ndarray) -> float | None:
+    """Return the mean, or None if there are no values."""
+    return float(np.mean(values)) if values.size else None
