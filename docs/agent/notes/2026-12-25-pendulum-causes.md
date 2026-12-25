@@ -35,3 +35,38 @@ The last three use the film as the truth.
 | K4 Source, copy | As K1, for recurrence against readings |
 
 Intervals: 95%, from 2,000 resamples of whole launches. All moments and all "cannot tell" are counted.
+
+## Results
+
+560 moments at each noise level, 1,120 cases for the source and 560 for each amplifier table.
+
+| Check | Result | Holds |
+|---|---|---|
+| K1 Source, physics | 71.4% [69.3, 73.5] of 765 named cases confirmed. Always giving the commonest name: 56.7%. "Cannot tell": 355 | No, below 75% |
+| K2 Planted causes | Exact equations: 0.5% named "equations" at both noise levels. Friction removed: 100% at 0.01 rad, 96% at 0.03 rad | Yes |
+| K3 Amplifier, 0.03 rad | 96.6% [93.5, 99.0] of 204 named moments confirmed. Commonest name: 78.9%. "Cannot tell": 76 of 280 | Yes |
+| K4 Source, copy | 91.8% [89.6, 93.7] of 1,085 named cases confirmed. Commonest name: 92.0% | No. Recurrence is named in all but 2 cases, so the name carries no information about the moment |
+
+**Physics error, source.**
+
+| Added noise | Median error | Readings repaired | Equations repaired | Named readings / equations / cannot tell |
+|---|---|---|---|---|
+| 0.01 rad | 0.082 rad | 0.067 | 0.035 | 2 / 508 / 50 |
+| 0.03 rad | 0.139 rad | 0.067 | 0.104 | 154 / 101 / 305 |
+
+At 0.01 rad the equations limit the typical forecast, and at 0.03 rad the readings do.
+
+**Copy error, source.** The median error is 0.99 rad at 0.01 rad of noise. Without reading noise it is 0.97. With a similar enough stored motion it is 0.08. Stored motions that are not similar enough are the cause.
+
+**Amplifier.** Of the 280 moments with an above-median predicted error at 0.03 rad, gain is named in 164, alignment in 32, the size of the present error in 8. Where gain is named, its repair cuts the median error by 62%. The other two repairs change it by less than 1%. This check is easier than K1: the repairs act in the same equations that give the names, and only the truth is the film. At 0.01 rad 92.7% are confirmed.
+
+**Why K1 missed, found afterwards.** The rule names the typical source, but wrong equations give one error at one moment, which is small or large by chance. The same model gives the probability that the equations are the larger source at that moment. Those probabilities agree with the repairs:
+
+| Predicted probability | below 0.15 | 0.15-0.30 | 0.30-0.45 | 0.45-0.60 | 0.60-0.70 | 0.70-0.80 | above 0.80 |
+|---|---|---|---|---|---|---|---|
+| Mean predicted | 0.07 | 0.23 | 0.37 | 0.53 | 0.66 | 0.75 | 0.85 |
+| Found | 0.13 | 0.26 | 0.33 | 0.53 | 0.67 | 0.72 | 0.76 |
+
+By that model the fixed rule could reach only about 74%, so the limit of 75% was badly chosen. Naming a source only at a probability of 75% or more gives 78.7% [73.5, 83.8] confirmed, but "cannot tell" in 665 of 1,120 cases. That rule was made after the results. It needs a check on data that this analysis has not used.
+
+**Meaning.** The method can say why the copy forecast fails (recurrence), what makes a moment worse than others (mostly gain), and if missing physics is present (planted friction loss). For the choice between readings and equations at a single moment it gives fair odds, not a certain answer. Scripts: project files, `dysts-real-data-plan/pendulum/causes`.
