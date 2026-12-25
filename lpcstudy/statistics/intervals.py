@@ -49,60 +49,45 @@ def _fill_failed(
     )
 
 
+# With ``B`` resamples and ``F`` failures, a bound is infinite if and only if
+# the linear-interpolation quantile gives weight to a failed order statistic,
+# that is if ``F >= floor((B - 1) a) + 1``. Then both bounds are infinite.
+# Otherwise the function replaces each failed value by the smallest (lower
+# bound) or largest (upper bound) finite value. This keeps the quantile and
+# avoids arithmetic with infinities. With ``F = 0`` the result is that of
+# ``np.quantile``. DEC-0008 is in docs/agent/records/decisions.md.
+#
+# The threshold uses float64, with ``a = (1 - level)/2`` as computed. If
+# ``(B - 1) a`` is an exact integer but the float ``a`` rounds below it, the
+# float floor is one lower than in exact arithmetic. Then the threshold is one
+# failure lower. For ``B = 21`` at level 0.8, ``(B - 1) a =
+# 1.9999999999999996`` gives ``F* = 2``. With ``F = 2`` the function returns
+# ``(-inf, inf)``, but exact arithmetic gives a finite lower bound (the third
+# order statistic). This is conservative: it gives more inconclusive verdicts,
+# never fewer. It agrees with ``np.quantile`` only for the lower bound, whose
+# float index puts weight 4e-16 on a failure. The infinite upper bound at the
+# same time is a convention. The case occurs only for some B at levels 0.8 and
+# 0.9: 748 pairs with B <= 5000. It does not occur at level 0.95 or
+# ``1 - 0.05/3``, or at B in {50, 500, 2000}, so no study verdict changes. The
+# tests pin the case ``B = 21``.
 def percentile_interval(
     values: np.ndarray, level: float
 ) -> tuple[float, float, int]:
     """Return the percentile interval of bootstrap values.
 
-    The interval runs from the ``a`` quantile to the ``1 - a`` quantile of
-    the resampled values, with ``a = (1 - level) / 2``. A resample *fails*
-    if its value is not finite. The *failure rule* puts each failure at the
-    unfavorable tail: ``-inf`` for the lower bound, ``+inf`` for the upper
-    bound. A wider interval is unfavorable for both pass and fail. See
-    DEC-0008 A3 (verdict guards) in docs/agent/records/decisions.md.
+    The interval runs from the ``a`` quantile to the ``1 - a`` quantile, with
+    ``a = (1 - level) / 2``. A resample *fails* if its value is not finite. The
+    *failure rule* puts each failure at the unfavorable tail: ``-inf`` for the
+    lower bound, ``+inf`` for the upper bound. A wider interval is unfavorable
+    for both pass and fail (DEC-0008 A3, verdict guards).
 
-    With ``B`` resamples and ``F`` failures, a bound is infinite if and only
-    if the linear-interpolation quantile gives weight to a failed order
-    statistic, that is if ``F >= floor((B - 1) a) + 1``. Then both bounds
-    are infinite. Otherwise the function replaces each failed value by the
-    smallest (lower bound) or largest (upper bound) finite value. This keeps
-    the quantile and avoids arithmetic with infinities. With ``F = 0`` the
-    result is that of ``np.quantile``.
-
-    Parameters
-    ----------
-    values : np.ndarray
-        1-D resampled values. For a vector statistic, call this function
-        once for each column.
-    level : float
-        Confidence level in (0, 1).
-
-    Returns
-    -------
-    tuple[float, float, int]
-        Lower bound, upper bound and the number of failed resamples.
+    ``values`` is 1-D. For a vector statistic, call this function once for each
+    column. The result is both bounds and the number of failed resamples.
 
     Raises
     ------
     ValueError
         If ``values`` is not 1-D and non-empty, or ``level`` is not in (0, 1).
-
-    Notes
-    -----
-    The threshold uses float64, with ``a = (1 - level)/2`` as computed. If
-    ``(B - 1) a`` is an exact integer but the float ``a`` rounds below it,
-    the float floor is one lower than in exact arithmetic. Then the
-    threshold is one failure lower. For ``B = 21`` at level 0.8,
-    ``(B - 1) a = 1.9999999999999996`` gives ``F* = 2``. With ``F = 2`` the
-    function returns ``(-inf, inf)``, but exact arithmetic gives a finite
-    lower bound (the third order statistic). This is conservative: it gives
-    more inconclusive verdicts, never fewer. It agrees with ``np.quantile``
-    only for the lower bound, whose float index puts weight 4e-16 on a
-    failure. The infinite upper bound at the same time is a convention.
-    The case occurs only for some B at levels 0.8 and 0.9: 748 pairs with
-    B <= 5000. It does not occur at level 0.95 or ``1 - 0.05/3``, or at B
-    in {50, 500, 2000}, so no study verdict changes. The tests pin the case
-    ``B = 21``.
     """
     resampled = _check_values(values, level)
     alpha = (1.0 - level) / 2.0
@@ -118,54 +103,40 @@ def percentile_interval(
     )
 
 
+# The rank of the ``q`` quantile among ``B`` resamples is Binomial(B, q). So
+# the empirical CDF there has the standard deviation
+# ``d = sqrt(q (1 - q) / B)``. Let ``Q`` be the empirical quantile
+# (``np.quantile``, linear). Then ``(Q(q + d) - Q(q - d)) / 2`` is the
+# half-length of the one-standard-error order-statistic interval. It estimates
+# ``d / f(F^-1(q))``, the asymptotic standard deviation of the endpoint
+# (Bahadur), with ``F`` the bootstrap CDF and ``f`` its density. Here ``q`` is
+# ``a = (1 - level) / 2`` or ``1 - a``, with the same ``d``. The quantiles use
+# the array of ``percentile_interval``: a failed value becomes the finite
+# minimum (lower end) or maximum (upper end). No value is dropped.
+#
+# Both values are None, never a number, if one of these conditions is true:
+#
+# 1. The bound is infinite by the failure rule (``percentile_interval`` returns
+#    an infinite pair).
+# 2. The failed resamples reach the binomial window: their count is at least
+#    ``floor((B - 1) (a - d)) + 1``. Then ``Q(q - d)`` (lower) or ``Q(q + d)``
+#    (upper) gives weight to a failed value, and the bound can become infinite
+#    with a different seed. At ``B = 2000`` the counts are 43 at level 0.95 and
+#    13 at ``1 - 0.05/3``. The bound thresholds are 50 and 17.
+# 3. The window is not inside (0, 1): ``q - d <= 0`` or ``q + d >= 1``. An
+#    example is ``B = 50`` at level ``1 - 0.05/3``.
 def endpoint_mc_error(
     values: np.ndarray, level: float
 ) -> tuple[float | None, float | None]:
     """Return the Monte Carlo error of the two ends of a percentile interval.
 
-    With ``B`` resamples, not infinitely many, each endpoint has some noise
-    for fixed data. This is not sampling error, and it decreases as ``B``
-    increases. The rank of the ``q`` quantile among ``B`` resamples is
-    Binomial(B, q). So the empirical CDF there has the standard deviation
-    ``d = sqrt(q (1 - q) / B)``. Let ``Q`` be the empirical quantile
-    (``np.quantile``, linear). Then ``(Q(q + d) - Q(q - d)) / 2`` is the
-    half-length of the one-standard-error order-statistic interval. It
-    estimates ``d / f(F^-1(q))``, the asymptotic standard deviation of the
-    endpoint (Bahadur), with ``F`` the bootstrap CDF and ``f`` its density.
-    Here ``q`` is ``a = (1 - level) / 2`` or ``1 - a``, with the same ``d``.
-    The quantiles use the array of ``percentile_interval``: a failed value
-    becomes the finite minimum (lower end) or maximum (upper end). The
-    failure count is the ``n_failed`` of the interval. No value is dropped.
-
-    Both values are None, never a number, if one of these conditions is true:
-
-    1. The bound is infinite by the failure rule (``percentile_interval``
-       returns an infinite pair).
-    2. The failed resamples reach the binomial window: their count is at
-       least ``floor((B - 1) (a - d)) + 1``. Then ``Q(q - d)`` (lower) or
-       ``Q(q + d)`` (upper) gives weight to a failed value, and the bound can
-       become infinite with a different seed. At ``B = 2000`` the counts are
-       43 at level 0.95 and 13 at ``1 - 0.05/3``. The bound thresholds are
-       50 and 17.
-    3. The window is not inside (0, 1): ``q - d <= 0`` or ``q + d >= 1``.
-       An example is ``B = 50`` at level ``1 - 0.05/3``.
-
-    A value of exactly 0 is a tie: the endpoint is on an atom of the
-    bootstrap distribution.
-
-    Parameters
-    ----------
-    values : np.ndarray
-        All ``B`` resampled values of a scalar statistic, 1-D, with the
-        failed values.
-    level : float
-        Confidence level in (0, 1).
-
-    Returns
-    -------
-    tuple[float | None, float | None]
-        Standard error of the lower and of the upper endpoint, in the units of
-        the statistic.
+    With ``B`` resamples, not infinitely many, each endpoint has some noise for
+    fixed data. This is not sampling error, and it decreases as ``B`` increases.
+    ``values`` holds all ``B`` values of a scalar statistic, with the failed
+    ones. The result is the standard error of the lower and of the upper
+    endpoint, in the units of the statistic. A value of exactly 0 is a tie: the
+    endpoint is on an atom of the bootstrap distribution. Both values are None
+    if one of the three conditions in the comment above is true.
 
     Raises
     ------

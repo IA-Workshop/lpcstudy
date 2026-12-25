@@ -121,31 +121,15 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
 def choose_states_dump(args: argparse.Namespace) -> bool:
     """Return True if the request asks for the state dump, or refuse it.
 
-    The state dump writes the per-state arrays of each core system to disk.
-    A sealed run can write it, so the flag is accepted with the
-    confirmatory flag. See owner ruling O6 (ledger seq 51, phase J decision
-    DC-3). The dump holds the seed id, never the seed value (``dump``
-    folder, ``meta/``). The flag is refused with ``--report-only``, which
-    computes nothing that the dump could hold. A flag that the code ignored
-    silently would let a caller think that a dump exists. This check runs
-    before the seed is chosen, so a refused request has not read the sealed
-    seed. The check is next to the seed guard, so a change to it needs owner
-    review before the freeze (LPC.PC.11, review).
-
-    Parameters
-    ----------
-    args : argparse.Namespace
-        The parsed arguments.
-
-    Returns
-    -------
-    bool
-        True if the request asks for a dump and the dump is allowed.
+    A sealed run can write the dump (owner ruling O6, ledger seq 51, phase J
+    decision DC-3). The dump holds the seed ID, never the seed value.
 
     Raises
     ------
     SeedRefusal
-        If the flag is given with ``--report-only``.
+        If the flag is given with ``--report-only``, which computes nothing that
+        the dump could hold. A flag that the code ignored silently would let a
+        caller think that a dump exists.
     """
     if not args.states_dump:
         return False
@@ -157,34 +141,23 @@ def choose_states_dump(args: argparse.Namespace) -> bool:
     return True
 
 
+# The checks from here to ``choose_clean_tree`` run before the seed is chosen,
+# so a refused request has not read the sealed seed. They are next to the seed
+# guard, so a change to them needs owner review before the freeze (LPC.PC.11,
+# review).
 def choose_refine_steps(args: argparse.Namespace) -> int | None:
-    """Read the requested Levenberg-Marquardt iteration budget.
+    """Read the requested number of Levenberg-Marquardt iterations.
 
-    The value must be a canonical decimal integer from 1 to 999: no sign,
-    no leading zero and no space. The study needs at most 240. A longer
-    string would reach the digit limit of Python. Each other value is
-    refused. Each use of the flag with the confirmatory flag is also
-    refused, because the sealed run uses the value of the preset (seed
-    rule). The value is never printed. This check runs before the seed is
-    chosen, so a refused request has not read the sealed seed. The check is
-    next to the seed guard, so a change to it needs owner review before the
-    freeze (LPC.PC.11, review).
-
-    Parameters
-    ----------
-    args : argparse.Namespace
-        The parsed arguments.
-
-    Returns
-    -------
-    int or None
-        The budget (iterations), or None if the flag is absent.
+    The value is a decimal integer from 1 to 999: no sign, no leading zero and
+    no space. The study needs at most 240. A longer string would reach the digit
+    limit of Python. The result is None if the flag is absent. The value is
+    never printed.
 
     Raises
     ------
     SeedRefusal
-        If the flag is given with the confirmatory flag, or its value is not
-        an integer from 1 to 999.
+        If the value has a different form. Also if the flag is given with the
+        confirmatory flag, because the sealed run uses the value of the preset.
     """
     text = args.estimator_refine_steps
     if text is None:
@@ -202,62 +175,33 @@ def choose_refine_steps(args: argparse.Namespace) -> int | None:
     return int(text)
 
 
+# Owner ruling B8 of 2026-10-18 (refusal of a sealed run on a dirty tree) is in
+# docs/agent/records/decisions.md. ``git.git_state`` defines ``dirty``, and
+# lists the ways to hide a change and the two ways that stay open. It also fills
+# the provenance block. The block of an accepted run comes from a second read,
+# after the sealed seed is read. ``__main__`` compares that read with the commit
+# from here (``check_tree_unchanged``). Thus the block records the checked
+# state.
+#
+# The refusal does not print the error text of git, because it can hold newlines
+# and paths. The provenance block of a development run keeps it. The check runs
+# before ``record.collect``, so nothing is written yet.
 def choose_clean_tree(args: argparse.Namespace) -> str | None:
     """Refuse a sealed run if the tree is not clean or the commit is unknown.
 
-    It must be possible to reproduce a sealed (confirmatory) run from a
-    named commit, so its code must be exactly that commit. This check acts
-    only with the confirmatory flag. For a development run it checks
-    nothing and returns None. Owner ruling B8 of 2026-10-18 (refusal of a
-    sealed run on a dirty tree) sets this check. See
-    docs/agent/records/decisions.md.
-
-    The function reads the state with ``git.git_state``, the reader
-    that fills ``commit`` and ``dirty`` in the provenance block. The block
-    of an accepted run comes from a second read, after the sealed seed is
-    read. ``main`` compares that read with the commit that this function
-    returns, and refuses if they differ (``check_tree_unchanged``). Thus the
-    block of an accepted run records the checked state.
-
-    ``git.git_state`` defines ``dirty`` and lists the ways to hide a
-    change. Modified, staged and untracked files count. An untracked file
-    counts for all values of ``status.showUntrackedFiles``,
-    ``core.excludesFile`` and the ``GIT_CONFIG*`` environment. A tracked
-    file with the skip-worktree or assume-unchanged bit also counts. Two
-    ways stay open, as accepted limitations for the pre-run checks: a file
-    excluded by a ``.gitignore`` in the tree, and a line in
-    ``.git/info/exclude``.
-
-    Parameters
-    ----------
-    args : argparse.Namespace
-        The parsed arguments.
-
-    Returns
-    -------
-    str or None
-        The checked commit (a full object name) for a sealed request.
-        None for a development request.
+    A sealed run must be reproducible from a named commit, so its code must be
+    exactly that commit (owner ruling B8). The result is the checked commit, or
+    None for a development run, which has no check.
 
     Raises
     ------
     SeedRefusal
         If the confirmatory flag is given and one of these is true:
 
-        * The commit is not a full object name of 40 or 64 lowercase
-          hexadecimal digits (None, empty, ``"unknown"`` or abbreviated).
-        * ``dirty`` is unknown: git failed, so it cannot tell if the tree
-          is clean.
+        * The commit is not a full object name of 40 or 64 lowercase hexadecimal
+          digits.
+        * ``dirty`` is unknown, because git failed.
         * ``dirty`` is True.
-
-    Notes
-    -----
-    The refusal does not print the error text of git, because it can hold
-    newlines and paths. The provenance block of a development run keeps
-    it. The check runs before the seed is chosen, so a refused request has
-    not read the sealed seed. It also runs before ``record.collect``,
-    so nothing is written yet. The check is next to the seed guard, so a
-    change to it needs owner review before the freeze (LPC.PC.11, review).
     """
     if not args.confirmatory:
         return None
@@ -283,6 +227,10 @@ def choose_clean_tree(args: argparse.Namespace) -> str | None:
     return commit
 
 
+# When this check runs, the code has already read the sealed seed. That one-time
+# read cannot be undone, and for this reason the first guard runs before it.
+# This check stops output from a run whose own provenance block would say
+# ``dirty: true`` or name a different commit.
 def check_tree_unchanged(
     checked: str | None,
     commit: str | None,
@@ -290,28 +238,16 @@ def check_tree_unchanged(
 ) -> None:
     """Refuse a sealed run if its second git read differs from the first.
 
-    The first read is the one that ``choose_clean_tree`` accepted. When this
-    check runs, the code has already read the sealed seed. That one-time
-    read cannot be undone, and for this reason the first guard runs before
-    it. This check stops output from a run whose own provenance block would
-    say ``dirty: true`` or name a different commit. ``main`` calls it after
-    ``record.collect`` (or after a direct read for ``--report-only``),
-    and before it makes the output directory. A development run (``checked``
-    is None) is not checked.
-
-    Parameters
-    ----------
-    checked : str or None
-        The commit returned by ``choose_clean_tree``.
-    commit, dirty : str or None, bool or None
-        The second git read.
+    ``checked`` is the commit from ``choose_clean_tree``. If it is None, the run
+    is a development run, and there is no check. ``commit`` and ``dirty`` are
+    the second read. ``__main__`` calls this function before it makes the output
+    folder.
 
     Raises
     ------
     SeedRefusal
-        If ``checked`` is a commit, and the second read has a different
-        commit or is not clean. Not clean means a ``dirty`` that is not
-        exactly False, an unreadable state included.
+        If the second read has a different commit, or a ``dirty`` that is not
+        exactly False. An unreadable state is also refused.
     """
     if checked is None:
         return
@@ -323,6 +259,9 @@ def check_tree_unchanged(
         )
 
 
+# The id of a sealed request only names the commitment that the seed from the
+# environment must agree with. Thus a seed and salt sealed under a different id
+# are refused, and never run under the wrong id.
 def choose_seed(
     args: argparse.Namespace,
     extras: list[str],
@@ -331,25 +270,9 @@ def choose_seed(
 ) -> tuple[str, int]:
     """Choose the seed id and the master seed, or refuse the request.
 
-    With the confirmatory flag and no ``--seed-id``, the id is ``CONF-1``.
-    The id only names the commitment that the seed from the environment
-    must agree with. Thus a seed and salt sealed under a different id are
-    refused, and never run under the wrong id. The function never prints a
-    seed value.
-
-    Parameters
-    ----------
-    args : argparse.Namespace
-        The parsed arguments.
-    extras : list[str]
-        The tokens the parser did not recognize.
-    registry_path, ledger_path : Path
-        The seed registry and the ledger.
-
-    Returns
-    -------
-    tuple[str, int]
-        ``(seed_id, seed)``.
+    ``extras`` holds the tokens that the parser did not recognize. With the
+    confirmatory flag and no ``--seed-id``, the id is ``CONF-1``. The function
+    never prints a seed value or an unrecognized token.
 
     Raises
     ------
@@ -357,16 +280,10 @@ def choose_seed(
         For each of these requests:
 
         * a raw ``--seed``;
-        * an unrecognized option, an abbreviation of a real option included
-          (the refusal never prints the token);
-        * an unexpected positional argument;
-        * a development seed id that is not in the registry;
-        * a development seed id that RQ5 holds out, if the RQ5 freeze does
-          not exist;
-        * the confirmatory flag with a ``--seed-id`` that is not ``CONF-n``;
-        * a confirmatory request without the environment variables, or with
-          a seed and salt that do not agree with the latest ledger
-          commitment for the id.
+        * an unrecognized or abbreviated option, or a positional argument;
+        * a development seed id that is not in the registry, or that RQ5 holds
+          out;
+        * a sealed request that ``confirmatory_seed`` refuses.
     """
     if args.seed is not None:
         raise SeedRefusal(
