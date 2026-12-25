@@ -14,6 +14,7 @@
 | `survey_check.py` | Check the numerics of each `dysts` system and say if it is usable; needs `requirements-survey.txt`. It computes no condition and no forecast error |
 | `circuit_twin.py` | Test the long-window diagnosis on a simulated copy of a real chaotic circuit; paused, no result yet |
 | `pendulum_test.py` | Test the error law on filmed launches of a real double pendulum. The reserved launches need the owner's approval |
+| `stick_test.py` | Test the error law and the named causes on filmed clips of the swinging sticks. The reserved clips need the owner's approval |
 | `freeze_v4.sh` | Owner only: compare a GPU run with the rehearsal, then freeze methods version 4 and seal its five seeds |
 | `run_sealed_v4.sh` | Owner only: run the five sealed seeds of methods version 4, two times each, and combine the verdicts |
 | `ngrc.py` | Fit and score the NGRC benchmark with GPU rollouts; `--check` compares them with the NumPy code |

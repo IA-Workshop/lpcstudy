@@ -964,6 +964,8 @@ def label_domains(sources: dict[str, str]) -> dict[str, list]:
         "width": list(cfg.estimator_widths),
         "name": [*H1D_TESTED, *H1D_REPORTED],
         "rho": rhos,
+        # The noise levels of tools/stick_test.py, in rad.
+        "noise": [0.03, 0.01],
         "sklearn": sorted(string_arguments(sources, "sklearn_seed", 1)),
     }
 
