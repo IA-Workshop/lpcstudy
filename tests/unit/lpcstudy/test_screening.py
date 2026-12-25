@@ -1,4 +1,4 @@
-"""Test ``lpcstudy.screens.conditions``: the arithmetic modes, the fit and the scores.
+"""Test the conditions screen: the arithmetic modes, the fit and the scores.
 
 The references are independent of the code under test: exact float64 sums,
 ``numpy.linalg.pinv``, the frozen flow map of ``systems.py``, a linear system
@@ -19,9 +19,10 @@ from lpc.alignment.shares import explained_share, shapley_shares
 from lpc.randomness import make_rng
 from lpc.systems.catalog import SYSTEMS
 from lpc.systems.orbits import make_flow_step, simulate_trajectory
-from lpcstudy.screens import conditions
 from lpcstudy.screens import rules
+from lpcstudy.screens.condition_scores import score_horizon
 from lpcstudy.screens.rules import alignment_rule
+from lpcstudy.screens.tables import at_horizon
 
 INTERVALS = {"lorenz63": 0.0368, "rossler": 0.467, "chua": 0.0774}
 """Observation intervals near those of the study (natural time units)."""
@@ -273,7 +274,7 @@ def test_rate_equals_gain_for_exponential_growth() -> None:
         "physics_directional": rng.uniform(0.1, 1, (count, 1)),
         "analog_directional": rng.uniform(0.1, 1, (count, 1)),
     }
-    cell = conditions._score(arrays, 0, horizon, 0.01)
+    cell = score_horizon(at_horizon(arrays, 0), horizon, 0.01)
     for name in ("physics", "analog"):
         gap = cell[name]["with_rate"] - cell[name]["without"]
         assert abs(gap) < 1e-10
