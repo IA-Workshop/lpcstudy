@@ -85,21 +85,18 @@ def test_constants_equal_their_sources() -> None:
     """Make sure that the level and V4 constants equal their sources.
 
     The level literal equals ``criteria.PRIMARY_LEVEL``. The 200 of gate
-    check V4 is the literal in the source. Reference: v3, section 7 (level
-    1 - 0.05/3, the Bonferroni split of 0.05 over three primary hypotheses)
-    and the text of ``validation/convergence.py`` (``(200, m_draws)`` in the V4
-    bootstrap). The budget module keeps copies of these numbers, so that it
-    does not import ``criteria``. This test keeps the copies correct.
+    check V4 equals the count that the check uses. Reference: v3, section 7
+    (level 1 - 0.05/3, the Bonferroni split of 0.05 over three primary
+    hypotheses) and ``validation.convergence.N_RESAMPLES``. The budget module
+    keeps copies of these numbers, so that it does not import ``criteria``.
+    This test keeps the copies correct.
     """
     from lpcstudy.hypotheses.criteria import H1_LEVEL, PRIMARY_LEVEL
+    from lpcstudy.validation.convergence import N_RESAMPLES
 
     assert interval_labels.PRIMARY_LEVEL == PRIMARY_LEVEL == 1.0 - 0.05 / 3.0
     assert interval_labels.SECONDARY_LEVEL == H1_LEVEL == 0.95
-    source = (ROOT / "lpcstudy" / "validation" / "convergence.py").read_text()
-    assert (
-        f"({interval_labels.V4_RESAMPLES}, m_draws)" in source
-        and "(200, m_draws)" in source
-    )
+    assert interval_labels.V4_RESAMPLES == N_RESAMPLES == 200
 
 
 def test_level_text_is_exact() -> None:
