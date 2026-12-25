@@ -11,4 +11,6 @@ numbers are never study results. ``docs/screens.md`` explains both screens.
 * ``trial``: give both screens the same states, readings and fits.
 * ``tables``: select horizons and usable states.
 * ``rules``: read a screen with rules that were fixed before the run.
+* ``fission_loop``: define an exploratory system, a coolant loop that fission
+  heats (``docs/fission_loop.md``). No screen uses it yet.
 """

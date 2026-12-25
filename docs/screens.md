@@ -127,6 +127,7 @@ The visible part and the mimic share are reported, with no rule.
 | `trial.py` | Give both screens the same states, readings and fits |
 | `tables.py` | Select horizons and usable states. A state with a value that is not finite or not positive is dropped and counted |
 | `rules.py` | The fixed rules of both screens |
+| `fission_loop.py` | An exploratory system, [a coolant loop that fission heats](fission_loop.md). No screen uses it yet |
 
 The gain, the alignment, the fits and the precision modes are in `lpc/alignment/`.
 
