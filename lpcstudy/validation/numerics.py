@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -18,79 +21,94 @@ def check_jacobians(
 ) -> dict[str, float]:
     """Compare the automatic Jacobians with central finite differences (V1).
 
-    A central finite difference estimates a derivative as
-    ``(f(s + h) - f(s - h)) / (2h)``. It is slow, but independent of the
-    automatic differentiation, so agreement is good evidence that the
-    Jacobians are correct. The check uses the first ``n_states`` test
-    states.
+    A finite difference is slow, but independent of the automatic
+    differentiation. Thus agreement is good evidence that the Jacobians are
+    correct.
 
     Parameters
     ----------
-    ctx : SystemContext
-        System context.
     n_states : int, optional
-        Number of states to check.
+        Number of test states to check, from the first one.
     horizon : int, optional
-        Horizon of ``Gamma_H`` and of the gain ``g_H`` (steps).
+        Horizon of the error gain ``g_H`` (steps).
 
     Returns
     -------
     dict[str, float]
-        Largest relative errors of the delay-map Jacobian ``A`` (largest
-        absolute entry error over the largest absolute entry) and of
-        ``g_H`` (dimensionless).
+        Largest relative errors of the delay-map Jacobian and of ``g_H``
+        (dimensionless).
     """
-    step = make_flow_step(ctx.spec, ctx.spec.params, ctx.interval)
-    fwd = delay_map_forward(
-        step,
+    times = ctx.split_indices["test"][:n_states]
+    return {
+        "delay_jacobian_rel_err": _delay_map_error(ctx, times),
+        "gain_rel_err": _gain_error(ctx, times, horizon),
+    }
+
+
+def _delay_map_error(ctx: SystemContext, times: np.ndarray) -> float:
+    """Return the largest relative error of the delay-map Jacobian.
+
+    It is the largest absolute entry error over the largest absolute entry.
+    """
+    forward = delay_map_forward(
+        make_flow_step(ctx.spec, ctx.spec.params, ctx.interval),
         ctx.spec.observed_index,
         ctx.obs_mean,
         ctx.obs_scale,
         ctx.delay,
         ctx.embed_dim,
     )
-    times = ctx.split_indices["test"][:n_states]
-    olds = ctx.eval_states[times - ctx.history]
+    delay_map = lambda s: np.asarray(forward(jnp.asarray(s)))
     scale = np.sqrt(np.diag(ctx.unwhiten @ ctx.unwhiten.T))
-    worst_a = 0.0
-    for s_old in olds:
-        auto = np.asarray(jax.jacfwd(fwd)(jnp.asarray(s_old)))
-        fd = np.zeros_like(auto)
-        for j in range(len(s_old)):
-            h = 1e-6 * scale[j]
-            e = np.zeros_like(s_old)
-            e[j] = h
-            fd[:, j] = (
-                np.asarray(fwd(jnp.asarray(s_old + e)))
-                - np.asarray(fwd(jnp.asarray(s_old - e)))
-            ) / (2 * h)
-        worst_a = max(
-            worst_a, float(np.max(np.abs(auto - fd)) / np.max(np.abs(auto)))
+    axes = np.eye(len(scale))
+    worst = 0.0
+    for state in ctx.eval_states[times - ctx.history]:
+        auto = np.asarray(jax.jacfwd(forward)(jnp.asarray(state)))
+        differences = np.column_stack(
+            [
+                _central_difference(delay_map, state, axis, 1e-6 * s)
+                for axis, s in zip(axes, scale)
+            ]
         )
+        error = np.max(np.abs(auto - differences)) / np.max(np.abs(auto))
+        worst = max(worst, float(error))
+    return worst
 
-    amp = make_amplification(
+
+def _gain_error(ctx: SystemContext, times: np.ndarray, horizon: int) -> float:
+    """Return the largest relative error of the error gain ``g_H``.
+
+    ``g_H`` is the length of the gradient of the observable after ``horizon``
+    steps, in whitened coordinates.
+    """
+    step = make_flow_step(ctx.spec, ctx.spec.params, ctx.interval)
+    amplification = make_amplification(
         step, ctx.spec.observed_index, ctx.obs_scale, ctx.unwhiten, horizon
     )
     states = ctx.eval_states[times]
-    gains = np.asarray(amp(jnp.asarray(states)))[:, -1]
+    gains = np.asarray(amplification(jnp.asarray(states)))[:, -1]
 
-    def obs_after(s: np.ndarray) -> float:
+    def observable(s: np.ndarray) -> float:
         """Return the observable after ``horizon`` steps (units of sigma_x)."""
-        traj = simulate_trajectory(step, jnp.asarray(s), horizon + 1)
-        return float(traj[-1, ctx.spec.observed_index]) / ctx.obs_scale
+        path = simulate_trajectory(step, jnp.asarray(s), horizon + 1)
+        return float(path[-1, ctx.spec.observed_index]) / ctx.obs_scale
 
-    worst_g = 0.0
+    worst = 0.0
     for state, gain in zip(states, gains):
-        row = np.zeros(len(state))
-        for j in range(len(state)):
-            direction = ctx.unwhiten[:, j]
-            h = 1e-6
-            row[j] = (
-                obs_after(state + h * direction)
-                - obs_after(state - h * direction)
-            ) / (2 * h)
-        worst_g = max(worst_g, abs(np.linalg.norm(row) - gain) / gain)
-    return {"delay_jacobian_rel_err": worst_a, "gain_rel_err": worst_g}
+        gradient = [
+            _central_difference(observable, state, direction, 1e-6)
+            for direction in ctx.unwhiten.T
+        ]
+        worst = max(worst, abs(np.linalg.norm(gradient) - gain) / gain)
+    return worst
+
+
+def _central_difference(
+    function: Callable, x: np.ndarray, direction: np.ndarray, size: float
+) -> np.ndarray | float:
+    """Return ``(f(x + h d) - f(x - h d)) / (2 h)`` for the step size ``h``."""
+    move = size * direction
+    return (function(x + move) - function(x - move)) / (2 * size)
 
 
 def check_kaplan_meier(
@@ -98,33 +116,22 @@ def check_kaplan_meier(
 ) -> dict[str, float]:
     """Compare Kaplan-Meier with the exact survival of geometric times (V5).
 
-    The event times are geometric, with a constant *hazard* of 0.05: the
-    chance of failure in each step. Uniform random times in
-    ``1..horizon_max`` censor them, and so does the horizon
-    ``horizon_max``. The exact survival curve is ``(1 - hazard)^t``, so the
-    check compares the estimator with a known answer.
+    The event times have a constant *hazard* of 0.05: the chance of failure in
+    each step. Thus the exact survival curve is ``(1 - hazard)^t``. Uniform
+    random times and the horizon censor them.
 
     Parameters
     ----------
     seed : int, optional
-        Seed of the draws.
-    n_samples : int, optional
-        Sample size.
-    horizon_max : int, optional
-        Administrative censoring horizon (steps).
+        Seed of the draws. It is the fixed literal 0 on purpose: the comparison
+        must not move with the study seed, so it is outside ``make_rng``.
+    n_samples, horizon_max : int, optional
+        Sample size, and censoring horizon (steps).
 
     Returns
     -------
     dict[str, float]
-        Largest absolute deviation from the true survival function
-        (dimensionless).
-
-    Notes
-    -----
-    The default seed is the fixed literal 0 on purpose. V5 is a
-    verification fixture, and its comparison with the exact survival must
-    not move with the study seed. Thus it stays outside the ``make_rng``
-    convention.
+        Largest absolute deviation from the true survival (dimensionless).
     """
     rng = np.random.default_rng(seed)
     hazard = 0.05
@@ -142,51 +149,33 @@ def check_integrator(
 ) -> dict[str, float]:
     """Check the RK4 flow map with a halved step over one Lyapunov time (V6).
 
-    The check runs the flow map with the normal largest step and with half
-    of it. For a fourth-order method, the two results agree closely if the
-    step is small enough. The default horizon of 30 steps is one Lyapunov
-    time.
+    For a fourth-order method, the results with the normal largest step and
+    with half of it agree closely if the step is small enough.
 
     Parameters
     ----------
-    ctx : SystemContext
-        System context.
     n_states : int, optional
         Number of test states to check.
     horizon : int, optional
-        Number of steps to integrate.
+        Number of steps to integrate. One Lyapunov time is 30 steps.
 
     Returns
     -------
     dict[str, float]
         Largest difference of the observable (units of ``sigma_x``).
     """
-    # Import here: only this check uses ``replace``.
-    from dataclasses import replace
-
-    coarse = make_flow_step(ctx.spec, ctx.spec.params, ctx.interval)
-    fine = make_flow_step(
-        replace(ctx.spec, max_dt=ctx.spec.max_dt / 2),
-        ctx.spec.params,
-        ctx.interval,
+    half_step = replace(ctx.spec, max_dt=ctx.spec.max_dt / 2)
+    coarse, fine = (
+        make_flow_step(spec, ctx.spec.params, ctx.interval)
+        for spec in (ctx.spec, half_step)
     )
     worst = 0.0
     for t in ctx.split_indices["test"][:n_states]:
-        a = simulate_trajectory(
-            coarse, jnp.asarray(ctx.eval_states[t]), horizon + 1
+        a, b = (
+            simulate_trajectory(
+                step, jnp.asarray(ctx.eval_states[t]), horizon + 1
+            )[:, ctx.spec.observed_index]
+            for step in (coarse, fine)
         )
-        b = simulate_trajectory(
-            fine, jnp.asarray(ctx.eval_states[t]), horizon + 1
-        )
-        worst = max(
-            worst,
-            float(
-                np.max(
-                    np.abs(
-                        a[:, ctx.spec.observed_index]
-                        - b[:, ctx.spec.observed_index]
-                    )
-                )
-            ),
-        )
+        worst = max(worst, float(np.max(np.abs(a - b))))
     return {"integrator_max_dev_sigma": worst / ctx.obs_scale}

@@ -1,14 +1,24 @@
-"""Check that more noise draws do not change the best weight."""
+"""Check that more noise draws do not change the best weight (V4).
+
+For each draw count ``M``, a bootstrap resamples the draws with replacement and
+computes the best weight ``w*(H_ref)`` again. The check passes if the median
+half-width of its 95 % interval is at most 0.05 at the ``M`` of the study.
+
+With a state dump, a second forecast adds the horizons of 2 and 4 Lyapunov
+times (LT, 30 steps). It uses the same states, noise and estimator, and draws
+no random number. The result of the check never uses it.
+"""
 
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
 import numpy as np
 
 from lpc.forecast.analog import AnalogLibrary
 from lpc.forecast.clipping import DRAW_COLUMN, DRAW_COUNTERS, ENTRY_COUNTERS
-from lpc.forecast.draws import forecast_draws
+from lpc.forecast.draws import DrawBatch, forecast_draws
 from lpc.randomness import make_rng
 from lpcstudy.cells.study import Study
 from lpcstudy.config import StudyConfig
@@ -19,13 +29,15 @@ from lpcstudy.records import Cell
 LOG = logging.getLogger("lpcstudy")
 
 
+MAX_HALF_WIDTH = 0.05
+"""Largest median half-width of the weight that passes (dimensionless)."""
+
+N_RESAMPLES = 200
+"""Bootstrap resamples of the draws for each draw count."""
+
+
 def convergence_check(study: Study, cell: Cell) -> dict:
     """Do check V4: the convergence of the oracle weight in the draw count M.
-
-    For each draw count ``M``, a bootstrap resamples the draws with
-    replacement and recomputes the best weight ``w*(H_ref)``. The check
-    reports the half-width of its 95% interval. The check passes if the
-    median half-width is at most 0.05 at the ``M`` of the study.
 
     Parameters
     ----------
@@ -37,56 +49,96 @@ def convergence_check(study: Study, cell: Cell) -> dict:
     Returns
     -------
     dict
-        For each ``M``, the median half-width and the mean deviation from
-        the estimate at the largest ``M`` (dimensionless). Also ``used_M``
-        and ``pass``. The handling counts of the forecasts go to the study
-        under the ID ``V4-convergence``, not to this dict. Both errors at
-        ``H_ref`` count there.
+        For each ``M``, the median half-width and the mean deviation from the
+        estimate at the largest ``M`` (dimensionless). Also ``used_M`` and
+        ``pass``. The handling counts go to the study under the ID
+        ``V4-convergence``.
     """
     cfg = study.config
-    cp, plp, extra = _v4_forecasts(study, cell)
-    # The production errors, then those at 2 and 4 LT for the dump only.
-    curves = [(cp, plp)]
-    if extra is not None:
-        curves += list(zip(extra["cp"], extra["plp"]))
-    references = [_v4_weight(c, p) for c, p in curves]
+    curves, extra = _error_curves(study, cell)
+    references = [_v4_weight(cp, plp) for cp, plp in curves]
     # One random stream for the whole loop over M.
     rng = make_rng(cfg.seed, cell.system, "V4-convergence")
-    out: dict = {}
-    dumped: dict[str, list] = {"w_hat": [], "half_width": [], "signed_dev": []}
-    for m_draws in cfg.convergence_draws:
-        resamples = rng.integers(0, m_draws, (200, m_draws))
-        weights = [
-            _v4_weight(c[:, :m_draws], p[:, :m_draws]) for c, p in curves
-        ]
-        halves = [_v4_half_width(c, p, resamples) for c, p in curves]
-        deviations = [w - ref for w, ref in zip(weights, references)]
-        out[str(m_draws)] = {
-            "median_half_width": float(np.median(halves[0])),
-            "mean_abs_dev_from_max": float(np.mean(np.abs(deviations[0]))),
-        }
-        dumped["w_hat"].append(np.column_stack(weights))
-        dumped["half_width"].append(np.column_stack(halves))
-        dumped["signed_dev"].append(np.column_stack(deviations))
+    counts = [
+        _check_count(curves, references, rng.integers(0, m, (N_RESAMPLES, m)))
+        for m in cfg.convergence_draws
+    ]
     if extra is not None:
         study.dump.record_v4(
             cell.system,
             {
                 "M": np.array(cfg.convergence_draws),
-                "horizons": extra["horizons"],
-                **{k: np.stack(v) for k, v in dumped.items()},
+                "horizons": extra.horizons,
+                "w_hat": np.stack([c.w_hat for c in counts]),
+                "half_width": np.stack([c.half_width for c in counts]),
+                "signed_dev": np.stack([c.signed_dev for c in counts]),
                 "w_ref": np.column_stack(references),
-                "extra_href_equal": extra["href_equal"],
-                "extra_href_diff": extra["href_diff"],
-                "extra_handled": extra["handled"],
-                "extra_clip_entries": extra["clip_entries"],
+                "extra_href_equal": extra.n_different == 0,
+                "extra_href_diff": extra.n_different,
+                "extra_handled": extra.handled,
+                "extra_clip_entries": extra.clip_entries,
                 "extra_clip_entry_names": entry_names(),
             },
         )
+    out: dict = {
+        str(m): count.summary()
+        for m, count in zip(cfg.convergence_draws, counts)
+    }
     used = out.get(str(cfg.n_oracle_draws))
     out["used_M"] = cfg.n_oracle_draws
-    out["pass"] = bool(used is not None and used["median_half_width"] <= 0.05)
+    out["pass"] = bool(
+        used is not None and used["median_half_width"] <= MAX_HALF_WIDTH
+    )
     return out
+
+
+@dataclass(frozen=True)
+class _DrawCount:
+    """Hold the weights at one draw count, one column per horizon.
+
+    The first column is ``H_ref``. The others are only for the state dump.
+
+    Attributes
+    ----------
+    w_hat, half_width, signed_dev : np.ndarray
+        Weight, half-width of its interval, and deviation from the weight at
+        the largest draw count, shape ``(states, horizons)`` (dimensionless).
+    """
+
+    w_hat: np.ndarray
+    half_width: np.ndarray
+    signed_dev: np.ndarray
+
+    def summary(self) -> dict[str, float]:
+        """Return the two reported numbers at ``H_ref``."""
+        return {
+            "median_half_width": float(np.median(self.half_width[:, 0])),
+            "mean_abs_dev_from_max": float(
+                np.mean(np.abs(self.signed_dev[:, 0]))
+            ),
+        }
+
+
+def _check_count(
+    curves: list[tuple[np.ndarray, np.ndarray]],
+    references: list[np.ndarray],
+    resamples: np.ndarray,
+) -> _DrawCount:
+    """Return the weights that use only the first ``M`` draws.
+
+    ``resamples`` holds draw indices, shape ``(resamples, M)``.
+    """
+    m_draws = resamples.shape[1]
+    weights = [_v4_weight(c[:, :m_draws], p[:, :m_draws]) for c, p in curves]
+    return _DrawCount(
+        w_hat=np.column_stack(weights),
+        half_width=np.column_stack(
+            [_v4_half_width(c, p, resamples) for c, p in curves]
+        ),
+        signed_dev=np.column_stack(
+            [w - ref for w, ref in zip(weights, references)]
+        ),
+    )
 
 
 def _v4_weight(cp: np.ndarray, plp: np.ndarray) -> np.ndarray:
@@ -112,82 +164,196 @@ def _v4_half_width(
     )
 
 
-def _v4_forecasts(
+@dataclass(frozen=True)
+class _DrawInputs:
+    """Hold what the V4 forecasts need.
+
+    Attributes
+    ----------
+    cell : Cell
+        The core cell.
+    library : AnalogLibrary
+        The core library.
+    noise : np.ndarray
+        Standard-normal query noise ``(n, M, D)`` of the ``n`` checked states.
+    """
+
+    cell: Cell
+    library: AnalogLibrary
+    noise: np.ndarray
+
+
+def _error_curves(
     study: Study, cell: Cell
-) -> tuple[np.ndarray, np.ndarray, dict | None]:
-    """Forecast the V4 draws at ``H_ref`` and record their handling counts.
+) -> tuple[list[tuple[np.ndarray, np.ndarray]], _ExtraForecasts | None]:
+    """Forecast the V4 draws and record their handling counts.
 
     Returns
     -------
     tuple
-        The CP and PLP errors ``(n, M)``, and the second forecast at ``H_ref``,
-        2 and 4 Lyapunov times that only the state dump uses (None without a
-        dump).
+        The CP and PLP errors ``(n, M)`` for each horizon, ``H_ref`` first, and
+        the second forecast (None without a dump).
     """
-    cfg, ctx = study.config, cell.ctx
-    n = min(cfg.convergence_states, cfg.n_test)
-    noise = study.unit_noise(
-        ctx, "test", "convergence", max(cfg.convergence_draws), ctx.embed_dim
-    )[:n]
-    library = AnalogLibrary.build(
-        ctx, cell.noise, cell.library_size, cfg.horizon_max
-    )
-    horizons = np.array([cfg.reference_horizon])
-    batches = []
-    for start in range(0, n, 5):
-        rows = np.arange(start, min(n, start + 5))
-        batches.append(
-            forecast_draws(
-                cell.setup,
-                library,
-                "test",
-                rows,
-                noise[rows],
-                horizons,
-                cfg.reference_horizon,
-            )
-        )
+    cfg = study.config
+    inputs = _draw_inputs(study, cell)
+    batches = _forecast(inputs, np.array([cfg.reference_horizon]), cfg)
     cp = np.concatenate([b.cp_err[:, :, 0] for b in batches])
     plp = np.concatenate([b.plp_err[:, :, 0] for b in batches])
-    extra = None
+    curves, extra = [(cp, plp)], None
     if study.dump is not None:
-        extra = _v4_extra_forecasts(cell, library, noise, n, cp, plp, cfg)
+        extra = _extra_forecasts(inputs, (cp, plp), cfg)
         _log_extra_forecasts(cell.system, extra, cp.size)
+        curves += list(zip(extra.cp, extra.plp))
     study.record_cell(
         cell.system,
         cell.label,
         "V4-convergence",
-        check_record(
-            {
-                name: sum(
-                    int(b.handled[:, DRAW_COLUMN[name]].sum()) for b in batches
-                )
-                for name in DRAW_COUNTERS
-            },
-            {
-                name: sum(b.clip_entries[name] for b in batches)
-                for name in ENTRY_COUNTERS
-            },
-            n,
-            noise.shape[1],
-            1,
-            cell.noise,
-            ctx.embed_dim - ctx.spec.dim,
-            tuple(
-                np.concatenate([getattr(b, name).ravel() for b in batches])
-                for name in ("lm_residual", "lm_accepted", "lm_late")
-            ),
+        _handling_record(inputs, batches),
+    )
+    return curves, extra
+
+
+def _draw_inputs(study: Study, cell: Cell) -> _DrawInputs:
+    """Return the convergence noise and the library of the core cell."""
+    cfg, ctx = study.config, cell.ctx
+    n_states = min(cfg.convergence_states, cfg.n_test)
+    noise = study.unit_noise(
+        ctx, "test", "convergence", max(cfg.convergence_draws), ctx.embed_dim
+    )
+    library = AnalogLibrary.build(
+        ctx, cell.noise, cell.library_size, cfg.horizon_max
+    )
+    return _DrawInputs(cell, library, noise[:n_states])
+
+
+def _forecast(
+    inputs: _DrawInputs, horizons: np.ndarray, cfg: StudyConfig
+) -> list[DrawBatch]:
+    """Forecast every draw at ``horizons``, in batches of five states."""
+    n_states = len(inputs.noise)
+    batches = []
+    for start in range(0, n_states, 5):
+        rows = np.arange(start, min(n_states, start + 5))
+        batches.append(
+            forecast_draws(
+                inputs.cell.setup,
+                inputs.library,
+                "test",
+                rows,
+                inputs.noise[rows],
+                horizons,
+                cfg.reference_horizon,
+            )
+        )
+    return batches
+
+
+def _handling_record(inputs: _DrawInputs, batches: list[DrawBatch]) -> dict:
+    """Return the handling record of the forecasts at ``H_ref``."""
+    ctx = inputs.cell.ctx
+    return check_record(
+        {
+            name: sum(
+                int(b.handled[:, DRAW_COLUMN[name]].sum()) for b in batches
+            )
+            for name in DRAW_COUNTERS
+        },
+        _clip_totals(batches),
+        len(inputs.noise),
+        inputs.noise.shape[1],
+        1,
+        inputs.cell.noise,
+        ctx.embed_dim - ctx.spec.dim,
+        tuple(
+            np.concatenate([getattr(b, name).ravel() for b in batches])
+            for name in ("lm_residual", "lm_accepted", "lm_late")
         ),
     )
-    return cp, plp, extra
 
 
-def _log_extra_forecasts(system: str, extra: dict, n_entries: int) -> None:
+def _clip_totals(batches: list[DrawBatch]) -> dict[str, int]:
+    """Return the total of each clip counter over the batches."""
+    return {
+        name: sum(b.clip_entries[name] for b in batches)
+        for name in ENTRY_COUNTERS
+    }
+
+
+@dataclass(frozen=True)
+class _ExtraForecasts:
+    """Hold the second V4 forecast, which only the state dump uses.
+
+    Attributes
+    ----------
+    cp, plp : np.ndarray
+        Errors at 2 and 4 LT, shape ``(2, n, M)`` (units of sigma_x).
+    horizons : np.ndarray
+        All three horizons, ``H_ref`` first (steps).
+    n_different : int
+        Errors at ``H_ref`` that differ from the production forecast.
+    handled, clip_entries : np.ndarray
+        Handling counts ``(n, 8)``, and clip totals over the three horizons.
+        They are not in ``handling``, because the run does not use them.
+    """
+
+    cp: np.ndarray
+    plp: np.ndarray
+    horizons: np.ndarray
+    n_different: int
+    handled: np.ndarray
+    clip_entries: np.ndarray
+
+
+def _extra_forecasts(
+    inputs: _DrawInputs,
+    production: tuple[np.ndarray, np.ndarray],
+    cfg: StudyConfig,
+) -> _ExtraForecasts:
+    """Make the V4 forecasts at ``H_ref``, 2 and 4 LT for the state dump.
+
+    ``production`` holds the CP and PLP errors at ``H_ref`` that the check
+    uses.
+    """
+    horizons, _ = v4_arrays(cfg)
+    batches = _forecast(inputs, horizons, cfg)
+    later = lambda errors: np.concatenate(
+        [np.moveaxis(e[:, :, 1:], -1, 0) for e in errors], axis=1
+    )
+    cp = [b.cp_err for b in batches]
+    plp = [b.plp_err for b in batches]
+    return _ExtraForecasts(
+        cp=later(cp),
+        plp=later(plp),
+        horizons=horizons,
+        n_different=sum(
+            _count_different(np.concatenate([e[:, :, 0] for e in errors]), ref)
+            for errors, ref in zip((cp, plp), production)
+        ),
+        handled=np.concatenate([b.handled for b in batches]).astype(np.int64),
+        clip_entries=np.array(list(_clip_totals(batches).values())),
+    )
+
+
+def _count_different(second: np.ndarray, first: np.ndarray) -> int:
+    """Count the entries whose float64 bit patterns differ, or that are NaN.
+
+    Thus ``+0.0`` and ``-0.0`` differ, and a NaN always counts as different.
+    """
+    bits = lambda values: np.ascontiguousarray(values, dtype=np.float64).view(
+        np.uint64
+    )
+    differ = bits(second) != bits(first)
+    return int(np.count_nonzero(differ | np.isnan(second) | np.isnan(first)))
+
+
+def _log_extra_forecasts(
+    system: str, extra: _ExtraForecasts, n_entries: int
+) -> None:
     """Warn if the dump's second V4 forecast was clipped or differs.
 
     ``n_entries`` is the number of errors per forecaster and horizon.
     """
-    if extra["clip_entries"].any():
+    if extra.clip_entries.any():
         # The dump counts these clips, and the log shows them. The second call
         # covers three horizons (H_ref, 2 and 4 LT), so its totals and the
         # denominator cover all three. The production handling also counts an
@@ -196,121 +362,17 @@ def _log_extra_forecasts(system: str, extra: dict, n_entries: int) -> None:
             "%s V4 dump forecasts (H_ref, 2 and 4 LT): clipped entries %s of "
             "%d; counted in states/%s.npz only, not in handling",
             system,
-            dict(zip(ENTRY_COUNTERS, extra["clip_entries"].tolist())),
-            n_entries * len(extra["horizons"]),
+            dict(zip(ENTRY_COUNTERS, extra.clip_entries.tolist())),
+            n_entries * len(extra.horizons),
             system,
         )
-    if extra["href_diff"]:
+    if extra.n_different:
         # Then the 2 and 4 LT columns of the dump are not reliable.
         LOG.warning(
             "%s V4 dump: the H_ref errors of the second forecast differ from "
             "production in %d of %d entries (bit patterns; a NaN counts as "
             "different); the 2 and 4 LT arrays come from that second forecast",
             system,
-            extra["href_diff"],
+            extra.n_different,
             n_entries * 2,
         )
-
-
-def _v4_extra_forecasts(
-    cell: Cell,
-    library: AnalogLibrary,
-    noise: np.ndarray,
-    n: int,
-    cp_ref: np.ndarray,
-    plp_ref: np.ndarray,
-    cfg: StudyConfig,
-) -> dict:
-    """Make the V4 forecasts at ``H_ref``, 2 and 4 LT, for the state dump only.
-
-    LT is a Lyapunov time, 30 steps. The forecasts use the states, noise and
-    estimator of ``convergence_check``, in one more ``forecast_draws`` call
-    for each batch of five states. The noise array is an input, so no random
-    number is drawn. The results of ``H_ref`` use the production column, not
-    this one. The function compares the two ``H_ref`` columns on their bit
-    patterns (``href_equal``). So ``+0.0`` and ``-0.0`` differ, and a NaN
-    counts as different also if both calls give the same NaN. It returns
-    the sums of the clipped entries and handling counts of the call. The
-    caller writes them to the dump, and a nonzero clip count to the run log.
-    They do not go into ``handling``, because the run does not use these
-    forecasts.
-
-    Parameters
-    ----------
-    cell : Cell
-        The core cell.
-    library : AnalogLibrary
-        The core library.
-    noise : np.ndarray
-        The convergence noise, shape ``(>= n, M, D)``.
-    n : int
-        Number of states.
-    cp_ref, plp_ref : np.ndarray
-        The production errors at ``H_ref``, shape ``(n, M)`` (sigma_x).
-    cfg : StudyConfig
-        Configuration.
-
-    Returns
-    -------
-    dict
-        The keys are:
-
-        * ``cp``, ``plp``: the errors at 2 and 4 LT, shape ``(2, n, M)``.
-        * ``horizons``: all three horizons (steps).
-        * ``href_equal``: True if no ``H_ref`` entry differs.
-        * ``href_diff``: the number of entries of the two ``H_ref`` arrays,
-          CP and PLP, that differ in their bit patterns or are NaN.
-        * ``handled``: int64, shape ``(n, 8)``.
-        * ``clip_entries``: int64, shape ``(3,)``, the totals over all three
-          horizons, ``H_ref`` included.
-    """
-    horizons, _ = v4_arrays(cfg)
-    cp, plp, href_cp, href_plp = [], [], [], []
-    handled = np.zeros((n, len(DRAW_COUNTERS)), dtype=np.int64)
-    entries = dict.fromkeys(ENTRY_COUNTERS, 0)
-    for start in range(0, n, 5):
-        rows = np.arange(start, min(n, start + 5))
-        batch = forecast_draws(
-            cell.setup,
-            library,
-            "test",
-            rows,
-            noise[rows],
-            horizons,
-            cfg.reference_horizon,
-        )
-        href_cp.append(batch.cp_err[:, :, 0])
-        href_plp.append(batch.plp_err[:, :, 0])
-        cp.append(np.moveaxis(batch.cp_err[:, :, 1:], -1, 0))
-        plp.append(np.moveaxis(batch.plp_err[:, :, 1:], -1, 0))
-        handled[rows] = batch.handled
-        for name in ENTRY_COUNTERS:
-            entries[name] += batch.clip_entries[name]
-
-    def bits(values: np.ndarray) -> np.ndarray:
-        """Return the float64 bit patterns of ``values`` as uint64."""
-        return np.ascontiguousarray(values, dtype=np.float64).view(np.uint64)
-
-    # A strict comparison of bit patterns: +0.0 and -0.0 differ, and a NaN
-    # always differs.
-    differ = 0
-    for second, first in (
-        (np.concatenate(href_cp), cp_ref),
-        (np.concatenate(href_plp), plp_ref),
-    ):
-        differ += int(
-            np.count_nonzero(
-                (bits(second) != bits(first))
-                | np.isnan(second)
-                | np.isnan(first)
-            )
-        )
-    return {
-        "cp": np.concatenate(cp, axis=1),
-        "plp": np.concatenate(plp, axis=1),
-        "horizons": horizons,
-        "href_equal": differ == 0,
-        "href_diff": differ,
-        "handled": handled,
-        "clip_entries": np.array([entries[k] for k in ENTRY_COUNTERS]),
-    }
