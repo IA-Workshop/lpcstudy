@@ -133,3 +133,19 @@ Fit on the first half of run 101. Judge on its second half and on the other thre
 | L4 Reach | From a state fitted to the last 1 LT, the median forecast of `u1` stays within 0.3 standard deviations for at least 1 LT |
 
 The published equations are tried first, with the nominal and then with fitted values. Additions are allowed if they have a physical reason: a time lag and an offset of a measured channel, a resistance in a branch, a capacitance of the transistor. Each one is listed with its effect. All four limits must pass for "suitable".
+
+**Result: not suitable as it stands.** Limit L3 fails, so the circuit is not ready for a forecast test. All numbers are shares of variance explained. Only runs 81, 101, 110 and 161 of board 1 were used. Runs 1 and 41 are open too. Run 41 was used only for noise and range, before the limits.
+
+| Limit | Result |
+|---|---|
+| L1 Length | Pass by the published model: a run lasts 3,200 us, and the model's Lyapunov time is 0.03 to 0.15 us. It was not measured on the recording |
+| L2 Noise | Pass: 1.0% to 3.4% |
+| L3 Equations | Fail, see below |
+| L4 Reach | Not measured, because no equations passed L3 |
+
+- *Published equations with nominal values.* The explained share is negative for all four balances and all four runs, for example -4.4 for `u1`, -0.3 for the base current and -0.1 for the collector current at 7.00 V. The equations as written do not describe the recorded signals.
+- *With physical additions, fitted to the first half of run 101.* The common-node balance reaches 0.975 on the second half of run 101, 0.942 at 6.00 V, 0.972 at 7.45 V and 0.970 at 10.00 V. The measurement noise would allow 0.99. The base current reaches 0.968 to 0.983. The collector current reaches 0.968 to 0.970, and 0.714 at 10.00 V.
+- *What the additions show.* A stray capacitance across the 220 uH inductor raises the common-node balance from 0.890 to 0.975 and brings the fitted values near the nominal ones. Both current channels contain about -3.5 mA for each volt of `u1`. That looks like leakage of the common voltage in the current amplifiers, whose real signal is only 2 mV per mA.
+- *Tried without success.* Extra time lags of the voltages (0.977, and 0.950 at 6.00 V). A transistor model with stored charge (Ebers-Moll, five states) gave no usable fit: its fit did not converge. The recorded collector voltage goes down to -1.8 V, which that model does not allow, so the readout of this channel is probably distorted too.
+
+**Meaning.** A forecast test needs a better transistor model and a model of the amplifiers. Both would be fitted from the same recordings. No reserved run was opened. The scripts are in the project files, folder `dysts-real-data-plan/circuit`.
