@@ -66,7 +66,8 @@ lpc/
 ├── diagnosis/    a separate method: test the equations on a long window
 │   ├── window_fit.py        fit of the state to each sample
 │   ├── settings.py          limits of the verdict and tuning numbers
-│   ├── correction.py        correction of the parameters
+│   ├── parameter_fit.py     correction of the parameters from the stored data
+│   ├── correction.py        verdict: adequate, corrected or cannot tell
 │   └── trust.py             how far ahead the corrected equations hold
 ├── randomness.py   the only source of random numbers
 ├── floors.py       the smallest denominator and logarithm argument
