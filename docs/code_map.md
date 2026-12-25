@@ -27,6 +27,7 @@ lpc/
 │   ├── catalog.py           the list of systems and their parameters
 │   ├── starts.py            names of the starting guesses for the state fit
 │   ├── orbits.py            integration in time
+│   ├── stiff.py             integration of equations with a very fast part
 │   └── lyapunov.py          average growth rate of small errors
 ├── signal/       the measured signal
 │   ├── delay_vectors.py     the recent past as a list of values
@@ -106,6 +107,7 @@ Later studies have their own folders:
 | `phase_j/` | Phase J: what each condition adds to the weight and to the horizon. `joint/` asks if one profile serves both decisions, and `mechanisms/` asks why some results differ between systems |
 | `screens/` | Fast trials of an idea, used by `tools/screen.py` |
 | `error_law/` | Test of the error law of the draft methods version 4 (G1 to G6), used by `tools/error_law.py` |
+| `survey/` | Preparation of the `dysts` systems and of the real circuit for later tests. It computes no forecast error, and needs `requirements-survey.txt` |
 | `rq5/` | The RQ5 "Central Fair" experiments. Its files are part of a frozen experiment, so they stay as they are |
 
 ## The tests

@@ -20,6 +20,25 @@ Version 1.0 of [`dysts`](https://pypi.org/project/dysts/) has 222 continuous sys
 
 The exponents are the mean of 64 orbits of 100 LT each.
 
+**Trials before the rules were fixed.** To write the check, it was tried on five `dysts` systems: `Lorenz`, `Rossler`, `SprottB`, `Colpitts` and `DengLoladze` (which did not finish). The limit of N1 was 1e-6 at first. The study's own nine systems do not all meet that, so it became 1e-4 after the trials and before the full check.
+
+### Result
+
+**136 of the 151 systems are usable.** The other 15 break these rules (a system can break more than one):
+
+| System | Broken rules |
+|---|---|
+| BelousovZhabotinsky, DequanLi, KawczynskiStrizhak, Tsucs2 | N1 to N5: the orbit does not stay finite with 200 substeps |
+| ConsecutiveReactionCSTR, GaspardNicolis, HyperLu, MarhlCalcium | N2: the orbit does not stay finite. The other rules were not measured |
+| AzizAlaouiLeslieGower, PanXuZhou | N2, N3, N4: the orbit leaves the chaotic set |
+| Bouali | N2: the orbit drifts |
+| LiuChen | N3, N4 |
+| DoubleScrollJerk | N1, N4 |
+| Sakarya | N1, N3, N4 |
+| SprottMore | N1, N2, N4 |
+
+No rule was changed after the full check. A usable system needs 8 substeps in the median, 22 on average and 128 at most. The study's own nine systems need 4 to 62.
+
 ## Part 2: circuit recordings
 
 The recordings are [Zenodo 22857591](https://zenodo.org/records/22857591) (CC BY 4.0), described in [arXiv:2610.13388](https://arxiv.org/abs/2610.13388). There are four boards. Runs 1 to 161 of a board should be the supply voltages from 2 V to 10 V in steps of 50 mV.
@@ -33,6 +52,8 @@ Two exceptions happened before the split was drawn. The first lines of run 100 o
 
 ## Part 3: a simulated copy of the circuit
 
+**Paused, no result.** The owner chose the double pendulum as the first real system before these runs finished. They were stopped and gave no verdict.
+
 `tools/circuit_twin.py` tests the diagnosis of [the long-window method](2026-12-24-long-window-method.md) where the answer is known. The truth is the published model with the component values of board 1 at 7.00 V. Only the voltage `u1` is observed, with 1% noise. Each case has one right verdict, fixed before the runs:
 
 | Case | Truth | Believed equations | Right verdict |
@@ -44,3 +65,15 @@ Two exceptions happened before the split was drawn. The first lines of run 100 o
 The size of the missing effect comes from the open recording at 7.00 V, where the base voltage rises by about 15 mV per mA. The model holds that voltage constant. The runs use DEV-0, 40 windows of 121 samples and 4,600 stored samples. With 40 windows, the misfit ratio of exact equations has a standard error of about 0.026, so the limit of 1.05 refuses them by chance in about 3% of runs.
 
 One property is known in advance. A common factor on all currents leaves `u1` unchanged if the capacitances grow by the factor and the resistance and inductances shrink by it. So `u1` alone can fix only ratios of these values.
+
+## Part 4: the double pendulum
+
+The recordings are [Zenodo 6633719](https://zenodo.org/records/6633719) (CC BY 4.0), described in [arXiv:2205.06231](https://arxiv.org/abs/2205.06231). Only their length, energy and chaos were measured. No forecast was made.
+
+- There are four free swings of a double pendulum of 150 to 209 s, with 1,000 samples per second. Angles and speeds of both arms are recorded.
+- The energy comes from the published fitted equations. Friction takes about 20% of it in 5 s. Above the rest position it starts near 0.28 to 0.37 J (median of the first 5 s).
+- In the frictionless equations, 22% of random states are chaotic at 0.3 J, 94% at 0.4 J and none at 0.2 J. A state counts as chaotic if its exponent over 35 s is above 0.3 per second.
+- The recordings are therefore chaotic for at most about their first 5 s, which is less than 4 LT. The rest is regular motion. They cannot test a forecaster for chaos.
+- The driven recording 1 has 0.10 to 0.27 J, and recording 2 has about 0.01 J. Both are below the chaotic range.
+
+**Does friction break the stored library?** Not in principle: the equations with friction do not depend on time, so equal states have equal futures. But a swing passes each energy one time, so one recording never returns to an old state. The library must hold many launches. In a simulation with 10 s from each launch at 1 J, the median distance to the nearest stored state is 0.11 standard deviations for 20 launches (10,000 samples), 0.07 for 100 and 0.04 for 1,150. The same number of Lorenz-63 samples gives 0.014. A launch at 1 J stays above 0.4 J for about 30 s.

@@ -34,7 +34,7 @@ STUDY_LAYERS = (
     ("cells", "hypotheses"),
     ("validation", "sensitivity"),
     ("run", "report"),
-    ("screens", "error_law", "phase_j", "rq5"),
+    ("screens", "error_law", "phase_j", "rq5", "survey"),
     ("__main__",),
 )
 KNOWN_EXCEPTIONS = {
