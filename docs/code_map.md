@@ -90,7 +90,7 @@ These parts serve all stages:
 
 | Folder or module | Job |
 |---|---|
-| `systems/` | The equations and parameters of Lorenz-63, Rössler, Chua and the other test systems |
+| `systems/` | The equations and parameters of Lorenz-63, Rössler, Chua and the other test systems. [`fission_loop.py`](fission_loop.md) is an exploratory system outside the catalog |
 | `baselines/` | A rule that does not use the conditions, for comparison |
 | `config.py` | Each design constant, and the presets `full`, `pilot` and `smoke` |
 | `seeds.py` | Which master seed a run can use. It guards the sealed seeds |
