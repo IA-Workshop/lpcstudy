@@ -208,7 +208,7 @@ def _error_curves(
         extra = _extra_forecasts(inputs, (cp, plp), cfg)
         _log_extra_forecasts(cell.system, extra, cp.size)
         curves += list(zip(extra.cp, extra.plp))
-    study.record_cell(
+    study.handling.record_cell(
         cell.system,
         cell.label,
         "V4-convergence",

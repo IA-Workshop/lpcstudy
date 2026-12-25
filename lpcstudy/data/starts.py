@@ -7,29 +7,23 @@ from typing import NamedTuple
 import numpy as np
 
 from lpc.randomness import make_rng
-from lpcstudy.config import (
-    StudyConfig,
-)
+from lpcstudy.config import StudyConfig
 
 
 class Starts(NamedTuple):
-    """Hold the start states of the two data trajectories.
-
-    The seed selects these start states.
-
-    Attributes
-    ----------
-    main_index, estimator_index : int
-        The index ``k`` into the statistics orbit after its burn-in.
-    main_state, estimator_state : np.ndarray
-        The start state ``stats[k] + eta C^{1/2} u``, shape ``(m,)`` for a
-        state of dimension ``m``, float64. ``u`` is a standard normal vector.
-    """
+    """Hold the start states of the two data trajectories."""
 
     main_index: int
+    """Index into the statistics orbit after its burn-in."""
+
     main_state: np.ndarray
+    """Start state of the main trajectory, ``(m,)``."""
+
     estimator_index: int
+    """Index for the trajectory that trains the state estimator."""
+
     estimator_state: np.ndarray
+    """Start state of that trajectory, ``(m,)``."""
 
 
 def draw_starts(
@@ -41,35 +35,14 @@ def draw_starts(
 ) -> Starts:
     """Draw the start states of the main and the estimator trajectories.
 
-    The draws come from one generator ``make_rng(seed, "start", system)``,
-    in this order: ``k_main`` (``integers(0, n)``), ``u_main``
-    (``standard_normal(m)``), ``k_est`` and ``u_est``. A start is
-    ``stats[k] + eta * (unwhiten @ u)``. This is a point of the sampled
-    *invariant measure* (the long-run distribution of the states), moved by
-    ``eta`` (whitened units) in a random direction. The label has no
-    embedding dimension. Thus the robustness variants of one system, which
-    change ``D``, have the same start (common random numbers). This choice
-    decides from which points of the attractor the data of the study come.
+    A start is ``stats[k] + eta * (unwhiten @ u)``: a point of the statistics
+    orbit ``stats`` ``(n, m)``, moved by ``eta`` (whitened units) in a random
+    direction. ``unwhiten`` is ``C^{1/2}``.
 
-    Parameters
-    ----------
-    seed : int
-        The master seed (``config.seed``). It can be any non-negative
-        integer, also a 62-bit integer.
-    system : str
-        The system name, which is a label of the generator.
-    stats : np.ndarray
-        The statistics orbit after its burn-in, shape ``(n, m)`` for ``n``
-        states of dimension ``m``.
-    unwhiten : np.ndarray
-        ``C^{1/2}``, shape ``(m, m)``.
-    eta : float, optional
-        The size of the perturbation (whitened units).
-
-    Returns
-    -------
-    Starts
-        The two indices and start states.
+    One generator ``make_rng(seed, "start", system)`` gives, in this order,
+    ``k`` and ``u`` of the main trajectory, then those of the other. The label
+    has no embedding dimension, so the robustness variants of one system have
+    the same start (common random numbers).
     """
     rng = make_rng(seed, "start", system)
     n_states, dim = stats.shape

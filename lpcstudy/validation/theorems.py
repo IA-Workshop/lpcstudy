@@ -49,7 +49,7 @@ def cp_horizon_check(
         cfg.steps_per_lyapunov,
         cfg.reference_horizon,
     )
-    study.record_cell(
+    study.handling.record_cell(
         core.system,
         core.label,
         "V3-cp-horizon",

@@ -26,6 +26,7 @@ from sklearn.tree import DecisionTreeRegressor
 from lpc.blend.regimes import RegimeMap
 from lpc.blend.weight import curvature, oracle_weight
 from lpc.randomness import make_rng
+from lpcstudy.cells.handling_blocks import system_handling
 from lpcstudy.cells.rules import _choose_regimes, choose_regime_count
 from lpcstudy.cells.scoring import score_rules
 from lpcstudy.config import StudyConfig
@@ -250,7 +251,7 @@ def test_concat_moments_stacks_the_correlation_fields_and_refuses_a_mixture() ->
     """
     import dataclasses
 
-    from lpcstudy.cells.rules import _concat_moments
+    from lpcstudy.cells.pooling import concat_moments
     from unit_helpers import _moments_from_draws
 
     rng = np.random.default_rng(6)
@@ -260,7 +261,7 @@ def test_concat_moments_stacks_the_correlation_fields_and_refuses_a_mixture() ->
         )
         for n in (3, 2)
     ]
-    assert _concat_moments(plain).err_corr is None
+    assert concat_moments(plain).err_corr is None
     grid = np.arange(15.0).reshape(5, 3)
     with_fields = [
         dataclasses.replace(
@@ -268,12 +269,12 @@ def test_concat_moments_stacks_the_correlation_fields_and_refuses_a_mixture() ->
         )
         for p, g in zip(plain, (grid[:3], grid[3:]))
     ]
-    stacked = _concat_moments(with_fields)
+    stacked = concat_moments(with_fields)
     np.testing.assert_array_equal(stacked.err_corr, grid)
     np.testing.assert_array_equal(stacked.cp_constant, grid > 6)
     np.testing.assert_array_equal(stacked.plp_constant, grid < 4)
     with pytest.raises(ValueError, match="err_corr"):
-        _concat_moments([with_fields[0], plain[1]])
+        concat_moments([with_fields[0], plain[1]])
 
 
 def test_concat_carries_handled_and_sums_entry_totals() -> None:
@@ -293,7 +294,7 @@ def test_concat_carries_handled_and_sums_entry_totals() -> None:
     """
     import dataclasses
 
-    from lpcstudy.cells.rules import _concat_evals, _concat_moments
+    from lpcstudy.cells.pooling import concat_evals, concat_moments
     from unit_helpers import _moments_from_draws
 
     rng = np.random.default_rng(6)
@@ -304,8 +305,8 @@ def test_concat_carries_handled_and_sums_entry_totals() -> None:
         for n in (3, 2)
     ]
     assert (
-        _concat_moments(plain).handled is None
-        and _concat_moments(plain).clip_entries is None
+        concat_moments(plain).handled is None
+        and concat_moments(plain).clip_entries is None
     )
     grid = np.arange(30, dtype=np.int64).reshape(5, 6)
     entries = [
@@ -316,7 +317,7 @@ def test_concat_carries_handled_and_sums_entry_totals() -> None:
         dataclasses.replace(p, handled=g, clip_entries=e)
         for p, g, e in zip(plain, (grid[:3], grid[3:]), entries)
     ]
-    stacked = _concat_moments(parts)
+    stacked = concat_moments(parts)
     np.testing.assert_array_equal(stacked.handled, grid)
     assert stacked.clip_entries == {
         "error_clips_cp": 7,
@@ -324,9 +325,9 @@ def test_concat_carries_handled_and_sums_entry_totals() -> None:
         "error_clips_nonfinite": 11,
     }
     with pytest.raises(ValueError, match="handled"):
-        _concat_moments([parts[0], plain[1]])
+        concat_moments([parts[0], plain[1]])
     assert (
-        _concat_moments(
+        concat_moments(
             [parts[0], dataclasses.replace(parts[1], clip_entries=None)]
         ).clip_entries
         is None
@@ -350,13 +351,13 @@ def test_concat_carries_handled_and_sums_entry_totals() -> None:
             clip_entries=entry,
         )
 
-    both = _concat_evals(
+    both = concat_evals(
         [evals(3, grid[:3], entries[0]), evals(2, grid[3:], entries[1])]
     )
     np.testing.assert_array_equal(both.handled, grid)
     assert both.clip_entries["error_clips_cp"] == 7
     assert both.cp_err.shape == (5, 2, 3)
-    none = _concat_evals([evals(3, None, None), evals(2, None, None)])
+    none = concat_evals([evals(3, None, None), evals(2, None, None)])
     assert none.handled is None and none.clip_entries is None
 
 
@@ -803,16 +804,16 @@ def test_cell_handling_and_system_assembly_a11(tmp_path) -> None:
             for k in record["counts"]
         )
 
-    study.record_cell(
+    study.handling.record_cell(
         "lorenz63", "base", cell_id("base", 0.01, 10_000, True), one
     )
-    study.record_cell(
+    study.handling.record_cell(
         "lorenz63", "base", cell_id("base", 0.02, 10_000, False), two
     )
     flags = np.array(
         [[0, 1, 0], [0, 0, 0], [1, 0, 1], [0, 0, 1]], dtype=np.int64
     )
-    study._oracles[("lorenz63", 7, 3, "test")] = StateOracles(
+    study.oracle_cache[("lorenz63", 7, 3, "test")] = StateOracles(
         nu=np.ones(n),
         gains=np.ones((n, 2)),
         growth=np.ones(n),
@@ -853,8 +854,8 @@ def test_cell_handling_and_system_assembly_a11(tmp_path) -> None:
     )
     # est_nu = 3 > cap 2 on every draw. The construction split has no draws,
     # so only the test split counts.
-    study.record_rules("lorenz63", cell1, rules)
-    handling = study.system_handling("lorenz63", {"H1b/n_failed_resamples": 2})
+    study.handling.record_rules("lorenz63", cell1, rules)
+    handling = system_handling(study, "lorenz63", {"H1b/n_failed_resamples": 2})
     assert handling["schema"] == "lpcstudy.handling/2"
     assert set(handling["totals"]) == set(ALL_COUNTERS)
     assert all(type(v) is int for v in handling["totals"].values())
@@ -1146,7 +1147,7 @@ def test_concat_stacks_lm_arrays_and_refuses_partial() -> None:
     """
     import dataclasses
 
-    from lpcstudy.cells.rules import _concat_evals, _concat_moments
+    from lpcstudy.cells.pooling import concat_evals, concat_moments
     from unit_helpers import _moments_from_draws
 
     rng = np.random.default_rng(6)
@@ -1168,14 +1169,14 @@ def test_concat_stacks_lm_arrays_and_refuses_partial() -> None:
         )
         for p, (a, b) in zip(plain, ((0, 3), (3, 5)))
     ]
-    stacked = _concat_moments(parts)
+    stacked = concat_moments(parts)
     assert stacked.lm_residual.tobytes() == residual.tobytes()
     assert np.array_equal(stacked.lm_accepted, accepted) and np.array_equal(
         stacked.lm_late, late
     )
     with pytest.raises(ValueError, match="only some parts"):
-        _concat_moments([parts[0], plain[1]])
-    assert _concat_moments(plain).lm_residual is None
+        concat_moments([parts[0], plain[1]])
+    assert concat_moments(plain).lm_residual is None
 
     def evals(
         n: int, lo: int, hi: int, with_lm: bool = True
@@ -1205,18 +1206,18 @@ def test_concat_stacks_lm_arrays_and_refuses_partial() -> None:
             **extra,
         )
 
-    both = _concat_evals([evals(3, 0, 3), evals(2, 3, 5)])
+    both = concat_evals([evals(3, 0, 3), evals(2, 3, 5)])
     assert both.lm_residual.tobytes() == residual.tobytes() and np.array_equal(
         both.lm_late, late
     )
     assert (
-        _concat_evals(
+        concat_evals(
             [evals(3, 0, 3, False), evals(2, 3, 5, False)]
         ).lm_residual
         is None
     )
     with pytest.raises(ValueError, match="only some parts"):
-        _concat_evals([evals(3, 0, 3), evals(2, 3, 5, False)])
+        concat_evals([evals(3, 0, 3), evals(2, 3, 5, False)])
 
 
 def test_estimator_streams_are_labeled_by_system_dimension_delay_noise_and_width(
@@ -1425,7 +1426,7 @@ def test_run_cell_asks_for_half_draw_moments_only_with_the_dump_on_for_the_base_
             "state_oracles",
             lambda ctx, split: SimpleNamespace(subset=lambda rows: "subset"),
         )
-        monkeypatch.setattr(study, "record_cell", lambda *a, **k: None)
+        monkeypatch.setattr(study.handling, "record_cell", lambda *a, **k: None)
         return study
 
     off = make(None)

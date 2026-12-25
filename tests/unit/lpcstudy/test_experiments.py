@@ -387,8 +387,8 @@ def test_run_robustness_counts_a_failed_variant_a10(
         "base": {"ok": True},
         "misspec=0.05": {"error": "RuntimeError('boom')"},
     }
-    assert study.failed_variants == {"lorenz63": ["misspec=0.05"]}
-    assert sum(len(v) for v in study.failed_variants.values()) == 1
+    assert study.handling.failed_variants == {"lorenz63": ["misspec=0.05"]}
+    assert sum(len(v) for v in study.handling.failed_variants.values()) == 1
 
 
 def test_log_handling_writes_one_warning_per_nonzero_counter_a12(
@@ -758,7 +758,7 @@ def test_convergence_check_records_the_lm_block_of_its_forecasts(
         setup=None,
     )
     convergence.convergence_check(study, cell)
-    record = study._records[("lorenz63", "main")]["V4-convergence"]
+    record = study.handling.records[("lorenz63", "main")]["V4-convergence"]
     lm = record["lm"]
     assert (lm["n_estimates"], lm["median_residual"], lm["p95_residual"]) == (
         300,
@@ -834,7 +834,7 @@ def test_cp_horizon_check_records_the_lm_block_of_v3(
     core = SimpleNamespace(system="lorenz63", label="base", setup=None)
     out = theorems.cp_horizon_check(study, core, None, None, None)
     assert out == {"cp_median_vpt_lyapunov": 1.5}
-    lm = study._records[("lorenz63", "main")]["V3-cp-horizon"]["lm"]
+    lm = study.handling.records[("lorenz63", "main")]["V3-cp-horizon"]["lm"]
     assert (lm["n_estimates"], lm["median_residual"], lm["p95_residual"]) == (
         3,
         4.0,
@@ -879,7 +879,7 @@ def _robustness_study(monkeypatch, tmp_path, **changes):
     )
     monkeypatch.setattr(run_system, "fit_rules", lambda cells, cfg: object())
     monkeypatch.setattr(robustness, "fit_rules", lambda cells, cfg: object())
-    monkeypatch.setattr(study, "record_rules", lambda system, cell, rules: None)
+    monkeypatch.setattr(study.handling, "record_rules", lambda system, cell, rules: None)
 
     def run_cell(system, noise, library, core, with_evals, label, **kwargs):
         calls.append(label)
@@ -917,7 +917,7 @@ def test_robustness_skips_and_reports_a_dimension_equal_to_the_state_dimension_d
         out = robustness.run_robustness(study, "lorenz63")
     assert calls == ["D=5"]
     assert list(out) == ["base", "D=5"]
-    assert study.skipped_variants == {"lorenz63": ["D=3"]}
+    assert study.handling.skipped_variants == {"lorenz63": ["D=3"]}
     warned = [
         r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
     ]
@@ -946,7 +946,7 @@ def test_robustness_counts_every_dimension_at_or_below_the_state_dimension_def_0
     )
     robustness.run_robustness(study, "lorenz63")
     assert calls == ["D=5"]
-    assert study.skipped_variants == {"lorenz63": ["D=2", "D=3"]}
+    assert study.handling.skipped_variants == {"lorenz63": ["D=2", "D=3"]}
     # The first config's own warning is not part of the second check.
     caplog.clear()
     clean, calls = _robustness_study(
@@ -954,7 +954,7 @@ def test_robustness_counts_every_dimension_at_or_below_the_state_dimension_def_0
     )
     with caplog.at_level(logging.WARNING, logger="lpcstudy"):
         robustness.run_robustness(clean, "lorenz63")
-    assert calls == ["D=5"] and clean.skipped_variants == {}
+    assert calls == ["D=5"] and clean.handling.skipped_variants == {}
     assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
@@ -1040,7 +1040,7 @@ def test_run_handling_warns_of_skipped_variants_and_keeps_its_keys_def_0025(
     from lpcstudy.cells.study import Study
 
     study = Study(SMOKE, tmp_path)
-    study.skipped_variants = {"lorenz63": ["D=3"]}
+    study.handling.skipped_variants = {"lorenz63": ["D=3"]}
     with caplog.at_level(logging.WARNING, logger="lpcstudy"):
         run = run_handling(study, {"systems": {}})
     warned = [
@@ -1626,7 +1626,7 @@ def test_convergence_check_with_the_dump_gives_the_same_leaves_and_the_v4_arrays
     n_off = len(calls)
     assert all(c == [30] for c in calls)
     out_on = convergence.convergence_check(on, cell)
-    assert out_on == out_off and off._records == on._records
+    assert out_on == out_off and off.handling.records == on.handling.records
     assert {tuple(c) for c in calls[n_off:]} == {(30,), (30, 60, 120)}
     v4 = on.dump._v4["lorenz63"]
     n_states, n_draws = SMOKE.convergence_states, max(SMOKE.convergence_draws)
@@ -1812,7 +1812,7 @@ def test_convergence_check_dump_counts_and_logs_the_clips_of_its_second_forecast
     # The line says what it counts: all three horizons (H_ref, 2 and 4 LT) of
     # 10 x 30 draws.
     assert "H_ref, 2 and 4 LT" in lines[0] and " of 900;" in lines[0]
-    assert off._records == on._records
+    assert off.handling.records == on.handling.records
 
 
 # The count of skipped variants in the results.
@@ -1834,8 +1834,8 @@ def test_run_handling_writes_the_skipped_variants_count_a6(
     from lpcstudy.cells.study import Study
 
     study = Study(SMOKE, tmp_path)
-    study.skipped_variants = {"lorenz63": ["D=3"], "rossler": ["D=2", "D=3"]}
-    study.failed_variants = {"chua": ["misspec=0.05"]}
+    study.handling.skipped_variants = {"lorenz63": ["D=3"], "rossler": ["D=2", "D=3"]}
+    study.handling.failed_variants = {"chua": ["misspec=0.05"]}
     run = run_handling(study, {"systems": {}})
     assert run["skipped_variants"] == 3 and run["failed_variants"] == 1
     assert type(run["skipped_variants"]) is int

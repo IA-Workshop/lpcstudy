@@ -9,6 +9,7 @@ import numpy as np
 
 from lpc.blend.profile import deployable_profile
 from lpc.digests import array_digest
+from lpcstudy.cells.handling_blocks import system_handling
 from lpcstudy.cells.rules import fit_rules
 from lpcstudy.cells.scoring import rule_weights, score_rules
 from lpcstudy.cells.study import Study
@@ -242,7 +243,7 @@ def run_system(study: Study, system: str) -> dict:
     )
     res.update(_mechanism_checks(study, core))
     rules = fit_rules([core], cfg)
-    study.record_rules(system, core, rules)
+    study.handling.record_rules(system, core, rules)
     weights, scores = evaluate_split(core, rules, cfg)
     res["fitted"] = fitted_record(core, rules, cfg)
     res["scores"] = summarize_scores(scores, core.horizons, cfg)
@@ -267,7 +268,7 @@ def run_system(study: Study, system: str) -> dict:
         )
     )
     flags.log_flags(system, res["clip_sensitivity"])
-    res["handling"] = study.system_handling(system, collect_result_counts(res))
+    res["handling"] = system_handling(study, system, collect_result_counts(res))
     log_handling(system, res["handling"])
     if study.dump is not None:
         _write_dump(
