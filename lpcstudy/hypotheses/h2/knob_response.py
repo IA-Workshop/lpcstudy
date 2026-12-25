@@ -19,9 +19,9 @@ from __future__ import annotations
 import numpy as np
 
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import PRIMARY_LEVEL, SECONDARY_LEVEL
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.criteria import (
-    PRIMARY_LEVEL,
     combined_decision,
     criterion_decision,
 )
@@ -262,7 +262,7 @@ def _library_curve(
     for j, n in enumerate(sizes):
         mean_lo, mean_hi, mean_failed = percentile_interval(values[:, j], 0.95)
         med_lo, med_hi, med_failed = percentile_interval(
-            values[:, len(sizes) + j], 0.95
+            values[:, len(sizes) + j], SECONDARY_LEVEL
         )
         curve[str(n)] = {
             "mean": float(weights[:, j].mean()),

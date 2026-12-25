@@ -14,6 +14,7 @@ import numpy as np
 from lpc.conditions.instability import growth_exponent, make_amplification
 from lpc.conditions.local_dimension import local_dimension_counted
 from lpc.conditions.observability import make_observability
+from lpc.floors import TINY
 from lpc.randomness import make_rng
 from lpc.systems.orbits import make_flow_step
 from lpcstudy.data.context import SystemContext
@@ -154,6 +155,6 @@ def oracle_handling(
       It goes on as NaN into ``growth`` and the weights, where it is
       visible.
     """
-    floor = (gains[:, :window] < 1e-300).any(axis=1)
+    floor = (gains[:, :window] < TINY).any(axis=1)
     nonfinite = ~np.isfinite(nu) | ~np.isfinite(gains).all(axis=1)
     return np.column_stack([zero_distance, floor, nonfinite]).astype(np.int64)

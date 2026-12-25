@@ -16,15 +16,12 @@ import numpy as np
 
 from lpc.horizon.crossing import characteristic_horizon
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import H1C_BAND
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.criteria import counted_interval, criterion_decision
 from lpcstudy.records import Cell
 from lpcstudy.statistics.correlation import ols_slope
 from lpcstudy.statistics.verdicts import criterion_verdict
-
-# H1c band on the PLP horizon ratio, closed (dimensionless).
-H1C_BAND = (0.8, 1.25)
-
 
 H1C_MIN_INTERVAL = 10
 """Fewest finite H1c ratios for which the code computes an interval.

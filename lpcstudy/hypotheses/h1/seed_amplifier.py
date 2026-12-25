@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import H1B_BAND
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.criteria import (
     bootstrap_statistic,
@@ -25,9 +26,6 @@ from lpcstudy.hypotheses.criteria import (
 from lpcstudy.records import Cell
 from lpcstudy.statistics.correlation import ols_slope
 from lpcstudy.statistics.verdicts import criterion_verdict
-
-# H1b band on the slope, closed (dimensionless).
-H1B_BAND = (0.8, 1.2)
 
 # Smallest squared error that enters the logarithm (squared error units).
 SMALLEST_SQUARE = 1e-12

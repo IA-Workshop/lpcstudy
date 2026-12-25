@@ -8,7 +8,6 @@ import numpy as np
 
 from lpc.blend.errors import ErrorMoments
 from lpc.forecast.analog import AnalogLibrary, retrieval_spread
-from lpc.forecast.setup import ForecastSetup
 from lpcstudy.evaluation.clipping import sum_entries
 from lpcstudy.evaluation.draws import (
     LM_FIELDS,
@@ -17,6 +16,9 @@ from lpcstudy.evaluation.draws import (
     forecast_draws,
     reference_column,
     stack_fields,
+)
+from lpcstudy.evaluation.setup import (
+    ScoringSetup,
 )
 
 
@@ -163,7 +165,7 @@ class EnsembleMoments(ErrorMoments):
 
 
 def ensemble_moments(
-    setup: ForecastSetup,
+    setup: ScoringSetup,
     library: AnalogLibrary,
     split: str,
     unit_noise: np.ndarray,

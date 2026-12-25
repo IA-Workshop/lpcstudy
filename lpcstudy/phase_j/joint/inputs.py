@@ -6,7 +6,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from lpcstudy.phase_j.allocation_scores import CURVATURE_FLOOR
+
+from lpc.floors import TINY
 from lpcstudy.phase_j.horizon_scores import Crossing
 from lpcstudy.phase_j.jobs import (
     PROFILES,
@@ -148,7 +149,7 @@ def _rebuilt_a2(
     a2_full = pooled_weight(e_c, e_p, c)
     counts = {
         "pooled_curvature_floor": int(
-            np.sum(np.sum(e_c + e_p - 2 * c, 0) < CURVATURE_FLOOR)
+            np.sum(np.sum(e_c + e_p - 2 * c, 0) < TINY)
         ),
         "columns_at_0_or_1": int(np.sum((a2_full == 0.0) | (a2_full == 1.0))),
     }

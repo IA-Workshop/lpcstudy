@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import numpy as np
 
+from lpc.floors import TINY
 from lpc.horizon.crossing import realized_horizon
 from lpc.horizon.survival import kaplan_meier
-from lpcstudy.phase_j.allocation_scores import CURVATURE_FLOOR, quad_mse
+from lpcstudy.phase_j.allocation_scores import quad_mse
 from lpcstudy.phase_j.horizon_scores import Crossing, rearrange, rms_crossing
 
 TRUST_LEVEL: float = 0.1
@@ -38,7 +39,7 @@ def pooled_weight(
     """
     num = np.sum(e_p - cross, axis=0)
     den = np.sum(e_c + e_p - 2.0 * cross, axis=0)
-    return np.clip(num / np.maximum(den, CURVATURE_FLOOR), 0.0, 1.0)
+    return np.clip(num / np.maximum(den, TINY), 0.0, 1.0)
 
 
 def full_grid_weight(

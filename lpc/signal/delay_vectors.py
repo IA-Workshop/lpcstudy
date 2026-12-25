@@ -17,10 +17,6 @@ from __future__ import annotations
 
 import numpy as np
 
-MI_BINS = 32
-"""Number of equal-count bins on each axis of the mutual-information
-histogram."""
-
 
 def delay_vectors(
     series: np.ndarray,
@@ -54,12 +50,12 @@ def delay_vectors(
     return series[indices[:, None] - lags[None, :]]
 
 
-def mutual_information(series: np.ndarray, lag: int) -> float:
+def mutual_information(series: np.ndarray, lag: int, bins: int = 32) -> float:
     """Estimate the mutual information ``I(x_t; x_{t+lag})`` (nats).
 
     *Mutual information* is zero for independent values. It increases as one
     value predicts the other better. The estimate comes from a two-dimensional
-    histogram with ``MI_BINS`` quantile bins on each axis. Each bin holds
+    histogram with ``bins`` quantile bins on each axis. Each bin holds
     the same number of points, so a change of scale has no effect.
 
     Parameters
@@ -68,22 +64,24 @@ def mutual_information(series: np.ndarray, lag: int) -> float:
         The signal, shape ``(T,)``.
     lag : int
         Time separation, at least 1 (steps).
+    bins : int, optional
+        Number of bins on each axis.
 
     Returns
     -------
     float
         Estimate of the mutual information (nats).
     """
-    edges = np.quantile(series, np.linspace(0.0, 1.0, MI_BINS + 1))
+    edges = np.quantile(series, np.linspace(0.0, 1.0, bins + 1))
     # Move the top edge up, so that the largest value falls in the last bin.
     edges[-1] += 1e-12
     codes = np.clip(
         np.searchsorted(edges, series, side="right") - 1,
         0,
-        MI_BINS - 1,
+        bins - 1,
     )
     first, second = codes[:-lag], codes[lag:]
-    joint = np.zeros((MI_BINS, MI_BINS))
+    joint = np.zeros((bins, bins))
     np.add.at(joint, (first, second), 1.0)
     joint /= joint.sum()
     marg_a = joint.sum(axis=1, keepdims=True)

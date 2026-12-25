@@ -6,6 +6,7 @@ import numpy as np
 
 from lpc.blend.errors import ErrorMoments
 from lpc.blend.weight import curvature
+from lpc.floors import TINY
 
 
 def global_weight(moments: ErrorMoments) -> np.ndarray:
@@ -32,7 +33,7 @@ def pooled_floor_count(
     and that hypothesis is not established.
     """
     _, denominator = _pooled_sums(moments, members)
-    return int(np.sum(denominator < 1e-300))
+    return int(np.sum(denominator < TINY))
 
 
 def pooled_weight(
@@ -44,7 +45,7 @@ def pooled_weight(
     ``_pooled_sums``.
     """
     numerator, denominator = _pooled_sums(moments, members)
-    return np.clip(numerator / np.maximum(denominator, 1e-300), 0.0, 1.0)
+    return np.clip(numerator / np.maximum(denominator, TINY), 0.0, 1.0)
 
 
 def _pooled_sums(

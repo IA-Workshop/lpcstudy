@@ -6,6 +6,7 @@ import numpy as np
 
 from lpc.blend.regimes import RegimeMap
 from lpc.blend.weight import curvature
+from lpc.floors import TINY
 from lpcstudy.evaluation.exact import ORACLE_COUNTERS
 from lpcstudy.evaluation.moments import EnsembleMoments
 
@@ -68,8 +69,8 @@ def moment_counters(
         "zero_variance_corr": int((cp | plp).sum()),
         "zero_variance_corr_cp": int(cp.sum()),
         "zero_variance_corr_plp": int(plp.sum()),
-        "curvature_floor": int((curvature(moments) < 1e-300).sum()),
-        "decisive_floor": int((moments.sq_plp[:, where[0]] < 1e-300).sum()),
+        "curvature_floor": int((curvature(moments) < TINY).sum()),
+        "decisive_floor": int((moments.sq_plp[:, where[0]] < TINY).sum()),
     }
 
 

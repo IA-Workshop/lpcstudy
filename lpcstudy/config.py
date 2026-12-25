@@ -4,8 +4,10 @@ The study design is docs/study/proposal_and_methods_v3.md (v3). Its methods
 are in docs/study/methods_experimental_procedures_v2.md (Methods v2). A
 *preset* is a named set of design choices: the noise levels, the sizes of
 the analog libraries, the number of random draws, and others. The frozen
-record ``StudyConfig`` holds all of them. No other module keeps a design
-number of its own, so each result traces back to the settings that made it.
+record ``StudyConfig`` holds all of them, and each result file has a copy. The
+pass and fail limits are in ``acceptance``. They are not settings, because a
+limit must not change after a result is seen. The later studies (``phase_j``,
+``screens``, ``error_law`` and ``rq5``) keep the numbers that only they use.
 
 The five presets are these:
 
@@ -155,6 +157,19 @@ class StudyConfig:
         Number of random directions for ``Lambda_fin``.
     robustness_systems : tuple[str, ...]
         Systems of the robustness sweep.
+    error_clip : float
+        Clip level ``L`` of a forecast error (units of ``sigma_x``). The clip
+        keeps a rare blow-up of an estimate off the attractor from dominating
+        a second moment. The clip is part of the quantity that the moments
+        estimate, so each change is counted.
+    start_perturbation : float
+        Size ``eta`` of the random change of a start state (whitened units).
+        It grows to the size of the attractor in about ln(1/eta) = 14
+        Lyapunov times, which leaves at least 70 of the 100 of the burn-in.
+        The margin from the attractor to the edge of its basin is more than
+        10^4 eta: about 0.015 to 0.02 for Rossler, and 0.15 to 0.2 for Chua.
+    convergence_resamples : int
+        Bootstrap resamples of the draws in the convergence check V4.
     seed : int
         Master random seed.
     seed_id : str
@@ -209,6 +224,9 @@ class StudyConfig:
     perturbation_scales: tuple[float, ...] = (1.0, 3.0)
     perturbation_dirs: int = 20
     robustness_systems: tuple[str, ...] = ("lorenz63", "rossler")
+    error_clip: float = 10.0
+    start_perturbation: float = 1e-6
+    convergence_resamples: int = 200
     seed: int = 20261005
     seed_id: str = "DEV-0"
 

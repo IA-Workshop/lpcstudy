@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.spatial import cKDTree
 
+from lpc.floors import TINY
 from lpc.threads import worker_count
 
 
@@ -36,8 +37,8 @@ def local_dimension_counted(
     dist, _ = cKDTree(reference).query(
         queries, k=n_neighbors, workers=worker_count()
     )
-    floored = (dist < 1e-300).any(axis=1)
-    dist = np.maximum(dist, 1e-300)
+    floored = (dist < TINY).any(axis=1)
+    dist = np.maximum(dist, TINY)
     logs = np.log(dist[:, -1:] / dist[:, :-1])
     return (n_neighbors - 2) / np.sum(logs, axis=1), floored
 

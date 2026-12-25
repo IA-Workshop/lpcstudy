@@ -14,6 +14,10 @@ at this moment. The folders follow the steps of the method:
 * ``alignment``: the part of the error growth that a starting error receives.
 * ``diagnosis``: a separate long-window method, which tests the equations.
 
+``floors`` holds the smallest denominator, ``randomness`` makes the random
+numbers, and ``digests`` and ``threads`` are small helpers. The tuning numbers
+of a part are fields of its settings class or default arguments.
+
 The package holds only the method. The caller supplies the signal and the
 equations, so no particular system is named here. All numbers are float64.
 """

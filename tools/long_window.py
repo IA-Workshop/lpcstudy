@@ -49,6 +49,7 @@ CASES = {
 """The cases of the believed equations, with the right verdict of each."""
 
 NOISE, LIBRARY, WINDOW = 0.01, 10_000, 121
+SEGMENT = 46  # samples of one library segment: 1.5 Lyapunov times
 FAULT = 0.05
 """Relative size of the parameter errors and of the false term."""
 
@@ -124,7 +125,6 @@ def run_cell(system: str, seed_id: str, states: int, out: Path) -> dict:
     from lpc.randomness import make_rng
     from lpc.forecast.paths import make_observation_paths
     from lpc.signal.delay_vectors import delay_vectors
-    from lpcstudy.evaluation.clipping import ERROR_CLIP
     from lpc.horizon.crossing import realized_horizon
     from lpcstudy.cells.study import Study
     from lpcstudy.seeds import with_seed
@@ -167,13 +167,13 @@ def run_cell(system: str, seed_id: str, states: int, out: Path) -> dict:
     keys = delay_vectors(noisy, library, ctx.delay, ctx.embed_dim)
     _, nearest = cKDTree(keys).query(queries)
     analog = noisy[library[nearest][:, None] + steps]
-    segments = library_segments(noisy, ctx.history, LIBRARY)
+    segments = library_segments(noisy, ctx.history, LIBRARY, length=SEGMENT)
     estimator = study.setup(ctx, NOISE).estimator
 
     def errors(forecast: np.ndarray) -> np.ndarray:
         """Return the clipped errors against the noise-free truth."""
-        gap = np.nan_to_num(forecast - truth, nan=ERROR_CLIP)
-        return np.clip(gap, -ERROR_CLIP, ERROR_CLIP)
+        gap = np.nan_to_num(forecast - truth, nan=base.error_clip)
+        return np.clip(gap, -base.error_clip, base.error_clip)
 
     def score(error: np.ndarray, forecast: np.ndarray) -> dict:
         """Score the test states of one arm."""
@@ -187,7 +187,7 @@ def run_cell(system: str, seed_id: str, states: int, out: Path) -> dict:
             "valid_time": float(curve.median() / config.steps_per_lyapunov),
             "mse_1lt": float(np.mean(test[:, lead] ** 2)),
             "median_se_1lt": float(np.median(test[:, lead] ** 2)),
-            "clipped": int(np.sum(~(np.abs(forecast - truth) < ERROR_CLIP))),
+            "clipped": int(np.sum(~(np.abs(forecast - truth) < base.error_clip))),
         }
 
     def forecast_from(step, start: np.ndarray, skip: int) -> np.ndarray:

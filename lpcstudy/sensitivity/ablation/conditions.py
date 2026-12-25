@@ -24,6 +24,7 @@ from math import factorial
 import numpy as np
 
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import MIN_STATES, SECONDARY_LEVEL
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.noise_redundancy import (
     QN_PROFILES,
@@ -34,10 +35,9 @@ from lpcstudy.hypotheses.noise_redundancy import (
     r_squared,
 )
 from lpcstudy.records import Cell, FittedRules
-from lpcstudy.sensitivity.ablation.readings import PROFILE_LEVEL, finite_or_none
+from lpcstudy.sensitivity.ablation.readings import finite_or_none
 from lpcstudy.statistics.bootstrap import bootstrap_values
 from lpcstudy.statistics.intervals import percentile_interval
-from lpcstudy.statistics.verdicts import MIN_STATES
 
 CONDITIONS: tuple[str, ...] = ("R", "O", "I", "N")
 """Four profile coordinates, in the column order of the profile."""
@@ -94,7 +94,7 @@ def profile_ablation_block(
     n_resamples: int,
     block: int,
     boot_seed: int | np.random.Generator,
-    level: float = PROFILE_LEVEL,
+    level: float = SECONDARY_LEVEL,
     horizon_cap: float | None = None,
 ) -> dict:
     """Compute rows (b1) and (b2) for one profile, for each target of Q-N.
@@ -290,7 +290,7 @@ def profile_ablation(
     out: dict = {
         "role": "estimate",
         "primary": "oracle",
-        "level": PROFILE_LEVEL,
+        "level": SECONDARY_LEVEL,
     }
     for kind in QN_PROFILES:
         x_train, x_test = data[kind]
@@ -305,7 +305,7 @@ def profile_ablation(
             n_resamples=config.bootstrap_resamples,
             block=config.bootstrap_block,
             boot_seed=make_rng(config.seed, core.system, "bootstrap", "Q-N"),
-            level=PROFILE_LEVEL,
+            level=SECONDARY_LEVEL,
             horizon_cap=float(np.log(config.horizon_max)),
         )
     out["threshold"] = (

@@ -5,6 +5,7 @@ give the exact error moments of a state, and thus its best weight. The
 *evaluation* draws are independent of them. They copy what a real forecaster
 sees, and they score the rules.
 
+* ``setup``: what the scored forecasts need, with the clip of their errors.
 * ``library``: the analog library of a system at one noise level.
 * ``draws``: both forecasts of each state, for many draws of the noise.
 * ``clipping``: the limit on very large errors, and the count of each change.

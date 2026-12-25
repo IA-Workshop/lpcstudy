@@ -181,7 +181,9 @@ def refit_weights(inputs: ClipInputs) -> Refit:
     moments = {name: s.moments for name, s in inputs.cell.splits.items()}
     col = moments["construction"].at(config.reference_horizon)
     moments_2 = {
-        name: perturb_moments(moments[name], col, config.n_oracle_draws)
+        name: perturb_moments(
+            moments[name], col, config.n_oracle_draws, config.error_clip
+        )
         for name in ("construction", "calibration", "test")
     }
     rmap = rules.regimes[rules.chosen_regimes]
@@ -241,7 +243,7 @@ def _test_draws(inputs: ClipInputs) -> _TestDraws:
     return _TestDraws(
         evals.cp_err[:, :, column],
         plp,
-        perturb_errors(plp, evals.clip_sign_ref),
+        perturb_errors(plp, evals.clip_sign_ref, inputs.config.error_clip),
         evals.clip_sign_ref != 0,
         column,
     )

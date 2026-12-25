@@ -11,7 +11,10 @@ from types import SimpleNamespace
 import numpy as np
 
 from lpc.blend.weight import oracle_weight
-from lpcstudy.evaluation.clipping import ERROR_CLIP
+from lpcstudy.config import (
+    StudyConfig,
+)
+
 from lpcstudy.sensitivity.error_clip.criteria import (
     h1b_part,
     h2a_parts,
@@ -45,11 +48,6 @@ from lpcstudy.sensitivity.error_clip.refit import (
 )
 
 LOG = logging.getLogger("lpcstudy")
-
-# Clip level of the doubled clip (units of sigma_x). The change is upward
-# only. The clipped second moments are lower bounds of the unclipped ones,
-# and a halved level would clip regular errors on the attractor.
-PERTURBED_LEVEL: float = 2.0 * ERROR_CLIP
 
 
 def _all_not_computed(results: dict, reason: str) -> dict:
@@ -86,18 +84,18 @@ def clip_sensitivity_block(inputs: ClipInputs) -> dict:
     except Exception as exc:  # noqa: BLE001
         LOG.exception("clip sensitivity: block not computed: %r", exc)
         caught.append(repr(exc))
-        return _failed(inputs.results, f"error: {exc!r}", len(caught))
+        return _failed(inputs, f"error: {exc!r}", len(caught))
 
 
-def _failed(results: dict, reason: str, n_caught: int = 0) -> dict:
+def _failed(inputs: ClipInputs, reason: str, n_caught: int = 0) -> dict:
     """Return a block that is not computed, with each part not computed.
 
-    Each part has the reason, and no part has a False flag. ``results`` give
+    Each part has the reason, and no part has a False flag. The results give
     the list of the parts. If this list fails, the function logs it and adds
     one to ``n_caught``, the number of exceptions caught before this call.
     """
     try:
-        by_hypothesis = _all_not_computed(results, reason)
+        by_hypothesis = _all_not_computed(inputs.results, reason)
     # Malformed results: there are no parts to list, but the reason stays.
     except Exception as exc:  # noqa: BLE001
         LOG.exception(
@@ -108,8 +106,7 @@ def _failed(results: dict, reason: str, n_caught: int = 0) -> dict:
         by_hypothesis = {}
         n_caught += 1
     return {
-        "clip_level": ERROR_CLIP,
-        "perturbed_level": PERTURBED_LEVEL,
+        **_clip_levels(inputs.config),
         "status": "not_computed",
         "reason": reason,
         "by_hypothesis": by_hypothesis,
@@ -118,6 +115,19 @@ def _failed(results: dict, reason: str, n_caught: int = 0) -> dict:
         ),
         "affected_states": {"Q-N": None, "H3b": None},
         "n_caught_exceptions": int(n_caught),
+    }
+
+
+def _clip_levels(config: StudyConfig) -> dict[str, float]:
+    """Return the clip level and the doubled level (units of sigma_x).
+
+    The change is upward only. The clipped second moments are lower bounds of
+    the unclipped ones, and a halved level would clip regular errors on the
+    attractor.
+    """
+    return {
+        "clip_level": config.error_clip,
+        "perturbed_level": 2.0 * config.error_clip,
     }
 
 
@@ -131,14 +141,13 @@ def _block(inputs: ClipInputs, caught: list[str]) -> dict:
     """
     reason = refusal_reason(inputs)
     if reason is not None:
-        return _failed(inputs.results, reason, len(caught))
+        return _failed(inputs, reason, len(caught))
     try:
         computed = _compute(inputs, caught)
     except BaselineMismatch as exc:
-        return _failed(inputs.results, str(exc), len(caught))
+        return _failed(inputs, str(exc), len(caught))
     return {
-        "clip_level": ERROR_CLIP,
-        "perturbed_level": PERTURBED_LEVEL,
+        **_clip_levels(inputs.config),
         "status": "computed",
         "reason": None,
         **computed,
@@ -275,7 +284,9 @@ def _perturbed_calibration(inputs: ClipInputs) -> SimpleNamespace:
     col = int(
         np.nonzero(evals.horizons == inputs.config.reference_horizon)[0][0]
     )
-    plp[:, :, col] = perturb_errors(plp[:, :, col], evals.clip_sign_ref)
+    plp[:, :, col] = perturb_errors(
+        plp[:, :, col], evals.clip_sign_ref, inputs.config.error_clip
+    )
     return SimpleNamespace(
         evals=SimpleNamespace(
             horizons=evals.horizons, cp_err=evals.cp_err, plp_err=plp

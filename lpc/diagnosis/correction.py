@@ -24,8 +24,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from lpc.diagnosis.settings import DiagnosisSettings
 from lpc.diagnosis.window_fit import (
-    MISFIT_LIMIT,
     WindowFit,
     fit_windows,
     make_trace,
@@ -39,18 +39,6 @@ from lpc.signal.model import SignalModel
 ADEQUATE: str = "adequate"
 CORRECTED: str = "parameters corrected"
 CANNOT_TELL: str = "cannot tell"
-
-SEGMENT: int = 46
-"""Number of samples of one library segment (1.5 Lyapunov times)."""
-
-PRIOR_SCALE: float = 0.3
-"""Standard deviation of the weak prior on the relative changes.
-
-It only keeps the fit bounded along a direction that the data do not fix. The
-data of 10 000 samples outweigh it by many orders of magnitude otherwise."""
-
-MAX_ITERATIONS: int = 40
-"""Largest number of joint Gauss-Newton iterations."""
 
 
 @dataclass(frozen=True)
@@ -116,15 +104,22 @@ class Diagnosis:
     windows: WindowFit | None = None
 
 
-def library_segments(series: np.ndarray, first: int, size: int) -> np.ndarray:
-    """Cut ``size`` samples from ``first`` on into segments without overlap."""
-    count = size // SEGMENT
-    return series[first : first + count * SEGMENT].reshape(count, SEGMENT)
+def library_segments(
+    series: np.ndarray, first: int, size: int, *, length: int
+) -> np.ndarray:
+    """Cut ``size`` samples from ``first`` on into segments without overlap.
+
+    ``length`` is the number of samples of one segment. The method was tested
+    with 1.5 Lyapunov times. The last samples that do not fill a segment are
+    left out.
+    """
+    count = size // length
+    return series[first : first + count * length].reshape(count, length)
 
 
-def _make_parts(ctx: SignalModel) -> Callable:
+def _make_parts(ctx: SignalModel, length: int) -> Callable:
     """Compile the residuals and Jacobians of all segments."""
-    trace = make_trace(ctx, SEGMENT)
+    trace = make_trace(ctx, length)
     root, center = jnp.asarray(ctx.unwhiten), jnp.asarray(ctx.state_mean)
     dim, count = ctx.spec.dim, len(ctx.spec.params)
     d_state = jnp.concatenate([root, jnp.zeros((dim, count))], axis=1)
@@ -148,6 +143,7 @@ def correct_parameters(
     segments: np.ndarray,
     noise: float,
     orbit: np.ndarray,
+    settings: DiagnosisSettings = DiagnosisSettings(),
 ) -> ParameterFit:
     """Fit one relative change of each parameter to all library segments.
 
@@ -162,11 +158,13 @@ def correct_parameters(
     params : dict[str, float]
         The believed parameters, none of them 0.
     segments : np.ndarray
-        Noisy normalized samples, shape ``(n, SEGMENT)``.
+        Noisy normalized samples, shape ``(n, length)``.
     noise : float
         Noise level ``rho``.
     orbit : np.ndarray
         The output of ``model_orbit`` for the believed equations.
+    settings : DiagnosisSettings, optional
+        The prior and the largest number of iterations, among others.
 
     Raises
     ------
@@ -177,9 +175,10 @@ def correct_parameters(
     if not np.all(np.asarray(believed)):
         raise ValueError("a relative change cannot correct a parameter of 0")
     dim, count = ctx.spec.dim, len(ctx.spec.params)
-    parts = _make_parts(ctx)
-    prior = noise**2 / PRIOR_SCALE**2
-    unit = noise**2 * SEGMENT
+    length = segments.shape[1]
+    parts = _make_parts(ctx, length)
+    prior = noise**2 / settings.prior_scale**2
+    unit = noise**2 * length
 
     def cost_of(resid):
         """Return the cost of each segment, ``inf`` if it is not finite."""
@@ -227,13 +226,15 @@ def correct_parameters(
         rhs = rhs - np.einsum("n,nki,nk->i", weight, b, solved[:, :, count])
         return matrix, rhs, solved
 
-    found = fit_windows(ctx, params, segments, orbit, starts=3)
+    found = fit_windows(
+        ctx, params, segments, orbit, starts=3, settings=settings
+    )
     u, change = ctx.whiten_states(found.states), np.zeros(count)
     resid, design, cost = evaluate(u, change)
     limit = cutoff(cost)
     current, damping = total(cost, change, limit), 1e-2
     converged, iteration = False, 0
-    while iteration < MAX_ITERATIONS and not converged:
+    while iteration < settings.max_iterations and not converged:
         iteration += 1
         used = cost < limit
         matrix, rhs, solved = reduced(resid, design, used, damping, change)
@@ -275,7 +276,7 @@ def diagnose(
     windows: np.ndarray,
     segments: np.ndarray,
     noise: float,
-    limit: float = MISFIT_LIMIT,
+    settings: DiagnosisSettings = DiagnosisSettings(),
 ) -> Diagnosis:
     """Test the believed equations, and correct their parameters if needed.
 
@@ -292,21 +293,25 @@ def diagnose(
         segments must not share samples.
     noise : float
         Noise level ``rho``.
-    limit : float, optional
-        Largest misfit ratio of adequate equations.
+    settings : DiagnosisSettings, optional
+        The limit of the misfit ratio, among others.
     """
     fit = make_window_fit(ctx, windows.shape[1])
 
     def refit(values: dict[str, float], orbit: np.ndarray) -> WindowFit:
         """Fit the windows with the given parameters."""
-        return fit_windows(ctx, values, windows, orbit, fit=fit)
+        return fit_windows(
+            ctx, values, windows, orbit, fit=fit, settings=settings
+        )
 
     orbit = model_orbit(ctx, params)
     found = refit(params, orbit)
     before = misfit_ratio(found, noise)
-    if before <= limit:
+    if before <= settings.misfit_limit:
         return Diagnosis(ADEQUATE, before, windows=found)
-    correction = correct_parameters(ctx, params, segments, noise, orbit)
+    correction = correct_parameters(
+        ctx, params, segments, noise, orbit, settings
+    )
     try:
         orbit = model_orbit(ctx, correction.params)
     except ValueError:
@@ -314,5 +319,5 @@ def diagnose(
         return Diagnosis(CANNOT_TELL, before, float("inf"), correction)
     found = refit(correction.params, orbit)
     after = misfit_ratio(found, noise)
-    verdict = CORRECTED if after <= limit else CANNOT_TELL
+    verdict = CORRECTED if after <= settings.misfit_limit else CANNOT_TELL
     return Diagnosis(verdict, before, after, correction, found)

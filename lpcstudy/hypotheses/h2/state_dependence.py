@@ -11,6 +11,7 @@ from __future__ import annotations
 import numpy as np
 
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import H2C_BAND, H2C_CLOSED
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.criteria import (
     combined_decision,
@@ -20,14 +21,6 @@ from lpcstudy.hypotheses.criteria import (
 from lpcstudy.records import RuleScores, SplitData
 from lpcstudy.statistics.bootstrap import BootstrapInterval
 from lpcstudy.statistics.verdicts import criterion_verdict
-
-# H2c band: the upper bound must be less than 0. The edge 0 is open
-# (squared error units).
-H2C_BAND = (float("-inf"), 0.0)
-
-
-# Which edges of H2C_BAND are closed, (lower, upper).
-H2C_CLOSED = (True, False)
 
 
 def h2c_state_dependence(

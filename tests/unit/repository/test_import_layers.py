@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 
 METHOD_LAYERS = (
-    ("randomness", "digests", "threads"),
+    ("randomness", "digests", "threads", "floors"),
     ("systems", "horizon"),
     ("signal",),
     ("conditions", "alignment", "diagnosis"),
@@ -28,7 +28,8 @@ METHOD_LAYERS = (
     ("blend", "causes"),
 )
 STUDY_LAYERS = (
-    ("config", "statistics", "systems", "baselines"),
+    ("config", "acceptance"),
+    ("statistics", "systems", "baselines"),
     ("seeds", "provenance", "records", "data", "evaluation"),
     ("counts", "dump"),
     ("cells", "hypotheses"),

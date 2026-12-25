@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from lpcstudy.acceptance import SECONDARY_LEVEL
 from lpcstudy.phase_j import estimates
 from lpcstudy.phase_j.allocation_scores import AllocScore, separation_weight
 from lpcstudy.phase_j.horizon_scores import (
@@ -249,7 +250,7 @@ def _policy_mse(
                 score.mse,
                 ref.mse,
                 fits.index,
-                estimates.SHAPLEY_LEVEL,
+                SECONDARY_LEVEL,
                 n_eff=estimates.guard_sizes(
                     cell.test.kappa, ref.subst - cell.test.v_star
                 ),
@@ -323,7 +324,7 @@ def _horizon_model_row(
         "pinball": float(pin.mean()),
         "pinball_constant": float(pin_constant.mean()),
         "pinball_ratio_constant_over_model": estimates.ratio_row(
-            pin_constant, pin, fits.index, estimates.SHAPLEY_LEVEL
+            pin_constant, pin, fits.index, SECONDARY_LEVEL
         ),
         "coverage": {
             f"{tau:g}": coverage(

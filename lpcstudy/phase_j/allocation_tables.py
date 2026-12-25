@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from lpcstudy.acceptance import SECONDARY_LEVEL
 from lpcstudy.phase_j.allocation_scores import (
     AllocScore,
     Allocation,
@@ -20,7 +21,6 @@ from lpcstudy.phase_j.context import Context, ProfileFits, setting_record
 from lpcstudy.phase_j.dependence import dependence_bias
 from lpcstudy.phase_j.estimates import (
     FULL,
-    SHAPLEY_LEVEL,
     add_holm,
     difference_row,
     estimate_row,
@@ -277,11 +277,11 @@ def _subset_rows(
                 baseline - score.excess,
                 baseline,
                 index,
-                SHAPLEY_LEVEL,
+                SECONDARY_LEVEL,
                 read=False,
             ),
             "mse_vs_separation": _mse_ratio(
-                scores, (key, "separation"), index, SHAPLEY_LEVEL
+                scores, (key, "separation"), index, SECONDARY_LEVEL
             ),
         }
     return rows
@@ -348,7 +348,7 @@ def _allocation_ladder(
         "vs_full": vs_full,
         "vs_below": {
             f"{below} -> {name}": _mse_ratio(
-                scores, (below, name), index, SHAPLEY_LEVEL
+                scores, (below, name), index, SECONDARY_LEVEL
             )
             for below, name in zip(rungs[:-1], rungs[1:])
         },

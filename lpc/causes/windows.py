@@ -16,9 +16,6 @@ from lpc.signal.model import SignalModel
 
 StepFn = Callable[[jnp.ndarray], jnp.ndarray]
 
-FIT_STEPS: int = 10
-"""Number of Levenberg-Marquardt iterations of a fit."""
-
 
 @dataclass(frozen=True)
 class Readings:
@@ -98,17 +95,18 @@ class WindowKernels(NamedTuple):
 
 
 def make_window_kernels(
-    model: SignalModel, step: StepFn, plan: Readings
+    model: SignalModel, step: StepFn, plan: Readings, fit_steps: int = 10
 ) -> WindowKernels:
     """Compile the functions of one window.
 
     ``step`` is the flow map over one observation interval, for a state in
-    physical units.
+    physical units. ``fit_steps`` is the number of Levenberg-Marquardt
+    iterations of a fit.
     """
     read = partial(_read_window, model, step, plan)
     end = partial(move_state, model, step, plan.span)
     return WindowKernels(
-        fit=jax.jit(jax.vmap(partial(_fit_window, read))),
+        fit=jax.jit(jax.vmap(partial(_fit_window, read, fit_steps))),
         readings=jax.jit(jax.vmap(read)),
         advance=jax.jit(jax.vmap(end)),
         error=jax.jit(jax.vmap(partial(_end_error, read, end))),
@@ -196,12 +194,12 @@ def _read_window(
 
 
 def _fit_window(
-    read: Callable, target: jnp.ndarray, guess: jnp.ndarray
+    read: Callable, fit_steps: int, target: jnp.ndarray, guess: jnp.ndarray
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Fit one state by damped least squares (Levenberg-Marquardt).
 
-    A step that does not lower the cost is refused, so a step with a value
-    that is not finite never changes the state.
+    The fit tries ``fit_steps`` steps. A step that does not lower the cost is
+    refused, so a step with a value that is not finite never changes the state.
     """
     size = guess.shape[0]
 
@@ -228,7 +226,7 @@ def _fit_window(
         ), None
 
     first = (guess, price(guess), jnp.asarray(1e-3))
-    (state, cost, _), _ = jax.lax.scan(body, first, None, FIT_STEPS)
+    (state, cost, _), _ = jax.lax.scan(body, first, None, fit_steps)
     return state, cost
 
 

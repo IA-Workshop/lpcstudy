@@ -60,7 +60,7 @@ from lpcstudy.evaluation.clipping import DRAW_COLUMN, DRAW_COUNTERS, ENTRY_COUNT
 from lpcstudy.evaluation.draws import DrawBatch, forecast_draws
 from lpcstudy.evaluation.moments import EnsembleMoments, draw_correlation, ensemble_moments
 from lpcstudy.evaluation.scoring import EvaluationDraws, evaluation_draws
-from lpcstudy.hypotheses.criteria import H1_LEVEL
+from lpcstudy.acceptance import SECONDARY_LEVEL
 from lpcstudy.hypotheses.h1.horizon_law import h1c_horizon_law
 from lpcstudy.hypotheses.h1.seed_amplifier import H1B_BAND, h1b_seed_amplifier
 from lpcstudy.hypotheses.h2.knob_response import h2b_knob_response
@@ -163,7 +163,7 @@ def _fake_world(
 
     from lpc.signal.delay_vectors import delay_vectors
     from lpc.forecast.analog import AnalogLibrary
-    from lpc.forecast.setup import ForecastSetup
+    from lpcstudy.evaluation.setup import ScoringSetup
 
     rng = np.random.default_rng(777)
     horizons = np.asarray(horizons)
@@ -206,7 +206,7 @@ def _fake_world(
                 _planned_lm(n_flat),
             )
 
-    setup = ForecastSetup(
+    setup = ScoringSetup(
         ctx=ctx, noise=0.01, estimator=Stub(), model_step=None
     )
     setup._paths[h_last] = paths
@@ -2582,7 +2582,7 @@ def _h1b_before(
         config.bootstrap_resamples,
         config.bootstrap_block,
         make_rng(config.seed, system, "bootstrap", "H1b"),
-        H1_LEVEL,
+        SECONDARY_LEVEL,
     )
     verdict_2, _ = criterion_verdict(
         boot.estimate, boot.lower, boot.upper, H1B_BAND, n_states=len(x)

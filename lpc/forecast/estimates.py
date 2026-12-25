@@ -8,6 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from lpc.conditions.instability import growth_exponent
+from lpc.floors import TINY
 from lpc.forecast.analog import AnalogLibrary, retrieval_spread
 from lpc.forecast.setup import ForecastSetup
 
@@ -108,5 +109,5 @@ def sanitize_gains(
     """
     replaced = ~np.isfinite(gains).all(axis=1)
     clean = np.nan_to_num(gains, nan=1e300, posinf=1e300)
-    floored = (clean[:, :window] < 1e-300).any(axis=1)
+    floored = (clean[:, :window] < TINY).any(axis=1)
     return clean, replaced, floored

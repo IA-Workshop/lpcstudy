@@ -32,7 +32,7 @@ import pytest
 
 from lpc.conditions.observability import delay_map_forward, make_observability
 from lpc.state.estimator import StateEstimator
-from lpc.state.fit_quality import GOF_EXCEED, LMDiagnostics, gof_threshold, lm_summary
+from lpc.state.fit_quality import LMDiagnostics, gof_threshold, lm_summary
 from lpcstudy.systems.catalog import SYSTEMS
 from lpc.systems.orbits import make_flow_step, simulate_trajectory
 
@@ -797,8 +797,7 @@ def test_gof_threshold_is_the_chi2_999_quantile_for_any_dof(dof: int) -> None:
 
     Tolerance: relative 1e-10. The scipy quantile is good to about 1e-15 and
     the bisection to 1e-13, so the margin is above 1e3. For dof = 4 the value
-    is also the 18.46682695290317 of the D = 7 report, unchanged
-    (``GOF_EXCEED``). The hand values 13.8155 (= 2 ln 1000) for dof 2 and
+    is also the 18.46682695290317 of the D = 7 report, unchanged. The hand values 13.8155 (= 2 ln 1000) for dof 2 and
     24.32 for dof 7 are checked to 4 digits.
     """
     lo, hi = 0.0, 200.0
@@ -807,9 +806,8 @@ def test_gof_threshold_is_the_chi2_999_quantile_for_any_dof(dof: int) -> None:
         lo, hi = (mid, hi) if _chi2_survival(mid, dof) > 1e-3 else (lo, mid)
     assert gof_threshold(dof) == pytest.approx(0.5 * (lo + hi), rel=1e-10)
     if dof == 4:
-        assert GOF_EXCEED == gof_threshold(4)
-        assert round(GOF_EXCEED, 4) == 18.4668
-        assert GOF_EXCEED == 18.46682695290317
+        assert round(gof_threshold(4), 4) == 18.4668
+        assert gof_threshold(4) == 18.46682695290317
     if dof == 2:
         assert gof_threshold(2) == pytest.approx(
             2.0 * math.log(1000.0), rel=1e-12

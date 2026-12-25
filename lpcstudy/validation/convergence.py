@@ -16,25 +16,24 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from lpc.floors import TINY
 from lpc.forecast.analog import AnalogLibrary
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import V4_MAX_HALF_WIDTH
 from lpcstudy.cells.study import Study
 from lpcstudy.config import StudyConfig
 from lpcstudy.counts.cells import check_record
 from lpcstudy.dump.arrays import entry_names, v4_arrays
-from lpcstudy.evaluation.clipping import DRAW_COLUMN, DRAW_COUNTERS, ENTRY_COUNTERS
+from lpcstudy.evaluation.clipping import (
+    DRAW_COLUMN,
+    DRAW_COUNTERS,
+    ENTRY_COUNTERS,
+)
 from lpcstudy.evaluation.draws import DrawBatch, forecast_draws
 from lpcstudy.evaluation.library import build_library
 from lpcstudy.records import Cell
 
 LOG = logging.getLogger("lpcstudy")
-
-
-MAX_HALF_WIDTH = 0.05
-"""Largest median half-width of the weight that passes (dimensionless)."""
-
-N_RESAMPLES = 200
-"""Bootstrap resamples of the draws for each draw count."""
 
 
 def convergence_check(study: Study, cell: Cell) -> dict:
@@ -61,7 +60,11 @@ def convergence_check(study: Study, cell: Cell) -> dict:
     # One random stream for the whole loop over M.
     rng = make_rng(cfg.seed, cell.system, "V4-convergence")
     counts = [
-        _check_count(curves, references, rng.integers(0, m, (N_RESAMPLES, m)))
+        _check_count(
+            curves,
+            references,
+            rng.integers(0, m, (cfg.convergence_resamples, m)),
+        )
         for m in cfg.convergence_draws
     ]
     if extra is not None:
@@ -88,7 +91,7 @@ def convergence_check(study: Study, cell: Cell) -> dict:
     used = out.get(str(cfg.n_oracle_draws))
     out["used_M"] = cfg.n_oracle_draws
     out["pass"] = bool(
-        used is not None and used["median_half_width"] <= MAX_HALF_WIDTH
+        used is not None and used["median_half_width"] <= V4_MAX_HALF_WIDTH
     )
     return out
 
@@ -152,7 +155,7 @@ def _v4_weight(cp: np.ndarray, plp: np.ndarray) -> np.ndarray:
     """
     num = np.mean(plp * (plp - cp), axis=-1)
     den = np.mean((cp - plp) ** 2, axis=-1)
-    return np.clip(num / np.maximum(den, 1e-300), 0, 1)
+    return np.clip(num / np.maximum(den, TINY), 0, 1)
 
 
 def _v4_half_width(
@@ -221,9 +224,7 @@ def _draw_inputs(study: Study, cell: Cell) -> _DrawInputs:
     noise = study.unit_noise(
         ctx, "test", "convergence", max(cfg.convergence_draws), ctx.embed_dim
     )
-    library = build_library(
-        ctx, cell.noise, cell.library_size, cfg.horizon_max
-    )
+    library = build_library(ctx, cell.noise, cell.library_size, cfg.horizon_max)
     return _DrawInputs(cell, library, noise[:n_states])
 
 

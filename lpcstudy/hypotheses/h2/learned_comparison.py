@@ -3,16 +3,11 @@
 from __future__ import annotations
 
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import H2D_BAND
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.criteria import counted_interval, criterion_decision
 from lpcstudy.records import RuleScores
 from lpcstudy.statistics.verdicts import criterion_verdict
-
-# H2d band: the upper bound must be at most 0.10. The edge is closed
-# (dimensionless). No single resample value can be equal to 0.10: near 0.1, the
-# subtraction is exact on a multiple of 2**-52, and 0.1 is not one. But the
-# interpolated percentile bound can be equal to 0.10, so the edge matters.
-H2D_BAND = (float("-inf"), 0.10)
 
 
 def h2d_empirical_comparison(

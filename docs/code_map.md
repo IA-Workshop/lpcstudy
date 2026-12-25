@@ -33,6 +33,7 @@ lpc/
 ├── state/        the hidden state
 │   ├── network.py           first guess by a small neural network
 │   ├── window_fit.py        fit of the equations to the recent signal
+│   ├── settings.py          tuning numbers of the fit
 │   ├── estimator.py         both steps together
 │   └── fit_quality.py       how well the fit went
 ├── conditions/   the four conditions
@@ -64,14 +65,25 @@ lpc/
 │   └── shares.py            how much of an error a prediction explains
 ├── diagnosis/    a separate method: test the equations on a long window
 │   ├── window_fit.py        fit of the state to each sample
+│   ├── settings.py          limits of the verdict and tuning numbers
 │   ├── correction.py        correction of the parameters
 │   └── trust.py             how far ahead the corrected equations hold
 ├── randomness.py   the only source of random numbers
+├── floors.py       the smallest denominator and logarithm argument
 ├── digests.py      short fingerprints of arrays
 └── threads.py      number of worker threads
 ```
 
 The folder `diagnosis/` is the long-window method, which is in development. It is not part of the mix. See [Two ways to find the present state](method.md#two-ways-to-find-the-present-state).
+
+### Where a number belongs
+
+| Number | Place |
+|---|---|
+| A tuning number of the method | A field of a settings class, such as `FitSettings`, or a default argument |
+| A choice of the study design | `StudyConfig` in `lpcstudy/config.py` |
+| A pass or fail limit | `lpcstudy/acceptance.py` |
+| A name, a file format or a numerical limit | A constant in capitals, in the module that uses it |
 
 ## The study: `lpcstudy`
 
@@ -92,7 +104,8 @@ These parts serve all stages:
 |---|---|
 | `systems/` | The equations and parameters of Lorenz-63, Rössler, Chua and the other test systems. [`fission_loop.py`](fission_loop.md) is an exploratory system outside the catalog |
 | `baselines/` | A rule that does not use the conditions, for comparison |
-| `config.py` | Each design constant, and the presets `full`, `pilot` and `smoke` |
+| `config.py` | Each setting of the study design, and the presets `full`, `pilot` and `smoke`. Each result file has a copy |
+| `acceptance.py` | The confidence levels and the limits that decide if a result passes. They are constants, so that no option can move a limit after a result is seen |
 | `seeds.py` | Which master seed a run can use. It guards the sealed seeds |
 | `records.py` | The types that the stages pass to one another |
 | `evaluation/` | Both forecasts scored against the true state, over many draws of the noise. It also has the limit on very large errors |

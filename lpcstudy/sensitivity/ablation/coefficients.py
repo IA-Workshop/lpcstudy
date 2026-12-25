@@ -22,14 +22,14 @@ import numpy as np
 
 from lpc.blend.closed_form import closed_form_floor_count, closed_form_weight
 from lpc.blend.profile import ProfileProxies, SeedProxy, log_scale_fit
+from lpc.floors import TINY
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import PRIMARY_LEVEL
 from lpcstudy.config import StudyConfig
 from lpcstudy.records import Cell, FittedRules, SplitData
 from lpcstudy.sensitivity.ablation.readings import (
-    A4_LEVEL,
     IDENTIFIABLE_CHANGE,
     RATIO_MARGIN,
-    UNDEFINED_FLOOR,
     PairedBootstrap,
     finite_or_none,
     ratio_rows,
@@ -218,7 +218,7 @@ def a4_weight(
     """
     eps_hat, delta_hat = proxies.seeds(split.evals, noise)
     eps_sq, delta_sq = eps_hat**2, delta_hat**2
-    undefined = eps_sq + delta_sq < UNDEFINED_FLOOR
+    undefined = eps_sq + delta_sq < TINY
     return closed_form_weight(eps_sq, delta_sq), {
         "entries": closed_form_floor_count(eps_sq, delta_sq),
         "states": int(np.sum(np.any(undefined, axis=1))),
@@ -316,7 +316,7 @@ def a4_coefficient_block(
         {k: reference_mse(w, core, config) for k, (w, _) in weighted.items()},
         a4_state_mse,
         PairedBootstrap(
-            A4_LEVEL,
+            PRIMARY_LEVEL,
             config.bootstrap_resamples,
             config.bootstrap_block,
             make_rng(config.seed, core.system, "bootstrap", "ablation-A4"),
@@ -334,7 +334,7 @@ def a4_coefficient_block(
     full_mse = reference_mse(full_weight, core, config)
     return {
         "role": "estimate",
-        "level": A4_LEVEL,
+        "level": PRIMARY_LEVEL,
         "n_states": int(len(a4_state_mse)),
         "coefficients": records,
         "full": {

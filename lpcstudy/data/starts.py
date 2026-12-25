@@ -7,15 +7,9 @@ from typing import NamedTuple
 import numpy as np
 
 from lpc.randomness import make_rng
-
-START_PERTURBATION: float = 1e-6
-"""Size ``eta`` of the perturbation of a start state (whitened units).
-
-A mathematics check set this value. The perturbation grows to the size of
-the attractor in about ln(1/eta) = 14 Lyapunov times. This leaves at least
-70 of the 100 Lyapunov times of the burn-in. The margin from the attractor
-to the edge of its basin is more than 10^4 eta: about 0.015 to 0.02 for
-Rossler, and 0.15 to 0.2 for Chua (whitened units)."""
+from lpcstudy.config import (
+    StudyConfig,
+)
 
 
 class Starts(NamedTuple):
@@ -43,7 +37,7 @@ def draw_starts(
     system: str,
     stats: np.ndarray,
     unwhiten: np.ndarray,
-    eta: float = START_PERTURBATION,
+    eta: float = StudyConfig.start_perturbation,
 ) -> Starts:
     """Draw the start states of the main and the estimator trajectories.
 

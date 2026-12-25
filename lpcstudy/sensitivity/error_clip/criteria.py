@@ -15,9 +15,10 @@ import numpy as np
 
 from lpc.blend.weight import oracle_weight
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import H1B_BAND, PRIMARY_LEVEL, SECONDARY_LEVEL
 from lpcstudy.config import StudyConfig
-from lpcstudy.hypotheses.criteria import H1_LEVEL, PRIMARY_LEVEL
-from lpcstudy.hypotheses.h1.seed_amplifier import H1B_BAND
+
+
 from lpcstudy.hypotheses.h2.knob_response import H2B_LIBRARY_SIZES
 from lpcstudy.hypotheses.h2.learned_comparison import h2d_empirical_comparison
 from lpcstudy.hypotheses.h2.noise_matching import H2E_LIBRARY_SIZES, H2E_NOISES
@@ -242,7 +243,7 @@ def h1b_part(
         config.bootstrap_resamples,
         config.bootstrap_block,
         make_rng(config.seed, system, "bootstrap", "H1b"),
-        H1_LEVEL,
+        SECONDARY_LEVEL,
     )
     verdict_2, _ = criterion_verdict(
         boot.estimate, boot.lower, boot.upper, H1B_BAND, n_states=len(x)
@@ -442,7 +443,9 @@ def _weights_at_ref(
     m = cell.splits["test"].moments
     col = m.at(config.reference_horizon)
     return (
-        oracle_weight(perturb_moments(m, col, m_draws))[:, col],
+        oracle_weight(perturb_moments(m, col, m_draws, config.error_clip))[
+            :, col
+        ],
         clipped_draws(m.handled),
         col,
     )

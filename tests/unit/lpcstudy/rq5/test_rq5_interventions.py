@@ -37,7 +37,7 @@ from scipy.spatial import cKDTree
 from lpc.forecast.analog import AnalogLibrary
 from lpcstudy.evaluation.library import build_library
 from lpcstudy.evaluation.clipping import clip_errors
-from lpc.forecast.setup import ForecastSetup
+from lpcstudy.evaluation.setup import ScoringSetup
 from lpcstudy.evaluation.draws import forecast_draws
 from lpcstudy.data.context import SystemContext
 from lpc.signal.delay_vectors import delay_vectors
@@ -169,7 +169,7 @@ def _fake_world(n_states: int, n_draws: int):
             return states, np.ones(len(flat)), zeros, zeros, lm
 
     estimator = Stub()
-    setup = ForecastSetup(ctx=ctx, noise=0.01, estimator=estimator, model_step=None)
+    setup = ScoringSetup(ctx=ctx, noise=0.01, estimator=estimator, model_step=None)
     setup._paths[int(horizons[-1])] = lambda states: path
     unit = np.random.default_rng(778).standard_normal((n_states, n_draws, 3))
     noisy = delay_vectors(ctx.eval_clean, times, 1, 3)[:, None, :] + 0.01 * unit

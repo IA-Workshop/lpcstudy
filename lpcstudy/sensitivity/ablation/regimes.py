@@ -15,13 +15,13 @@ from lpc.blend.profile import deployable_profile
 from lpc.blend.regimes import state_horizon_target
 from lpc.blend.weight import oracle_weight
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import PRIMARY_LEVEL
 from lpcstudy.cells.rules import fit_regime_maps
 from lpcstudy.cells.scoring import score_rules
 from lpcstudy.config import StudyConfig
 from lpcstudy.records import Cell, FittedRules
 from lpcstudy.sensitivity.ablation.conditions import CONDITIONS
 from lpcstudy.sensitivity.ablation.readings import (
-    A5_LEVEL,
     PairedBootstrap,
     ratio_rows,
 )
@@ -150,7 +150,7 @@ def a5_ablation_block(
         mse,
         a5_state_mse,
         PairedBootstrap(
-            A5_LEVEL,
+            PRIMARY_LEVEL,
             config.bootstrap_resamples,
             config.bootstrap_block,
             make_rng(config.seed, core.system, "bootstrap", "ablation-A5"),
@@ -158,7 +158,7 @@ def a5_ablation_block(
     )
     return {
         "role": "estimate",
-        "level": A5_LEVEL,
+        "level": PRIMARY_LEVEL,
         "n_states": int(len(a5_state_mse)),
         "full": {
             "reproduces_A5": bool(np.array_equal(full_mse, a5_state_mse)),

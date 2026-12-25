@@ -19,7 +19,6 @@ from lpc.diagnosis.correction import (
     ADEQUATE,
     CANNOT_TELL,
     CORRECTED,
-    SEGMENT,
     correct_parameters,
     diagnose,
     library_segments,
@@ -27,6 +26,8 @@ from lpc.diagnosis.correction import (
 from lpc.diagnosis.trust import assess
 from lpc.diagnosis.window_fit import model_orbit, take_windows
 from lpcstudy.systems.catalog import SYSTEMS
+
+SEGMENT = 46  # samples of one library segment (1.5 Lyapunov times)
 
 NOISE = 0.01
 INTERVAL = 0.0368
@@ -76,7 +77,7 @@ def data() -> SimpleNamespace:
     noisy = signal + NOISE * rng.standard_normal(count)
     return SimpleNamespace(
         ctx=ctx,
-        segments=library_segments(noisy, 0, 4000),
+        segments=library_segments(noisy, 0, 4000, length=SEGMENT),
         windows=take_windows(noisy, np.arange(4100, count, 60), 91),
     )
 
@@ -124,7 +125,9 @@ def test_extra_term_is_not_blamed_on_a_parameter(data) -> None:
 
 def test_segments_and_zero_parameters(data) -> None:
     """Segments do not overlap, and a parameter of 0 is refused."""
-    pieces = library_segments(np.arange(300), 10, 2 * SEGMENT + 5)
+    pieces = library_segments(
+        np.arange(300), 10, 2 * SEGMENT + 5, length=SEGMENT
+    )
     assert pieces.shape == (2, SEGMENT)
     assert pieces[1, 0] == 10 + SEGMENT
     orbit = model_orbit(data.ctx, SPEC.params)

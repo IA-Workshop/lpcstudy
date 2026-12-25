@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from lpcstudy.acceptance import SECONDARY_LEVEL
 from lpcstudy.config import StudyConfig
 from lpcstudy.statistics.bootstrap import (
     BootstrapInterval,
@@ -28,15 +29,6 @@ from lpcstudy.statistics.bootstrap import (
 )
 from lpcstudy.statistics.intervals import percentile_interval
 from lpcstudy.statistics.verdicts import combine_verdicts
-
-# Confidence level of the primary endpoints (H2a, H2b, H3c): the 5% error rate
-# is split over three endpoints (Bonferroni).
-PRIMARY_LEVEL = 1.0 - 0.05 / 3.0
-
-
-# Confidence level of every other interval (dimensionless).
-H1_LEVEL = 0.95
-
 
 # Names of the four columns of the deployable LPC profile, in column order:
 # recurrence, observability, instability and noise sensitivity.
@@ -89,7 +81,7 @@ def counted_interval(
     stat,
     n_items: int,
     rng: np.random.Generator,
-    level: float = H1_LEVEL,
+    level: float = SECONDARY_LEVEL,
 ) -> BootstrapInterval:
     """Return a block-bootstrap interval that applies the failure rule.
 

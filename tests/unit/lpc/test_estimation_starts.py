@@ -35,6 +35,7 @@ study seed).
 from __future__ import annotations
 
 import functools
+from dataclasses import replace
 from types import SimpleNamespace
 
 import jax
@@ -44,7 +45,8 @@ import pytest
 
 from lpc.conditions.observability import delay_map_forward
 from lpc.state import estimator as estimator_module
-from lpc.state.estimator import START_DECREASE, StateEstimator
+from lpc.state.estimator import StateEstimator
+from lpc.state.settings import FitSettings
 from lpc.systems.spec import SystemSpec
 from lpcstudy.systems.catalog import SYSTEMS
 from lpcstudy.systems.equations import lorenz63_field
@@ -245,10 +247,34 @@ def test_material_switch_needs_a_relative_decrease_above_the_threshold() -> (
     lm = _estimator(u0, F1_STARTS).estimate_counted(targets)[4]
     clear = np.abs(c_net - lm.residual) > 1e-3 * c_net
     expected = (lm.start_selected != 0) & (
-        c_net - lm.residual > START_DECREASE * c_net
+        c_net - lm.residual > FitSettings().switch_decrease * c_net
     )
     assert clear[: len(WRONG)].all()
     assert (lm.start_material[clear] == expected[clear]).all()
+
+
+def test_the_settings_of_the_fit_reach_the_diagnostics() -> None:
+    """``FitSettings`` changes what counts as late and as material.
+
+    Reference: the definitions. With ``late_window = 0``, no iteration is
+    late, so the flag is 0. With a window of all 15 iterations, each start in
+    the wrong basin takes a material step, so the flag is 1. A cost cannot
+    fall by more than all of its value, so with ``switch_decrease = 2`` no
+    switch is material, although the default marks the first three rows.
+    Tolerance: none.
+    """
+    targets = _noisy_targets(6, seed=3901)
+    base = _estimator(_starts(), F1_STARTS)
+
+    def diagnose(settings: FitSettings):
+        """Return the diagnostics of the fit with the given settings."""
+        return replace(base, settings=settings).estimate_counted(targets)[4]
+
+    never = diagnose(FitSettings(late_window=0, switch_decrease=2.0))
+    always = diagnose(FitSettings(late_window=15))
+    assert not never.late_progress.any() and always.late_progress.all()
+    assert not never.start_material.any()
+    assert always.start_material[: len(WRONG)].all()
 
 
 def test_ties_go_to_the_network_start() -> None:

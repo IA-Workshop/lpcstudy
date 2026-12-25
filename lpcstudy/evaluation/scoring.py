@@ -13,7 +13,6 @@ from lpc.forecast.estimates import (
     model_growth,
     noise_sensitivity,
 )
-from lpc.forecast.setup import ForecastSetup
 from lpcstudy.evaluation.clipping import DRAW_COLUMN, sum_entries
 from lpcstudy.evaluation.draws import (
     LM_FIELDS,
@@ -21,6 +20,9 @@ from lpcstudy.evaluation.draws import (
     chunk_rows,
     forecast_draws,
     stack_fields,
+)
+from lpcstudy.evaluation.setup import (
+    ScoringSetup,
 )
 
 
@@ -79,7 +81,7 @@ class EvaluationDraws(ForecastErrors, ConditionEstimates):
 
 
 def evaluation_draws(
-    setup: ForecastSetup,
+    setup: ScoringSetup,
     library: AnalogLibrary,
     split: str,
     unit_noise: np.ndarray,
@@ -144,7 +146,7 @@ COPIED_FIELDS: tuple[str, ...] = (
 
 
 def _growth_features(
-    setup: ForecastSetup,
+    setup: ScoringSetup,
     batch: DrawBatch,
     horizons: np.ndarray,
     *,

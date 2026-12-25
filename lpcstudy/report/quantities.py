@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+from lpcstudy.acceptance import PRIMARY_LEVEL, SECONDARY_LEVEL
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.identifiers import HYPOTHESIS_TABLE, QOI_DECLARATIONS
 from lpcstudy.report.interval_labels import (
-    PRIMARY_LEVEL,
-    SECONDARY_LEVEL,
     level_text,
 )
 

@@ -2,26 +2,16 @@
 
 from __future__ import annotations
 
+from lpcstudy.acceptance import PRIMARY_LEVEL, SECONDARY_LEVEL
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.identifiers import HYPOTHESIS_TABLE, Hypothesis
 
-# Level of the primary intervals H2a, H2b, H3c (v3 section 7: Bonferroni over
-# the three). A literal copy of ``criteria.PRIMARY_LEVEL`` (this module does
-# not import ``criteria``); a test pins the equality.
-PRIMARY_LEVEL = 1.0 - 0.05 / 3.0
-# Level of every other interval (v3, section 7) (dimensionless).
-SECONDARY_LEVEL = 0.95
 # Table keys of the three primary hypotheses.
 PRIMARY_KEYS = ("H2a", "H2b", "H3c")
 # A stored level is equal to the level of the role if they differ by less
 # than this. Both come from the same float expression, so the difference is
 # 0 in practice (dimensionless).
 LEVEL_TOLERANCE = 1e-12
-# Number of bootstrap resamples of check V4. *V4* is the convergence check
-# of the oracle weight in the number of oracle draws. The value is a copy
-# of ``validation.convergence.N_RESAMPLES``. A test makes sure that the two
-# are equal.
-V4_RESAMPLES = 200
 
 # Location of the stored level of each decision interval, by table key. Each
 # path is a tuple of keys into the result. ``*`` stands for every key of the
@@ -265,7 +255,8 @@ def v4_label_line(config: StudyConfig) -> str:
 
     return (
         "V4 half-width — procedure: ordinary percentile bootstrap over the M "
-        f"= {config.n_oracle_draws} noise draws of each state, {V4_RESAMPLES} "
+        f"= {config.n_oracle_draws} noise draws of each state, "
+        f"{config.convergence_resamples} "
         "resamples (not the moving-block bootstrap of the verdicts), "
         "half-width of the 2.5% to 97.5% range, median over states; level: "
         "95%; dependence: the noise draws are independent by construction, so "

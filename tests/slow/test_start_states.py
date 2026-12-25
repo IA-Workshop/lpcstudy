@@ -67,10 +67,10 @@ from lpc.systems.orbits import (
     make_flow_step,
     simulate_trajectory,
 )
-from lpcstudy.config import PILOT
+from lpcstudy.config import PILOT, StudyConfig
 from lpcstudy.data.build import _symmetric_root
 from lpcstudy.data.lyapunov_cache import lyapunov_record
-from lpcstudy.data.starts import START_PERTURBATION, draw_starts
+from lpcstudy.data.starts import draw_starts
 
 N_SEEDS = 200
 SYNTHETIC_SEEDS = [
@@ -163,7 +163,7 @@ def run(request, tmp_path_factory) -> dict:
             [s.main_state for s in drawn] + [s.estimator_state for s in drawn]
         )
 
-    batch = starts(START_PERTURBATION)
+    batch = starts(StudyConfig.start_perturbation)
     state, big, ok = _advance(step, *_start_batch(batch), burn)
     x_burn = np.asarray(state)[:, 0].copy()
     state, big, ok = _advance(step, state, big, ok, HORIZON)

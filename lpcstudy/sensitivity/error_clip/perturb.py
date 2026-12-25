@@ -22,7 +22,10 @@ from dataclasses import replace
 
 import numpy as np
 
-from lpcstudy.evaluation.clipping import DRAW_COLUMN, ERROR_CLIP
+from lpcstudy.config import (
+    StudyConfig,
+)
+from lpcstudy.evaluation.clipping import DRAW_COLUMN
 from lpcstudy.evaluation.moments import EnsembleMoments
 
 # Rules whose mean squared error (MSE) for each state at ``H_ref`` is
@@ -55,14 +58,17 @@ def clipped_draws(handled: np.ndarray) -> np.ndarray:
 
 
 def perturb_moments(
-    moments: EnsembleMoments, column: int, n_draws: int
+    moments: EnsembleMoments,
+    column: int,
+    n_draws: int,
+    clip: float = StudyConfig.error_clip,
 ) -> EnsembleMoments:
     """Return a copy of the oracle moments under the doubled clip.
 
     Only ``sq_plp`` and ``cross`` at ``column`` (the column of ``H_ref``)
     change, by the increments of the module docstring. ``n_draws`` is the
-    number ``M`` of oracle draws. A state with no clipped draw does not
-    change bit for bit.
+    number ``M`` of oracle draws, and ``clip`` the level ``L``. A
+    state with no clipped draw does not change bit for bit.
 
     The first moment ``mean_plp``, the correlation fields and ``kept`` are
     NOT updated. So use the result only in ``oracle_weight``, ``curvature``,
@@ -92,17 +98,17 @@ def perturb_moments(
     sq_plp, cross = moments.sq_plp.copy(), moments.cross.copy()
     sq_plp[:, column] = (
         sq_plp[:, column]
-        + 3.0
-        * ERROR_CLIP
-        * ERROR_CLIP
-        * clipped_draws(moments.handled)
-        / n_draws
+        + 3.0 * clip * clip * clipped_draws(moments.handled) / n_draws
     )
-    cross[:, column] = cross[:, column] + ERROR_CLIP * moments.clip_cross_ref
+    cross[:, column] = cross[:, column] + clip * moments.clip_cross_ref
     return replace(moments, sq_plp=sq_plp, cross=cross)
 
 
-def perturb_errors(plp_err: np.ndarray, sign: np.ndarray) -> np.ndarray:
+def perturb_errors(
+    plp_err: np.ndarray,
+    sign: np.ndarray,
+    clip: float = StudyConfig.error_clip,
+) -> np.ndarray:
     """Return the PLP errors under the doubled clip: ``e_P + sign * L``.
 
     Parameters
@@ -113,6 +119,8 @@ def perturb_errors(plp_err: np.ndarray, sign: np.ndarray) -> np.ndarray:
     sign : np.ndarray
         ``clip_sign_ref``, the same shape, with the values -1, 0 and +1.
         The value is 0 where the entry is not clipped.
+    clip : float, optional
+        Clip level ``L`` (units of sigma_x).
 
     Returns
     -------
@@ -120,7 +128,7 @@ def perturb_errors(plp_err: np.ndarray, sign: np.ndarray) -> np.ndarray:
         A new array (units of sigma_x). The entries with ``sign == 0`` are
         equal to ``plp_err`` bit for bit.
     """
-    return plp_err + ERROR_CLIP * sign
+    return plp_err + clip * sign
 
 
 def rule_state_mse(

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import least_squares, nnls
 
+from lpc.floors import TINY
 from lpc.forecast.estimates import ConditionEstimates
 
 
@@ -57,7 +58,7 @@ def log_scale_fit(
     def residual(log_coef: np.ndarray) -> np.ndarray:
         """Return the log residuals for log coefficients ``log_coef``."""
         # The 1e-300 cannot bind, because every design row is positive.
-        return np.log(design @ np.exp(log_coef) + 1e-300) - log_seed
+        return np.log(design @ np.exp(log_coef) + TINY) - log_seed
 
     sol = least_squares(residual, start, loss="soft_l1")
     return np.exp(sol.x), int(sol.nfev), int(sol.status)
@@ -205,6 +206,7 @@ def deployable_profile(
     proxies: ProfileProxies,
     noise: float,
     steps_per_lyapunov: int,
+    noise_floor: float = NOISE_SENS_FLOOR,
 ) -> np.ndarray:
     """Build the deployable four-number LPC profile of each state, (n, E, 4).
 
@@ -215,7 +217,7 @@ def deployable_profile(
     * ``ln(delta_hat / rho)``: the estimation seed;
     * ``Lambda_hat / lambda_max``: the separation rate of near states, with
       ``lambda_max = 1 / steps_per_lyapunov`` per step;
-    * ``ln(N_hat + NOISE_SENS_FLOOR)``: the sensitivity of the analog
+    * ``ln(N_hat + noise_floor)``: the sensitivity of the analog
       retrieval to observation noise.
 
     ``noise`` is the noise level ``rho`` (fraction of sigma_x).
@@ -226,7 +228,7 @@ def deployable_profile(
             np.log(eps_hat / noise),
             np.log(delta_hat / noise),
             ev.growth_proxy * steps_per_lyapunov,
-            np.log(ev.noise_sens + NOISE_SENS_FLOOR),
+            np.log(ev.noise_sens + noise_floor),
         ],
         axis=-1,
     )

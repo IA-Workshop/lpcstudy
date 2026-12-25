@@ -7,10 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.special import expit
 
-CURVATURE_FLOOR: float = 1e-300
-"""Floor on the curvature, as in ``weight.oracle_weight`` (squared error
-units). A curvature below it is counted.
-"""
+from lpc.floors import TINY
 
 
 def kappa_baseline(kappa: np.ndarray, u: np.ndarray) -> float:
@@ -96,7 +93,7 @@ class Allocation:
     v_star : np.ndarray
         ``V(w*)`` of each state (squared error units).
     n_floor : int
-        Number of curvatures below ``CURVATURE_FLOOR``.
+        Number of curvatures below ``TINY``.
     """
 
     kappa: np.ndarray
@@ -125,14 +122,14 @@ def allocation_targets(
         The targets.
     """
     kappa = e_c + e_p - 2.0 * cross
-    u = (e_p - cross) / np.maximum(kappa, CURVATURE_FLOOR)
+    u = (e_p - cross) / np.maximum(kappa, TINY)
     w_star = np.clip(u, 0.0, 1.0)
     return Allocation(
         kappa,
         u,
         w_star,
         quad_mse(w_star, e_c, e_p, cross),
-        int(np.sum(kappa < CURVATURE_FLOOR)),
+        int(np.sum(kappa < TINY)),
     )
 
 

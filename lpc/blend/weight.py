@@ -8,6 +8,7 @@ from __future__ import annotations
 import numpy as np
 
 from lpc.blend.errors import ErrorMoments
+from lpc.floors import TINY
 
 
 def oracle_weight(moments: ErrorMoments, clip: bool = True) -> np.ndarray:
@@ -24,7 +25,7 @@ def oracle_weight(moments: ErrorMoments, clip: bool = True) -> np.ndarray:
     horizons (dimensionless).
     """
     curv = curvature(moments)
-    raw = (moments.sq_plp - moments.cross) / np.maximum(curv, 1e-300)
+    raw = (moments.sq_plp - moments.cross) / np.maximum(curv, TINY)
     return np.clip(raw, 0.0, 1.0) if clip else raw
 
 

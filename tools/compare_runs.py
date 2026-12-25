@@ -1314,7 +1314,7 @@ def _build_tags() -> list[cp.Rule]:
             "fixture",
             f"{S}/H1a/band/[] {S}/H1a/level",
             CONSTANT
-            + "library_scaling.py:h1a_library_scaling writes H1A_BAND and H1_LEVEL",
+            + "library_scaling.py:h1a_library_scaling writes H1A_BAND and SECONDARY_LEVEL",
         )
     )
     add(
@@ -1345,7 +1345,7 @@ def _build_tags() -> list[cp.Rule]:
             "fixture",
             f"{S}/H1d/level {S}/H1d/threshold",
             CONSTANT
-            + "estimated_conditions.py:h1d_correlations writes H1_LEVEL and H1D_BAND[0]",
+            + "estimated_conditions.py:h1d_correlations writes SECONDARY_LEVEL and H1D_BAND[0]",
         )
     )
     add(
@@ -1414,8 +1414,8 @@ def _build_tags() -> list[cp.Rule]:
         _tags(
             "fixture",
             f"{S}/clip_sensitivity/{{clip_level,perturbed_level}}",
-            CONSTANT + "block.py:_block writes ERROR_CLIP and "
-            "PERTURBED_LEVEL",
+            CONSTANT + "block.py:_block writes config.error_clip and "
+            "twice its value",
         )
     )
     add(
@@ -1455,7 +1455,7 @@ def _build_tags() -> list[cp.Rule]:
             f"{S}/ablation/{{A4_coefficients,profile_conditions,"
             "A5_without_condition}/level",
             CONSTANT + "block.py:ablation_block echoes config.core_noise; "
-            "the parts write A4_LEVEL, PROFILE_LEVEL and A5_LEVEL",
+            "the parts write PRIMARY_LEVEL and SECONDARY_LEVEL",
         )
     )
     # Leaves of the cp chain.

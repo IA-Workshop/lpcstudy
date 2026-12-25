@@ -51,7 +51,6 @@ from pathlib import Path
 import numpy as np
 
 from lpc.forecast.analog import AnalogLibrary
-from lpc.forecast.setup import ForecastSetup
 from lpc.randomness import make_rng
 from lpc.state.estimator import StateEstimator
 from lpc.state.network import train_estimator
@@ -74,6 +73,9 @@ from lpcstudy.evaluation.exact import StateOracles, state_oracles
 from lpcstudy.evaluation.library import build_library
 from lpcstudy.evaluation.moments import ensemble_moments
 from lpcstudy.evaluation.scoring import EvaluationDraws, evaluation_draws
+from lpcstudy.evaluation.setup import (
+    ScoringSetup,
+)
 from lpcstudy.records import Cell, FittedRules, SplitData
 
 LOG = logging.getLogger("lpcstudy")
@@ -102,7 +104,7 @@ class Study:
         self.cache_dir = out_dir / "cache"
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._contexts: dict[tuple, SystemContext] = {}
-        self._setups: dict[tuple, ForecastSetup] = {}
+        self._setups: dict[tuple, ScoringSetup] = {}
         self._networks: dict[tuple, object] = {}
         self._oracles: dict[tuple, StateOracles] = {}
         self._records: dict[tuple[str, str], dict[str, dict]] = {}
@@ -149,7 +151,7 @@ class Study:
         noise: float,
         misspec: float = 0.0,
         n_analogs: int = 1,
-    ) -> ForecastSetup:
+    ) -> ScoringSetup:
         """Return the forecasters at one noise level.
 
         The state estimator is a small neural network. The study trains it
@@ -171,7 +173,7 @@ class Study:
 
         Returns
         -------
-        ForecastSetup
+        ScoringSetup
             The forecasters.
         """
         base_key = (ctx.spec.name, ctx.embed_dim, ctx.delay, noise)
@@ -227,12 +229,13 @@ class Study:
             refine_steps=self.config.estimator_refine_steps,
             starts=ctx.spec.estimator_starts,
         )
-        self._setups[key] = ForecastSetup(
+        self._setups[key] = ScoringSetup(
             ctx=ctx,
             noise=noise,
             estimator=estimator,
             model_step=model_step,
             n_analogs=n_analogs,
+            error_clip=self.config.error_clip,
         )
         return self._setups[key]
 
@@ -652,7 +655,7 @@ class Study:
 
     def _evaluation_draws(
         self,
-        setup: ForecastSetup,
+        setup: ScoringSetup,
         library: AnalogLibrary,
         split: str,
         rows: slice,

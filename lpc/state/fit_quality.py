@@ -7,22 +7,9 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import stats
 
-LATE_WINDOW: int = 3
-"""Number of last LM iterations that ``late_progress`` examines."""
 
-LATE_DECREASE: float = 1e-6
-"""Relative cost decrease that makes a late accepted step *material*.
-
-A *material* step lowers the cost by more than this fraction
-(dimensionless).
-"""
-
-GOF_QUANTILE: float = 0.999
-"""Level of the chi-square quantile ``gof_threshold`` (dimensionless)."""
-
-
-def gof_threshold(dof: int) -> float:
-    """Return the 0.999 quantile of chi-square with ``dof`` degrees of freedom.
+def gof_threshold(dof: int, level: float = 0.999) -> float:
+    """Return the ``level`` quantile of chi-square with ``dof`` degrees.
 
     To first order in ``rho``, a converged estimate in the correct basin
     has ``c / rho^2 ~ chi2(D - m)``, with ``D`` readings and ``m`` fitted
@@ -39,11 +26,7 @@ def gof_threshold(dof: int) -> float:
         raise ValueError(
             f"degrees of freedom must be a positive integer, got {dof}"
         )
-    return float(stats.chi2.ppf(GOF_QUANTILE, int(dof)))
-
-
-GOF_EXCEED: float = gof_threshold(4)
-"""Threshold for ``D = 7`` (``dof = 4``): 18.4668 (dimensionless)."""
+    return float(stats.chi2.ppf(level, int(dof)))
 
 
 @dataclass(frozen=True)
@@ -79,7 +62,7 @@ class LMDiagnostics:
     """True if the fit set a Jacobian entry to 0 at least once."""
 
     late_progress: np.ndarray
-    """1 if an accepted step of the last ``LATE_WINDOW`` was material.
+    """1 if an accepted step of the last ``late_window`` was material.
 
     A step from an infinite cost to a finite cost is also material. The flag
     is a fast screen for an estimate that still moved at the end of the
@@ -95,7 +78,7 @@ class LMDiagnostics:
     """True if the fit switched its start for a material decrease.
 
     The final cost is lower than the network cost by more than
-    ``START_DECREASE`` relative, or the network cost is infinite. None for a
+    ``switch_decrease`` relative, or the network cost is infinite. None for a
     single start."""
 
 

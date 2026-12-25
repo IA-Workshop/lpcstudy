@@ -8,6 +8,7 @@ several Lyapunov times, and asks if the equations explain the samples.
   equations.
 * ``correction``: correct the parameters of the equations from the stored
   data.
+* ``settings``: the limits of the verdict and the tuning numbers of the fits.
 * ``trust``: state how far ahead the equations can be trusted, and what ends a
   forecast.
 """
