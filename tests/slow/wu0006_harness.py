@@ -89,7 +89,7 @@ from scipy.stats import chi2, norm
 from lpc.horizon.survival import kaplan_meier
 from lpc.randomness import make_rng
 from lpcstudy.config import FULL
-from lpcstudy.hypotheses.criteria import PRIMARY_LEVEL
+from lpcstudy.acceptance import PRIMARY_LEVEL
 from lpcstudy.hypotheses.h1.estimated_conditions import H1D_BAND, h1d_correlations
 from lpcstudy.hypotheses.h2.learned_comparison import H2D_BAND, h2d_empirical_comparison
 from lpcstudy.hypotheses.h2.paired_changes import paired_change as _paired_change

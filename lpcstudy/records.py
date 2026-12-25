@@ -13,13 +13,13 @@ import numpy as np
 
 from lpc.blend.profile import NOISE_SENS_FLOOR, ProfileProxies
 from lpc.blend.regimes import RegimeMap
-from lpc.forecast.setup import ForecastSetup
 from lpcstudy.baselines.error_predictor import ErrorPredictor
 from lpcstudy.config import StudyConfig
 from lpcstudy.data.context import SystemContext
 from lpcstudy.evaluation.exact import StateOracles
 from lpcstudy.evaluation.moments import EnsembleMoments
 from lpcstudy.evaluation.scoring import EvaluationDraws
+from lpcstudy.evaluation.setup import ScoringSetup
 
 
 @dataclass
@@ -53,7 +53,7 @@ class Cell:
     label : str
         Variant label. It is ``"base"`` for a cell that is not a robustness
         variant.
-    setup : ForecastSetup
+    setup : ScoringSetup
         The two forecasters.
     splits : dict[str, SplitData]
         Data for each split. A core cell has all three splits. A sweep cell
@@ -69,7 +69,7 @@ class Cell:
     noise: float
     library_size: int
     label: str
-    setup: ForecastSetup
+    setup: ScoringSetup
     splits: dict[str, SplitData]
     oracles: dict[str, StateOracles]
     horizons: np.ndarray

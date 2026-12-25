@@ -22,14 +22,11 @@ import numpy as np
 from lpc.conditions.observability import delay_map_forward, make_observability
 from lpc.randomness import make_rng
 from lpc.systems.orbits import make_flow_step
+from lpcstudy.acceptance import V7_BAND
 from lpcstudy.config import StudyConfig
 from lpcstudy.data.context import SystemContext
 from lpcstudy.hypotheses.criteria import bootstrap_statistic
 from lpcstudy.records import Cell
-
-# V7 band on the slope and on each efficiency, closed (v3, section 6;
-# Methods v2, section M10; dimensionless).
-V7_BAND = (0.9, 1.1)
 
 
 def v7_noise_scaling(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import MIN_STATES, SECONDARY_LEVEL
 from lpcstudy.phase_j.allocation_scores import kish_size
 from lpcstudy.sensitivity.ablation.conditions import (
     CONDITIONS,
@@ -15,17 +16,11 @@ from lpcstudy.sensitivity.ablation.readings import ratio_reading_reason
 from lpcstudy.statistics.bootstrap import block_resample_indices
 from lpcstudy.statistics.intervals import endpoint_mc_error, percentile_interval
 from lpcstudy.statistics.multiple_tests import holm_adjust
-from lpcstudy.statistics.verdicts import MIN_STATES
 
 MIN_EFFECTIVE: int = MIN_STATES
 """Smallest Kish effective size for a determined ratio reading.
 
 See the math spec, section M-2, rule 1.
-"""
-SHAPLEY_LEVEL: float = 0.95
-"""Confidence level of the Shapley rows and the reference columns.
-
-These rows are estimates without a reading (dimensionless).
 """
 FULL: tuple[int, ...] = SUBSETS[-1]
 """Condition indices of the full profile, ``(0, 1, 2, 3)``."""
@@ -220,7 +215,7 @@ def add_holm(rows: dict[str, dict], alpha: float = 0.05) -> None:
 
 
 def estimate_row(
-    values: np.ndarray, index: np.ndarray, level: float = SHAPLEY_LEVEL
+    values: np.ndarray, index: np.ndarray, level: float = SECONDARY_LEVEL
 ) -> dict:
     """Return the mean of the values of each state, with its interval.
 
@@ -273,7 +268,7 @@ def shapley_rows(
         row = {
             "phi": float(point[j]),
             "share": float(point[j] / total) if total != 0 else None,
-            **interval_record(boot[j], SHAPLEY_LEVEL),
+            **interval_record(boot[j], SECONDARY_LEVEL),
         }
         row.pop("ci_raw")
         rows[name] = row

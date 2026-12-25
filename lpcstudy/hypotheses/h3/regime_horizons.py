@@ -17,17 +17,10 @@ from __future__ import annotations
 
 import numpy as np
 
+from lpcstudy.acceptance import H3A_ALPHA, MIN_STATES
 from lpcstudy.hypotheses.criteria import criterion_decision
 from lpcstudy.statistics.multiple_tests import holm_adjust
 from lpcstudy.statistics.survival import logrank_parts, logrank_test
-from lpcstudy.statistics.verdicts import MIN_STATES
-
-H3A_ALPHA = 0.01
-"""Bound on each Holm-adjusted log-rank p of H3a (v3, section 2).
-
-Each adjusted p must be less than this value (dimensionless).
-"""
-
 
 ZERO_VARIANCE = "zero log-rank variance"
 """Reason of a pair that is not computed. ``logrank_test`` would give p = 1."""

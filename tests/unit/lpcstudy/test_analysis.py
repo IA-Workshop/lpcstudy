@@ -72,7 +72,8 @@ from lpcstudy.dump.state_dump import StateDump
 from lpcstudy.evaluation.moments import EnsembleMoments
 from lpcstudy.evaluation.scoring import EvaluationDraws
 from lpcstudy.hypotheses import gain_bound
-from lpcstudy.hypotheses.criteria import PRIMARY_LEVEL, PROFILE_NAMES, bootstrap_statistic as _boot
+from lpcstudy.acceptance import PRIMARY_LEVEL
+from lpcstudy.hypotheses.criteria import PROFILE_NAMES, bootstrap_statistic as _boot
 from lpcstudy.hypotheses.gain_bound import gain_horizon_bound, p1d_prime_check
 from lpcstudy.hypotheses.h1.estimated_conditions import h1d_correlations, h1d_proxies
 from lpcstudy.hypotheses.h1.horizon_law import h1c_horizon_law, h1c_ratio_block

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from lpcstudy.acceptance import V3_SYSTEMS
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.identifiers import (
     HYPOTHESIS_TABLE,
@@ -28,7 +29,7 @@ from lpcstudy.report.key_numbers import (
     h3c_numbers,
     qn_numbers,
 )
-from lpcstudy.statistics.verdicts import V3_SYSTEMS, overall_verdict
+from lpcstudy.statistics.verdicts import overall_verdict
 
 
 def _hypothesis_text(row: Hypothesis, computed: bool = True) -> str:

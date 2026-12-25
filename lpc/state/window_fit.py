@@ -27,13 +27,7 @@ import numpy as np
 
 from lpc.conditions.observability import delay_map_forward
 from lpc.signal.model import SignalModel
-from lpc.state.fit_quality import LATE_DECREASE, LATE_WINDOW
-
-CONTINUATION_STEPS: int = 5
-"""Number of LM iterations in each stage of the ``continuation`` start."""
-
-START_DAMPING: float = 1e-3
-"""Damping of the first iteration (dimensionless)."""
+from lpc.state.settings import FitSettings
 
 
 class Refinement(NamedTuple):
@@ -97,13 +91,20 @@ def make_generator(
     return lambda u: forward(mean + root @ u)
 
 
-def make_refinement(generate: Callable, n_iter: int) -> Refinement:
+def make_refinement(
+    generate: Callable, n_iter: int, settings: FitSettings = FitSettings()
+) -> Refinement:
     """Build the fit of one estimate with ``n_iter`` LM iterations.
 
     ``refine`` and ``trace`` share one step, so they run the same arithmetic.
     """
     cost = _make_cost(generate)
-    step = _make_step(generate, cost, first_late=max(0, n_iter - LATE_WINDOW))
+    step = _make_step(
+        generate,
+        cost,
+        first_late=max(0, n_iter - settings.late_window),
+        late_decrease=settings.late_decrease,
+    )
 
     def refine(
         u0: jnp.ndarray, target: jnp.ndarray
@@ -111,7 +112,7 @@ def make_refinement(generate: Callable, n_iter: int) -> Refinement:
         """Run the loop and return the final state and diagnostics."""
         state, _ = jax.lax.scan(
             lambda state, _: (step(state, target)[0], None),
-            _first_state(u0, cost(u0, target)),
+            _first_state(u0, cost(u0, target), settings.start_damping),
             None,
             length=n_iter,
         )
@@ -123,7 +124,7 @@ def make_refinement(generate: Callable, n_iter: int) -> Refinement:
         """Run the loop and also return the values of each iteration."""
         state, history = jax.lax.scan(
             lambda state, _: step(state, target),
-            _first_state(u0, cost(u0, target)),
+            _first_state(u0, cost(u0, target), settings.start_damping),
             None,
             length=n_iter,
         )
@@ -143,10 +144,17 @@ def _make_cost(generate: Callable) -> Callable:
     return cost
 
 
-def _make_step(generate: Callable, cost: Callable, first_late: int) -> Callable:
+def _make_step(
+    generate: Callable,
+    cost: Callable,
+    *,
+    first_late: int,
+    late_decrease: float,
+) -> Callable:
     """Build one LM iteration, which also updates the counters.
 
-    The iterations from ``first_late`` on set ``late_progress``.
+    The iterations from ``first_late`` on set ``late_progress``, if they
+    lower the cost by more than the fraction ``late_decrease``.
     """
     jac = jax.jacfwd(generate)
 
@@ -169,7 +177,7 @@ def _make_step(generate: Callable, cost: Callable, first_late: int) -> Callable:
             bad_jacobian=state.bad_jacobian | ~jnp.all(finite),
             late=jnp.where(
                 accept
-                & _is_material(state.cost, new_cost)
+                & _is_material(state.cost, new_cost, late_decrease)
                 & (state.iteration >= first_late),
                 jnp.int32(1),
                 state.late,
@@ -195,23 +203,25 @@ def _next_damping(damping: jnp.ndarray, accept: jnp.ndarray) -> jnp.ndarray:
     return jnp.where(accept, damping / 3.0, damping * 4.0)
 
 
-def _is_material(old_cost: jnp.ndarray, new_cost: jnp.ndarray) -> jnp.ndarray:
-    """Tell if a decrease of the cost is more than ``LATE_DECREASE``.
+def _is_material(
+    old_cost: jnp.ndarray, new_cost: jnp.ndarray, fraction: float
+) -> jnp.ndarray:
+    """Tell if a decrease of the cost is more than ``fraction`` of it.
 
     A decrease from an infinite cost (a non-finite start) is material. It needs
     its own term, because ``inf - c > 1e-6 inf`` is False in floating point.
     """
-    return (old_cost - new_cost > LATE_DECREASE * old_cost) | jnp.isinf(
-        old_cost
-    )
+    return (old_cost - new_cost > fraction * old_cost) | jnp.isinf(old_cost)
 
 
-def _first_state(u0: jnp.ndarray, cost: jnp.ndarray) -> _FitState:
+def _first_state(
+    u0: jnp.ndarray, cost: jnp.ndarray, damping: float
+) -> _FitState:
     """Return the values before the first iteration."""
     return _FitState(
         u=u0,
         cost=cost,
-        damping=START_DAMPING,
+        damping=damping,
         accepted=jnp.int32(0),
         bad_cost=jnp.isinf(cost),
         bad_jacobian=jnp.bool_(False),
@@ -231,7 +241,11 @@ def _diagnose(state: _FitState) -> FitDiagnostics:
     )
 
 
-def make_continuation(generate: Callable, ctx: SignalModel) -> Callable:
+def make_continuation(
+    generate: Callable,
+    ctx: SignalModel,
+    settings: FitSettings = FitSettings(),
+) -> Callable:
     """Build the window-continuation start for one estimate.
 
     From a start ``u0``, the function fits only the ``j`` oldest readings, for
@@ -252,7 +266,7 @@ def make_continuation(generate: Callable, ctx: SignalModel) -> Callable:
         jnp.asarray(np.r_[np.zeros(size - j), np.ones(j)])
         for j in range(dim + 1, size)
     ]
-    stage = _make_masked_fit(generate)
+    stage = _make_masked_fit(generate, settings)
 
     def settle(
         u0: jnp.ndarray, target: jnp.ndarray
@@ -268,7 +282,7 @@ def make_continuation(generate: Callable, ctx: SignalModel) -> Callable:
     return settle
 
 
-def _make_masked_fit(generate: Callable) -> Callable:
+def _make_masked_fit(generate: Callable, settings: FitSettings) -> Callable:
     """Build the fit of the readings that a 0/1 mask selects.
 
     Its steps are those of ``_make_step``, with the mask on the residual and on
@@ -308,9 +322,10 @@ def _make_masked_fit(generate: Callable) -> Callable:
             ), None
 
         first = cost(u0, target, mask)
-        carry = (u0, first, START_DAMPING, jnp.isinf(first), jnp.bool_(False))
+        damping = settings.start_damping
+        carry = (u0, first, damping, jnp.isinf(first), jnp.bool_(False))
         (u, _, _, bad_cost, bad_jac), _ = jax.lax.scan(
-            body, carry, None, length=CONTINUATION_STEPS
+            body, carry, None, length=settings.continuation_steps
         )
         return u, bad_cost, bad_jac
 

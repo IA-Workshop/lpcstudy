@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT))
 from tools.long_window import (  # noqa: E402
     CPU_FLAG,
     NOISE,
+    SEGMENT,
     SYSTEMS,
     WINDOW,
     believed_equations,
@@ -132,7 +133,9 @@ def run_seed(system: str, seed_id: str, states: int, out: Path) -> list[dict]:
         believed, params, _ = believed_equations(ctx, case, seed)
         for size in LIBRARIES:
             clock = time.perf_counter()
-            segments = library_segments(noisy, ctx.history, size)
+            segments = library_segments(
+                noisy, ctx.history, size, length=SEGMENT
+            )
             rng = make_rng(seed, system, "trust-horizon", case, size)
             found = assess(
                 believed, params, seen, segments, NOISE, rng, last, tolerance

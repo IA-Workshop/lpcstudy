@@ -33,7 +33,8 @@ import matplotlib.pyplot as plt
 import pytest
 from test_report import fake_results, fake_system
 
-from lpcstudy.config import SMOKE
+from lpcstudy import acceptance
+from lpcstudy.config import FULL, SMOKE
 from lpcstudy.hypotheses import identifiers
 from lpcstudy.hypotheses.identifiers import HYPOTHESIS_TABLE
 from lpcstudy.report import captions as report_captions
@@ -81,22 +82,17 @@ def markdown(tmp_path: Path, mutate=None) -> list[str]:  # noqa: ANN001
     return (tmp_path / "RESULTS.md").read_text().splitlines()
 
 
-def test_constants_equal_their_sources() -> None:
-    """Make sure that the level and V4 constants equal their sources.
+def test_levels_and_v4_resamples_equal_the_design() -> None:
+    """Make sure that the levels and the resamples of V4 have not changed.
 
-    The level literal equals ``criteria.PRIMARY_LEVEL``. The 200 of gate
-    check V4 equals the count that the check uses. Reference: v3, section 7
-    (level 1 - 0.05/3, the Bonferroni split of 0.05 over three primary
-    hypotheses) and ``validation.convergence.N_RESAMPLES``. The budget module
-    keeps copies of these numbers, so that it does not import ``criteria``.
-    This test keeps the copies correct.
+    Reference: v3, section 7 (level 1 - 0.05/3, the Bonferroni split of 0.05
+    over three primary hypotheses, and 95% for the others), and the 200
+    resamples of gate check V4. The numbers are written out here. Tolerance:
+    none.
     """
-    from lpcstudy.hypotheses.criteria import H1_LEVEL, PRIMARY_LEVEL
-    from lpcstudy.validation.convergence import N_RESAMPLES
-
-    assert interval_labels.PRIMARY_LEVEL == PRIMARY_LEVEL == 1.0 - 0.05 / 3.0
-    assert interval_labels.SECONDARY_LEVEL == H1_LEVEL == 0.95
-    assert interval_labels.V4_RESAMPLES == N_RESAMPLES == 200
+    assert acceptance.PRIMARY_LEVEL == 1.0 - 0.05 / 3.0
+    assert acceptance.SECONDARY_LEVEL == 0.95
+    assert FULL.convergence_resamples == 200
 
 
 def test_level_text_is_exact() -> None:

@@ -29,6 +29,7 @@ from lpc.conditions.observability import make_observability
 from lpc.signal.model import SignalModel
 from lpc.state.fit_quality import LMDiagnostics
 from lpc.state.network import TrainedNetwork
+from lpc.state.settings import FitSettings
 from lpc.state.window_fit import (
     FitDiagnostics,
     Refinement,
@@ -37,16 +38,6 @@ from lpc.state.window_fit import (
     make_refinement,
 )
 from lpc.systems.starts import SINGLE_START, check_starts
-
-START_DECREASE: float = 1e-6
-"""Relative cost decrease that makes a switch of start *material*.
-
-The fit keeps a start other than the network start if its final cost is
-strictly lower. Round-off between two fits of the same minimum often
-causes this. Only a decrease of more than this fraction of the network
-cost counts as a change of basin (``lm_start_switched_material``). The value is
-dimensionless.
-"""
 
 
 @dataclass
@@ -79,8 +70,14 @@ class StateEstimator:
     * ``pair``: the nearest training pair (:meth:`pair_index`).
     * ``continuation``: the network estimate after ``make_continuation``."""
 
+    settings: FitSettings = FitSettings()
+    """Tuning numbers of the fit. The defaults suit a normalized signal."""
+
     _fn: Callable | None = field(default=None, repr=False)
-    """The compiled function, made at the first call."""
+    """The compiled function, made at the first call.
+
+    ``dataclasses.replace`` keeps it. Thus pass ``_fn=None`` with any changed
+    setting of an estimator that was already called."""
 
     start_counts: dict[str, int] = field(
         default_factory=dict, init=False, repr=False
@@ -117,12 +114,12 @@ class StateEstimator:
     def refinement(self) -> Refinement:
         """Build the fit of this estimator for one estimate, not batched."""
         generate = make_generator(self.ctx, self.model_step)
-        return make_refinement(generate, self.refine_steps)
+        return make_refinement(generate, self.refine_steps, self.settings)
 
     def continuation(self) -> Callable:
         """Build the ``continuation`` start for one estimate."""
         generate = make_generator(self.ctx, self.model_step)
-        return make_continuation(generate, self.ctx)
+        return make_continuation(generate, self.ctx, self.settings)
 
     def pair_index(self, inputs: np.ndarray) -> np.ndarray:
         """Return the nearest estimator training pair of each input, (n,).
@@ -161,7 +158,7 @@ class StateEstimator:
         * ``lm_start_switched``: the estimates that kept a start other than
           the network start.
         * ``lm_start_switched_material``: of those, the estimates whose cost
-          was lower by more than ``START_DECREASE`` relative.
+          was lower by more than ``settings.switch_decrease`` relative.
 
         Each count is 0 before the first call.
         """
@@ -339,7 +336,9 @@ def _fit_all_starts(estimator: StateEstimator) -> Callable:
         fits = [fit_from(name, x, points) for name in names]
         finals = jnp.stack([u for u, _ in fits])
         diags = FitDiagnostics(*map(jnp.stack, zip(*(d for _, d in fits))))
-        pick, material = _pick_start(diags.residual)
+        pick, material = _pick_start(
+            diags.residual, estimator.settings.switch_decrease
+        )
         chosen = FitDiagnostics(
             residual=diags.residual[pick],
             accepted=diags.accepted[pick],
@@ -352,14 +351,17 @@ def _fit_all_starts(estimator: StateEstimator) -> Callable:
     return fit
 
 
-def _pick_start(costs: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
+def _pick_start(
+    costs: jnp.ndarray, fraction: float
+) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Return the start of the lowest cost, and if the switch is material.
 
-    ``jnp.argmin`` gives a tie to the first start, the network.
+    ``jnp.argmin`` gives a tie to the first start, the network. A material
+    switch lowers the cost by more than ``fraction`` of the network cost.
     """
     pick = jnp.argmin(costs)
     network = costs[0]
     material = (pick > 0) & (
-        (network - costs[pick] > START_DECREASE * network) | jnp.isinf(network)
+        (network - costs[pick] > fraction * network) | jnp.isinf(network)
     )
     return pick, material

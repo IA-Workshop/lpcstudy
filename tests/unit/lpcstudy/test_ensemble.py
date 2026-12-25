@@ -450,7 +450,7 @@ def _fake_world(
 
     from lpc.signal.delay_vectors import delay_vectors
     from lpc.forecast.analog import AnalogLibrary
-    from lpc.forecast.setup import ForecastSetup
+    from lpcstudy.evaluation.setup import ScoringSetup
 
     rng = np.random.default_rng(777)
     horizons = np.asarray(horizons)
@@ -494,7 +494,7 @@ def _fake_world(
                 _planned_lm(len(flat)),
             )
 
-    setup = ForecastSetup(
+    setup = ScoringSetup(
         ctx=ctx, noise=0.01, estimator=Stub(), model_step=None
     )
     setup._paths[h_last] = paths
@@ -598,6 +598,31 @@ def test_forecast_draws_handled_columns_per_state() -> None:
         forecast_draws(
             setup, library, "test", rows, noise, horizons, reference_horizon=7
         )
+
+
+def test_the_clip_level_of_the_setup_reaches_the_errors() -> None:
+    """``error_clip`` of the setup sets the clip, and the default is 10.
+
+    Reference: a planned PLP error of -25 at one entry. At level 10 it is
+    stored as -10 and counted. At level 30 it stays -25 and is not counted.
+    Tolerance: 1e-12, as in the previous test.
+    """
+    from dataclasses import replace
+
+    from lpcstudy.evaluation.draws import forecast_draws
+
+    diff, none = np.zeros((2, 2)), np.zeros(2, dtype=bool)
+    diff[1, 0] = -25.0
+    setup, library, noise, rows = _fake_world(
+        diff, none, none, np.array([1, 2]), n_states=1, n_draws=2
+    )
+    for level, stored, clips in ((None, -10.0, 1), (30.0, -25.0, 0)):
+        used = setup if level is None else replace(setup, error_clip=level)
+        batch = forecast_draws(
+            used, library, "test", rows, noise, np.array([1, 2]), 2
+        )
+        assert batch.plp_err[0, 1, 0] == pytest.approx(stored, abs=1e-12)
+        assert batch.clip_entries["error_clips_plp"] == clips
 
 
 def test_sanitize_gains_a8_evaluation_path() -> None:

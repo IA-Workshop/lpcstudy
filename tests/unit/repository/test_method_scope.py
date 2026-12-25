@@ -10,6 +10,7 @@ can pass, so a review of a change to ``lpc`` still has to ask that question.
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -55,3 +56,54 @@ def test_the_method_names_no_system_and_no_study() -> None:
     }
     dirty = {name: words for name, words in terms.items() if words}
     assert dirty == {}
+
+
+ALLOWED_NUMBERS = {
+    "TINY",  # the smallest denominator, near the float64 limit
+    "SKLEARN_SEED_LIMIT",  # a limit of scikit-learn
+    "THREADS_DEFAULT",  # default of the variable LPC_THREADS
+    "NOISE_SENS_FLOOR",  # named default of an argument
+}
+
+
+def number_constants(source: str) -> set[str]:
+    """Return the all-caps module constants whose value is a number."""
+    names = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign):
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
+            continue
+        if not (isinstance(target, ast.Name) and target.id.isupper()):
+            continue
+        if any(
+            isinstance(part, ast.Constant)
+            and isinstance(part.value, (int, float))
+            for part in ast.walk(value)
+        ):
+            names.add(target.id)
+    return names
+
+
+def test_the_search_finds_a_number_constant() -> None:
+    """The search finds plain and computed numbers, and no text."""
+    source = 'STEPS: int = 5\nLIMIT = 1 - 0.05 / 3\nWORD = "a"\nvalue = 3\n'
+    assert number_constants(source) == {"STEPS", "LIMIT"}
+
+
+def test_the_method_has_no_hidden_tuning_number() -> None:
+    """A tuning number of ``lpc`` is a setting or a default argument.
+
+    Reference: the decision of the owner on 2026-12-25. Then a user can
+    change the number without an edit of the source. The exceptions are
+    listed above with their reason.
+    """
+    found = set().union(
+        *(
+            number_constants(path.read_text("utf-8"))
+            for path in (ROOT / "lpc").rglob("*.py")
+        )
+    )
+    assert found == ALLOWED_NUMBERS

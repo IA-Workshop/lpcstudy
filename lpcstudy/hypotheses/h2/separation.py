@@ -21,9 +21,9 @@ import numpy as np
 
 from lpc.blend.weight import oracle_weight
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import H2A_PARTIAL_BAND, H2A_RANGE_BAND, PRIMARY_LEVEL
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.criteria import (
-    PRIMARY_LEVEL,
     interval_block,
     masked_logit,
 )
@@ -32,19 +32,6 @@ from lpcstudy.statistics.bootstrap import bootstrap_values
 from lpcstudy.statistics.correlation import partial_correlation, spearman
 from lpcstudy.statistics.intervals import endpoint_mc_error
 from lpcstudy.statistics.verdicts import combine_verdicts, criterion_verdict
-
-H2A_RANGE_BAND = (-np.inf, 0.1)
-"""H2a part (i) band: the interval must be below 0.1, open edge.
-
-The statistic is the median range of ``w*`` (dimensionless).
-"""
-
-
-H2A_PARTIAL_BAND = (-0.1, 0.1)
-"""H2a part (ii) band: each interval must be inside this open band.
-
-The statistic is a partial correlation (dimensionless).
-"""
 
 
 def h2a_separation(cell: Cell, config: StudyConfig) -> dict:

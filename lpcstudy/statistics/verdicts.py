@@ -7,21 +7,13 @@ from typing import Literal
 
 import numpy as np
 
-MIN_STATES: int = 50
-"""Fewest states that a bootstrap statistic can use: 10 blocks of 5 states.
-
-With fewer states, a verdict is inconclusive. See DEC-0008 A3 (verdict
-guards) in docs/agent/records/decisions.md.
-"""
+from lpcstudy.acceptance import MIN_STATES, V3_SYSTEMS
 
 # The three verdict words of one criterion.
 Verdict = Literal["pass", "fail", "inconclusive"]
 
 # The same words, for the check of a verdict label at run time.
 _VERDICTS: tuple[str, ...] = ("pass", "fail", "inconclusive")
-
-V3_SYSTEMS: tuple[str, ...] = ("lorenz63", "rossler", "chua")
-"""The three systems of v3, section 7. The overall verdict covers these."""
 
 
 def interval_verdict(

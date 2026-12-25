@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from lpcstudy.acceptance import SECONDARY_LEVEL
 from lpcstudy.phase_j import estimates
 from lpcstudy.phase_j.allocation_scores import (
     AllocScore,
@@ -104,7 +105,7 @@ def _forward_bottleneck(fits: JointFits, kind: str) -> tuple[dict, dict]:
             f"retained{key}": rows["retained"],
             "full_skill": rows["full_skill"],
             f"pinball_ratio_bottleneck_over_F{key}": estimates.ratio_row(
-                *losses[1:], fits.index, estimates.SHAPLEY_LEVEL
+                *losses[1:], fits.index, SECONDARY_LEVEL
             ),
             f"n_crossed{key}": crossed,
             f"n_capped{key}": capped,
@@ -187,7 +188,7 @@ def _reverse_row(
         "L_w": _mean_losses(losses_w),
         "n_eff": list(n_eff),
         "mse_ratio_bottleneck_over_F": estimates.ratio_row(
-            bott.mse, full.mse, index, estimates.SHAPLEY_LEVEL, n_eff=n_eff
+            bott.mse, full.mse, index, SECONDARY_LEVEL, n_eff=n_eff
         ),
         **retained_rows(*losses, index, n_eff),
         "retained_w": rows_w["retained"],
@@ -286,12 +287,10 @@ def retained_rows(
         const - bottleneck,
         const - full,
         index,
-        estimates.SHAPLEY_LEVEL,
+        SECONDARY_LEVEL,
         read=False,
     )
-    skill = estimates.difference_row(
-        const, full, index, estimates.SHAPLEY_LEVEL
-    )
+    skill = estimates.difference_row(const, full, index, SECONDARY_LEVEL)
     row["reading"] = retained_reading(row, skill, n_eff)
     return {"retained": row, "full_skill": skill}
 
@@ -355,7 +354,7 @@ def retention_comparison(
         oracle, oracle_boot = _retained_share(losses, index)
         deployable, boot = _retained_share(deployable_parts[key][0], index)
         lower, upper, n_failed = percentile_interval(
-            boot - oracle_boot, estimates.SHAPLEY_LEVEL
+            boot - oracle_boot, SECONDARY_LEVEL
         )
         interval = [
             estimates.finite_or_none(lower),

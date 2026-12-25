@@ -12,10 +12,11 @@ from lpc.blend.regimes import regime_regret
 from lpc.blend.weight import oracle_weight
 from lpc.conditions.instability import make_finite_growth
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import PRIMARY_LEVEL
 from lpcstudy.cells.rules import fit_rules
 from lpcstudy.cells.study import Study
 from lpcstudy.config import StudyConfig
-from lpcstudy.hypotheses.criteria import PRIMARY_LEVEL
+
 from lpcstudy.hypotheses.h1.seed_amplifier import h1b_seed_amplifier
 from lpcstudy.hypotheses.h2.separation import h2a_part_ii, h2a_separation
 from lpcstudy.hypotheses.h2.state_dependence import h2c_state_dependence

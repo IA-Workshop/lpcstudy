@@ -6,14 +6,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-ERROR_CLIP: float = 10.0
-"""Clip level of a forecast error (units of sigma_x).
-
-The clip keeps a rare blow-up of an off-attractor estimate from dominating
-a second moment. The clip is part of the quantity that the moments estimate, so
-it is counted, not hidden.
-"""
-
+from lpcstudy.config import (
+    StudyConfig,
+)
 
 DRAW_COUNTERS: tuple[str, ...] = (
     "invariant_mean_replacements",
@@ -94,7 +89,7 @@ def clip_errors(
     cp: np.ndarray,
     plp: np.ndarray,
     truth: np.ndarray,
-    clip: float = ERROR_CLIP,
+    clip: float = StudyConfig.error_clip,
 ) -> tuple[np.ndarray, np.ndarray, ClipMasks]:
     """Return the errors against the noise-free truth, clipped and counted.
 

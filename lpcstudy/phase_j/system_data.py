@@ -7,12 +7,12 @@ from dataclasses import dataclass
 import numpy as np
 
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import SECONDARY_LEVEL
 from lpcstudy.phase_j.allocation_scores import (
     allocation_targets,
     realized_score,
 )
 from lpcstudy.sensitivity.ablation.conditions import profile_ablation_block
-from lpcstudy.sensitivity.ablation.readings import PROFILE_LEVEL
 
 # The dump of one system.
 SPLIT_NAMES: tuple[str, str, str] = ("construction", "calibration", "test")
@@ -222,7 +222,7 @@ def qn_cross_check(
         n_resamples=n_resamples,
         block=block,
         boot_seed=make_rng(seed, data.system, "bootstrap", "Q-N"),
-        level=PROFILE_LEVEL,
+        level=SECONDARY_LEVEL,
         horizon_cap=data.log_h_max,
     )
 

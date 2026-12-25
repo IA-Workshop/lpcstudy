@@ -9,7 +9,6 @@ import jax.numpy as jnp
 import numpy as np
 
 from lpc.forecast.analog import AnalogLibrary
-from lpc.forecast.setup import ForecastSetup
 from lpc.signal.delay_vectors import delay_vectors
 from lpcstudy.data.context import SystemContext
 from lpcstudy.evaluation.clipping import (
@@ -18,6 +17,9 @@ from lpcstudy.evaluation.clipping import (
     ENTRY_COUNTERS,
     ClipMasks,
     clip_errors,
+)
+from lpcstudy.evaluation.setup import (
+    ScoringSetup,
 )
 
 
@@ -174,7 +176,7 @@ class _Chunk:
 
 
 def forecast_draws(
-    setup: ForecastSetup,
+    setup: ScoringSetup,
     library: AnalogLibrary,
     split: str,
     states_idx: np.ndarray,
@@ -205,7 +207,9 @@ def forecast_draws(
     cp, analog = _forecast_analog(setup, library, chunk)
     plp, physics, counts = _forecast_physics(setup, chunk)
     truth = ctx.eval_clean[times[:, None] + horizons[None, :]]  # (n, nH)
-    cp_err, plp_err, masks = clip_errors(cp, plp, truth[:, None, :])
+    cp_err, plp_err, masks = clip_errors(
+        cp, plp, truth[:, None, :], setup.error_clip
+    )
     clip_sign = None
     if ref_col is not None:
         counts |= _count_reference_clips(masks, ref_col)
@@ -224,7 +228,7 @@ def forecast_draws(
 
 
 def _forecast_analog(
-    setup: ForecastSetup, library: AnalogLibrary, chunk: _Chunk
+    setup: ScoringSetup, library: AnalogLibrary, chunk: _Chunk
 ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """Forecast by context parroting (CP).
 
@@ -244,7 +248,7 @@ def _forecast_analog(
 
 
 def _forecast_physics(
-    setup: ForecastSetup, chunk: _Chunk
+    setup: ScoringSetup, chunk: _Chunk
 ) -> tuple[np.ndarray, dict[str, np.ndarray], dict[str, np.ndarray]]:
     """Forecast by latent-state propagation (PLP).
 

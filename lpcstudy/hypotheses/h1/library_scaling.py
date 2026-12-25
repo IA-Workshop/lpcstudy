@@ -20,19 +20,15 @@ from scipy.optimize import OptimizeWarning, curve_fit
 
 from lpc.conditions.local_dimension import inverse_dimension
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import H1A_BAND, SECONDARY_LEVEL
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.criteria import (
-    H1_LEVEL,
     combined_decision,
     interval_block,
 )
 from lpcstudy.records import Cell
 from lpcstudy.statistics.bootstrap import bootstrap_values
 from lpcstudy.statistics.verdicts import criterion_verdict
-
-# H1a band on the ratio (1/d_fit) / (1/d_LB), closed (dimensionless).
-H1A_BAND = (0.75, 1.25)
-
 
 H1A_EXPONENT_BOUNDS = (0.01, 10.0)
 """Bounds of the fitted ``2/d`` in :func:`_fit_seed_law` (dimensionless).
@@ -241,7 +237,7 @@ def h1a_library_scaling(
         "n_states": int(len(keep)),
         "n_excluded_nonfinite": int(len(local_dim) - len(keep)),
         "band": list(H1A_BAND),
-        "level": H1_LEVEL,
+        "level": SECONDARY_LEVEL,
         "by_noise": parts,
         **combined_decision(
             {
@@ -412,7 +408,7 @@ def _column_interval(values: np.ndarray) -> tuple[list[float], int]:
     """Return the 95 % interval and failed count, NaN with no resamples."""
     if not len(values):
         return [float("nan"), float("nan")], 0
-    return interval_block(values, H1_LEVEL)
+    return interval_block(values, SECONDARY_LEVEL)
 
 
 def _median_seeds(table: _SeedTable) -> dict[str, float]:

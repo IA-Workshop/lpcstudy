@@ -43,6 +43,7 @@ The owner approved this plan on 2026-12-24. The goal is a repository that others
 | 4 | Sort the rest of `lpcstudy/` into folders, one job for each module ([code map](docs/code_map.md)) | Done |
 | 5 | Split long functions and shorten long docstrings, one folder at a time | Started: `report/`, `sensitivity/`, `hypotheses/`, `validation/`, `phase_j/` and `screens/` are done, and in `lpc/` the folders `systems/`, `signal/`, `conditions/`, `horizon/`, `alignment/`, `forecast/`, `blend/` and `state/`. `error_law/` waits for the new study design |
 | 5a | Keep only the method in `lpc`. The systems of the study are in `lpcstudy/systems/`. The splits, the forecasts scored against the true state, and their counters are in `lpcstudy/data/` and `lpcstudy/evaluation/` | Done |
+| 5b | Put each number in its place: settings with defaults in `lpc`, design numbers in `StudyConfig`, limits in `lpcstudy/acceptance.py` ([table](docs/code_map.md#where-a-number-belongs)) | Done |
 | 6 | Use `lpc` on a problem outside the study | Steps 3 and 4 are merged |
 
 ## Open decisions (owner)

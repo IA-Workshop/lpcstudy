@@ -17,7 +17,7 @@ The three results are:
   the corrected ones, from the same states (median over the states);
 * the *start horizon*: when the forecasts from drawn start states leave those
   from the fitted ones, with the same equations;
-* the *trust horizon*: the 5% quantile of the equation horizon.
+* the *trust horizon*: a low quantile of the equation horizon, by default 5%.
 
 None of this uses the true states or equations. It covers errors of the named
 parameters only. Thus there is no statement if the verdict is "cannot tell".
@@ -26,7 +26,7 @@ parameters only. Thus there is no statement if the verdict is "cannot tell".
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
@@ -42,8 +42,8 @@ from lpc.diagnosis.correction import (
     correct_parameters,
     diagnose,
 )
+from lpc.diagnosis.settings import DiagnosisSettings
 from lpc.diagnosis.window_fit import (
-    MISFIT_LIMIT,
     WindowFit,
     make_trace,
     make_window_fit,
@@ -52,12 +52,6 @@ from lpc.diagnosis.window_fit import (
 )
 from lpc.signal.model import SignalModel
 from lpc.systems.orbits import make_flow_step
-
-DRAWS: int = 100
-"""Number of parameter sets drawn from the covariance."""
-
-TRUST_LEVEL: float = 0.05
-"""Probability that the equation horizon is below the trust horizon."""
 
 
 @dataclass(frozen=True)
@@ -72,16 +66,19 @@ class Horizons:
         Start horizon.
     both : np.ndarray
         Horizon of each parameter draw with the start errors added.
+    level : float
+        Probability that the equation horizon is below the trust horizon.
     """
 
     equation: np.ndarray
     start: float
     both: np.ndarray
+    level: float = DiagnosisSettings.trust_level
 
     @property
     def trust(self) -> float:
         """Return the trust horizon (steps)."""
-        return float(np.quantile(self.equation, TRUST_LEVEL))
+        return float(np.quantile(self.equation, self.level))
 
     @property
     def equation_share(self) -> float:
@@ -279,6 +276,7 @@ def assess(
     rng: np.random.Generator,
     steps: int,
     tolerance: float,
+    settings: DiagnosisSettings = DiagnosisSettings(),
 ) -> Assessment:
     """Test the believed equations and state how far ahead they hold.
 
@@ -292,10 +290,12 @@ def assess(
         Largest horizon.
     tolerance : float
         Error that ends a forecast (units of ``sigma_x``).
+    settings : DiagnosisSettings, optional
+        The limits of the verdict and the tuning numbers of the fits.
     """
-    result = diagnose(ctx, params, windows, segments, noise)
+    result = diagnose(ctx, params, windows, segments, noise, settings)
     correction = result.correction or correct_parameters(
-        ctx, params, segments, noise, model_orbit(ctx, params)
+        ctx, params, segments, noise, model_orbit(ctx, params), settings
     )
     fit = result.windows
     if fit is None:
@@ -306,17 +306,18 @@ def assess(
         parameter_values(ctx, final)
     )
     draws = ratio * rng.multivariate_normal(
-        np.zeros(len(ratio)), np.asarray(correction.covariance), DRAWS
+        np.zeros(len(ratio)), np.asarray(correction.covariance), settings.draws
     )
     d_state, d_params = window_designs(ctx, final, fit)
     verdict, allowance = result.verdict, 0.0
     if verdict != ADEQUATE:
         allowance = misfit_allowance(d_state, d_params, draws, noise)
-        accepted = result.ratio_after <= MISFIT_LIMIT + allowance
+        accepted = result.ratio_after <= settings.misfit_limit + allowance
         verdict = CORRECTED if accepted else CANNOT_TELL
     if verdict == CANNOT_TELL:
         return Assessment(verdict, result, correction, allowance, None)
     horizons = predict_horizons(
         ctx, final, fit, draws, noise, rng, steps, tolerance
     )
+    horizons = replace(horizons, level=settings.trust_level)
     return Assessment(verdict, result, correction, allowance, horizons)

@@ -6,10 +6,10 @@ from collections.abc import Callable
 
 import numpy as np
 
+from lpcstudy.acceptance import SECONDARY_LEVEL
 from lpcstudy.phase_j.context import Context, ProfileFits, setting_record
 from lpcstudy.phase_j.estimates import (
     FULL,
-    SHAPLEY_LEVEL,
     add_holm,
     difference_row,
     estimate_row,
@@ -192,7 +192,7 @@ def _concordance_rows(
         values = safe_ratio(_resampled_totals(k, count_matrix), totals)
         row = {
             "c_index": finite_or_none(point),
-            **interval_record(values, SHAPLEY_LEVEL),
+            **interval_record(values, SECONDARY_LEVEL),
         }
         row.pop("ci_raw")
         return row
@@ -263,7 +263,7 @@ def _horizon_ladder(pin: dict[str, np.ndarray], index: np.ndarray) -> dict:
         "level": level,
         "vs_full": _pinball_rows(pin, {k: k for k in family}, index, level),
         "vs_below": {
-            f"{a} -> {b}": ratio_row(pin[a], pin[b], index, SHAPLEY_LEVEL)
+            f"{a} -> {b}": ratio_row(pin[a], pin[b], index, SECONDARY_LEVEL)
             for a, b in zip(rungs[:-1], rungs[1:])
         },
     }

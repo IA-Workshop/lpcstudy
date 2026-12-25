@@ -8,8 +8,8 @@ import warnings
 import numpy as np
 from scipy.stats import kurtosis, rankdata, skew
 
+from lpcstudy.acceptance import SECONDARY_LEVEL
 from lpcstudy.phase_j.estimates import (
-    SHAPLEY_LEVEL,
     finite_or_none,
     interval_record,
 )
@@ -57,7 +57,7 @@ def spearman_row(
     y: np.ndarray,
     index: np.ndarray,
     mask: np.ndarray | None = None,
-    level: float = SHAPLEY_LEVEL,
+    level: float = SECONDARY_LEVEL,
 ) -> dict:
     """Return Spearman's rho on the masked states, with a paired interval.
 
@@ -81,7 +81,7 @@ def median_row(
     values: np.ndarray,
     index: np.ndarray,
     mask: np.ndarray | None = None,
-    level: float = SHAPLEY_LEVEL,
+    level: float = SECONDARY_LEVEL,
 ) -> dict:
     """Return the median of the masked states, with a resample interval.
 

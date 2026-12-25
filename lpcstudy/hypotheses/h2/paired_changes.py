@@ -6,6 +6,7 @@ import numpy as np
 from scipy.stats import rankdata
 
 from lpc.blend.weight import oracle_weight
+from lpc.floors import TINY
 from lpc.randomness import make_rng
 from lpcstudy.config import StudyConfig
 from lpcstudy.records import Cell
@@ -44,7 +45,7 @@ def per_state_spearman_counted(
     # a non-finite weight. The weights are finite now, so there is none.
     denom = np.sqrt(np.sum(ranks_c**2, axis=1) * np.sum(lev_c**2))
     return (
-        np.where(denom > 0, ranks_c @ lev_c / np.maximum(denom, 1e-300), 0.0),
+        np.where(denom > 0, ranks_c @ lev_c / np.maximum(denom, TINY), 0.0),
         int((~(denom > 0)).sum()),
     )
 

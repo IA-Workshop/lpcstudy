@@ -98,7 +98,13 @@ def build_context(
     # discards the same burn-in as the statistics orbit. The perturbation grows
     # to the size of the attractor in about 14 Lyapunov times, so the first
     # kept state is a new point of the attractor.
-    starts = draw_starts(config.seed, spec.name, stats, units.unwhiten)
+    starts = draw_starts(
+        config.seed,
+        spec.name,
+        stats,
+        units.unwhiten,
+        config.start_perturbation,
+    )
     main, main_max = _guarded_orbit(
         spec, step_fn, "main", starts.main_state, burn, total
     )

@@ -5,18 +5,15 @@ from __future__ import annotations
 import numpy as np
 
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import H3C_BOUND, PRIMARY_LEVEL
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.criteria import (
-    PRIMARY_LEVEL,
     criterion_decision,
     finite_or_none,
 )
 from lpcstudy.statistics.bootstrap import bootstrap_values
 from lpcstudy.statistics.intervals import endpoint_mc_error, percentile_interval
 from lpcstudy.statistics.verdicts import criterion_verdict
-
-H3C_BOUND = 1.05
-"""Bound on the upper end of the H3c MSE ratio (closed, dimensionless)."""
 
 
 def h3c_ratio(

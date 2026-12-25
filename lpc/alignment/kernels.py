@@ -24,9 +24,6 @@ from lpc.signal.model import SignalModel
 CPU_FLAG: str = "--xla_cpu_experimental_ynn_fusion_type="
 """XLA flag that turns off a faulty fusion on the CPU (``check_device``)."""
 
-FIT_STEPS: int = 20
-"""Number of Levenberg-Marquardt iterations of the state fit."""
-
 
 @lru_cache(maxsize=1)
 def check_device() -> None:
@@ -153,6 +150,7 @@ class _Frame:
     and back. ``readings`` holds the steps of the readings after the window
     start, newest first, as in ``delay_vectors.delay_vectors``. ``span`` is the
     length of the window and ``last`` the largest horizon (steps).
+    ``fit_steps`` is the number of iterations of the state fit.
     """
 
     ctx: SignalModel
@@ -164,6 +162,7 @@ class _Frame:
     readings: np.ndarray
     span: int
     last: int
+    fit_steps: int
 
 
 def make_kernels(ctx: SignalModel, settings: ScreenSettings) -> Kernels:
@@ -195,6 +194,7 @@ def _make_frame(ctx: SignalModel, settings: ScreenSettings) -> _Frame:
         readings=ctx.history - ctx.delay * np.arange(ctx.embed_dim),
         span=ctx.history,
         last=settings.horizons[-1],
+        fit_steps=settings.fit_steps,
     )
 
 
@@ -303,7 +303,7 @@ def _fit_start(
     damping = jnp.asarray(1e-3, frame.real)
     first = (u0, _fit_cost(frame, target, u0), damping, 0)
     (u, cost, _, accepted), _ = jax.lax.scan(
-        body, first, None, length=FIT_STEPS
+        body, first, None, length=frame.fit_steps
     )
     return frame.center + frame.unwhiten @ u, cost, accepted
 

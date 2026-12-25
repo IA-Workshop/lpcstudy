@@ -22,6 +22,7 @@ import numpy as np
 from sklearn.tree import DecisionTreeRegressor
 
 from lpc.randomness import make_rng, sklearn_seed
+from lpcstudy.acceptance import H3B_WEIGHT_BAND, SECONDARY_LEVEL
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.criteria import (
     PROFILE_NAMES,
@@ -40,8 +41,6 @@ Thus the estimand does not depend on the number of regimes that the data
 choose.
 """
 
-H3B_WEIGHT_BAND = (0.0, 0.2)
-"""Band of the weight importance: ``[0, 0.2)``, dimensionless."""
 
 INSTABILITY = PROFILE_NAMES.index("lambda_tilde")
 """Column of ``Lambda_tilde`` in the profile."""
@@ -238,7 +237,7 @@ def _weight_part(weight: _Importances, n_states: int) -> dict:
     """
     estimate = weight.point[INSTABILITY]
     lower, upper, n_failed = percentile_interval(
-        weight.values[:, INSTABILITY], 0.95
+        weight.values[:, INSTABILITY], SECONDARY_LEVEL
     )
     decision = criterion_verdict(
         estimate,
@@ -266,7 +265,7 @@ def _horizon_part(horizon: _Importances, n_states: int) -> dict:
     """
     estimate = _instability_lead(horizon.point)
     lower, upper, n_failed = percentile_interval(
-        _instability_lead(horizon.values), 0.95
+        _instability_lead(horizon.values), SECONDARY_LEVEL
     )
     decision = criterion_verdict(
         estimate, lower, upper, (0.0, np.inf), (False, True), n_states=n_states

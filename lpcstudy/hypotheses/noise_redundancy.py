@@ -23,18 +23,12 @@ from lpc.blend.profile import deployable_profile
 from lpc.blend.regimes import state_horizon_target
 from lpc.blend.weight import oracle_weight
 from lpc.randomness import make_rng, sklearn_seed
+from lpcstudy.acceptance import MIN_STATES, QN_SMALL
 from lpcstudy.config import StudyConfig
 from lpcstudy.dump.state_dump import StateDump
 from lpcstudy.hypotheses.criteria import interval_block, masked_logit
 from lpcstudy.records import Cell, FittedRules, oracle_profile
 from lpcstudy.statistics.bootstrap import bootstrap_values
-from lpcstudy.statistics.verdicts import MIN_STATES
-
-QN_SMALL = 0.05
-"""Q-N bound between a small and a substantial gain (v3, section 7).
-
-The gain is ``Delta R^2`` (dimensionless).
-"""
 
 
 def qn_regressor(seed: int) -> HistGradientBoostingRegressor:

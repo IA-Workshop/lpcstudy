@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from lpcstudy.acceptance import SECONDARY_LEVEL
 from lpcstudy.phase_j.estimates import (
-    SHAPLEY_LEVEL,
     add_holm,
     difference_row,
     masked_mean,
@@ -81,7 +81,7 @@ def pair_rows(
     out = {"pairs": rows, "level": level}
     if "full" in losses:
         out["ceiling"] = difference_row(
-            additive, losses["full"], index, SHAPLEY_LEVEL, mask=mask
+            additive, losses["full"], index, SECONDARY_LEVEL, mask=mask
         )
     out["loss_add"] = masked_mean(additive, mask)
     return out

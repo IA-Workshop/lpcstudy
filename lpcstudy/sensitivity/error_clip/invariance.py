@@ -8,7 +8,6 @@ requires.
 from __future__ import annotations
 
 from lpcstudy.config import StudyConfig
-from lpcstudy.evaluation.clipping import ERROR_CLIP
 
 # Words of the tier-D statements of ``invariance``. "not_computed" is the
 # word of a block that the code cannot compute.
@@ -47,7 +46,7 @@ def _threshold_statement(config: StudyConfig) -> str:
     already above the threshold, or not small, at ``L``. Then it does not
     change.
     """
-    holds = ERROR_CLIP**2 / config.n_oracle_draws > max(
+    holds = config.error_clip**2 / config.n_oracle_draws > max(
         max(config.thresholds) ** 2, config.linear_regime_rms**2
     )
     return INVARIANCE_EXACT if holds else INVARIANCE_OUTSIDE

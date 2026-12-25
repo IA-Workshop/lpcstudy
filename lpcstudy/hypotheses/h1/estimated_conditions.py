@@ -11,19 +11,15 @@ from __future__ import annotations
 import numpy as np
 
 from lpc.randomness import make_rng
+from lpcstudy.acceptance import H1D_BAND, SECONDARY_LEVEL
 from lpcstudy.config import StudyConfig
 from lpcstudy.hypotheses.criteria import (
-    H1_LEVEL,
     combined_decision,
     counted_interval,
 )
 from lpcstudy.records import Cell, FittedRules
 from lpcstudy.statistics.correlation import spearman
 from lpcstudy.statistics.verdicts import criterion_verdict
-
-# H1d band [0.7, inf) on each Spearman correlation, closed (dimensionless).
-H1D_BAND = (0.7, float("inf"))
-
 
 # H1d pairs with a verdict: the two seeds and the growth rate.
 H1D_TESTED = ("analog_seed", "estimation_seed", "growth")
@@ -104,7 +100,7 @@ def h1d_correlations(
     return {
         "rows": rows,
         "threshold": H1D_BAND[0],
-        "level": H1_LEVEL,
+        "level": SECONDARY_LEVEL,
         "n_states": min(row["n_states"] for row in tested.values()),
         "n_excluded_nonfinite": max(
             row["n_excluded_nonfinite"] for row in tested.values()

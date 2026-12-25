@@ -32,17 +32,9 @@ import numpy as np
 from scipy import stats
 from scipy.spatial import cKDTree
 
+from lpc.diagnosis.settings import DiagnosisSettings
 from lpc.signal.model import SignalModel
 from lpc.systems.orbits import make_flow_step, simulate_trajectory
-
-MISFIT_LIMIT: float = 1.05
-"""Largest misfit ratio of adequate equations (``misfit_ratio``)."""
-
-SEARCH_STRIDE: int = 3
-"""The search for start states compares every third sample."""
-
-FIT_BATCH: int = 2000
-"""Number of fits in one compiled call."""
 
 
 @dataclass(frozen=True)
@@ -252,7 +244,11 @@ def model_orbit(
 
 
 def nearest_starts(
-    ctx: SignalModel, orbit: np.ndarray, heads: np.ndarray, count: int
+    ctx: SignalModel,
+    orbit: np.ndarray,
+    heads: np.ndarray,
+    count: int,
+    stride: int = DiagnosisSettings.search_stride,
 ) -> np.ndarray:
     """Return the start states of the orbit pieces most like each window.
 
@@ -266,6 +262,8 @@ def nearest_starts(
         The first samples of each window, shape ``(n, k)``.
     count : int
         Number of start states for each window.
+    stride : int, optional
+        The search compares every ``stride``-th sample.
 
     Returns
     -------
@@ -275,8 +273,8 @@ def nearest_starts(
     size = heads.shape[1]
     signal = (orbit[:, ctx.spec.observed_index] - ctx.obs_mean) / ctx.obs_scale
     ends = np.arange(size - 1, len(orbit), 2)
-    tree = cKDTree(take_windows(signal, ends, size)[:, ::SEARCH_STRIDE])
-    _, found = tree.query(heads[:, ::SEARCH_STRIDE], count)
+    tree = cKDTree(take_windows(signal, ends, size)[:, ::stride])
+    _, found = tree.query(heads[:, ::stride], count)
     return orbit[ends[found.reshape(len(heads), count)] - size + 1]
 
 
@@ -287,6 +285,7 @@ def fit_windows(
     orbit: np.ndarray,
     starts: int = 10,
     fit: Callable | None = None,
+    settings: DiagnosisSettings = DiagnosisSettings(),
 ) -> WindowFit:
     """Fit each window from several starts and keep the lowest cost.
 
@@ -305,17 +304,22 @@ def fit_windows(
     fit : Callable, optional
         The output of ``make_window_fit`` for this system and length, to use
         it again without a new compilation.
+    settings : DiagnosisSettings, optional
+        The stride of the search for start states, and the batch size.
     """
     count, length = windows.shape
     head = window_stages(length)[0][0]
     fit = fit or make_window_fit(ctx, length)
-    first = nearest_starts(ctx, orbit, windows[:, :head], starts)
+    first = nearest_starts(
+        ctx, orbit, windows[:, :head], starts, settings.search_stride
+    )
     first = first.reshape(count * starts, -1)
     repeated = np.repeat(windows, starts, axis=0)
     values = parameter_values(ctx, params)
+    batch = settings.fit_batch
     parts = [
-        fit(first[i : i + FIT_BATCH], repeated[i : i + FIT_BATCH], values)
-        for i in range(0, len(first), FIT_BATCH)
+        fit(first[i : i + batch], repeated[i : i + batch], values)
+        for i in range(0, len(first), batch)
     ]
     states = np.concatenate([np.asarray(p[0]) for p in parts])
     cost = np.concatenate([np.asarray(p[1]) for p in parts])

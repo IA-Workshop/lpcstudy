@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from lpc.floors import TINY
+
 
 def closed_form_weight(eps_sq: np.ndarray, delta_sq: np.ndarray) -> np.ndarray:
     """Return the closed-form weight on CP.
@@ -13,7 +15,7 @@ def closed_form_weight(eps_sq: np.ndarray, delta_sq: np.ndarray) -> np.ndarray:
     more weight. The denominator is floored at ``1e-300``. The arguments
     have any common shape.
     """
-    return delta_sq / np.maximum(eps_sq + delta_sq, 1e-300)
+    return delta_sq / np.maximum(eps_sq + delta_sq, TINY)
 
 
 def closed_form_floor_count(eps_sq: np.ndarray, delta_sq: np.ndarray) -> int:
@@ -35,4 +37,4 @@ def closed_form_floor_count(eps_sq: np.ndarray, delta_sq: np.ndarray) -> int:
     int
         Number of entries with ``eps_sq + delta_sq < 1e-300``.
     """
-    return int(np.sum(eps_sq + delta_sq < 1e-300))
+    return int(np.sum(eps_sq + delta_sq < TINY))

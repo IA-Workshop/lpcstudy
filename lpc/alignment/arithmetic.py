@@ -38,6 +38,8 @@ class ScreenSettings:
     window : int
         Steps of the fit of the growth rate (30 steps = 1 Lyapunov time). If
         the last horizon is shorter, the fit uses the last horizon.
+    fit_steps : int
+        Number of Levenberg-Marquardt iterations of the state fit.
     """
 
     noise: float = 0.01
@@ -47,6 +49,7 @@ class ScreenSettings:
     horizons: tuple[int, ...] = (8, 15, 30, 60)
     precision: str = "paired"
     window: int = 30
+    fit_steps: int = 20
 
     def __post_init__(self) -> None:
         """Refuse an unknown precision and an invalid size."""

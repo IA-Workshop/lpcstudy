@@ -11,6 +11,7 @@ import numpy as np
 from lpc.blend.closed_form import closed_form_weight
 from lpc.blend.profile import deployable_profile
 from lpc.blend.weight import excess_mse, oracle_weight
+from lpc.floors import TINY
 from lpc.horizon.crossing import realized_horizon
 from lpc.horizon.survival import kaplan_meier
 from lpcstudy.config import StudyConfig
@@ -112,7 +113,7 @@ def score_rules(
     ev, moments = split.evals, split.moments
     ref = int(np.nonzero(horizons == config.reference_horizon)[0][0])
     decisive_ratio = np.sqrt(
-        moments.sq_cp[:, ref] / np.maximum(moments.sq_plp[:, ref], 1e-300)
+        moments.sq_cp[:, ref] / np.maximum(moments.sq_plp[:, ref], TINY)
     )
     decisive = np.abs(np.log(decisive_ratio)) >= np.log(1.1)
     cp_better = decisive_ratio < 1.0
