@@ -1,0 +1,56 @@
+"""Test ``tools/name_causes.py`` from end to end on a very small run (CPU)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def run_tool(*options: str) -> subprocess.CompletedProcess:
+    """Run the tool in a new process, because it sets XLA flags."""
+    environment = {k: v for k, v in os.environ.items() if k != "XLA_FLAGS"}
+    return subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "name_causes.py"), *options],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_small_run_writes_names_first(tmp_path) -> None:
+    """The run writes the predictions, then the errors and the verdicts."""
+    sizes = "--states 60 --draws 4 --pairs 2000 --library 1000".split()
+    done = run_tool(*sizes, "--systems", "rossler", "--out", str(tmp_path))
+    assert done.returncode == 0, done.stderr
+    names = tmp_path / "rossler_DEV-0_names.npz"
+    full = tmp_path / "rossler_DEV-0.npz"
+    assert names.stat().st_mtime_ns < full.stat().st_mtime_ns
+    predictions, arrays = np.load(names), np.load(full)
+    assert not [key for key in predictions if "error_" in key]
+    for key in predictions:
+        np.testing.assert_array_equal(predictions[key], arrays[key])
+    (result,) = json.loads((tmp_path / "causes.json").read_text())["results"]
+    assert result["counts"]["fits"] == 240
+    assert set(result["claims"]) == {
+        "physics",
+        "physics_direction",
+        "data",
+        "data_direction",
+        "other_record",
+    }
+
+
+def test_kept_system_and_held_out_seed_are_refused(tmp_path) -> None:
+    """The tool shows no system and no seed that a later test needs."""
+    done = run_tool("--systems", "thomas", "--out", str(tmp_path / "a"))
+    assert done.returncode != 0 and "must stay unseen" in done.stderr
+    done = run_tool("--seeds", "DEV-10", "--out", str(tmp_path / "b"))
+    assert done.returncode == 2

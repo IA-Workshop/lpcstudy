@@ -25,7 +25,7 @@ METHOD_LAYERS = (
     ("conditions", "alignment", "diagnosis"),
     ("state",),
     ("forecast",),
-    ("blend",),
+    ("blend", "causes"),
 )
 STUDY_LAYERS = (
     ("config", "acceptance"),
@@ -35,7 +35,7 @@ STUDY_LAYERS = (
     ("cells", "hypotheses"),
     ("validation", "sensitivity"),
     ("run", "report"),
-    ("screens", "error_law", "phase_j", "rq5"),
+    ("screens", "error_law", "causes", "phase_j", "rq5"),
     ("__main__",),
 )
 KNOWN_EXCEPTIONS = {
