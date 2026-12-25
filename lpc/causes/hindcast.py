@@ -94,3 +94,36 @@ def systematic_square(
         raise ValueError(f"threshold must be at least 1, got {threshold}")
     square = mean**2
     return np.where(square < threshold**2 * variance, 0.0, square - variance)
+
+
+def best_on_past(misses: np.ndarray) -> int:
+    """Return the setting whose past forecasts missed least.
+
+    ``misses`` holds one column for each setting of the method, such as a
+    window length, ``(L, k)``. The function compares the medians of the
+    absolute misses, because a few fits in a wrong minimum can dominate a mean.
+    """
+    return int(np.argmin(np.median(np.abs(misses), axis=0)))
+
+
+def adapt_setting(
+    predicted: np.ndarray, usual: int, margin: float = 1.25
+) -> np.ndarray:
+    """Choose a setting for each moment, ``(n,)``.
+
+    Parameters
+    ----------
+    predicted : np.ndarray
+        Predicted error of each setting, ``(n, k)``.
+    usual : int
+        The setting that is used without a clear reason to leave it.
+    margin : float, optional
+        The method leaves ``usual`` only if its predicted error is more than
+        ``margin`` times the smallest. It also keeps ``usual`` where a
+        prediction is not finite.
+    """
+    best = np.argmin(predicted, axis=1)
+    lowest = np.min(predicted, axis=1)
+    clear = predicted[:, usual] > margin * lowest
+    usable = np.isfinite(predicted).all(axis=1)
+    return np.where(clear & usable, best, usual)

@@ -19,6 +19,7 @@ from lpc.signal.delay_vectors import delay_vectors
 from lpcstudy.causes.measure import (
     PHYSICS_REPAIRS,
     Bench,
+    fit_history,
     in_batches,
     measure_physics,
 )
@@ -64,26 +65,32 @@ def fit_window(
     tuple[np.ndarray, np.ndarray]
         The whitened states at the start and at the end of the window.
     """
-    kernels = bench.window(1)
-    start = in_batches(
-        lambda x, u: kernels.fit(x, u)[0], readings, bench.guess(readings)
-    )
-    return start, in_batches(kernels.advance, start)
+    start = fit_history(bench, readings, 1)
+    return start, in_batches(bench.window(1).advance, start)
 
 
-def rehearse_forecasts(bench: Bench) -> PastMisses:
-    """Repeat the physics forecast at each stored moment of the record."""
+def rehearse_forecasts(
+    bench: Bench, windows: int = 1, skipped: int = 1
+) -> PastMisses:
+    """Repeat the physics forecast at each stored moment of the record.
+
+    ``windows`` is the length of each fit in delay windows. The function
+    leaves out the moments with fewer than ``skipped`` delay windows before
+    them, so that fits of different lengths can use the same moments.
+    """
     ctx, noise = bench.ctx, bench.setup.noise
     series = ctx.library_clean + noise * ctx.library_unit_noise
     indices = ctx.library_admissible(bench.sizes.library, bench.horizon)
-    start, end = fit_window(
-        bench, delay_vectors(series, indices, ctx.delay, ctx.embed_dim)
-    )
+    indices = indices[indices >= max(windows, skipped) * ctx.history]
+    kernels = bench.window(windows)
+    count = windows * (ctx.embed_dim - 1) + 1
+    readings = delay_vectors(series, indices, ctx.delay, count)
+    start = fit_history(bench, readings, windows)
+    end = in_batches(kernels.advance, start)
     ahead = in_batches(bench.lead[0], end)
     gradient = in_batches(bench.lead[1], end)
-    error = in_batches(bench.window(1).error, start)
     # The reading that came next has its own noise.
-    spread = noise * physics_error(gradient, error)
+    spread = noise * physics_error(gradient, in_batches(kernels.error, start))
     return PastMisses(
         states=end,
         misses=ahead - series[indices + bench.horizon],

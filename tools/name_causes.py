@@ -7,8 +7,12 @@ Usage::
     python3 tools/name_causes.py --device gpu --wrong 0 0.01 0.05 --out DIR
     python3 tools/name_causes.py --states 200 --draws 16 --out DIR
 
+``--noise`` is a fraction of the standard deviation of the signal, and
+``--lead`` is the forecast length (30 steps are one Lyapunov time).
 With ``--wrong`` the tool tests if the method finds wrong equations (stage 2).
 The numbers are the relative errors of the parameters, and the first must be 0.
+With ``--windows 1 2 3 4`` as well, it tests how the method chooses the length
+of the window of readings (stage 3). The lengths are in delay windows.
 ``lpcstudy/causes/`` describes the method, the claims and the controls. The
 defaults are the size of the planned study. The tool works in float64. For each
 system and seed it writes the predictions (``<system>_<seed>_names.npz``) before
@@ -54,11 +58,16 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--seeds", nargs="+", default=["DEV-0"])
     for name, size in SIZES.items():
         parser.add_argument(f"--{name}", type=int, default=size)
+    parser.add_argument("--noise", type=float, default=0.01)
+    parser.add_argument("--lead", type=int, default=30, metavar="STEPS")
     parser.add_argument("--wrong", nargs="+", type=float, metavar="LEVEL")
+    parser.add_argument("--windows", nargs="+", type=int, metavar="LENGTH")
     parser.add_argument("--repeat", type=int, metavar="N")
     args = parser.parse_args(argv)
     if args.repeat is not None and args.repeat < 2:
         parser.error("--repeat needs at least 2 runs")
+    if args.windows and not args.wrong:
+        parser.error("--windows needs --wrong")
     return args
 
 
@@ -67,8 +76,9 @@ def run_seeds(args: argparse.Namespace) -> dict:
     import jax
 
     from lpcstudy.causes.equations import EquationTest
+    from lpcstudy.causes.lengths import LengthTest
     from lpcstudy.causes.measure import RepairSizes
-    from lpcstudy.causes.run import run_causes, run_equations
+    from lpcstudy.causes.run import run_causes, run_equations, run_lengths
     from lpcstudy.cells.study import Study
     from lpcstudy.config import FULL
     from lpcstudy.seeds import with_seed
@@ -77,8 +87,9 @@ def run_seeds(args: argparse.Namespace) -> dict:
     seeds = {name: development_seed(name) for name in args.seeds}
     sizes = RepairSizes(library=args.library)
     test = EquationTest(tuple(args.wrong)) if args.wrong else None
+    lengths = LengthTest(tuple(args.windows)) if args.windows else None
     longest = sizes.library if test else sizes.record
-    window = FULL.steps_per_lyapunov
+    window = args.lead
     base = replace(
         FULL,
         name="causes",
@@ -88,7 +99,9 @@ def run_seeds(args: argparse.Namespace) -> dict:
         n_test=args.states,
         n_oracle_draws=args.draws,
         estimator_pairs=args.pairs,
-        horizon_max_lyapunov=2.0,
+        core_noise=args.noise,
+        noise_levels=(args.noise,),
+        horizon_max_lyapunov=max(2.0, window / FULL.steps_per_lyapunov),
     )
     args.out.mkdir(parents=True, exist_ok=True)
     results = []
@@ -101,7 +114,11 @@ def run_seeds(args: argparse.Namespace) -> dict:
                 study.context(system)
             stem = f"{system}_{seed_id}"
             names = args.out / f"{stem}_names.npz"
-            if test:
+            if lengths:
+                scores, arrays = run_lengths(
+                    study, system, window, names, test, lengths, sizes
+                )
+            elif test:
                 scores, arrays = run_equations(
                     study, system, window, names, test, sizes
                 )
@@ -120,7 +137,9 @@ def run_seeds(args: argparse.Namespace) -> dict:
         "jax": jax.__version__,
         **{name: getattr(args, name) for name in SIZES},
         "horizon": window,
+        "noise": args.noise,
         "wrong": args.wrong,
+        "windows": args.windows,
         "results": results,
     }
     (args.out / "causes.json").write_text(json.dumps(report, indent=1))
@@ -134,7 +153,7 @@ def print_scores(scores: dict) -> None:
         f"counts {scores['counts']}"
     )
     for name, cell in scores["claims"].items():
-        part = cell.get("accuracy", cell)
+        part = cell.get("accuracy", cell.get("against_longest", cell))
         low, high = part["interval"]
         print(
             f"  {name:18} {cell['verdict']:12} {part['estimate']:+.3f} "
@@ -167,8 +186,11 @@ def main(argv: list[str] | None = None) -> int:
             options += ["--seeds", *args.seeds]
             for name in SIZES:
                 options += [f"--{name}", str(getattr(args, name))]
+            options += ["--noise", str(args.noise), "--lead", str(args.lead)]
             if args.wrong:
                 options += ["--wrong", *map(str, args.wrong)]
+            if args.windows:
+                options += ["--windows", *map(str, args.windows)]
             return repeat_tool(Path(__file__), options, args.out, args.repeat)
         run_seeds(args)
     except SeedRefusal as refusal:

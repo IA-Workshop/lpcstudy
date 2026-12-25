@@ -2,6 +2,7 @@
 
 ``run_causes`` is the check with the right equations (stage 1).
 ``run_equations`` is the check with wrong equations (stage 2).
+``run_lengths`` is the check of the window length (stage 3).
 """
 
 from __future__ import annotations
@@ -22,6 +23,12 @@ from lpcstudy.causes.equations import (
 )
 from lpcstudy.causes.judge import judge_causes
 from lpcstudy.causes.judge_equations import judge_equations
+from lpcstudy.causes.lengths import (
+    LengthTest,
+    judge_lengths,
+    measure_lengths,
+    predict_lengths,
+)
 from lpcstudy.causes.measure import (
     Bench,
     RepairSizes,
@@ -120,6 +127,45 @@ def run_equations(
         config.bootstrap_resamples,
         config.bootstrap_block,
     )
+    return {"system": system, "counts": counts, "claims": cells}, arrays
+
+
+def run_lengths(
+    study: Study,
+    system: str,
+    horizon: int,
+    names_path: Path,
+    test: EquationTest,
+    lengths: LengthTest,
+    sizes: RepairSizes | None = None,
+) -> tuple[dict, dict[str, np.ndarray]]:
+    """Choose the window length, then measure and judge the choices.
+
+    The parameters are those of ``run_equations``, and ``lengths`` gives the
+    lengths. The choices go to ``names_path`` first.
+
+    Raises
+    ------
+    FileExistsError, RuntimeError
+        As in ``run_causes``.
+    """
+    make_bench = prepare(study, system, horizon, names_path, sizes)
+    benches = [make_bench(level) for level in test.levels]
+    choices = predict_lengths(benches, lengths, test)
+    np.savez(names_path, **choices)
+    config = study.config
+    error = measure_lengths(benches, lengths, config.n_oracle_draws)
+    arrays = choices | {"error": error}
+    cells = judge_lengths(
+        arrays,
+        partial(benches[0].rng, "bootstrap"),
+        config.bootstrap_resamples,
+        config.bootstrap_block,
+    )
+    counts = {
+        "forecasts": int(error.size) * config.n_oracle_draws,
+        "bad_moments": int(np.sum(~np.isfinite(error))),
+    }
     return {"system": system, "counts": counts, "claims": cells}, arrays
 
 
