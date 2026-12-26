@@ -190,8 +190,22 @@ class GainForecast:
 
 
 FORECASTS: dict[str, GainForecast] = {
-    "new": GainForecast(0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
-    "stage3": GainForecast(0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
+    "new": GainForecast(
+        offset=-0.0332,
+        slope=0.0736,
+        predicted_offset=-0.0196,
+        predicted_slope=0.0831,
+        quiet=0.0365,
+        alarmed=-0.0256,
+    ),
+    "stage3": GainForecast(
+        offset=-0.0338,
+        slope=0.0938,
+        predicted_offset=-0.0358,
+        predicted_slope=0.4879,
+        quiet=0.0483,
+        alarmed=-0.0228,
+    ),
 }
 """Forecast for each naming rule, fitted once to the practice runs on DEV-7,
 DEV-8 and DEV-9 (``tools/naming_worth.py --fit``), before the checks."""
