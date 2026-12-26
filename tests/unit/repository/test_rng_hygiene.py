@@ -88,7 +88,7 @@ PAIRINGS = {
     },  # the profile ablation draws the Q-N resamples (its drop-N row is
     # Q-N), and a dump test recomputes those rows with the same draws
     ("misspec",): {
-        ("lpcstudy/cells/study.py", "setup"),
+        ("lpcstudy/cells/study.py", "believed_parameters"),
         ("lpcstudy/screens/error_budget.py", "screen_budget"),
     },
     ("screen-noise",): {

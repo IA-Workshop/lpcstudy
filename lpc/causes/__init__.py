@@ -11,5 +11,7 @@ error of the forecast after each repair, before it makes any forecast. The
   stored moments near the present one.
 * ``hindcast``: estimate how much wrong equations miss, from physics forecasts
   of the stored moments.
+* ``local_miss``: estimate that miss near a state, with a smoother that the
+  record chooses.
 * ``naming``: choose the repair, or say that two repairs help about equally.
 """

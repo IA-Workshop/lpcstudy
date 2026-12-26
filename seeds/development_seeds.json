@@ -111,21 +111,21 @@
     {
       "id": "DEV-15",
       "value": 2994231039812991773,
-      "status": "unused",
+      "status": "used",
       "use": "Stage 3 check of the cause names (plan \"Why Forecasts Fail\"): run only after the rules of the check are fixed.",
       "note": "Drawn 2026-12-25 by Claude (claude-opus-5-6) with Python secrets.randbits(62), under the review plan that the owner adopted on 2026-12-25. Development seed; never confirmatory."
     },
     {
       "id": "DEV-16",
       "value": 183500383962640061,
-      "status": "unused",
+      "status": "used",
       "use": "Stage 3 check of the cause names (plan \"Why Forecasts Fail\"): run only after the rules of the check are fixed.",
       "note": "Drawn 2026-12-25 by Claude (claude-opus-5-6) with Python secrets.randbits(62), under the review plan that the owner adopted on 2026-12-25. Development seed; never confirmatory."
     },
     {
       "id": "DEV-17",
       "value": 2035998831436868436,
-      "status": "unused",
+      "status": "used",
       "use": "Stage 3 check of the cause names (plan \"Why Forecasts Fail\"): run only after the rules of the check are fixed.",
       "note": "Drawn 2026-12-25 by Claude (claude-opus-5-6) with Python secrets.randbits(62), under the review plan that the owner adopted on 2026-12-25. Development seed; never confirmatory."
     },
@@ -142,6 +142,27 @@
       "status": "unused",
       "use": "Stage 3 check of the cause names (plan \"Why Forecasts Fail\"): run only after the rules of the check are fixed.",
       "note": "Drawn 2026-12-25 by Claude (claude-opus-5-6) with Python secrets.randbits(62), under the review plan that the owner adopted on 2026-12-25. Development seed; never confirmatory."
+    },
+    {
+      "id": "DEV-20",
+      "value": 1094148994113453286,
+      "status": "unused",
+      "use": "Check of the new rule for the cause names (plan \"Why Forecasts Fail\"): run only after the rules of the check are fixed.",
+      "note": "Drawn 2026-12-26 by Claude (claude-opus-5-6) with Python secrets.randbits(62), because the check needs three unused seeds. Development seed; never confirmatory."
+    },
+    {
+      "id": "DEV-21",
+      "value": 1192175716148350264,
+      "status": "unused",
+      "use": "Check of the new rule for the cause names (plan \"Why Forecasts Fail\"): run only after the rules of the check are fixed.",
+      "note": "Drawn 2026-12-26 by Claude (claude-opus-5-6) with Python secrets.randbits(62), because the check needs three unused seeds. Development seed; never confirmatory."
+    },
+    {
+      "id": "DEV-22",
+      "value": 2679225746976815969,
+      "status": "unused",
+      "use": "Check of the new rule for the cause names (plan \"Why Forecasts Fail\"): run only after the rules of the check are fixed.",
+      "note": "Drawn 2026-12-26 by Claude (claude-opus-5-6) with Python secrets.randbits(62), because the check needs three unused seeds. Development seed; never confirmatory."
     }
   ]
 }

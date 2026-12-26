@@ -38,6 +38,7 @@ def judge_equations(
     block: int,
     groups: list[str],
     level: float = 0.95,
+    alarm: float = ALARM_EXCESS,
 ) -> dict:
     """Judge the names of one system and seed with wrong equations.
 
@@ -67,10 +68,13 @@ def judge_equations(
         As in ``judge_causes``.
     groups : list[str]
         Group of each column.
+    alarm : float, optional
+        Excess above which the two-step rule blames the equations. The verdicts
+        use the default. Other values show how much they depend on it.
     """
     logs = np.log(columns(arrays, "error"))
     right = np.argmin(logs, axis=2)
-    names, rule = name_cases(arrays, "guess"), two_step_names(arrays)
+    names, rule = name_cases(arrays, "guess"), two_step_names(arrays, alarm)
     told = names != CANNOT_TELL
     kinds = list(dict.fromkeys(groups))
     member = [np.array(groups) == kind for kind in kinds]
@@ -124,8 +128,13 @@ def judge_equations(
             "answered": answered,
             "accuracy": parts["accuracy"],
             "gain_over_single": parts["gain_over_single"],
-            "accuracy_tested": accuracy_of(name_cases(arrays, "tested"), right),
-            "accuracy_plain": accuracy_of(name_cases(arrays, "plain"), right),
+            **{
+                f"accuracy_{label}": accuracy_of(
+                    name_cases(arrays, label), right
+                )
+                for label in ("nearest", "tested", "plain")
+                if f"{label}_equations" in arrays
+            },
             "equations_or_readings": share(simple, told),
             "groups": {
                 kind: describe_group(
@@ -155,14 +164,16 @@ def name_cases(arrays: dict[str, np.ndarray], label: str) -> np.ndarray:
     return best_repair(flat, MARGIN).reshape(table.shape[:2])
 
 
-def two_step_names(arrays: dict[str, np.ndarray]) -> np.ndarray:
+def two_step_names(
+    arrays: dict[str, np.ndarray], alarm: float = ALARM_EXCESS
+) -> np.ndarray:
     """Return the names of the two-step rule, ``(n, cases)``.
 
     The rule always gives an answer. Without an alarm it chooses among the
     repairs of the readings.
     """
     quiet = np.argmin(columns(arrays, "noise")[:, :, :EQUATIONS], axis=2)
-    return np.where(arrays["excess"] > ALARM_EXCESS, EQUATIONS, quiet)
+    return np.where(arrays["excess"] > alarm, EQUATIONS, quiet)
 
 
 def error_after(logs: np.ndarray, names: np.ndarray) -> np.ndarray:
