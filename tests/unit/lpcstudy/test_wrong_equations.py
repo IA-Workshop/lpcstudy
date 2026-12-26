@@ -20,6 +20,7 @@ from lpcstudy.causes.equations import (
 )
 from lpcstudy.causes.judge_equations import EQUATIONS, judge_equations
 from lpcstudy.causes.measure import Bench, RepairSizes, in_batches, score_draws
+from lpcstudy.causes.run import draw_signs
 from lpcstudy.cells.study import Study
 from lpcstudy.config import SMOKE
 from lpcstudy.systems.starts import F1_STARTS
@@ -262,3 +263,24 @@ def test_case_without_a_forecast_gets_no_name() -> None:
     got, want = got["wrong_equations"], want["wrong_equations"]
     assert got["accuracy"] == want["accuracy"]
     assert got["answered"] == pytest.approx(want["answered"] - 0.25)
+
+
+def test_sign_sets_never_repeat() -> None:
+    """Two parameters have four sign sets, so four draws give all of them.
+
+    A draw that repeats nothing stays the first one of its generator. A fifth
+    draw is impossible.
+    """
+    first = np.array([1.0, -1.0])
+
+    def rng(purpose: str) -> np.random.Generator:
+        """Return the generator of one purpose."""
+        return make_rng(40, "equations-test", purpose)
+
+    sets = [first] + [draw_signs(first, k, rng) for k in (1, 2, 3)]
+    assert len({tuple(signs) for signs in sets}) == 4
+    free = rng("signs-1").choice([-1.0, 1.0], 2)
+    if tuple(free) != tuple(first):
+        np.testing.assert_array_equal(sets[1], free)
+    with pytest.raises(ValueError, match="sign sets"):
+        draw_signs(first, 4, rng)

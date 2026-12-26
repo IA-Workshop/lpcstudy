@@ -141,11 +141,7 @@ class Study:
         if key in self.setup_cache:
             return self.setup_cache[key]
         network = self._network(ctx, noise)
-        params = _believed_parameters(
-            ctx.spec,
-            misspec,
-            make_rng(self.config.seed, ctx.spec.name, "misspec"),
-        )
+        params = self.believed_parameters(ctx.spec, misspec)
         model_step = make_flow_step(ctx.spec, params, ctx.interval)
         estimator = StateEstimator(
             ctx=ctx,
@@ -163,6 +159,13 @@ class Study:
             error_clip=self.config.error_clip,
         )
         return self.setup_cache[key]
+
+    def believed_parameters(
+        self, spec: SystemSpec, misspec: float
+    ) -> dict[str, float]:
+        """Return the parameters that PLP uses at one relative error."""
+        rng = make_rng(self.config.seed, spec.name, "misspec")
+        return _believed_parameters(spec, misspec, rng)
 
     def _network(self, ctx: SystemContext, noise: float) -> TrainedNetwork:
         """Return the state estimator of one noise level.

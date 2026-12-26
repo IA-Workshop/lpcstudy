@@ -227,6 +227,10 @@ def prepare(
     config, context = study.config, study.context(system)
 
     rng = partial(cause_rng, study, system)
+    believed = study.believed_parameters(context.spec, 1.0)
+    first = np.array(
+        [1.0 if believed[k] else -1.0 for k in context.spec.params]
+    )
 
     def make_bench(case: EquationCase) -> Bench:
         """Return the bench whose equations are wrong as ``case`` says."""
@@ -234,7 +238,7 @@ def prepare(
         setup = study.setup(context, config.core_noise, misspec=level)
         estimator = replace(setup.estimator, starts=F1_STARTS)
         if case.level != level:
-            step = wrong_step(context, case, rng)
+            step = wrong_step(context, case, first, rng)
             estimator = replace(estimator, model_step=step)
             setup = replace(setup, model_step=step)
         setup = replace(setup, estimator=estimator)
@@ -251,21 +255,56 @@ def cause_rng(study: Study, system: str, purpose: str) -> np.random.Generator:
 def wrong_step(
     context: SystemContext,
     case: EquationCase,
+    first: np.ndarray,
     rng: Callable[[str], np.random.Generator],
 ) -> Callable:
     """Return the flow map over one step for equations with an error.
 
     The study itself makes draw 0 of the parameter errors. This function makes
-    the other draws and the missing terms.
+    the other draws and the missing terms. ``first`` has the signs of draw 0.
     """
     spec = context.spec
     if case.term:
         draw = rng(f"term-{case.draw}")
         wrong = with_missing_term(spec, context.eval_states, case.level, draw)
         return make_flow_step(wrong, wrong.params, context.interval)
-    signs = rng(f"signs-{case.draw}").choice([-1.0, 1.0], len(spec.params))
+    signs = draw_signs(first, case.draw, rng)
     params = {
         name: value * (1.0 + case.level * sign)
         for (name, value), sign in zip(spec.params.items(), signs, strict=True)
     }
     return make_flow_step(spec, params, context.interval)
+
+
+def draw_signs(
+    first: np.ndarray, draw: int, rng: Callable[[str], np.random.Generator]
+) -> np.ndarray:
+    """Return the signs of the parameter errors of one draw, 1 or later.
+
+    A few parameters have few sign sets, so a random set is often equal to an
+    earlier one. It would add no new wrong model, so the function draws again.
+
+    Parameters
+    ----------
+    first : np.ndarray
+        Signs of draw 0, one for each parameter.
+    draw : int
+        Number of the draw.
+    rng : Callable
+        Returns the generator of a purpose.
+
+    Raises
+    ------
+    ValueError
+        If there are fewer sign sets than draws.
+    """
+    if draw >= 2 ** len(first):
+        raise ValueError(f"no {draw + 1} sign sets for {len(first)} parameters")
+    signs, used = first, set()
+    for k in range(1, draw + 1):
+        used.add(tuple(signs))
+        generator = rng(f"signs-{k}")
+        signs = generator.choice([-1.0, 1.0], len(first))
+        while tuple(signs) in used:
+            signs = generator.choice([-1.0, 1.0], len(first))
+    return signs
