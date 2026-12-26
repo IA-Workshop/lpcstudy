@@ -128,8 +128,13 @@ def judge_equations(
             "answered": answered,
             "accuracy": parts["accuracy"],
             "gain_over_single": parts["gain_over_single"],
-            "accuracy_tested": accuracy_of(name_cases(arrays, "tested"), right),
-            "accuracy_plain": accuracy_of(name_cases(arrays, "plain"), right),
+            **{
+                f"accuracy_{label}": accuracy_of(
+                    name_cases(arrays, label), right
+                )
+                for label in ("nearest", "tested", "plain")
+                if f"{label}_equations" in arrays
+            },
             "equations_or_readings": share(simple, told),
             "groups": {
                 kind: describe_group(

@@ -19,7 +19,13 @@ from lpcstudy.causes.equations import (
     with_missing_term,
 )
 from lpcstudy.causes.judge_equations import EQUATIONS, judge_equations
-from lpcstudy.causes.measure import Bench, RepairSizes, in_batches, score_draws
+from lpcstudy.causes.measure import (
+    Bench,
+    RepairSizes,
+    fit_history,
+    in_batches,
+    score_draws,
+)
 from lpcstudy.causes.run import draw_signs
 from lpcstudy.cells.study import Study
 from lpcstudy.config import SMOKE
@@ -82,6 +88,30 @@ def test_right_equations_are_seldom_blamed(benches) -> None:
     assert np.mean(np.abs(found["miss"]) > 3 * found["miss_error"]) < 0.10
 
 
+def test_each_window_gets_its_own_miss(benches) -> None:
+    """The miss of a longer window comes from its own past forecasts.
+
+    Reference: the wrong equations fitted to two noise-free windows of the
+    present, minus the true future. The estimate never sees either. Without
+    information the correlation is 0 with a standard error of
+    1 / sqrt(80) = 0.11, and the bound is three of them. With the right
+    equations the record gives no alarm, and the prediction is the noise part.
+    """
+    bench = benches[1]
+    clean = bench.readings(bench.times, 2)
+    end = in_batches(bench.window(2).advance, fit_history(bench, clean, 2))
+    truth = bench.ctx.eval_clean[bench.times + bench.horizon]
+    want = in_batches(bench.lead[0], end) - truth
+    found = predict_level(bench, TEST)
+    assert spearmanr(want, found["local_miss_window"]).statistic > 0.33
+    calm = predict_level(benches[0], TEST)
+    if calm["excess"][0] == 0.0:
+        for repair in EQUATION_REPAIRS:
+            np.testing.assert_array_equal(
+                calm[f"guess_{repair}"], calm[f"noise_{repair}"]
+            )
+
+
 def test_right_equations_are_the_repair(benches) -> None:
     """The error after the repair is that of the right equations (exact)."""
     arrays, counts = measure_repairs(benches, 3)
@@ -108,6 +138,7 @@ def make_arrays(alarms: float = 0.0, wrong: float = 0.05) -> dict:
     for k, repair in enumerate(EQUATION_REPAIRS):
         arrays[f"error_{repair}"] = np.where(best == k, 0.1, 0.3)
         arrays[f"guess_{repair}"] = np.where(name == k, 0.1, 0.3)
+        arrays[f"nearest_{repair}"] = arrays[f"guess_{repair}"]
         arrays[f"tested_{repair}"] = arrays[f"guess_{repair}"]
         arrays[f"noise_{repair}"] = arrays[f"guess_{repair}"]
         arrays[f"plain_{repair}"] = np.full(
@@ -251,7 +282,7 @@ def test_case_without_a_forecast_gets_no_name() -> None:
     arrays = make_arrays()
     wider = {k: np.column_stack([v, v[:, 1]]) for k, v in arrays.items()}
     for key, values in wider.items():
-        if key.startswith(("guess_", "tested_", "plain_")):
+        if key.startswith(("guess_", "nearest_", "tested_", "plain_")):
             values[:, 2] = np.nan
     wider["excess"][:, 2] = np.inf
     make = partial(make_rng, 35, "equations-test")

@@ -2,9 +2,13 @@
 
 The method gets equations whose parameters may be wrong, and it is not told by
 how much. From one noisy record it estimates the miss of the equations near the
-present state (``lpc.causes.hindcast``). The predicted error after a repair of
+present state (``lpc.causes.local_miss``). The predicted error after a repair of
 the readings holds that miss and the noise that remains. The predicted error
 after a repair of the equations holds the noise alone.
+
+A longer window changes the miss, and with wrong equations it often makes it
+larger. Thus the method repeats the past forecasts with the longer window too,
+and does not assume that this repair helps.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from lpc.causes.hindcast import (
     mean_miss,
     systematic_square,
 )
+from lpc.causes.local_miss import LocalMiss, estimate_miss
 from lpc.causes.windows import physics_error
 from lpc.signal.delay_vectors import delay_vectors
 from lpc.systems.spec import SystemSpec
@@ -197,12 +202,15 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
     Returns
     -------
     dict[str, np.ndarray]
-        ``guess_<repair>``, the prediction of the method. Two variants use
-        only the nearest stored moments: ``tested_<repair>`` drops a mean miss
-        within the noise, and ``plain_<repair>`` never does.
-        ``noise_<repair>`` ignores the error of the equations. ``excess`` is
-        that of the whole record (``excess_spread``). A ``guess`` that is not
-        finite gives no name (``best_repair``). Each is ``(n,)``.
+        ``guess_<repair>``, the prediction of the method
+        (``predict_from_past``). Three variants use the mean miss of the
+        nearest stored moments, and assume that a longer window does not change
+        it: ``nearest_<repair>`` is the method of stage 3 (empirical Bayes),
+        ``tested_<repair>`` drops a mean miss within the noise, and
+        ``plain_<repair>`` never does. ``noise_<repair>`` ignores the error of
+        the equations. ``excess`` is that of the whole record
+        (``excess_spread``). A ``guess`` that is not finite gives no name
+        (``best_repair``). Each is ``(n,)``.
         ``miss`` is the mean miss and ``miss_error`` its standard error. The
         rest are the arrays of ``predict_baselines``.
     """
@@ -232,7 +240,7 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
     excess = excess_spread(record)
     arrays["excess"] = np.full(len(mean), excess)
     squares = {
-        "guess": expected_square(mean, variance, excess, test.neighbors),
+        "nearest": expected_square(mean, variance, excess, test.neighbors),
         "tested": systematic_square(mean, variance, test.threshold),
         "plain": mean**2,
         "noise": np.zeros(len(mean)),
@@ -241,9 +249,74 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
         for repair, part in parts.items():
             arrays[f"{label}_{repair}"] = np.sqrt(square + part**2)
         arrays[f"{label}_equations"] = base
+    arrays |= predict_from_past(bench, record, now, early, parts, base)
     return arrays | predict_baselines(
         bench, seen[:, :size], record, test.neighbors
     )
+
+
+def predict_from_past(
+    bench: Bench,
+    record: PastMisses,
+    now: np.ndarray,
+    early: np.ndarray,
+    parts: dict[str, np.ndarray],
+    base: np.ndarray,
+) -> dict[str, np.ndarray]:
+    """Predict the error after each repair from the past misses.
+
+    The short and the long window have their own past misses. If the whole
+    record fits the noise, the equations count as right, and the prediction is
+    the noise part alone.
+
+    Parameters
+    ----------
+    record : PastMisses
+        The past forecasts with one window.
+    now : np.ndarray
+        The present states from a fit of one window, ``(n, m)``.
+    early : np.ndarray
+        The states at the start of the last two windows, from their fit.
+    parts : dict[str, np.ndarray]
+        The error from the noise after each repair of the readings.
+    base : np.ndarray
+        The error from the noise without a repair.
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        ``guess_<repair>``, and ``local_miss_<repair>``, the estimated miss,
+        for one window (``quiet``, also used for ``sensor``) and for two
+        (``window``). Each is ``(n,)``.
+    """
+    guess = {**parts, "equations": base}
+    local = {name: np.zeros(len(base)) for name in ("quiet", "window")}
+    if excess_spread(record) > 0.0:
+        noise, kernels = bench.setup.noise, bench.window(2)
+        late = in_batches(kernels.advance, early)
+        spread = noise * physics_error(
+            in_batches(bench.lead[1], late), in_batches(kernels.error, early)
+        )
+        # The misses are in units of the noise of the forecast and a reading.
+        unit = np.sqrt(base**2 + noise**2)
+        long_unit = np.sqrt(spread**2 + noise**2)
+        gap = 2 * bench.horizon
+        short = estimate_miss(record, now, gap)
+        long = estimate_miss(rehearse_forecasts(bench, 2, 2), late, gap)
+
+        def total(
+            found: LocalMiss, unit: np.ndarray, part: np.ndarray
+        ) -> np.ndarray:
+            """Return the error from the miss and the noise together."""
+            return np.sqrt(found.square * unit**2 + part**2)
+
+        guess["window"] = total(long, long_unit, spread)
+        for name in ("sensor", "quiet"):
+            guess[name] = total(short, unit, parts[name])
+        local = {"quiet": short.mean * unit, "window": long.mean * long_unit}
+    return {f"guess_{name}": values for name, values in guess.items()} | {
+        f"local_miss_{name}": values for name, values in local.items()
+    }
 
 
 def predict_repairs(
