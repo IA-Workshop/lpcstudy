@@ -154,17 +154,19 @@ def with_missing_term(
 
 
 def fit_window(
-    bench: Bench, readings: np.ndarray
+    bench: Bench, readings: np.ndarray, windows: int = 1
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Fit one delay window, ``(n, D)``.
+    """Fit all readings of one or more delay windows together.
+
+    ``readings`` are newest first, ``(n, windows (D - 1) + 1)``.
 
     Returns
     -------
     tuple[np.ndarray, np.ndarray]
-        The whitened states at the start and at the end of the window.
+        The whitened states at the start and at the end of the readings.
     """
-    start = fit_history(bench, readings, 1)
-    return start, in_batches(bench.window(1).advance, start)
+    start = fit_history(bench, readings, windows)
+    return start, in_batches(bench.window(windows).advance, start)
 
 
 def rehearse_forecasts(
@@ -183,8 +185,7 @@ def rehearse_forecasts(
     kernels = bench.window(windows)
     count = windows * (ctx.embed_dim - 1) + 1
     readings = delay_vectors(series, indices, ctx.delay, count)
-    start = fit_history(bench, readings, windows)
-    end = in_batches(kernels.advance, start)
+    start, end = fit_window(bench, readings, windows)
     ahead = in_batches(bench.lead[0], end)
     gradient = in_batches(bench.lead[1], end)
     # The reading that came next has its own noise.
@@ -249,7 +250,7 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
         for repair, part in parts.items():
             arrays[f"{label}_{repair}"] = np.sqrt(square + part**2)
         arrays[f"{label}_equations"] = base
-    arrays |= predict_from_past(bench, record, now, early, parts, base)
+    arrays |= predict_from_past(bench, record, now, seen, parts, base)
     return arrays | predict_baselines(
         bench, seen[:, :size], record, test.neighbors
     )
@@ -259,7 +260,7 @@ def predict_from_past(
     bench: Bench,
     record: PastMisses,
     now: np.ndarray,
-    early: np.ndarray,
+    seen: np.ndarray,
     parts: dict[str, np.ndarray],
     base: np.ndarray,
 ) -> dict[str, np.ndarray]:
@@ -275,8 +276,9 @@ def predict_from_past(
         The past forecasts with one window.
     now : np.ndarray
         The present states from a fit of one window, ``(n, m)``.
-    early : np.ndarray
-        The states at the start of the last two windows, from their fit.
+    seen : np.ndarray
+        The present readings of two windows, newest first. The fit of the
+        long window uses all of them, as in the past forecasts.
     parts : dict[str, np.ndarray]
         The error from the noise after each repair of the readings.
     base : np.ndarray
@@ -293,7 +295,7 @@ def predict_from_past(
     local = {name: np.zeros(len(base)) for name in ("quiet", "window")}
     if excess_spread(record) > 0.0:
         noise, kernels = bench.setup.noise, bench.window(2)
-        late = in_batches(kernels.advance, early)
+        early, late = fit_window(bench, seen, 2)
         spread = noise * physics_error(
             in_batches(bench.lead[1], late), in_batches(kernels.error, early)
         )

@@ -9,13 +9,18 @@ import numpy as np
 import pytest
 from scipy.stats import spearmanr
 
+from lpc.causes.local_miss import estimate_miss
 from lpc.randomness import make_rng
+from lpc.signal.delay_vectors import delay_vectors
+from lpcstudy.causes import equations
 from lpcstudy.causes.equations import (
     EQUATION_REPAIRS,
     EquationTest,
     fit_window,
     measure_repairs,
+    predict_from_past,
     predict_level,
+    rehearse_forecasts,
     with_missing_term,
 )
 from lpcstudy.causes.judge_equations import EQUATIONS, judge_equations
@@ -110,6 +115,35 @@ def test_each_window_gets_its_own_miss(benches) -> None:
             np.testing.assert_array_equal(
                 calm[f"guess_{repair}"], calm[f"noise_{repair}"]
             )
+
+
+def test_past_and_present_use_the_same_fit(benches, monkeypatch) -> None:
+    """The long window fits all its readings, now as in the past forecasts.
+
+    Reference: the present readings are those of stored moments, so each
+    present state must be the stored state of that moment, for both lengths.
+    The tolerance is far above the rounding error of a fit and far below the
+    noise of the readings (0.01).
+    """
+    bench, found = benches[1], []
+    ctx, noise = bench.ctx, bench.setup.noise
+    records = [rehearse_forecasts(bench, windows, 2) for windows in (1, 2)]
+    indices = ctx.library_admissible(bench.sizes.library, bench.horizon)
+    indices = indices[indices >= 2 * ctx.history][:80]
+    series = ctx.library_clean + noise * ctx.library_unit_noise
+    seen = delay_vectors(series, indices, ctx.delay, 2 * ctx.embed_dim - 1)
+    now = fit_window(bench, seen[:, : ctx.embed_dim])[1]
+
+    def keep(past, present, gap):
+        """Store the present states that the estimate gets."""
+        found.append(present)
+        return estimate_miss(past, present, gap)
+
+    monkeypatch.setattr(equations, "estimate_miss", keep)
+    parts = {name: np.ones(80) for name in ("window", "sensor", "quiet")}
+    predict_from_past(bench, records[0], now, seen, parts, np.ones(80))
+    for present, record in zip(found, records, strict=True):
+        np.testing.assert_allclose(present, record.states[:80], atol=1e-6)
 
 
 def test_right_equations_are_the_repair(benches) -> None:
