@@ -124,7 +124,7 @@ Later studies have their own folders:
 | `phase_j/` | [Phase J](phase_j.md): what each condition adds to the weight and to the horizon. `joint/` asks if one profile serves both decisions, and `mechanisms/` asks why some results differ between systems |
 | `screens/` | [Screens](screens.md): fast trials of an idea, used by `tools/screen.py` |
 | `error_law/` | Test of the error law of the draft methods version 4 (G1 to G6), used by `tools/error_law.py` |
-| `causes/` | Test of the names for the cause of a forecast failure, used by `tools/name_causes.py` |
+| `causes/` | Test of the names for the cause of a forecast failure, used by `tools/name_causes.py`. `worth.py` asks when such names are worth it, for `tools/naming_worth.py` |
 | `rq5/` | The RQ5 "Central Fair" experiments. Its files are part of a frozen experiment, so they stay as they are |
 
 ## The tests
