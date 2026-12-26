@@ -273,6 +273,30 @@ def test_huge_forecast_does_not_overflow(benches) -> None:
     np.testing.assert_allclose(got, 1e200 / np.sqrt(2), rtol=1e-12)
 
 
+def test_never_worse_allows_a_small_loss_only() -> None:
+    """The claim passes for equal names and fails for clearly worse ones.
+
+    Reference: equal names give exact zeros, inside both limits. Names from
+    the noise alone, in a record where the rule is always right, lose more
+    than 1 point and 2%.
+    """
+    arrays = make_arrays(wrong=0.0)
+    for repair in EQUATION_REPAIRS:
+        best = repair == "equations"
+        arrays[f"error_{repair}"][:, 1] = 0.1 if best else 0.3
+        arrays[f"guess_{repair}"][:, 1] = 0.1 if best else 0.3
+    same = judge(arrays)["never_worse"]
+    assert same["verdict"] == "pass"
+    assert same["names"]["estimate"] == same["error"]["estimate"] == 0.0
+    for repair in EQUATION_REPAIRS:
+        arrays[f"guess_{repair}"][:100, 1] = 0.1 if repair == "quiet" else 0.3
+    worse = judge(arrays)["never_worse"]
+    # One of the two groups loses a tenth of its names: 5 points.
+    assert worse["names"]["estimate"] == pytest.approx(-0.05)
+    assert worse["error"]["estimate"] == pytest.approx(0.05 * np.log(3))
+    assert worse["verdict"] == "fail"
+
+
 def test_case_without_a_forecast_gets_no_name() -> None:
     """A case without predictions changes no score of the answered moments.
 

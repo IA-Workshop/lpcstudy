@@ -69,6 +69,7 @@ def test_wrong_equations_run_judges_both_claims(tmp_path) -> None:
         "false_alarm",
         "two_step_names",
         "two_step_error",
+        "never_worse",
     }
     # The two sign sets are different models.
     assert np.any(names["miss"][:, 1] != names["miss"][:, 2])
