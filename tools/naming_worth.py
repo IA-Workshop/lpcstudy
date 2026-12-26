@@ -12,10 +12,10 @@ of the names over one fixed answer, as the record foretells it, with the
 measured gain (``lpcstudy/causes/worth.py`` has the claims). It leaves out a
 case with the same wrong model as an earlier case of the run, and counts it.
 
-The correction of the predicted gain depends on the naming rule. The tool sees
+The forecast of the gain depends on the naming rule. The tool sees
 in the files which rule made the names. ``--stage3-rule`` tests the rule of
 stage 3 on a later run, which stores its predictions too. ``--fit`` fits the
-correction to the runs and judges nothing.
+forecast to the runs and judges nothing.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
-    from lpcstudy.causes.worth import CaseGains, RunGains
+    from lpcstudy.causes.worth import CaseGains, GainForecast, RunGains
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,7 +54,6 @@ def read_run(
     from summarize_causes import find_repeats
 
     from lpc.randomness import make_rng
-    from lpcstudy.causes.judge_equations import ALARM_EXCESS
     from lpcstudy.causes.worth import (
         RunGains,
         compute_gains,
@@ -80,20 +79,23 @@ def read_run(
         seed_id=result["seed_id"],
         groups=tuple(np.array(result["groups"])[keep].tolist()),
         moments=len(table.names),
-        alarm=arrays["excess"][0] > ALARM_EXCESS,
+        excess=arrays["excess"][0],
         point=compute_gains(table),
         draws=draws,
     )
     return run, rule, int(np.sum(~keep))
 
 
-def print_run(run: RunGains, forecast: np.ndarray, repeats: int) -> None:
+def print_run(run: RunGains, lines: GainForecast | None, repeats: int) -> None:
     """Print one line for each case. All gains are in log error."""
     print(f"{run.system} {run.seed_id}: {repeats} repeats left out")
     gains: CaseGains = run.point
+    foretold = lines.foretell(run.noise_share) if lines else None
     for k, group in enumerate(run.groups):
         print(
-            f"  {group:16} foretold {forecast[k]:+.3f}"
+            f"  {group:16} noise share {run.noise_share[k]:.2f}"
+            + ("" if foretold is None else f"  foretold {foretold[k]:+.3f}")
+            + f"  predicted {gains.predicted[k]:+.3f}"
             f"  measured {gains.measured[k]:+.3f}"
             f"  over best fixed {gains.over_best[k]:+.3f}"
             f"  perfect names {gains.possible[k]:+.3f}"
@@ -134,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     os.environ["JAX_PLATFORMS"] = "cpu"
     sys.path.insert(0, str(ROOT))
-    from lpcstudy.causes.worth import CORRECTIONS, fit_correction, judge_worth
+    from lpcstudy.causes.worth import FORECASTS, fit_forecast, judge_worth
 
     runs, rules = [], set()
     for folder in args.folders:
@@ -145,17 +147,16 @@ def main(argv: list[str] | None = None) -> int:
             run, rule, repeats = read_run(folder, result, args.stage3_rule)
             runs.append(run)
             rules.add(rule)
-            known = CORRECTIONS[rule].forecast(run.point.predicted)
-            print_run(run, run.point.predicted if args.fit else known, repeats)
+            print_run(run, None if args.fit else FORECASTS[rule], repeats)
     if len(rules) > 1:
         parser.error("the folders hold names of different rules")
     rule = rules.pop()
     if args.fit:
-        found = {"rule": rule, "fit": asdict(fit_correction(runs))}
+        found = {"rule": rule, "fit": asdict(fit_forecast(runs))}
         print(found)
     else:
-        found = {"rule": rule, "correction": asdict(CORRECTIONS[rule])}
-        found |= judge_worth(runs, CORRECTIONS[rule])
+        found = {"rule": rule, "forecast": asdict(FORECASTS[rule])}
+        found |= judge_worth(runs, FORECASTS[rule])
         print(f"naming rule: {rule}")
         print_verdicts(found)
     if args.out:

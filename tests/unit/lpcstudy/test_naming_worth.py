@@ -14,16 +14,24 @@ from lpcstudy.causes.equations import EQUATION_REPAIRS
 from lpcstudy.causes.worth import (
     WORTH,
     CaseGains,
-    Correction,
+    GainForecast,
     RunGains,
     compute_gains,
-    fit_correction,
+    fit_forecast,
     judge_worth,
     resample_gains,
     tabulate_cases,
 )
 
-PLAIN = Correction(offset=0.0, slope=1.0, quiet=0.0, alarmed=0.0)
+PLAIN = GainForecast(
+    offset=-1.0,
+    slope=2.0,
+    predicted_offset=0.0,
+    predicted_slope=1.0,
+    quiet=0.0,
+    alarmed=0.0,
+)
+"""Forecast 2 s - 1 from the noise share s."""
 
 
 def make_arrays(guess: np.ndarray, error: np.ndarray) -> dict:
@@ -35,8 +43,13 @@ def make_arrays(guess: np.ndarray, error: np.ndarray) -> dict:
     }
 
 
-def make_run(predicted, measured, spread=0.0, system="chua", seed="DEV-0"):
-    """Return a run with the given gains and normal resamples of them."""
+def make_run(foretold, measured, spread=0.0, system="chua", seed="DEV-0"):
+    """Return a run with these gains, and normal resamples of the measured.
+
+    The noise share makes ``PLAIN`` foretell the first values. The predicted
+    gains are equal to them.
+    """
+    predicted = foretold
     predicted, measured = np.array(predicted), np.array(measured)
     noise = make_rng(5, system, seed).normal(0, 1, (400, len(measured)))
     same = np.tile(predicted, (400, 1))
@@ -46,7 +59,7 @@ def make_run(predicted, measured, spread=0.0, system="chua", seed="DEV-0"):
         seed_id=seed,
         groups=("any",) * len(measured),
         moments=400,
-        alarm=np.arange(len(measured)) > 0,
+        excess=2.0 / (predicted + 1.0) - 1.0,
         point=CaseGains(predicted, measured, measured, measured),
         draws=CaseGains(same, moved, moved, moved),
     )
@@ -131,16 +144,23 @@ def test_resamples_spread_like_the_standard_error() -> None:
     assert low < draws.measured.min() and draws.measured.max() < high
 
 
-def test_correction_recovers_a_known_line() -> None:
-    """Gains on the line 0.8 P - 0.05 give back the line and both means."""
-    predicted = np.array([0.1, 0.0, 0.05, np.nan])
+def test_fit_recovers_a_known_line() -> None:
+    """Gains on a line of the noise share give back the line and both means.
+
+    With P = 2 s - 1, the gain 0.8 P - 0.05 is 1.6 s - 0.85.
+    """
+    predicted = np.array([0.6, 0.0, 0.1, np.nan])
     run = make_run(predicted, 0.8 * predicted - 0.05)
-    fit = fit_correction([run])
-    # Case 0 has no alarm. Round-off of a small least-squares problem.
-    assert fit.slope == pytest.approx(0.8, abs=1e-12)
-    assert fit.offset == pytest.approx(-0.05, abs=1e-12)
-    assert fit.quiet == pytest.approx(0.03, abs=1e-12)
-    assert fit.alarmed == pytest.approx(-0.03, abs=1e-12)
+    assert run.alarm.tolist()[:3] == [False, True, True]
+    fit = fit_forecast([run])
+    # Round-off of a small least-squares problem.
+    close = {"abs": 1e-12}
+    assert fit.slope == pytest.approx(1.6, **close)
+    assert fit.offset == pytest.approx(-0.85, **close)
+    assert fit.predicted_slope == pytest.approx(0.8, **close)
+    assert fit.predicted_offset == pytest.approx(-0.05, **close)
+    assert fit.quiet == pytest.approx(0.43, **close)
+    assert fit.alarmed == pytest.approx(-0.01, **close)
 
 
 def test_good_forecasts_pass_and_useless_ones_fail() -> None:
@@ -151,8 +171,17 @@ def test_good_forecasts_pass_and_useless_ones_fail() -> None:
     for run, verdict in ((good, "pass"), (bad, "fail")):
         cell = judge_worth([run], PLAIN)["runs"]["chua DEV-0"]["foretold"]
         assert cell["verdict"] == verdict
-    cell = judge_worth([good], PLAIN)["runs"]["chua DEV-0"]["foretold"]
-    assert cell["estimate"] == pytest.approx(-np.var(gains), abs=1e-15)
+    cells = judge_worth([good], PLAIN)["runs"]["chua DEV-0"]
+    # Round-off of the noise share and its inverse, times gains below 1.
+    close = {"abs": 1e-14}
+    assert cells["foretold"]["estimate"] == pytest.approx(
+        -np.var(gains), **close
+    )
+    # The two averages of PLAIN are 0, and its other forecast is as good.
+    assert cells["over_alarm"]["estimate"] == pytest.approx(
+        -np.mean(np.square(gains)), **close
+    )
+    assert cells["over_predicted"]["estimate"] == pytest.approx(0.0, **close)
 
 
 def test_the_limit_splits_the_cases_of_a_system() -> None:
@@ -183,4 +212,4 @@ def test_bad_input_raises() -> None:
     with pytest.raises(ValueError, match="distinct"):
         judge_worth([run, run], PLAIN)
     with pytest.raises(ValueError, match="alarm"):
-        fit_correction([make_run([0.1], [0.1])])
+        fit_forecast([make_run([0.1], [0.1])])

@@ -1,14 +1,18 @@
 """Predict from the record how much it helps to name the cause per moment.
 
 The alternative to a name for each moment is one fixed answer for all of them.
-The method predicts the error after each repair, so it can also predict how
-much the names will gain over the fixed answer. This module computes that
-predicted gain and the measured one, and judges if the first tells the second.
+This module measures how much the names gain over the fixed answer, and judges
+if the record foretells that gain.
 
-If a predicted log error is the mean of the true log error given the record,
-then the mean predicted gain is equal to the mean measured gain (law of total
-expectation). In practice the predictions are too confident, so a straight line
-fitted on earlier runs corrects the gain (``Correction``).
+The forecast of the gain uses one number of the record, the noise share: the
+part of the variance of the past misses that the noise explains. Near 1 the
+record fits the equations, and the best repair changes from moment to moment.
+Near 0 the equations dominate, and "equations" is almost always right.
+
+The predicted errors give a second forecast. If a predicted log error is the
+mean of the true log error given the record, the mean predicted gain is equal
+to the mean measured gain (law of total expectation). In the practice runs the
+predictions were too confident for that, so this forecast is only reported.
 """
 
 from __future__ import annotations
@@ -18,7 +22,11 @@ from dataclasses import dataclass, fields
 import numpy as np
 
 from lpc.causes.naming import CANNOT_TELL
-from lpcstudy.causes.judge_equations import columns, name_cases
+from lpcstudy.causes.judge_equations import (
+    ALARM_EXCESS,
+    columns,
+    name_cases,
+)
 from lpcstudy.statistics.bootstrap import block_resample_indices
 from lpcstudy.statistics.intervals import percentile_interval
 from lpcstudy.statistics.verdicts import criterion_verdict
@@ -147,19 +155,23 @@ INF = float("inf")
 
 
 @dataclass(frozen=True)
-class Correction:
-    """Turn the predicted gain into a forecast of the measured gain.
+class GainForecast:
+    """Foretell the gain of the names with a straight line.
 
-    The method picks the repair that looks best, so its predicted gain is too
-    large (the winner's curse). A straight line corrects that. It is fitted
-    once, on runs that the later checks do not use.
+    The numbers are fitted once, on runs that the later checks do not use.
     """
 
     offset: float
-    """Gain at a predicted gain of 0."""
+    """Gain at a noise share of 0."""
 
     slope: float
-    """Measured gain for each unit of predicted gain."""
+    """Change of the gain from a noise share of 0 to 1."""
+
+    predicted_offset: float
+    """Gain at a predicted gain of 0, for the forecast from the predictions."""
+
+    predicted_slope: float
+    """Measured gain for each unit of predicted gain, for the same forecast."""
 
     quiet: float
     """Mean gain of the cases whose record fits the equations. Together with
@@ -168,16 +180,20 @@ class Correction:
     alarmed: float
     """Mean gain of the other cases (excess above ``ALARM_EXCESS``)."""
 
-    def forecast(self, predicted: np.ndarray) -> np.ndarray:
-        """Return the corrected gain."""
-        return self.offset + self.slope * predicted
+    def foretell(self, noise_share: np.ndarray) -> np.ndarray:
+        """Return the forecast of the gain."""
+        return self.offset + self.slope * noise_share
+
+    def correct(self, predicted: np.ndarray) -> np.ndarray:
+        """Return the forecast from the predicted gain."""
+        return self.predicted_offset + self.predicted_slope * predicted
 
 
-CORRECTIONS: dict[str, Correction] = {
-    "new": Correction(0.0, 1.0, 0.0, 0.0),
-    "stage3": Correction(0.0, 1.0, 0.0, 0.0),
+FORECASTS: dict[str, GainForecast] = {
+    "new": GainForecast(0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
+    "stage3": GainForecast(0.0, 1.0, 0.0, 1.0, 0.0, 0.0),
 }
-"""Correction for each naming rule, fitted once to the practice runs on DEV-7,
+"""Forecast for each naming rule, fitted once to the practice runs on DEV-7,
 DEV-8 and DEV-9 (``tools/naming_worth.py --fit``), before the checks."""
 
 
@@ -193,8 +209,8 @@ class RunGains:
     moments: int
     """Number of moments."""
 
-    alarm: np.ndarray
-    """True for a case whose whole record contradicts the equations."""
+    excess: np.ndarray
+    """Excess spread of the record of each case (``excess_spread``)."""
 
     point: CaseGains
     """From all moments, ``(cases,)``."""
@@ -202,38 +218,53 @@ class RunGains:
     draws: CaseGains
     """From the resamples, ``(resamples, cases)``."""
 
+    @property
+    def noise_share(self) -> np.ndarray:
+        """Return the noise share of each case, from 0 to 1."""
+        return 1.0 / (1.0 + self.excess)
 
-def fit_correction(runs: list[RunGains]) -> Correction:
-    """Fit the correction by least squares. Each case has the same weight.
+    @property
+    def alarm(self) -> np.ndarray:
+        """Return True where the whole record contradicts the equations."""
+        return self.excess > ALARM_EXCESS
+
+
+def fit_forecast(runs: list[RunGains]) -> GainForecast:
+    """Fit both lines by least squares. Each case has the same weight.
 
     Raises
     ------
     ValueError
         If there are no cases of both kinds, with and without an alarm.
     """
+    share = np.concatenate([run.noise_share for run in runs])
     predicted = np.concatenate([run.point.predicted for run in runs])
     measured = np.concatenate([run.point.measured for run in runs])
     alarm = np.concatenate([run.alarm for run in runs])
     known = np.isfinite(predicted)
-    predicted, measured, alarm = predicted[known], measured[known], alarm[known]
+    share, predicted = share[known], predicted[known]
+    measured, alarm = measured[known], alarm[known]
     if alarm.all() or not alarm.any():
         raise ValueError("need cases with and without an alarm")
-    slope, offset = np.polyfit(predicted, measured, 1)
-    return Correction(
+    slope, offset = np.polyfit(share, measured, 1)
+    second_slope, second_offset = np.polyfit(predicted, measured, 1)
+    return GainForecast(
         float(offset),
         float(slope),
+        float(second_offset),
+        float(second_slope),
         float(measured[~alarm].mean()),
         float(measured[alarm].mean()),
     )
 
 
 def judge_worth(
-    runs: list[RunGains], correction: Correction, level: float = 0.95
+    runs: list[RunGains], lines: GainForecast, level: float = 0.95
 ) -> dict:
     """Judge if the record tells when names are worth it.
 
     A case without a prediction is left out and counted. All other cases have
-    the same weight. The forecast is the corrected predicted gain.
+    the same weight. The forecast is ``GainForecast.foretell``.
 
     * ``foretold`` (claim F1), for each run: the mean squared error of the
       forecast is smaller than that of one average value. The average is over
@@ -243,8 +274,9 @@ def judge_worth(
       ``WORTH``, the mean measured gain is above 0.
     * ``not_worth_it`` (claim F2b), for each system: in the other cases the
       mean measured gain is below ``WORTH``.
-    * ``over_alarm``, for each run, without a claim: F1 against the simple
-      opponent of ``Correction``.
+    * ``over_alarm`` and ``over_predicted``, for each run, without a claim: F1
+      against the two averages of ``GainForecast``, and against its forecast
+      from the predicted gain.
 
     The resamples draw the moments of each run on their own. The point values
     choose the cases of F2 once, before the resamples. A system without such
@@ -268,27 +300,33 @@ def judge_worth(
     points = [r.point.select(k) for r, k in zip(runs, kept, strict=True)]
     draws = [r.draws.select(k) for r, k in zip(runs, kept, strict=True)]
     simple = [
-        np.where(run.alarm[k], correction.alarmed, correction.quiet)
+        np.where(run.alarm[k], lines.alarmed, lines.quiet)
+        for run, k in zip(runs, kept, strict=True)
+    ]
+    foretold = [
+        lines.foretell(run.noise_share[k])
         for run, k in zip(runs, kept, strict=True)
     ]
 
     def closeness(parts: list[CaseGains]) -> list[np.ndarray]:
-        """Return the values of F1 and ``over_alarm`` of each run."""
+        """Return F1, ``over_alarm`` and ``over_predicted`` of each run."""
         every = np.concatenate([part.measured for part in parts], axis=-1)
         average = every.mean(axis=-1, keepdims=True)
         rows = []
-        for part, other in zip(parts, simple, strict=True):
-            ours, single, two = (
+        for part, line, other in zip(parts, foretold, simple, strict=True):
+            ours, *others = (
                 np.mean((guess - part.measured) ** 2, axis=-1)
                 for guess in (
-                    correction.forecast(part.predicted),
+                    line,
                     average,
                     other,
+                    lines.correct(part.predicted),
                 )
             )
-            rows.append(np.stack([ours - single, ours - two], axis=-1))
+            rows.append(np.stack([ours - value for value in others], axis=-1))
         return rows
 
+    labels = ("foretold", "over_alarm", "over_predicted")
     found: dict = {
         "average": float(np.concatenate([p.measured for p in points]).mean()),
         "left_out": int(sum(np.sum(~k) for k in kept)),
@@ -302,9 +340,9 @@ def judge_worth(
             name: decide_band(
                 point[k], spread[:, k], (-INF, 0.0), run.moments, level
             )
-            for k, name in enumerate(("foretold", "over_alarm"))
+            for k, name in enumerate(labels)
         }
-    chosen = [correction.forecast(p.predicted) > WORTH for p in points]
+    chosen = [line > WORTH for line in foretold]
     for system in dict.fromkeys(run.system for run in runs):
         mine = [k for k, run in enumerate(runs) if run.system == system]
         cell = {}
