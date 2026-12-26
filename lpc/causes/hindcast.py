@@ -86,18 +86,23 @@ def mean_miss(
     -------
     tuple[np.ndarray, np.ndarray]
         The mean and its variance, each ``(n,)``. Both are NaN for a present
-        state that is not finite.
+        state that is not finite, and everywhere if fewer than ``count`` past
+        forecasts are usable: then the record holds no local estimate.
 
     Raises
     ------
     ValueError
-        If ``count`` is below 2 or above the number of usable moments.
+        If ``count`` is below 2 or above the number of stored moments.
     """
+    if not 2 <= count <= len(past.misses):
+        raise ValueError(f"cannot average {count} of {len(past.misses)} misses")
+    mean, variance = np.full((2, len(present)), np.nan)
+    if past.usable.sum() < count:
+        return mean, variance
     known = np.isfinite(present).all(axis=1)
     near = past.nearest(present[known], count)
     weight = 1.0 / past.variances[near]
     total = weight.sum(axis=1)
-    mean, variance = np.full((2, len(present)), np.nan)
     mean[known] = (weight * past.misses[near]).sum(axis=1) / total
     variance[known] = 1.0 / total
     return mean, variance

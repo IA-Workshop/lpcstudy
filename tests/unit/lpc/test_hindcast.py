@@ -154,3 +154,14 @@ def test_failed_forecasts_are_left_out_and_count_as_misses() -> None:
     np.testing.assert_allclose(
         expected_square(np.ones(1), np.ones(1), np.inf), 2.0, rtol=1e-15
     )
+
+
+def test_record_without_a_forecast_gives_no_local_mean() -> None:
+    """Equations without an attractor lose every stored forecast.
+
+    Then there is no local mean, but the whole record still raises the alarm.
+    """
+    past = PastMisses(np.zeros((30, 2)), np.full(30, np.nan), np.ones(30))
+    mean, variance = mean_miss(past, np.zeros((3, 2)))
+    assert np.isnan(mean).all() and np.isnan(variance).all()
+    assert excess_spread(past) == np.inf

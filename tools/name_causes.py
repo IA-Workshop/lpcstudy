@@ -19,7 +19,9 @@ of the window of readings (stage 3). The lengths are in delay windows.
 ``lpcstudy/causes/`` describes the method, the claims and the controls. The
 defaults are the size of the planned study. The tool works in float64. For each
 system and seed it writes the predictions (``<system>_<seed>_names.npz``) before
-it computes a forecast error, and then all arrays (``<system>_<seed>.npz``).
+it computes a forecast error, and then all arrays (``<system>_<seed>.npz``)
+and the scores (``<system>_<seed>.json``). ``--resume`` continues a run that
+stopped, with the same options: it keeps every finished system.
 ``causes.json`` holds the verdicts.
 
 The tool accepts development seeds only, and its numbers are never study
@@ -70,10 +72,13 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--terms", type=int, default=0, metavar="N")
     parser.add_argument("--quieter", type=float, default=0.5, metavar="SHARE")
     parser.add_argument("--windows", nargs="+", type=int, metavar="LENGTH")
+    parser.add_argument("--resume", action="store_true")
     parser.add_argument("--repeat", type=int, metavar="N")
     args = parser.parse_args(argv)
     if args.repeat is not None and args.repeat < 2:
         parser.error("--repeat needs at least 2 runs")
+    if args.repeat and args.resume:
+        parser.error("--resume cannot continue a --repeat")
     if args.windows and not args.wrong:
         parser.error("--windows needs --wrong")
     return args
@@ -86,7 +91,12 @@ def run_seeds(args: argparse.Namespace) -> dict:
     from lpcstudy.causes.equations import EquationTest
     from lpcstudy.causes.lengths import LengthTest
     from lpcstudy.causes.measure import RepairSizes
-    from lpcstudy.causes.run import run_causes, run_equations, run_lengths
+    from lpcstudy.causes.run import (
+        run_causes,
+        run_equations,
+        run_lengths,
+        score_equations,
+    )
     from lpcstudy.cells.study import Study
     from lpcstudy.config import FULL
     from lpcstudy.progress import follow, show_progress
@@ -122,10 +132,26 @@ def run_seeds(args: argparse.Namespace) -> dict:
         config = with_seed(base, seed_id, seeds[seed_id])
         study = Study(config, args.out / seed_id)
         start = time.perf_counter()
+        stem = f"{system}_{seed_id}"
+        done = args.out / f"{stem}.npz"
+        stored = done.with_suffix(".json")
+        if args.resume and stored.exists():
+            print(f"{system} {seed_id}: kept", flush=True)
+            results.append(json.loads(stored.read_text()))
+            continue
+        if args.resume and done.exists() and test and not lengths:
+            # An earlier version stored the arrays, but not the scores.
+            print(f"{system} {seed_id}: kept, scored from its arrays")
+            with np.load(done) as arrays:
+                scores = score_equations(study, system, dict(arrays), test)
+            scores |= {"seed_id": seed_id, "seconds": 0.0}
+            stored.write_text(json.dumps(scores, indent=1))
+            results.append(scores)
+            print_scores(scores)
+            continue
         # The orbit is built on the CPU, as in tools/screen.py.
         with jax.default_device(jax.devices("cpu")[0]):
             study.context(system)
-        stem = f"{system}_{seed_id}"
         names = args.out / f"{stem}_names.npz"
         if lengths:
             scores, arrays = run_lengths(
@@ -137,11 +163,12 @@ def run_seeds(args: argparse.Namespace) -> dict:
             )
         else:
             scores, arrays = run_causes(study, system, window, names, sizes)
-        np.savez(args.out / f"{stem}.npz", **arrays)
+        np.savez(done, **arrays)
         scores |= {
             "seed_id": seed_id,
             "seconds": time.perf_counter() - start,
         }
+        stored.write_text(json.dumps(scores, indent=1))
         results.append(scores)
         print_scores(scores)
     report = {
@@ -166,6 +193,8 @@ def print_scores(scores: dict) -> None:
         f"{scores['system']} {scores['seed_id']}: {scores['seconds']:.0f} s, "
         f"counts {scores['counts']}"
     )
+    if any(scores.get("unnamed", [])):
+        print(f"  moments without a prediction by case: {scores['unnamed']}")
     for name, cell in scores["claims"].items():
         part = cell.get("accuracy", cell.get("against_longest", cell))
         low, high = part["interval"]

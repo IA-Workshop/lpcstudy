@@ -145,8 +145,10 @@ def inconsistent_share(
     """
     spread = np.sqrt(np.maximum(record.variances - noise**2, 0.0))
     outside = np.abs(record.misses) > BOUND * (spread + noise)
-    known = np.isfinite(present).all(axis=1)
     share = np.full(len(present), np.nan)
+    if record.usable.sum() < count:
+        return share
+    known = np.isfinite(present).all(axis=1)
     share[known] = np.mean(outside[record.nearest(present[known], count)], 1)
     return share
 

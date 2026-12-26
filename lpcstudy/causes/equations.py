@@ -116,9 +116,10 @@ def with_missing_term(
 
     The term is ``sin(2 z)`` of one standardized state variable, in the rate of
     change of one variable. No value of the parameters can replace it. Its
-    amplitude is ``level`` times the standard deviation of that rate. To leave out a term of
-    nature or to add a wrong one is the same error with the other sign, so the
-    data stay the same in all cases.
+    amplitude is ``level`` times the standard deviation of that rate. To leave
+    out a term of nature or to add a wrong one is the same error with the other
+    sign, so the data stay the same in all cases. The changed equations can
+    lack an attractor. Then every orbit runs off to infinity.
 
     Parameters
     ----------
@@ -200,7 +201,8 @@ def predict_level(bench: Bench, test: EquationTest) -> dict[str, np.ndarray]:
         only the nearest stored moments: ``tested_<repair>`` drops a mean miss
         within the noise, and ``plain_<repair>`` never does.
         ``noise_<repair>`` ignores the error of the equations. ``excess`` is
-        that of the whole record (``excess_spread``). Each is ``(n,)``.
+        that of the whole record (``excess_spread``). A ``guess`` that is not
+        finite gives no name (``best_repair``). Each is ``(n,)``.
         ``miss`` is the mean miss and ``miss_error`` its standard error. The
         rest are the arrays of ``predict_baselines``.
     """
