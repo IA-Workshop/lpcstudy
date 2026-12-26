@@ -191,12 +191,12 @@ class GainForecast:
 
 FORECASTS: dict[str, GainForecast] = {
     "new": GainForecast(
-        offset=-0.0332,
-        slope=0.0736,
-        predicted_offset=-0.0196,
-        predicted_slope=0.0831,
-        quiet=0.0365,
-        alarmed=-0.0256,
+        offset=-0.0143,
+        slope=0.0614,
+        predicted_offset=-0.0096,
+        predicted_slope=0.3432,
+        quiet=0.0427,
+        alarmed=-0.0077,
     ),
     "stage3": GainForecast(
         offset=-0.0338,
@@ -208,7 +208,8 @@ FORECASTS: dict[str, GainForecast] = {
     ),
 }
 """Forecast for each naming rule, fitted once to the practice runs on DEV-7,
-DEV-8 and DEV-9 (``tools/naming_worth.py --fit``), before the checks."""
+DEV-8 and DEV-9 (``tools/naming_worth.py --fit``), before the checks. The new
+rule was fitted again after its correction of 2026-12-26 (pull request 47)."""
 
 
 @dataclass(frozen=True)
