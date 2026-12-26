@@ -226,3 +226,39 @@ def test_bad_levels_are_refused(levels) -> None:
     """The right equations come first, and one level must be wrong."""
     with pytest.raises(ValueError):
         EquationTest(levels)
+
+
+def test_huge_forecast_does_not_overflow(benches) -> None:
+    """A finite forecast that is too large to square keeps its error.
+
+    Reference: one draw of ``h`` among two gives ``h / sqrt(2)``, because the
+    other terms are far below the rounding error of ``h``.
+    """
+    bench = benches[0]
+    truth = bench.ctx.eval_clean[bench.times + bench.horizon]
+    draws = np.column_stack([truth, np.full(len(truth), 1e200)])
+    got = score_draws(bench, draws.ravel())
+    np.testing.assert_allclose(got, 1e200 / np.sqrt(2), rtol=1e-12)
+
+
+def test_case_without_a_forecast_gets_no_name() -> None:
+    """A case without predictions changes no score of the answered moments.
+
+    Reference: the same arrays without that case. Only the share of answered
+    moments falls: the group has two cases, and one has no answer.
+    """
+    arrays = make_arrays()
+    wider = {k: np.column_stack([v, v[:, 1]]) for k, v in arrays.items()}
+    for key, values in wider.items():
+        if key.startswith(("guess_", "tested_", "plain_")):
+            values[:, 2] = np.nan
+    wider["excess"][:, 2] = np.inf
+    make = partial(make_rng, 35, "equations-test")
+    groups = ["right", "wrong", "wrong"]
+    got = judge_equations(wider, make, 300, 5, groups)
+    want = judge(arrays)
+    for claim in ("false_alarm", "two_step_names", "two_step_error"):
+        assert got[claim] == want[claim]
+    got, want = got["wrong_equations"], want["wrong_equations"]
+    assert got["accuracy"] == want["accuracy"]
+    assert got["answered"] == pytest.approx(want["answered"] - 0.25)

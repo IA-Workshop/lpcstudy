@@ -338,7 +338,14 @@ def score_draws(bench: Bench, forecast: np.ndarray) -> np.ndarray:
     forecast = np.where(np.isfinite(forecast), forecast, 0.0)
     truth = bench.ctx.eval_clean[bench.times + bench.horizon]
     gap = forecast.reshape(len(truth), -1) - truth[:, None]
-    return np.sqrt(np.mean(gap**2, axis=1))
+    with np.errstate(over="ignore"):
+        error = np.sqrt(np.mean(gap**2, axis=1))
+    # A finite forecast can be too large to square. Scale those rows first.
+    huge = np.isinf(error)
+    scale = np.abs(gap[huge]).max(axis=1)
+    part = gap[huge] / scale[:, None]
+    error[huge] = scale * np.sqrt(np.mean(part**2, axis=1))
+    return error
 
 
 def measure_physics(

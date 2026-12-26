@@ -75,6 +75,33 @@ def test_wrong_equations_run_judges_both_claims(tmp_path) -> None:
     assert set(result["baselines"]) == {"size", "blame"}
 
 
+def test_resume_keeps_finished_systems(tmp_path) -> None:
+    """A continued run gives the scores of the first run, bit for bit.
+
+    The first system lacks its score file, as in runs of an earlier version,
+    so its scores come from the stored arrays. No array is written again.
+    """
+    options = "--states 60 --draws 4 --pairs 2000 --library 1000".split()
+    options += "--wrong 0 0.05 --systems rossler".split()
+    options += ["--out", str(tmp_path)]
+    assert run_tool(*options).returncode == 0
+    report, stem = tmp_path / "causes.json", tmp_path / "rossler_DEV-0"
+    (first,) = json.loads(report.read_text())["results"]
+    written = stem.with_suffix(".npz").stat().st_mtime_ns
+    stem.with_suffix(".json").unlink()
+    for _ in range(2):
+        report.unlink()
+        done = run_tool(*options, "--resume")
+        assert done.returncode == 0, done.stderr
+        (again,) = json.loads(report.read_text())["results"]
+        for key in ("claims", "baselines"):
+            assert again[key] == first[key]
+    assert stem.with_suffix(".npz").stat().st_mtime_ns == written
+    stem.with_suffix(".json").unlink()
+    done = run_tool(*options, "--resume", "--terms", "1")
+    assert done.returncode != 0 and "another design" in done.stderr
+
+
 def test_window_run_writes_choices_first(tmp_path) -> None:
     """The run chooses one of the lengths before it measures an error."""
     sizes = "--states 60 --draws 4 --pairs 2000 --library 1000".split()

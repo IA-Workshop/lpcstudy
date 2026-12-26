@@ -127,25 +127,46 @@ def run_equations(
     benches = [make_bench(case) for case in test.cases()]
     predictions = predict_repairs(benches, test)
     np.savez(names_path, **predictions)
-    config = study.config
-    errors, counts = measure_repairs(benches, config.n_oracle_draws)
+    errors, counts = measure_repairs(benches, study.config.n_oracle_draws)
     arrays = predictions | errors
+    return score_equations(study, system, arrays, test, counts), arrays
+
+
+def score_equations(
+    study: Study,
+    system: str,
+    arrays: dict[str, np.ndarray],
+    test: EquationTest,
+    counts: list[dict[str, int]] | None = None,
+) -> dict:
+    """Judge the arrays of ``run_equations``, also those of an earlier run.
+
+    ``counts`` is None if the earlier run did not store them.
+
+    Raises
+    ------
+    ValueError
+        If the arrays do not have the shape of this design.
+    """
+    config, shape = study.config, arrays["error_base"].shape
+    if shape != (config.n_test, len(test.cases())):
+        raise ValueError(f"{system}: arrays {shape} are from another design")
     cells = judge_equations(
         arrays,
-        partial(benches[0].rng, "bootstrap"),
+        partial(cause_rng, study, system, "bootstrap"),
         config.bootstrap_resamples,
         config.bootstrap_block,
         test.groups(),
     )
     limited = np.argmin(columns(arrays, "error"), axis=2) == EQUATIONS
-    scores = {
+    return {
         "system": system,
         "counts": counts,
         "claims": cells,
         "groups": test.groups(),
+        "unnamed": np.sum(~np.isfinite(arrays["guess_window"]), 0).tolist(),
         "baselines": compare_baselines(arrays, limited),
     }
-    return scores, arrays
 
 
 def run_lengths(
@@ -205,9 +226,7 @@ def prepare(
     check_device()
     config, context = study.config, study.context(system)
 
-    def rng(purpose: str) -> np.random.Generator:
-        """Return a new generator for one purpose."""
-        return make_rng(config.seed, system, "causes", purpose)
+    rng = partial(cause_rng, study, system)
 
     def make_bench(case: EquationCase) -> Bench:
         """Return the bench whose equations are wrong as ``case`` says."""
@@ -222,6 +241,11 @@ def prepare(
         return Bench(setup, sizes or RepairSizes(), horizon, rng)
 
     return make_bench
+
+
+def cause_rng(study: Study, system: str, purpose: str) -> np.random.Generator:
+    """Return a new generator for one purpose of this check."""
+    return make_rng(study.config.seed, system, "causes", purpose)
 
 
 def wrong_step(
