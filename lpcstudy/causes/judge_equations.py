@@ -55,6 +55,11 @@ def judge_equations(
       rule tests the whole record one time. It always blames the equations if
       they fail, and otherwise uses the names from the noise alone.
 
+    * ``never_worse`` (claim N1): against the same rule, the names lose less
+      than 1 percentage point, and the error grows by less than 2%. The owner
+      chose this claim on 2026-12-26, before a run on a new seed. Claim N2,
+      better names, is ``two_step_names``.
+
     ``groups`` in the first claim reports each group without a verdict
     (``describe_group``). The resamples draw moments, so the cases of a moment
     stay together.
@@ -119,6 +124,10 @@ def judge_equations(
         label: decide(label, point[k], draws[:, k], total, level)
         for k, label in enumerate(labels)
     }
+    kept = {
+        "names": decide("names_kept", point[3], draws[:, 3], total, level),
+        "error": decide("log_error_kept", point[4], draws[:, 4], total, level),
+    }
     answered = float(np.mean([told[:, chosen].mean() for chosen in member]))
     verdict = combine_verdicts(parts[label]["verdict"] for label in labels[:2])
     simple = (names == EQUATIONS) == (right == EQUATIONS)
@@ -149,6 +158,10 @@ def judge_equations(
         "false_alarm": parts["false_alarm"],
         "two_step_names": parts["gain_over_rule"],
         "two_step_error": parts["log_error_over_rule"],
+        "never_worse": {
+            "verdict": combine_verdicts(p["verdict"] for p in kept.values()),
+            **kept,
+        },
     }
 
 

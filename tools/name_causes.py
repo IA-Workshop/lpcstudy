@@ -196,7 +196,10 @@ def print_scores(scores: dict) -> None:
     if any(scores.get("unnamed", [])):
         print(f"  moments without a prediction by case: {scores['unnamed']}")
     for name, cell in scores["claims"].items():
-        part = cell.get("accuracy", cell.get("against_longest", cell))
+        # A claim with several parts shows the main one. The names part of
+        # ``never_worse`` has the interval of ``two_step_names``.
+        parts = ("accuracy", "against_longest", "error")
+        part = next((cell[key] for key in parts if key in cell), cell)
         low, high = part["interval"]
         print(
             f"  {name:18} {cell['verdict']:12} {part['estimate']:+.3f} "
