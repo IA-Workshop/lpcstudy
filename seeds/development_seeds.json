@@ -132,21 +132,21 @@
     {
       "id": "DEV-18",
       "value": 4263784084147515237,
-      "status": "unused",
+      "status": "used",
       "use": "Stage 3 check of the cause names (plan \"Why Forecasts Fail\"): run only after the rules of the check are fixed.",
       "note": "Drawn 2026-12-25 by Claude (claude-opus-5-6) with Python secrets.randbits(62), under the review plan that the owner adopted on 2026-12-25. Development seed; never confirmatory."
     },
     {
       "id": "DEV-19",
       "value": 1105758047708529466,
-      "status": "unused",
+      "status": "used",
       "use": "Stage 3 check of the cause names (plan \"Why Forecasts Fail\"): run only after the rules of the check are fixed.",
       "note": "Drawn 2026-12-25 by Claude (claude-opus-5-6) with Python secrets.randbits(62), under the review plan that the owner adopted on 2026-12-25. Development seed; never confirmatory."
     },
     {
       "id": "DEV-20",
       "value": 1094148994113453286,
-      "status": "unused",
+      "status": "used",
       "use": "Check of the new rule for the cause names (plan \"Why Forecasts Fail\"): run only after the rules of the check are fixed.",
       "note": "Drawn 2026-12-26 by Claude (claude-opus-5-6) with Python secrets.randbits(62), because the check needs three unused seeds. Development seed; never confirmatory."
     },
