@@ -87,7 +87,7 @@ def measure_launch(
     bare = constants.copy()
     bare[FRICTION] = 0.0
     for noise in NOISES:
-        rng = make_rng(seed, "pendulum", "cause", str(noise))
+        rng = make_rng(seed, "pendulum", "cause", f"{noise:g}")
         scale = np.sqrt(noise**2 + camera**2)
         added = noise * rng.normal(size=(count, DRAWS, clean.shape[1]))
         filmed = np.tile(camera, len(READINGS)) * rng.normal(size=added.shape)
@@ -236,7 +236,7 @@ def repair_amplifiers(
     gains = np.linalg.norm(arrays[f"film{noise}_gains"], axis=2)
     factors = split_law(arrays, noise)
     count, draws = len(covariance), forecast.DRAWS
-    rng = make_rng(seed, "pendulum", "cause", "amplifier", str(noise))
+    rng = make_rng(seed, "pendulum", "cause", "amplifier", f"{noise:g}")
     error = np.einsum(
         "nij,ndj->ndi",
         np.linalg.cholesky(covariance),
