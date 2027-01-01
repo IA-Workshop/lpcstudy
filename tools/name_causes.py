@@ -20,7 +20,8 @@ of the window of readings (stage 3). The lengths are in delay windows.
 defaults are the size of the planned study. The tool works in float64. For each
 system and seed it writes the predictions (``<system>_<seed>_names.npz``) before
 it computes a forecast error, and then all arrays (``<system>_<seed>.npz``)
-and the scores (``<system>_<seed>.json``). ``--resume`` continues a run that
+and the scores (``<system>_<seed>.json``). ``<system>_<seed>_states.npz`` has
+the true state at each moment, for drawings. ``--resume`` continues a run that
 stopped, with the same options: it keeps every finished system.
 ``causes.json`` holds the verdicts.
 
@@ -151,7 +152,13 @@ def run_seeds(args: argparse.Namespace) -> dict:
             continue
         # The orbit is built on the CPU, as in tools/screen.py.
         with jax.default_device(jax.devices("cpu")[0]):
-            study.context(system)
+            context = study.context(system)
+        moments = context.split_indices["test"]
+        np.savez(
+            args.out / f"{stem}_states.npz",
+            time=moments,
+            state=context.eval_states[moments],
+        )
         names = args.out / f"{stem}_names.npz"
         if lengths:
             scores, arrays = run_lengths(

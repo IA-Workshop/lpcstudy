@@ -15,6 +15,8 @@
 | `naming_worth.py` | Read only: test if the record tells when a name for each moment beats one fixed answer, on finished runs of `name_causes.py --wrong` |
 | `cautious_names.py` | Read only: test a naming rule that blames the equations less readily, on finished runs of `name_causes.py --wrong` |
 | `summarize_causes.py` | Read only: summarize a finished run of `name_causes.py`, without the repeated wrong models and with other limits of the two-step rule |
+| `fair_runs.py`, `fair_results.py` | Do all runs for the science fair and the website with one command, and combine them over five development seeds ([rules](../docs/agent/notes/2027-01-01-fair-runs-rules.md)). Start with `--smoke`. To continue after a stop, give the same command again |
+| `fetch_pendulum.py`, `pendulum_test.py`, `pendulum_causes.py` | Download the films of a real double pendulum, forecast them, and name the cause of each error. The reserved launches stay out without the flag `--reserved`, which needs the owner's approval |
 | `freeze_v4.sh` | On hold since 2026-12-25, it stops at once. Owner only: compare a GPU run with the rehearsal, then freeze methods version 4 and seal its five seeds |
 | `run_sealed_v4.sh` | Owner only: run the five sealed seeds of methods version 4, two times each, and combine the verdicts |
 | `ngrc.py` | Fit and score the NGRC benchmark with GPU rollouts; `--check` compares them with the NumPy code |

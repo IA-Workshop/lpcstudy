@@ -163,6 +163,41 @@
       "status": "unused",
       "use": "Check of the new rule for the cause names (plan \"Why Forecasts Fail\"): run only after the rules of the check are fixed.",
       "note": "Drawn 2026-12-26 by Claude (claude-opus-5-6) with Python secrets.randbits(62), because the check needs three unused seeds. Development seed; never confirmatory."
+    },
+    {
+      "id": "DEV-23",
+      "value": 4361186521702192122,
+      "status": "unused",
+      "use": "Runs for the science fair and the website (docs/agent/notes/2027-01-01-fair-runs-rules.md): run only with tools/fair_runs.py, after its rules are merged.",
+      "note": "Drawn 2027-01-01 by Claude (claude-opus-5-6) with Python secrets.randbits(62), because the five runs need unused seeds. Development seed; never confirmatory."
+    },
+    {
+      "id": "DEV-24",
+      "value": 1623249789908980383,
+      "status": "unused",
+      "use": "Runs for the science fair and the website (docs/agent/notes/2027-01-01-fair-runs-rules.md): run only with tools/fair_runs.py, after its rules are merged.",
+      "note": "Drawn 2027-01-01 by Claude (claude-opus-5-6) with Python secrets.randbits(62), because the five runs need unused seeds. Development seed; never confirmatory."
+    },
+    {
+      "id": "DEV-25",
+      "value": 2399772107672868194,
+      "status": "unused",
+      "use": "Runs for the science fair and the website (docs/agent/notes/2027-01-01-fair-runs-rules.md): run only with tools/fair_runs.py, after its rules are merged.",
+      "note": "Drawn 2027-01-01 by Claude (claude-opus-5-6) with Python secrets.randbits(62), because the five runs need unused seeds. Development seed; never confirmatory."
+    },
+    {
+      "id": "DEV-26",
+      "value": 887871134176818272,
+      "status": "unused",
+      "use": "Runs for the science fair and the website (docs/agent/notes/2027-01-01-fair-runs-rules.md): run only with tools/fair_runs.py, after its rules are merged.",
+      "note": "Drawn 2027-01-01 by Claude (claude-opus-5-6) with Python secrets.randbits(62), because the five runs need unused seeds. Development seed; never confirmatory."
+    },
+    {
+      "id": "DEV-27",
+      "value": 629515869193925896,
+      "status": "unused",
+      "use": "Runs for the science fair and the website (docs/agent/notes/2027-01-01-fair-runs-rules.md): run only with tools/fair_runs.py, after its rules are merged.",
+      "note": "Drawn 2027-01-01 by Claude (claude-opus-5-6) with Python secrets.randbits(62), because the five runs need unused seeds. Development seed; never confirmatory."
     }
   ]
 }
