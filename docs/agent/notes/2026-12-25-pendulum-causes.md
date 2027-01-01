@@ -76,3 +76,5 @@ By that model the fixed rule could reach only about 74%, so the limit of 75% was
 `tools/pendulum_causes.py` repeats this analysis. All counts for the physics error and the amplifiers equal those above. The source of the copy error at 0.03 rad differs: 558 moments are named "recurrence" and 2 "cannot tell", where the script of 2026-12-25 had 523 and 35, with 2 named "readings". The script subtracted 56 times the noise variance, but the rule above says 28 times, which is the mean squared distance of two equal motions with 14 readings. The program follows the written rule. K4 does not hold in either case.
 
 The program also reports the careful rule (a name only at a probability of 75% or more). It was made after the results, so its rate on these launches is not a test.
+
+Found on 2027-01-01: at 9 of the 560 moments the fit of the clean readings misses the present angle of the lower arm by more than 0.1 rad, so it found another motion. All counts above include these moments.
