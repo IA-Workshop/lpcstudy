@@ -147,3 +147,22 @@ def test_missing_runs_are_named(tmp_path, capsys) -> None:
         *("law", "study", "pendulum", "rule"),
     }
     assert "Missing" in capsys.readouterr().out
+
+
+def test_a_background_run_is_followed_to_its_end(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """The tool shows the log of the run and returns its exit code."""
+    stage = make_stage(tmp_path, "run.meta.json", preset=True)
+    record = {"exit_code": None, "pid": os.getpid()}
+    stage.result.write_text(json.dumps(record))
+    console = tmp_path / "console.log"
+    console.write_text("first\n")
+
+    def end_run(seconds: float) -> None:
+        console.write_text("first\nsecond\n")
+        stage.result.write_text(json.dumps(record | {"exit_code": 3}))
+
+    monkeypatch.setattr(runs.time, "sleep", end_run)
+    assert runs.wait_for_preset(stage) == 3
+    assert capsys.readouterr().out == "first\nsecond\n"
